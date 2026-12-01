@@ -100,8 +100,8 @@ class PackagingToolsTest(unittest.TestCase):
         )
         make_dummy_file(os.path.join(self.prefix, "bin", "ch"), fake_ch_script, 0o755)
         make_dummy_file(os.path.join(self.prefix, "bin", "ch-nodeapi"), fake_ch_nodeapi_script, 0o755)
-        make_dummy_file(os.path.join(self.prefix, "lib", self.core_lib), b"\x7fELFfake_or_macho_core", 0o755)
-        make_dummy_file(os.path.join(self.prefix, "lib", self.nodeapi_lib), b"\x7fELFfake_or_macho_nodeapi", 0o755)
+        make_dummy_file(os.path.join(self.prefix, "lib", self.core_lib), b"fake_core_lib", 0o755)
+        make_dummy_file(os.path.join(self.prefix, "lib", self.nodeapi_lib), b"fake_nodeapi_lib", 0o755)
 
     def tearDown(self):
         shutil.rmtree(self.tmpdir)

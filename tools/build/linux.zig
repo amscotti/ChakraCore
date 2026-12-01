@@ -692,7 +692,11 @@ fn appendTuFlags(ctx: *const Ctx, run: *std.Build.Step.Run, g: *const tables.Gro
                     for ([_][]const u8{ "-O1", "-g" }) |f| run.addArg(f);
                 }
                 run.addArg(ctx.sanitize.fsanitizeFlag());
-                if (ctx.sanitize == .undefined) run.addArg("-fno-sanitize=enum,alignment,vptr,pointer-overflow");
+                // Exclude `function`: Clang 17+ -fsanitize=function reads
+                // [callee - 8] for the 0xc105cafe type-hash sentinel before
+                // indirect calls, faulting on JIT-compiled code at mmap page
+                // boundaries (e.g. DoLoopBodyStart).
+                if (ctx.sanitize == .undefined) run.addArg("-fno-sanitize=enum,alignment,vptr,pointer-overflow,function");
             } else {
                 switch (ctx.profile) {
                     .@"test" => for ([_][]const u8{ "-O3", "-g" }) |f| run.addArg(f),
@@ -701,7 +705,7 @@ fn appendTuFlags(ctx: *const Ctx, run: *std.Build.Step.Run, g: *const tables.Gro
                 }
             }
             run.addArg("-std=gnu++17");
-            if (g.pic == .pie) run.addArg("-fPIE");
+            if (g.pic == .pie or (ctx.sanitize != .none and g.pic == .none)) run.addArg("-fPIE");
             for ([_][]const u8{ "-msse4.2", "-fasm-blocks", "-fms-extensions", "-fwrapv" }) |f| run.addArg(f);
             if (g.pal) for ([_][]const u8{ "-fstack-protector", "-fno-builtin" }) |f| run.addArg(f);
             if (g.pic == .pic) run.addArg("-fPIC");
@@ -1006,13 +1010,18 @@ pub fn build(b: *std.Build) void {
 
     // Z1 leaf Zig SIMD codec (doc/zig-strategy.md section 5.3). Built outside C/C++ TU count
     // (`want_n`) so compile_commands / contract TU count remains unchanged.
+    // Force LLVM backend on x86_64 debug/sanitize builds: Zig 0.17's self-hosted
+    // x86_64 backend drops `.visibility = .hidden` on `@export` (leaking
+    // `zig_u8a_*` into static `ch`'s `.dynsym`) and skips LLVM sanitizer hooks.
     const u8a_codec_obj = b.addObject(.{
         .name = "u8a_codec",
+        .use_llvm = true,
         .root_module = b.createModule(.{
             .root_source_file = b.path("lib/ZigCodec/u8a_codec.zig"),
             .target = target,
             .optimize = if (profile == .debug_static or sanitize != .none) .debug else .fast,
             .pic = true,
+            .stack_check = false,
             .link_libc = false,
             .link_libcpp = false,
             .sanitize_c = if (sanitize == .undefined) .full else if (sanitize != .none) .trap else null,

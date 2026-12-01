@@ -382,7 +382,9 @@ def run_probe_binary(label, probe_src, cxx, mode, engine_lib, sdk_path,
         link_sys = ["-framework", "CoreFoundation", "-framework", "Security",
                     "-Wl,-rpath,@executable_path"]
     else:
-        cmd += ["-target", "x86_64-linux-gnu"]
+        # Let host clang++ use its native Linux target triple (e.g.
+        # x86_64-redhat-linux-gnu on Fedora, x86_64-pc-linux-gnu on Ubuntu)
+        # so it locates its installed libclang_rt.<sanitizer>*.a archive.
         link_sys = ["-ldl", "-lpthread", "-Wl,-rpath,$ORIGIN"]
 
     cmd += [
@@ -390,7 +392,7 @@ def run_probe_binary(label, probe_src, cxx, mode, engine_lib, sdk_path,
         "-fsanitize=" + mode,
     ]
     if mode == "undefined":
-        cmd += ["-fno-sanitize=enum,alignment,vptr,pointer-overflow"]
+        cmd += ["-fno-sanitize=enum,alignment,vptr,pointer-overflow,function"]
     cmd += [
         "-Wno-date-time", "-DNAPI_VERSION=10", "-DCHAKRA_NODEAPI_TEST_HOOKS",
         "-I" + os.path.join(root, "lib", "Jsrt"),

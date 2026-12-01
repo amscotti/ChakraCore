@@ -532,3 +532,46 @@ reported `true` for `RegExp.prototype.global`, which is getter-only).
 - The register still points at the pre-fix `refresh-2026-11-18` run; no
   post-fix entry was published because the two cross-realm scenarios remain
   and the diagnostic ran on a dirty tree.
+
+---
+
+## 13. Linux x64 G0-phase4 native revalidation (Fedora 45, 2026-11-30)
+
+| Field | Value |
+|---|---|
+| Host | Fedora Linux 45 (Workstation Edition), x86_64, 4 CPU / 7.7 GiB RAM, glibc 2.44, ICU 78.3 |
+| Toolchain | Zig 0.17.0 via `mise exec --`; host `clang++` 23.1.6 for sanitizers/native tests; Node `v26.1.0` |
+| Build flags | `-Dglibc=2.44 -Dicu-major=78 -Dicu-include=/usr/include -Dicu-libdir=/usr/lib64` |
+| Base commit | `cb35a00c63dece6e0352796d5323fb7a125cda61` + 8 Linux/Fedora remediation fixes below |
+| `zig-out/bin/ch` SHA-256 | `68da6a5ebe753b525bb91a2d68f108b7dacc7ad9f5afc386f00436077048e5d5` |
+| `zig-out/lib/libChakraCore.so` SHA-256 | `98a465c668f9100d34af21b08b0f2351dbaf1d6618caef2965a87bfbae329ef6` |
+| `zig-out/lib/libChakraNodeApi.so` SHA-256 | `e78ac35e1b407f732be03a0838d1116c0a3f0a0e2cc7cac5bceb2f6cab08a69c` |
+| `zig-out/bin/ch-nodeapi` SHA-256 | `098d7c657fdb357bd1139b5d7bd1144fe494448632341c442e9a8c9cfce45b95` |
+| `out/debug-static/bin/ch` SHA-256 | `be592fe85ab9dd1bce5cf177366bb005455c7239ab5a862f66b4c77b629dbf41` |
+| `out/release-shared/bin/ch` SHA-256 | `6a435eed754da1e32fbd8aa4e377ebe8cc02b651d85a6553204983308359d553` |
+| Release tarball SHA-256 | `d12ac20f132776278f7273ad08dcdf7c81ac6c1cc6271865ddcf4dfd08652194` (`chakracore-cb35a00c6-release-shared-linux-x64.tar.gz`, 87,477,771 bytes) |
+
+### 13.1 Step results (Steps 1–8 of `doc/linux-handoff.md` §0A)
+
+| Step | Result |
+|---|---|
+| 1 | StyleChecks **4/4 PASS** (`eol`, `tabs`, `ascii`, `copyright`, `check_style_portable.py --self-test`); bytecode-header diff vs `1bf42d1f6` clean |
+| 2 | `test_build_tools.py` **126 OK** (2 skipped); `test_package_tools.py` **20/20**; `test_bench_tools.py` **17/17**; `test_run.py` **4/4**; `test_edition_policy.py` **7/7**; `refresh_baseline.py --self-test`, `check_{metadata,regression}_linux.py --self-test`, `check_sanitize.py --self-test` PASS; `linux-gate-tests.zig` **10/10**; `owned-bytes.zig` **4/4**; `u8a_codec.zig` **7/7** |
+| 3 | Default `test` (`zig-out/`): `pal-config-linux` **95/95**; `check-selftest`, `check-smoke`, `check-jit`, `check-native`, `check-metadata` (238 exports, 681 archive members, ICU 78), `verify-bytecode` PASS; `check-regression` **2949/0** interpreted & **2409/0** dynapogo (exact match to `RECORDED_BASELINE`); Phase-4 slices: `Z1` `uint8array_base64_hex.js` **9/9**, `I1`/`I2` `Intl*Test.js` **6/6**, `C3.1`/`Q1.2`–`Q3` targeted suite **20/20** interpreted & **20/20** dynapogo |
+| 4 | `-Djit=false`: `check-smoke`, `check-metadata` (590 members), `verify-bytecode`, `check-native`, `check-gcstress`, `check-regression` **2136/0** PASS; `release-shared`: `check-smoke`, `check-metadata` (235 exports, 644 members), `check-jit`, `check-native`, `check-gcstress` PASS; `debug-static`: `check-smoke`, `check-metadata` (681 members, zero `zig_u8a_*` leaks), `verify-bytecode`, `check-native` **8/8** static suites, `check-gcstress`, `check-regression` **2188/0** PASS |
+| 5 | `check-fulljit` **654/0** PASS; `check-wasm` P1 **383/383** PASS (`425` passed / `1` non-P1 failed total); `check-wasm-jit` P1 **256/383** JIT (`313/0` total) PASS; debug `wasm` **67/0** PASS (zero assertions); `check-gcstress` in-thread (0.18s) + concurrent (0.19s) PASS |
+| 6 | **ASan (`-Dsanitize=address -Djit=true`):** `check-sanitize` **34/34** clean, `check-metadata` PASS (681 members), Phase-4 `-CollectGarbage` slices (`Z1` 9/9, `I1`/`I2` 6/6, `C3.1` 2/2) PASS. **UBSan (`-Dsanitize=undefined -Djit=true`):** `check-sanitize` **34/34** clean, `check-metadata` PASS (681 members), Phase-4 `-CollectGarbage` slices PASS. TSan not run (known open concurrent-GC card). |
+| 7 | Node-API v10: `check-nodeapi` **161/161** exports PASS; `tools/nodeapi/run_probe.sh` PASS; `test/nodeapi/probes/run_*.sh` **19/19** PASS; `REPEATS=5` stress PASS; `run_matrix.py` **52/17/0** PASS; `run_node_addon_api_matrix.py --hosts both` **52/61/6** (`node-direct` 29/0, `ch-nodeapi` 23/6 — only the 6 documented PR-12 `test/object/*` V8 error-text diffs) |
+| 8 | `release-shared package check-package`: deterministic tarball verified (`0` errors) and all **5/5** packaged runtime tests PASS (`ch --version`, `ch -e`, `ch-nodeapi` + `hello_world.node`, `Intl` / ICU 78, out-of-tree `dlopen` of `libChakraNodeApi.so`) |
+| 9–10 | Deferred: Step 9 certified Test262 (`refresh_baseline.py` + `--intl402`) and benchmarks (`tools/bench/run.py`), plus hosted `zig-linux.yml` CI confirmation after push |
+
+### 13.2 Fixes landed during G0-phase4 Linux verification
+
+- `tools/pal-config-linux/check.zig`: resolve system `libc.so.6`, `libm.so.6`, `libpthread.so.0`, and `ld-linux-x86-64.so.2` across `/lib/x86_64-linux-gnu`, `/lib64`, `/usr/lib64`, and `/usr/lib` for non-Debian x86_64 hosts (Fedora/Arch).
+- `lib/NodeApi/NodeApiEnv.cpp` & `tools/nodeapi/ch-nodeapi.cpp`: fixed Linux exit-time `SIGSEGV` in glibc `__run_exit_handlers` after `1f99fdf6` switched `ch-nodeapi` to pure `dlopen`/`dlclose` (`zig c++ 0.17.0 -shared` omits `crtbeginS.o` / `__cxa_finalize(&__dso_handle)`). Added an ELF shared-lib destructor invoking `__cxa_finalize(&__dso_handle)` in `libChakraNodeApi.so` and `RTLD_NODELETE` on Linux in `ch-nodeapi` for Zig-built `.node` addons.
+- `test/nodeapi/probes/binary_probe.cpp`: applied `PROBE_NOINLINE_OPTNONE` to `ClearStack`, `CreateUnrootedExternal`, and `ChurnStack` so `-O3` does not inline them into `main()` and pin external `ArrayBuffer`s across GC.
+- `tools/build/linux.zig`: set `.use_llvm = true` and `.stack_check = false` on `u8a_codec_obj` (fixes Zig 0.17 self-hosted x86_64 debug backend dropping `.visibility = .hidden` and leaking `zig_u8a_*` in `debug-static`, and avoids undefined `__zig_probe_stack` under host `clang++` sanitizer links); emit `-fPIE` for `GCStress` under `sanitize != .none` for non-default-PIE toolchains; add `,function` to C++ `-fno-sanitize=...` under UBSan so Clang 17+ `-fsanitize=function` does not fault reading `[jit_addr - 8]` on indirect calls into JIT loop bodies.
+- `tools/build/check_sanitize.py`: drop hardcoded `-target x86_64-linux-gnu` on Linux host `clang++` probe compiles (so Fedora finds `x86_64-redhat-linux-gnu/libclang_rt.*.a`) and add `,function` to UBSan probe flags.
+- `lib/Common/DataStructures/SparseBitVector.h`: add missing `ChakraCore Project Contributors` copyright header line required by `check_copyright.sh`.
+- `tools/package/test_package_tools.py`: use plain non-ELF stub bytes in dummy fixtures so `verify_package.py` skips `readelf -d` on non-ELF test stubs on Linux.
+- `tools/linux-gate-tests.zig`: assert `.use_llvm = true`, `.stack_check = false`, and `-fno-sanitize=...,function` in `tools/build/linux.zig`.

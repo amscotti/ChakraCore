@@ -1465,3 +1465,22 @@ napi_status NAPI_CDECL napi_get_and_clear_last_exception(
 }
 
 } /* extern "C" */
+
+#if defined(__linux__) && defined(__ELF__) && defined(__PIC__) && !defined(__PIE__)
+// Zig 0.17 `zig c++ -shared` links Linux ELF shared libraries without
+// crtbeginS.o, so glibc dlclose() unmaps the DSO without invoking
+// __cxa_finalize(&__dso_handle) and leaves static C++ destructors registered
+// in __cxa_atexit pointing into unmapped text (SIGSEGV in __run_exit_handlers
+// at process exit). Flush this DSO's __cxa_atexit entries on unload; glibc's
+// __cxa_finalize is idempotent when crtbeginS.o is also present (e.g. clang++
+// sanitizer builds).
+extern "C" {
+extern void* __dso_handle __attribute__((__visibility__("hidden")));
+void __cxa_finalize(void*) __attribute__((__weak__));
+}
+__attribute__((destructor)) static void nodeapi_dso_cxa_finalize() {
+  if (__cxa_finalize) {
+    __cxa_finalize(&__dso_handle);
+  }
+}
+#endif

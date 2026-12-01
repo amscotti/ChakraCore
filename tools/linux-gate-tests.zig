@@ -211,12 +211,20 @@ test "Phase-4 TUs present in tables_linux.zig / linux.zig with zero duplicates a
     }
     try std.testing.expect(std.mem.indexOf(u8, linux_src, "mac_tables.nodeapi_provider_tus") != null);
 
-    // RV-10: u8a_codec_obj propagates sanitize_c and .debug when sanitized or debug.
+    // RV-10 + Fedora/Linux x64 bring-up: u8a_codec_obj propagates sanitize_c and .debug
+    // when sanitized or debug, uses LLVM (preserving hidden visibility on @export), and
+    // disables Zig stack probes so host clang++ sanitizer links do not reference __zig_probe_stack.
     const u8a_idx = std.mem.indexOf(u8, linux_src, "const u8a_codec_obj =") orelse return error.MissingU8aCodec;
     const u8a_end = std.mem.indexOfPos(u8, linux_src, u8a_idx, "});") orelse return error.MissingU8aEnd;
     const u8a_block = linux_src[u8a_idx..u8a_end];
+    try std.testing.expect(std.mem.indexOf(u8, u8a_block, ".use_llvm = true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, u8a_block, ".stack_check = false") != null);
     try std.testing.expect(std.mem.indexOf(u8, u8a_block, ".sanitize_c =") != null);
     try std.testing.expect(std.mem.indexOf(u8, u8a_block, ".debug") != null);
+
+    // Clang 17+ UBSan + JIT: C++ UBSan must exclude `function` so indirect calls into
+    // mmap'd JIT code do not fault reading [callee - 8] for the 0xc105cafe sentinel.
+    try std.testing.expect(std.mem.indexOf(u8, linux_src, "-fno-sanitize=enum,alignment,vptr,pointer-overflow,function") != null);
 
     // RV-04d: ch-nodeapi host must NOT directly link prov_so or depend on prov_link (uses dlopen/dlsym).
     const host_idx = std.mem.indexOf(u8, linux_src, "const nodeapi_host_obj =") orelse return error.MissingNodeapiHost;

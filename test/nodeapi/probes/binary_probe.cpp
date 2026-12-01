@@ -117,10 +117,15 @@ void expect_status(napi_status got, napi_status want, const char* name) {
 JsRuntimeHandle g_rt = JS_INVALID_REFERENCE;
 napi_env g_env = nullptr;
 
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((noinline))
+#if defined(__clang__)
+#define PROBE_NOINLINE_OPTNONE __attribute__((noinline, optnone))
+#elif defined(__GNUC__)
+#define PROBE_NOINLINE_OPTNONE __attribute__((noinline, optimize("O0")))
+#else
+#define PROBE_NOINLINE_OPTNONE
 #endif
-void ClearStack() {
+
+PROBE_NOINLINE_OPTNONE void ClearStack() {
   volatile char buf[16384];
   for (size_t i = 0; i < sizeof(buf); i++) buf[i] = 0;
 }
@@ -259,7 +264,7 @@ void ExtFinalize(napi_env, void* data, void* hint) {
 // the only thing keeping the buffer alive is GC reachability (plus any
 // conservative stack residue, flushed by ChurnStack before collecting).
 // Returns the create status.
-napi_status CreateUnrootedExternal(napi_env env, void* data, size_t len,
+PROBE_NOINLINE_OPTNONE napi_status CreateUnrootedExternal(napi_env env, void* data, size_t len,
                                    void* hint) {
   napi_handle_scope s = nullptr;
   if (napi_open_handle_scope(env, &s) != napi_ok) return napi_generic_failure;
@@ -273,7 +278,7 @@ napi_status CreateUnrootedExternal(napi_env env, void* data, size_t len,
 // Overwrite the current stack region so stale conservative roots (e.g. a
 // spilled JsValueRef from the creating frame, kept alive by -O3 codegen)
 // do not pin an otherwise unreachable buffer across a forced GC.
-inline void ChurnStack() {
+PROBE_NOINLINE_OPTNONE void ChurnStack() {
   volatile char buf[8192];
   for (size_t i = 0; i < sizeof(buf); i++) buf[i] = static_cast<char>(i & 0x7f);
   ClearStack();

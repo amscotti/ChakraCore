@@ -503,7 +503,15 @@ bool host_file_exists(const std::string& p) {
 
 void* host_dlopen(const std::string& path, bool global, std::string* err_out) {
   dlerror();
-  void* h = dlopen(path.c_str(), RTLD_NOW | (global ? RTLD_GLOBAL : RTLD_LOCAL));
+  int flags = RTLD_NOW | (global ? RTLD_GLOBAL : RTLD_LOCAL);
+#if defined(__linux__)
+  // Zig 0.17 `zig c++ -shared` omits crtbeginS.o (__cxa_finalize on dlclose),
+  // so unmapping a C++ .node addon or provider on Linux leaves its
+  // __cxa_atexit destructors pointing into unmapped memory at exit(). Keep
+  // DSO mappings resident until process exit so destructors run cleanly.
+  flags |= RTLD_NODELETE;
+#endif
+  void* h = dlopen(path.c_str(), flags);
   if (!h && err_out) {
     const char* e = dlerror();
     *err_out = e ? e : "(unknown)";

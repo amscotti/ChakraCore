@@ -75,6 +75,10 @@ const Ctx = struct {
     opt: Options,
     tmpdir: []const u8,
     outcomes: []Outcome,
+    libc_path: []const u8,
+    libm_path: []const u8,
+    libpthread_path: []const u8,
+    ldso_path: []const u8,
 };
 
 /// The 25 -Wno-* suppressions shared by every C++ probe (CMakeLists.txt:410-436,
@@ -108,11 +112,22 @@ const wno_suppressions: []const []const u8 = &.{
 };
 
 /// Real system link inputs, prepended to every probe link (contract quirk
-/// L14). Ubuntu 24.04 floor paths; existence-gated in generate().
+/// L14). Default Ubuntu 24.04 floor paths; `resolveSystemLib` probes these
+/// first and falls back to `/lib64`, `/usr/lib64`, and `/usr/lib` on
+/// non-Debian x86_64 hosts (e.g. Fedora/Arch).
 pub const system_libc = "/lib/x86_64-linux-gnu/libc.so.6";
 pub const system_libm = "/lib/x86_64-linux-gnu/libm.so.6";
 pub const system_libpthread = "/lib/x86_64-linux-gnu/libpthread.so.0";
 pub const system_ldso = "/lib64/ld-linux-x86-64.so.2";
+
+fn resolveSystemLib(io: std.Io, what: []const u8, candidates: []const []const u8) []const u8 {
+    for (candidates) |path| {
+        if (std.Io.Dir.accessAbsolute(io, path, .{})) |_| {
+            return path;
+        } else |_| {}
+    }
+    fail("cannot access {s} (tried {s} and standard x86_64 lib dirs)", .{ what, candidates[0] });
+}
 
 fn isCxx(c: contract.Check) bool {
     return switch (c.params) {
@@ -233,12 +248,12 @@ fn compileAndMaybeRun(ctx: *Ctx, c: contract.Check, src: []const u8, tag: []cons
     // --no-allow-shlib-undefined.
     for (libs) |lib| {
         if (std.mem.eql(u8, lib, "pthread")) {
-            argv.append(alloc, system_libpthread) catch @panic("OOM");
+            argv.append(alloc, ctx.libpthread_path) catch @panic("OOM");
         } else if (std.mem.eql(u8, lib, "m")) {
-            argv.append(alloc, system_libm) catch @panic("OOM");
+            argv.append(alloc, ctx.libm_path) catch @panic("OOM");
         } else fail("probe {s}: no system link input mapped for -l{s}", .{ c.name, lib });
     }
-    argv.appendSlice(alloc, &.{ system_libc, system_ldso, "-o", exe_path }) catch @panic("OOM");
+    argv.appendSlice(alloc, &.{ ctx.libc_path, ctx.ldso_path, "-o", exe_path }) catch @panic("OOM");
     var lib_flags: std.ArrayList([]u8) = .empty;
     defer {
         for (lib_flags.items) |f| alloc.free(f);
@@ -443,15 +458,29 @@ pub fn generate(opt: Options) Output {
     const alloc = std.heap.page_allocator;
 
     // Missing system link inputs (contract quirk L14) fail before probing.
-    for ([_]struct { what: []const u8, path: []const u8 }{
-        .{ .what = "system libc link input", .path = system_libc },
-        .{ .what = "system libm link input", .path = system_libm },
-        .{ .what = "system libpthread link input", .path = system_libpthread },
-        .{ .what = "system dynamic-loader link input", .path = system_ldso },
-    }) |need| {
-        std.Io.Dir.accessAbsolute(opt.io, need.path, .{}) catch
-            fail("cannot access {s} {s}: probe links require the Ubuntu 24.04 floor", .{ need.what, need.path });
-    }
+    const libc_path = resolveSystemLib(opt.io, "system libc link input", &.{
+        system_libc,
+        "/lib64/libc.so.6",
+        "/usr/lib64/libc.so.6",
+        "/usr/lib/libc.so.6",
+    });
+    const libm_path = resolveSystemLib(opt.io, "system libm link input", &.{
+        system_libm,
+        "/lib64/libm.so.6",
+        "/usr/lib64/libm.so.6",
+        "/usr/lib/libm.so.6",
+    });
+    const libpthread_path = resolveSystemLib(opt.io, "system libpthread link input", &.{
+        system_libpthread,
+        "/lib64/libpthread.so.0",
+        "/usr/lib64/libpthread.so.0",
+        "/usr/lib/libpthread.so.0",
+    });
+    const ldso_path = resolveSystemLib(opt.io, "system dynamic-loader link input", &.{
+        system_ldso,
+        "/usr/lib64/ld-linux-x86-64.so.2",
+        "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+    });
 
     for (contract.checks) |c| {
         if (fixedValue(c.name) != null) fail("contract error: {s} is both fixed and checked", .{c.name});
@@ -469,6 +498,10 @@ pub fn generate(opt: Options) Output {
         .opt = opt,
         .tmpdir = tmpdir,
         .outcomes = outcomes,
+        .libc_path = libc_path,
+        .libm_path = libm_path,
+        .libpthread_path = libpthread_path,
+        .ldso_path = ldso_path,
     };
 
     for (0..contract.checks.len) |i| runOne(&ctx, i);
