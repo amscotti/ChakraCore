@@ -298,7 +298,7 @@ jobs:
           $icuFlags = @("-Dicu-include=$env:ICU_INCLUDE_DIR", "-Dicu-libdir=$env:ICU_LIB_DIR")
           foreach ($step in @("check-metadata", "verify-bytecode", "check-jit", "check-gcstress", "check-fulljit", "check-wasm", "check-regression")) {
             Write-Host "=== zig build $step ==="
-            $stepFlags = if ($step -eq "check-regression") { @("-Dallow-unpinned-regression=true") } else { @() }
+            $stepFlags = @(if ($step -eq "check-regression") { "-Dallow-unpinned-regression=true" })
             zig build @icuFlags @stepFlags $step 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath "ci-evidence/$step.log"
             if ($LASTEXITCODE -ne 0) { throw "zig build $step failed ($LASTEXITCODE)" }
           }
@@ -406,7 +406,7 @@ jobs:
           $checkList = @('${{ matrix.checks }}' -split '\s+' | Where-Object { $_ })
           foreach ($step in $checkList) {
             Write-Host "=== zig build ${{ matrix.flags }} $step ==="
-            $stepFlags = if ($step -eq "check-regression") { @("-Dallow-unpinned-regression=true") } else { @() }
+            $stepFlags = @(if ($step -eq "check-regression") { "-Dallow-unpinned-regression=true" })
             zig build @flagList @icuFlags @stepFlags $step 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath ci-evidence/checks.log -Append
             if ($LASTEXITCODE -ne 0) { throw "zig build ${{ matrix.flags }} $step failed ($LASTEXITCODE)" }
           }

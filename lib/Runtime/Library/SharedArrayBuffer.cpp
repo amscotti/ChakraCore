@@ -1130,13 +1130,40 @@ namespace Js
             winTimeout = ceilMs >= (double)INFINITE ? (INFINITE - 1) : (DWORD)ceilMs;
         }
 
-        AgentOfBuffer agent(waiter, CreateEvent(NULL, TRUE, FALSE, NULL));
+        // Ensure capacity before creating the kernel event handle so Add()
+        // cannot throw OOM and leak the handle.
+        m_waiters->EnsureArray(m_waiters->Count() + 1);
+        HANDLE event = CreateEvent(NULL, TRUE, FALSE, NULL);
+        AssertOrFailFast(event != NULL);
+
+        AgentOfBuffer agent(waiter, event);
         m_waiters->Add(agent);
 
         csForAccess.Leave();
-        DWORD result = WaitForSingleObject(agent.event, winTimeout);
+        (void)WaitForSingleObject(event, winTimeout);
         csForAccess.Enter();
-        return result == WAIT_OBJECT_0;
+
+        // Determine wake status under csForAccess so timeout-vs-notify stays
+        // strictly linearizable: RemoveAndWakeWaiters removes the entry and
+        // signals the event under this same CS. If the entry is still present
+        // we were not woken (remove it now); if already absent we were woken
+        // even if WaitForSingleObject returned WAIT_TIMEOUT right before
+        // csForAccess.Enter(). In both cases no other thread can still hold
+        // `event` once removed, so close the handle here without leaking.
+        bool awoken = true;
+        for (int i = m_waiters->Count() - 1; i >= 0; i--)
+        {
+            if (m_waiters->Item(i).asyncRegistration == nullptr &&
+                m_waiters->Item(i).identity == waiter &&
+                m_waiters->Item(i).event == event)
+            {
+                m_waiters->RemoveAt(i);
+                awoken = false;
+                break;
+            }
+        }
+        CloseHandle(event);
+        return awoken;
 #else
         SyncWaiterState state;
         AgentOfBuffer agent(waiter, &state);

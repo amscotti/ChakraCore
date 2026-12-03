@@ -394,7 +394,24 @@ class PackagingToolsTest(unittest.TestCase):
 
         self.assertEqual(verify_package.main(["--profile", "jit", "--tarball", tarball]), 0)
         self.assertEqual(verify_package.main(["--profile", "test", "--tarball", tarball]), 1)
-        self.assertEqual(test_package.main(["--profile", "jit", "--tarball", tarball, "--repo-root", self.repo_root]), 0)
+        if os.name == "nt":
+            def fake_posix_stub_run(cmd, **kwargs):
+                exe = os.path.basename(cmd[0])
+                if exe == "ch":
+                    if cmd[1:] == ["--version"]:
+                        return mock.Mock(returncode=0, stdout="ch version 1.13.0\n", stderr="")
+                    if cmd[1] == "-e":
+                        return mock.Mock(returncode=0, stdout="package smoke\n", stderr="")
+                elif exe == "ch-nodeapi":
+                    if cmd[1:] == ["--help"]:
+                        return mock.Mock(returncode=0, stdout="usage: ch-nodeapi\n", stderr="")
+                    return mock.Mock(returncode=0, stdout="hello: world\n", stderr="")
+                raise AssertionError("unexpected command: %r" % (cmd,))
+
+            with mock.patch.object(test_package.subprocess, "run", side_effect=fake_posix_stub_run):
+                self.assertEqual(test_package.main(["--profile", "jit", "--tarball", tarball, "--repo-root", self.repo_root]), 0)
+        else:
+            self.assertEqual(test_package.main(["--profile", "jit", "--tarball", tarball, "--repo-root", self.repo_root]), 0)
         with self.assertRaises(RuntimeError):
             test_package.run_package_smoke_tests(staging_dir, self.repo_root, expected_profile="test")
 

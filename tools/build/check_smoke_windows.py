@@ -9,10 +9,12 @@ Sub-checks against the zig-built ch.exe (and optional ch-nodeapi.exe),
 asserting OUTPUT TEXT rather than exit code alone:
 
   1. `ch.exe -v` exits 0 and prints a `ch.exe version N.N...` line.
-  2. `ch.exe --this-flag-does-not-exist <snippet>`: matches the profile
-     flag-parser contract (test: nonzero + Invalid Flag + Usage:;
-     debug-static: rc 0 + Invalid Flag + Usage:; release-shared: rc 0
-     and byte-empty output).
+  2. `ch.exe --this-flag-does-not-exist <snippet>`: matches the Windows
+     profile flag-parser contract (test: nonzero + Invalid Flag + Usage:;
+     debug-static: rc 0 + Invalid Flag + Usage:; release-shared: nonzero
+     with `Error in opening file '--this-flag-does-not-exist'` and NO
+     `Invalid Flag`/`Usage:` text, because Release has no debug flaglist
+     and Windows ch.cpp returns E_FAIL rather than POSIX's silent exit(0)).
   3. One-line JS snippet (`print("zig-smoke-ok " + (1+1));`) exits 0
      with stdout `zig-smoke-ok 2`.
   4. Core ES5/ES6/ES2025/ES2026 JS script exercising:
@@ -57,9 +59,15 @@ VERSION_RE = re.compile(r"^ch(?:\.exe)? version \d+\.\d+", re.MULTILINE)
 BOGUS_FLAG = "--this-flag-does-not-exist"
 SNIPPET = 'print("zig-smoke-ok " + (1+1));\n'
 SNIPPET_WANT = "zig-smoke-ok 2"
+# Windows ch.exe invalid-flag contract per profile:
+#   test:           nonzero + Invalid Flag + Usage:
+#   debug-static:   rc 0 + Invalid Flag + Usage:
+#   release-shared: nonzero + "Error in opening file '<flag>'" (no debug
+#                   flaglist; Windows Helpers.cpp logs fopen_s failure and
+#                   ch.cpp returns E_FAIL instead of POSIX's exit(0)).
 INVALID_FLAG_WANT_RC = {"test": None, "debug-static": 0,
-                        "release-shared": 0}
-INVALID_FLAG_SILENT = frozenset({"release-shared"})
+                        "release-shared": None}
+INVALID_FLAG_AS_FILE = frozenset({"release-shared"})
 HELLO_REL = os.path.join("test", "Basics", "hello.js")
 HELLO_WANT = ["hello world", "PASS"]
 CORE_JS_WANT = "windows-core-js-ok"
@@ -146,10 +154,14 @@ def check_invalid_flag(ch, snippet_path, profile="test"):
     elif rc != want_rc:
         return ("ch %s exited %d, require %d (%s contract)"
                 % (BOGUS_FLAG, rc, want_rc, profile))
-    if profile in INVALID_FLAG_SILENT:
-        if combined != "":
-            return ("ch %s must run silent in %s (got out=%r err=%r)"
+    if profile in INVALID_FLAG_AS_FILE:
+        if "Invalid Flag" in combined or "Usage:" in combined:
+            return ("ch %s must not invoke debug flag parser in %s (got out=%r err=%r)"
                     % (BOGUS_FLAG, profile, out, err))
+        want_file_err = "Error in opening file '%s'" % BOGUS_FLAG
+        if want_file_err not in combined:
+            return ("ch %s output lacks %r in %s (got out=%r err=%r)"
+                    % (BOGUS_FLAG, want_file_err, profile, out, err))
         return None
     want = "Invalid Flag : " + BOGUS_FLAG
     if want not in combined:
@@ -346,12 +358,22 @@ def self_test():
             bad += report("rc-0 flag text fails release-shared",
                           check_invalid_flag(ch_exe, snippet, "release-shared") is not None)
 
+        file_err_text = "Error in opening file '%s' : The system cannot find the file specified.\r\n" % BOGUS_FLAG
+        with mock.patch.object(
+            common, "run_capture",
+            side_effect=fake_run([("ch.exe " + BOGUS_FLAG, (2147500037, "", file_err_text))])
+        ):
+            bad += report("E_FAIL file-open error passes release-shared",
+                          check_invalid_flag(ch_exe, snippet, "release-shared") is None)
+            bad += report("E_FAIL file-open error fails test",
+                          check_invalid_flag(ch_exe, snippet, "test") is not None)
+
         with mock.patch.object(
             common, "run_capture",
             side_effect=fake_run([("ch.exe " + BOGUS_FLAG, (0, "", ""))])
         ):
-            bad += report("silent rc-0 passes release-shared",
-                          check_invalid_flag(ch_exe, snippet, "release-shared") is None)
+            bad += report("silent rc-0 fails release-shared",
+                          check_invalid_flag(ch_exe, snippet, "release-shared") is not None)
             bad += report("silent rc-0 fails test",
                           check_invalid_flag(ch_exe, snippet, "test") is not None)
 

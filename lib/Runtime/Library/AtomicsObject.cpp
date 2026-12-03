@@ -332,12 +332,6 @@ namespace Js
                 Assert(sharedArrayBuffer->GetSharedContents()->IsValidAgent(agent));
 #pragma prefast(suppress:__WARNING_CALLER_FAILING_TO_HOLD, "This is a prefast false-positive caused by it being unable to identify that the critical section used here is the same as the one held by the AutoCriticalSection")
                 awoken = waiterList->AddAndSuspendWaiter(agent, timeoutMs, infiniteTimeout);
-#ifdef _WIN32
-                if (!awoken)
-                {
-                    waiterList->RemoveWaiter(agent);
-                }
-#endif
             }
         }
 
