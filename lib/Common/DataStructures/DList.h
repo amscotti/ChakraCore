@@ -32,13 +32,14 @@ template <typename TData, typename TBarrierAlloc = ArenaAllocator>
 class DListNodeBase
 {
 public:
-    DListNodeBase<TData, TBarrierAlloc> * Next() const { return next; }
-    Field(DListNodeBase<TData, TBarrierAlloc>*, TBarrierAlloc)& Next() { return next; }
-    DListNodeBase<TData, TBarrierAlloc> * Prev() const { return prev; }
-    Field(DListNodeBase<TData, TBarrierAlloc>*, TBarrierAlloc)& Prev() { return prev; }
+    typedef DListNodeBase<TData, TBarrierAlloc> Self;
+    Self * Next() const { return next; }
+    Field(Self*, TBarrierAlloc)& Next() { return next; }
+    Self * Prev() const { return prev; }
+    Field(Self*, TBarrierAlloc)& Prev() { return prev; }
 private:
-    Field(DListNodeBase<TData, TBarrierAlloc>*, TBarrierAlloc) next;
-    Field(DListNodeBase<TData, TBarrierAlloc>*, TBarrierAlloc) prev;
+    Field(Self*, TBarrierAlloc) next;
+    Field(Self*, TBarrierAlloc) prev;
 };
 
 template <typename TData, typename TBarrierAlloc>

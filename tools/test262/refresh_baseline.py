@@ -155,13 +155,13 @@ def flip_entry(record):
             'message': (((record.get('result') or {}).get('message') or '')[:160]) or None}
 
 
-def commit_range(previous_commit, current_commit):
+def commit_range(previous_commit, current_commit, repo=ROOT):
     """Engine commits (lib/pal/bin) between the two runs' engine commits."""
     if not previous_commit or not current_commit:
         return None
     if previous_commit == current_commit:
         return []
-    command = ['git', '-C', str(ROOT), 'log', '--oneline', '--no-merges',
+    command = ['git', '-C', str(repo), 'log', '--oneline', '--no-merges',
                f'{previous_commit}..{current_commit}', '--', *ENGINE_PATHS]
     try:
         out = subprocess.check_output(command, text=True, stderr=subprocess.DEVNULL)
@@ -343,11 +343,32 @@ def self_test():
     # Range must precede the pathspec separator: a range after '--' is a
     # path, and git then returns the whole tree history (regression pin
     # for the bug observed while validating: 6,464 commits instead of 60).
-    head = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'],
-                                   text=True).strip()
-    real = commit_range('ba796f74f', head)
-    assert real is not None and 0 < len(real) < 500, f'engine commit range looks wrong: {len(real) if real else None}'
-    assert all(c.split()[1] not in ('Initial',) for c in real[:3]), real[:3]
+    # Use a hermetic temporary git repo so --self-test passes in shallow CI
+    # clones (actions/checkout default fetch-depth: 1).
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix='refresh-baseline-selftest-') as td:
+        repo = Path(td)
+        git_base = ['git', '-C', str(repo),
+                    '-c', 'user.name=SelfTest',
+                    '-c', 'user.email=selftest@example.com',
+                    '-c', 'commit.gpgsign=false']
+        subprocess.check_call(git_base + ['init', '-q'])
+        (repo / 'lib').mkdir()
+        (repo / 'doc').mkdir()
+        (repo / 'lib' / 'init.cpp').write_text('int init = 0;\n', encoding='utf-8')
+        subprocess.check_call(git_base + ['add', '.'])
+        subprocess.check_call(git_base + ['commit', '-q', '-m', 'Initial commit'])
+        c1 = subprocess.check_output(git_base + ['rev-parse', 'HEAD'], text=True).strip()
+        (repo / 'lib' / 'fix.cpp').write_text('int fix = 1;\n', encoding='utf-8')
+        subprocess.check_call(git_base + ['add', '.'])
+        subprocess.check_call(git_base + ['commit', '-q', '-m', 'Engine fix'])
+        (repo / 'doc' / 'note.md').write_text('note\n', encoding='utf-8')
+        subprocess.check_call(git_base + ['add', '.'])
+        subprocess.check_call(git_base + ['commit', '-q', '-m', 'Docs only'])
+        c3 = subprocess.check_output(git_base + ['rev-parse', 'HEAD'], text=True).strip()
+        real = commit_range(c1, c3, repo=repo)
+        assert real is not None and len(real) == 1, f'engine commit range looks wrong: {real!r}'
+        assert 'Engine fix' in real[0] and 'Initial' not in real[0], real
     print('refresh_baseline.py self-test: OK')
     return 0
 

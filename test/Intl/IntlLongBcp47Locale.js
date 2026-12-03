@@ -22,11 +22,16 @@ function makeLongVariantTag(base, count) {
 
 const tag177 = makeLongVariantTag("en", 25); // 2 + 25 * 7 = 177 chars
 const tag282 = makeLongVariantTag("en", 40); // 2 + 40 * 7 = 282 chars
-const tagOver256Search = makeLongVariantTag("de-DE", 20) + "-u-kn-true-x-" + makeSubtagList("priv", 25);
-const tagOver300Ext = makeLongVariantTag("de-DE", 25) + "-u-kn-true-co-phonebk-x-" + makeSubtagList("priv", 25);
+// Private-use and Unicode extension subtags stay portable across ICU <= 74
+// (where uloc_toLanguageTag caps variant count in the base locale ID) while
+// still exceeding ULOC_FULLNAME_CAPACITY (157), 256, and 300 chars.
+const tag177Ext = makeLongVariantTag("en", 2) + "-x-" + makeSubtagList("priv", 20);
+const tagOver256Search = makeLongVariantTag("de-DE", 2) + "-u-kn-true-x-" + makeSubtagList("priv", 30);
+const tagOver300Ext = makeLongVariantTag("de-DE", 2) + "-u-kn-true-co-phonebk-x-" + makeSubtagList("priv", 35);
 
 assert.areEqual(177, tag177.length, "Expected 177-char tag");
 assert.areEqual(282, tag282.length, "Expected 282-char tag");
+assert.isTrue(tag177Ext.length > 157, "Expected >157-char extended tag");
 assert.isTrue(tagOver256Search.length > 256, "Expected >256-char search tag");
 assert.isTrue(tagOver300Ext.length > 300, "Expected >300-char extended tag");
 
@@ -73,7 +78,20 @@ const tests = [
     {
         name: "Legacy Intl constructors (Collator, NumberFormat, DateTimeFormat, PluralRules)",
         body() {
-            for (const tag of [tag177, tagOver256Search, tagOver300Ext]) {
+            const legacyTags = [tag177Ext, tagOver256Search, tagOver300Ext];
+            if (WScript.Platform.ICU_VERSION >= 75) {
+                legacyTags.unshift(tag177);
+            } else {
+                // ICU <= 74 caps variant count inside uloc_toLanguageTag; verify
+                // tag177 (25 variants) either succeeds or throws RangeError cleanly.
+                try {
+                    const c = new Intl.Collator(tag177);
+                    assert.areEqual(-1, c.compare("a", "b"));
+                } catch (e) {
+                    assert.isTrue(e instanceof RangeError, "Expected RangeError or success for tag177 on ICU <= 74, got " + e);
+                }
+            }
+            for (const tag of legacyTags) {
                 const coll = new Intl.Collator(tag);
                 assert.areEqual(-1, coll.compare("a", "b"));
                 assert.areEqual("string", typeof coll.resolvedOptions().locale);

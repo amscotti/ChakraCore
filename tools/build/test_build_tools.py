@@ -1550,7 +1550,7 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
             (root / rel).write_bytes(b"!<arch>\n")
 
         (root / "pal/src/config.h").write_text(
-            "".join(check_metadata_linux.PAL_MARKERS), encoding="utf-8")
+            "".join(check_metadata_linux.PAL_MARKERS), encoding="utf-8", newline="\n")
         if base_profile != "release-shared":
             (root / "lib/wabt").mkdir(parents=True, exist_ok=True)
             (root / "lib/wabt/config.h").write_bytes(self._render_wabt_config_bytes())
@@ -1558,7 +1558,7 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
         for staged_rel, src_rel in check_metadata_linux.HEADERS:
             (root / staged_rel).write_bytes((ROOT / src_rel).read_bytes())
 
-        (root / ".profile").write_text(marker_profile + "\n", encoding="utf-8")
+        (root / ".profile").write_text(marker_profile + "\n", encoding="utf-8", newline="\n")
 
     def _run_linux_metadata_mocked(self, args, *, base_profile="test",
                                    so_needed=None, ch_needed=None,
