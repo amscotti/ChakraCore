@@ -462,13 +462,17 @@ test "Windows B6 root-cause helpers: renderVersionRc and debugStaticLinkFlags" {
         .um_lib_dir = "C:/WinSDK/Lib/10/um/x64",
     });
     try expectContains(dbg_flags, "-nostdlib");
+    try expectContains(dbg_flags, "-rtlib=compiler-rt");
     try expectContains(dbg_flags, "-Wl,--subsystem,console");
     try expectContains(dbg_flags, "-Wl,--entry,wmainCRTStartup");
     try expectContains(dbg_flags, "-LC:/WinSDK/Lib/10/um/x64");
     try expectContains(dbg_flags, "-LC:/WinSDK/Lib/10/ucrt/x64");
     try expectContains(dbg_flags, "-LC:/VS/VC/lib/x64");
     try expectContains(dbg_flags, "C:/VS/VC/lib/x64/libcmtd.lib");
+    try expectContains(dbg_flags, "C:/VS/VC/lib/x64/libcpmtd.lib");
     try expectContains(dbg_flags, "C:/VS/VC/lib/x64/libvcruntimed.lib");
     try expectContains(dbg_flags, "C:/WinSDK/Lib/10/ucrt/x64/libucrtd.lib");
     try expectContains(dbg_flags, "C:/VS/VC/lib/x64/oldnames.lib");
+    try expectContains(dbg_flags, "C:/WinSDK/Lib/10/um/x64/uuid.lib");
+    try expectContains(dbg_flags, "C:/WinSDK/Lib/10/um/x64/ntdll.lib");
 }

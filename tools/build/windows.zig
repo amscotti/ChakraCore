@@ -588,6 +588,7 @@ pub fn resolveDebugCrtPaths(b: *std.Build, win_sdk_um: []const u8) DebugCrtPaths
     for (cands.items) |dir| {
         if (msvc_lib_dir == null and
             fileExists(io, joinNativeOrSlash(arena, dir, "libcmtd.lib")) and
+            fileExists(io, joinNativeOrSlash(arena, dir, "libcpmtd.lib")) and
             fileExists(io, joinNativeOrSlash(arena, dir, "libvcruntimed.lib")) and
             fileExists(io, joinNativeOrSlash(arena, dir, "oldnames.lib")))
         {
@@ -596,34 +597,45 @@ pub fn resolveDebugCrtPaths(b: *std.Build, win_sdk_um: []const u8) DebugCrtPaths
         if (ucrt_lib_dir == null and fileExists(io, joinNativeOrSlash(arena, dir, "libucrtd.lib"))) {
             ucrt_lib_dir = dir;
         }
-        if (um_lib_dir == null and fileExists(io, joinNativeOrSlash(arena, dir, "kernel32.lib"))) {
+        if (um_lib_dir == null and
+            fileExists(io, joinNativeOrSlash(arena, dir, "kernel32.lib")) and
+            fileExists(io, joinNativeOrSlash(arena, dir, "uuid.lib")) and
+            fileExists(io, joinNativeOrSlash(arena, dir, "ntdll.lib")))
+        {
             um_lib_dir = dir;
         }
     }
 
     return .{
-        .msvc_lib_dir = msvc_lib_dir orelse fail("cannot locate MSVC debug CRT libs (libcmtd.lib, libvcruntimed.lib, oldnames.lib) in LIB, VCToolsInstallDir, or WindowsSdk", .{}),
+        .msvc_lib_dir = msvc_lib_dir orelse fail("cannot locate MSVC debug CRT libs (libcmtd.lib, libcpmtd.lib, libvcruntimed.lib, oldnames.lib) in LIB, VCToolsInstallDir, or WindowsSdk", .{}),
         .ucrt_lib_dir = ucrt_lib_dir orelse fail("cannot locate UCRT debug CRT lib (libucrtd.lib) in LIB or WindowsSdk", .{}),
-        .um_lib_dir = um_lib_dir orelse fail("cannot locate Windows SDK um x64 libs (kernel32.lib) in LIB or WindowsSdk", .{}),
+        .um_lib_dir = um_lib_dir orelse fail("cannot locate Windows SDK um x64 libs (kernel32.lib, uuid.lib, ntdll.lib) in LIB or WindowsSdk", .{}),
     };
 }
 
 pub fn debugStaticLinkFlags(arena: std.mem.Allocator, paths: DebugCrtPaths) []const []const u8 {
     // Zig 0.17.0's `zig c++` translates `-nostdlib` -> `-NODEFAULTLIB`,
+    // `-rtlib=compiler-rt` -> links compiler_rt.lib (__divti3/__udivti3 for u8a_codec.o),
     // `-Wl,--subsystem,console` -> `-SUBSYSTEM:console,6.0`, and
-    // `-Wl,--entry,wmainCRTStartup` -> `-ENTRY:wmainCRTStartup` for lld-link
-    // (MSVC-style `-Wl,/SUBSYSTEM:CONSOLE` / `-Wl,/NODEFAULTLIB:...` are rejected).
+    // `-Wl,--entry,wmainCRTStartup` -> `-ENTRY:wmainCRTStartup` for lld-link.
+    // Because `-NODEFAULTLIB` suppresses `#pragma comment(lib, ...)` directives,
+    // pass libcpmtd.lib (wabt C++ STL), uuid.lib (COM GUIDs), and ntdll.lib
+    // (Zig debug runtime in u8a_codec.o) explicitly alongside the debug CRT libs.
     return arena.dupe([]const u8, &.{
         "-nostdlib",
+        "-rtlib=compiler-rt",
         "-Wl,--subsystem,console",
         "-Wl,--entry,wmainCRTStartup",
         std.fmt.allocPrint(arena, "-L{s}", .{paths.um_lib_dir}) catch @panic("OOM"),
         std.fmt.allocPrint(arena, "-L{s}", .{paths.ucrt_lib_dir}) catch @panic("OOM"),
         std.fmt.allocPrint(arena, "-L{s}", .{paths.msvc_lib_dir}) catch @panic("OOM"),
         joinNativeOrSlash(arena, paths.msvc_lib_dir, "libcmtd.lib"),
+        joinNativeOrSlash(arena, paths.msvc_lib_dir, "libcpmtd.lib"),
         joinNativeOrSlash(arena, paths.msvc_lib_dir, "libvcruntimed.lib"),
         joinNativeOrSlash(arena, paths.ucrt_lib_dir, "libucrtd.lib"),
         joinNativeOrSlash(arena, paths.msvc_lib_dir, "oldnames.lib"),
+        joinNativeOrSlash(arena, paths.um_lib_dir, "uuid.lib"),
+        joinNativeOrSlash(arena, paths.um_lib_dir, "ntdll.lib"),
     }) catch @panic("OOM");
 }
 
@@ -1197,9 +1209,11 @@ pub fn build(b: *std.Build) void {
         dll_res = .{ .dll = dll_out, .implib = implib_out, .link = dll_link };
     }
 
-    // Link ch.exe (match MSVC's default 1 MiB stack reserve rather than Zig's 16 MiB default).
+    // Link ch.exe with an 8 MiB stack reserve (matching Linux/macOS): 1 MiB overflows
+    // Clang-compiled recursive eval / regex-v-flag tests, while Zig's 16 MiB default
+    // prevents Regex/regexCharTrieStack.js from hitting stack overflow.
     const ch_link = b.addSystemCommand(&.{ b.graph.zig_exe, "c++", "-nostdlib++" });
-    ch_link.addArgs(&.{ "-target", profile_target, msRuntimeLibFlag(profile), "-Wl,--stack,1048576" });
+    ch_link.addArgs(&.{ "-target", profile_target, msRuntimeLibFlag(profile), "-Wl,--stack,8388608" });
     if (profile != .release_shared) ch_link.addArg("-g");
     for (ch_objs.items) |o| ch_link.addFileArg(o);
     ch_link.addFileArg(ch_res_obj);
@@ -1220,9 +1234,9 @@ pub fn build(b: *std.Build) void {
     const ch_bin = ch_link.addPrefixedOutputFileArg("-o", "ch.exe");
     if (dll_res) |dr| ch_link.step.dependOn(&dr.link.step);
 
-    // Link GCStress.exe (mirrors bin/GCStress/GCStress.vcxproj; 1 MiB stack reserve).
+    // Link GCStress.exe (mirrors bin/GCStress/GCStress.vcxproj; 8 MiB stack reserve).
     const gs_link = b.addSystemCommand(&.{ b.graph.zig_exe, "c++", "-nostdlib++" });
-    gs_link.addArgs(&.{ "-target", profile_target, msRuntimeLibFlag(profile), "-Wl,--stack,1048576" });
+    gs_link.addArgs(&.{ "-target", profile_target, msRuntimeLibFlag(profile), "-Wl,--stack,8388608" });
     if (profile != .release_shared) gs_link.addArg("-g");
     for (gcstress_objs.items) |o| gs_link.addFileArg(o);
     for (gcstress_dep_libs.items) |dl| gs_link.addFileArg(dl);

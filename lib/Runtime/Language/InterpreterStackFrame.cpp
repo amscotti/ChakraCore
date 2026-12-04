@@ -1974,7 +1974,22 @@ skipThunk:
 #else
     Var InterpreterStackFrame::StaticInterpreterThunk(RecyclableObject* function, CallInfo callInfo, ...)
     {
+#if defined(_WIN32) && defined(_M_X64) && defined(__clang__)
+        // Clang-MSVC spills fixed register params (rcx=function, rdx=callInfo) into
+        // private locals instead of the Win64 32-byte home space above the return
+        // address. Force varargs (r8/r9) homing via va_start and explicitly home
+        // function/callInfo right above the return address so JavascriptCallStackLayout
+        // and Amd64StackFrame::GetArgv() observe [function, callInfo, arg0, arg1, ...].
+        DECLARE_ARGS_VARARRAY(_argsVarArray, callInfo);
+        Unused(_argsVarArray);
+        auto* layout = reinterpret_cast<JavascriptCallStackLayout*>(
+            static_cast<void**>(_AddressOfReturnAddress()) + 1);
+        layout->functionObject = Js::UnsafeVarTo<Js::JavascriptFunction>(function);
+        layout->callInfo = callInfo;
+        return InterpreterThunk(layout);
+#else
         return InterpreterThunk((JavascriptCallStackLayout*)&function);
+#endif
     }
 #endif
 #pragma optimize("", on)
@@ -1992,9 +2007,22 @@ skipThunk:
 #pragma optimize("", off)
     Var InterpreterStackFrame::InterpreterThunk(RecyclableObject* function, CallInfo callInfo, ...)
     {
-        ARGUMENTS(args, callInfo);
         void* localReturnAddress = _ReturnAddress();
         void* localAddressOfReturnAddress = _AddressOfReturnAddress();
+#if defined(_WIN32) && defined(_M_X64) && defined(__clang__)
+        // Clang-MSVC does not home fixed register params (rcx, rdx) into the Win64
+        // 32-byte shadow space above the return address, leaving callerContext->Rsp[0..1]
+        // uninitialized for Amd64StackFrame::GetArgv() / JavascriptStackWalker.
+        DECLARE_ARGS_VARARRAY(_argsVarArray, callInfo);
+        auto* homeSpace = reinterpret_cast<JavascriptCallStackLayout*>(
+            static_cast<void**>(localAddressOfReturnAddress) + 1);
+        homeSpace->functionObject = Js::UnsafeVarTo<Js::JavascriptFunction>(function);
+        homeSpace->callInfo = callInfo;
+        Assert(_argsVarArray == homeSpace->args);
+        Js::ArgumentReader args(&homeSpace->callInfo, _argsVarArray);
+#else
+        ARGUMENTS(args, callInfo);
+#endif
         Assert(VarIs<ScriptFunction>(function));
         return InterpreterHelper(VarTo<ScriptFunction>(function), args, localReturnAddress, localAddressOfReturnAddress);
     }

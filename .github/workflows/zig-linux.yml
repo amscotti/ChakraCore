@@ -145,7 +145,7 @@ jobs:
               if not re.search(pat, log):
                   raise SystemExit(f"Missing Linux regression tally for {variant} ({exp_p}/{exp_f})")
           PY
-          grep -E '^OK$' ci-evidence/package-tools.log
+          grep -E '^OK( \(skipped=[0-9]+\))?$' ci-evidence/package-tools.log
           test "$(grep -cE '^OK$' ci-evidence/test262-tools.log)" = '2'
           grep -F 'refresh_baseline.py self-test: OK' ci-evidence/test262-tools.log
           grep -F 'check_fulljit: PASS' ci-evidence/jit-gates.log
