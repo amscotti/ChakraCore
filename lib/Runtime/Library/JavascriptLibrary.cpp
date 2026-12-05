@@ -6245,6 +6245,8 @@ namespace Js
             return this->CreateStringObject(nullptr);
         case Js::TypeIds_SymbolObject:
             return this->CreateSymbolObject(nullptr);
+        case Js::TypeIds_BigIntObject:
+            return this->CreateBigIntObject(nullptr);
         default:
             TTDAssert(false, "Unsupported nullptr value boxed object.");
             return nullptr;
@@ -6266,6 +6268,9 @@ namespace Js
             break;
         case Js::TypeIds_SymbolObject:
             Js::VarTo<Js::JavascriptSymbolObject>(obj)->SetValue_TTD(value);
+            break;
+        case Js::TypeIds_BigIntObject:
+            Js::VarTo<Js::JavascriptBigIntObject>(obj)->SetValue_TTD(value);
             break;
         default:
             TTDAssert(false, "Unsupported nullptr value boxed object.");

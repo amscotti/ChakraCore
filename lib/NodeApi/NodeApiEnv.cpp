@@ -636,6 +636,26 @@ void ReleaseIntrinsicSlot(JsValueRef* slot) {
   }
 }
 
+void CaptureGlobalValue(JsValueRef global, const char* prop_name,
+                        JsValueType expected_type, JsValueRef* out_slot) {
+  JsPropertyIdRef pid = JS_INVALID_REFERENCE;
+  if (JsCreatePropertyId(prop_name, std::strlen(prop_name), &pid) != JsNoError) {
+    ClearAnyCaptureException();
+    return;
+  }
+  JsValueRef val = JS_INVALID_REFERENCE;
+  if (JsGetProperty(global, pid, &val) != JsNoError) {
+    ClearAnyCaptureException();
+    return;
+  }
+  JsValueType vt = JsUndefined;
+  if (JsGetValueType(val, &vt) == JsNoError && vt == expected_type &&
+      JsAddRef(val, nullptr) == JsNoError) {
+    *out_slot = val;
+  }
+  ClearAnyCaptureException();
+}
+
 void CaptureGlobalMethod(JsValueRef global, const char* ctor_name,
                          const char* method_name, JsValueRef* out_slot) {
   JsPropertyIdRef pid_ctor = JS_INVALID_REFERENCE;
@@ -655,22 +675,67 @@ void CaptureGlobalMethod(JsValueRef global, const char* ctor_name,
     ClearAnyCaptureException();
     return;
   }
-  JsPropertyIdRef pid_method = JS_INVALID_REFERENCE;
-  if (JsCreatePropertyId(method_name, std::strlen(method_name), &pid_method) != JsNoError) {
+  CaptureGlobalValue(ctor, method_name, JsFunction, out_slot);
+}
+
+void CaptureProtoMethod(JsValueRef global, const char* ctor_name,
+                        const char* method_name, JsValueRef* out_slot) {
+  JsPropertyIdRef pid_ctor = JS_INVALID_REFERENCE;
+  if (JsCreatePropertyId(ctor_name, std::strlen(ctor_name), &pid_ctor) != JsNoError) {
     ClearAnyCaptureException();
     return;
   }
-  JsValueRef fn = JS_INVALID_REFERENCE;
-  if (JsGetProperty(ctor, pid_method, &fn) != JsNoError) {
+  JsValueRef ctor = JS_INVALID_REFERENCE;
+  if (JsGetProperty(global, pid_ctor, &ctor) != JsNoError) {
     ClearAnyCaptureException();
     return;
   }
-  JsValueType ft = JsUndefined;
-  if (JsGetValueType(fn, &ft) == JsNoError && ft == JsFunction &&
-      JsAddRef(fn, nullptr) == JsNoError) {
-    *out_slot = fn;
+  ScopedIntrinsicRoot ctor_root(ctor);
+  JsValueType ct = JsUndefined;
+  if (JsGetValueType(ctor, &ct) != JsNoError ||
+      (ct != JsObject && ct != JsFunction)) {
+    ClearAnyCaptureException();
+    return;
   }
-  ClearAnyCaptureException();
+  JsPropertyIdRef pid_proto = JS_INVALID_REFERENCE;
+  if (JsCreatePropertyId("prototype", 9, &pid_proto) != JsNoError) {
+    ClearAnyCaptureException();
+    return;
+  }
+  JsValueRef proto = JS_INVALID_REFERENCE;
+  if (JsGetProperty(ctor, pid_proto, &proto) != JsNoError) {
+    ClearAnyCaptureException();
+    return;
+  }
+  ScopedIntrinsicRoot proto_root(proto);
+  JsValueType pt = JsUndefined;
+  if (JsGetValueType(proto, &pt) != JsNoError || pt != JsObject) {
+    ClearAnyCaptureException();
+    return;
+  }
+  CaptureGlobalValue(proto, method_name, JsFunction, out_slot);
+}
+
+void CaptureGlobalSymbol(JsValueRef global, const char* prop_name,
+                         JsValueRef* out_slot) {
+  JsPropertyIdRef pid_sym = JS_INVALID_REFERENCE;
+  if (JsCreatePropertyId("Symbol", 6, &pid_sym) != JsNoError) {
+    ClearAnyCaptureException();
+    return;
+  }
+  JsValueRef sym_ctor = JS_INVALID_REFERENCE;
+  if (JsGetProperty(global, pid_sym, &sym_ctor) != JsNoError) {
+    ClearAnyCaptureException();
+    return;
+  }
+  ScopedIntrinsicRoot sym_root(sym_ctor);
+  JsValueType st = JsUndefined;
+  if (JsGetValueType(sym_ctor, &st) != JsNoError ||
+      (st != JsObject && st != JsFunction)) {
+    ClearAnyCaptureException();
+    return;
+  }
+  CaptureGlobalValue(sym_ctor, prop_name, JsSymbol, out_slot);
 }
 
 void CaptureProtoGetter(JsValueRef global, const char* ctor_name,
@@ -766,6 +831,22 @@ void CaptureIntrinsics(NodeEnv* env) {
                      &env->cached_intrinsics.dataview_buffer_getter);
   CaptureProtoGetter(global, "DataView", "byteOffset",
                      &env->cached_intrinsics.dataview_byte_offset_getter);
+  CaptureGlobalValue(global, "WeakMap", JsFunction,
+                     &env->cached_intrinsics.weakmap_ctor);
+  CaptureProtoMethod(global, "WeakMap", "get",
+                     &env->cached_intrinsics.weakmap_get);
+  CaptureProtoMethod(global, "WeakMap", "set",
+                     &env->cached_intrinsics.weakmap_set);
+  CaptureGlobalValue(global, "WeakSet", JsFunction,
+                     &env->cached_intrinsics.weakset_ctor);
+  CaptureProtoMethod(global, "WeakSet", "add",
+                     &env->cached_intrinsics.weakset_add);
+  CaptureProtoMethod(global, "WeakSet", "has",
+                     &env->cached_intrinsics.weakset_has);
+  CaptureGlobalSymbol(global, "toPrimitive",
+                      &env->cached_intrinsics.symbol_to_primitive);
+  CaptureGlobalMethod(global, "Reflect", "deleteProperty",
+                      &env->cached_intrinsics.reflect_delete_property);
 }
 
 void ReleaseCachedIntrinsics(NodeEnv* env) {
@@ -775,6 +856,15 @@ void ReleaseCachedIntrinsics(NodeEnv* env) {
   ReleaseIntrinsicSlot(&env->cached_intrinsics.arraybuffer_detached_getter);
   ReleaseIntrinsicSlot(&env->cached_intrinsics.dataview_buffer_getter);
   ReleaseIntrinsicSlot(&env->cached_intrinsics.dataview_byte_offset_getter);
+  ReleaseIntrinsicSlot(&env->cached_intrinsics.weakmap_ctor);
+  ReleaseIntrinsicSlot(&env->cached_intrinsics.weakmap_get);
+  ReleaseIntrinsicSlot(&env->cached_intrinsics.weakmap_set);
+  ReleaseIntrinsicSlot(&env->cached_intrinsics.weakset_ctor);
+  ReleaseIntrinsicSlot(&env->cached_intrinsics.weakset_add);
+  ReleaseIntrinsicSlot(&env->cached_intrinsics.weakset_has);
+  ReleaseIntrinsicSlot(&env->cached_intrinsics.class_brand_map);
+  ReleaseIntrinsicSlot(&env->cached_intrinsics.symbol_to_primitive);
+  ReleaseIntrinsicSlot(&env->cached_intrinsics.reflect_delete_property);
 }
 
 } /* namespace */
@@ -881,6 +971,60 @@ JsValueRef GetCachedDataViewByteOffsetGetter(napi_env env_value) {
     return JS_INVALID_REFERENCE;
   }
   return env->cached_intrinsics.dataview_byte_offset_getter;
+}
+
+bool GetClassBrandIntrinsics(napi_env env_value, bool create_map,
+                             ClassBrandIntrinsics* out) {
+  if (out == nullptr) return false;
+  NodeEnv* env = nullptr;
+  if (!LookupLiveEnvForOwner(static_cast<void*>(env_value), &env) || !env) {
+    return false;
+  }
+  const auto& ci = env->cached_intrinsics;
+  if (ci.weakmap_ctor == JS_INVALID_REFERENCE ||
+      ci.weakmap_get == JS_INVALID_REFERENCE ||
+      ci.weakmap_set == JS_INVALID_REFERENCE ||
+      ci.weakset_ctor == JS_INVALID_REFERENCE ||
+      ci.weakset_add == JS_INVALID_REFERENCE ||
+      ci.weakset_has == JS_INVALID_REFERENCE) {
+    return false;
+  }
+  if (env->cached_intrinsics.class_brand_map == JS_INVALID_REFERENCE) {
+    if (!create_map) return false;
+    JsValueRef ctor_args[1] = {ci.weakmap_ctor};
+    JsValueRef wm = JS_INVALID_REFERENCE;
+    if (JsConstructObject(ci.weakmap_ctor, ctor_args, 1, &wm) != JsNoError ||
+        wm == JS_INVALID_REFERENCE) {
+      return false;
+    }
+    if (JsAddRef(wm, nullptr) != JsNoError) {
+      return false;
+    }
+    env->cached_intrinsics.class_brand_map = wm;
+  }
+  out->brand_map = env->cached_intrinsics.class_brand_map;
+  out->wm_get = ci.weakmap_get;
+  out->wm_set = ci.weakmap_set;
+  out->ws_ctor = ci.weakset_ctor;
+  out->ws_add = ci.weakset_add;
+  out->ws_has = ci.weakset_has;
+  return true;
+}
+
+JsValueRef GetCachedSymbolToPrimitive(napi_env env_value) {
+  NodeEnv* env = nullptr;
+  if (!LookupLiveEnvForOwner(static_cast<void*>(env_value), &env) || !env) {
+    return JS_INVALID_REFERENCE;
+  }
+  return env->cached_intrinsics.symbol_to_primitive;
+}
+
+JsValueRef GetCachedReflectDeleteProperty(napi_env env_value) {
+  NodeEnv* env = nullptr;
+  if (!LookupLiveEnvForOwner(static_cast<void*>(env_value), &env) || !env) {
+    return JS_INVALID_REFERENCE;
+  }
+  return env->cached_intrinsics.reflect_delete_property;
 }
 
 } /* namespace nodeapi */

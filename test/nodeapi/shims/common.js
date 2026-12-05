@@ -9,7 +9,7 @@
 // and is deliberately NOT vendored (plan N0.5: nothing requiring Node
 // builtins enters the runnable subset; such tests are recorded as
 // `needs-runtime-global`). This shim covers exactly the API surface used by
-// the vendored `test/js-native-api` runners at Node v22.22.3:
+// the vendored `test/js-native-api` runners at Node v26.5.0:
 //
 //   - `buildType`  ('Release': the runner builds into `build/Release/`)
 //   - `mustCall`, `mustCallAtLeast`, `mustNotCall`

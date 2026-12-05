@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #pragma once
@@ -208,6 +209,17 @@ namespace PlatformAgnostic
         //
         template<bool toUpper, bool useInvariant>
         charcount_t ChangeStringLinguisticCase(_In_count_(sourceLength) const char16* sourceString, _In_ charcount_t sourceLength, _Out_writes_(destLength) char16* destString, _In_ charcount_t destLength, _Out_ ApiError* pErrorOut);
+
+#ifdef INTL_ICU
+        template<bool toUpper>
+        charcount_t ChangeStringLinguisticCaseForLocale(
+            _In_count_(sourceLength) const char16* sourceString,
+            _In_ charcount_t sourceLength,
+            _Out_writes_(destLength) char16* destString,
+            _In_ charcount_t destLength,
+            _In_opt_z_ const char* locale,
+            _Out_ ApiError* pErrorOut);
+#endif
 
         //
         // Return the classification type of the character using Unicode 2.0 rules

@@ -1,11 +1,12 @@
 # Node-API vendored headers — manifest
 
-Source release: **Node 22.22.3** (`node_version.h`:
-`NODE_MAJOR_VERSION 22`, `NODE_MINOR_VERSION 22`,
-`NODE_PATCH_VERSION 3`, `NODE_MODULE_VERSION 127`).
+Source release: **Node 26.5.0** (`node_version.h`:
+`NODE_MAJOR_VERSION 26`, `NODE_MINOR_VERSION 5`,
+`NODE_PATCH_VERSION 0`, `NODE_MODULE_VERSION 147`; upstream `nodejs/node`
+tag `v26.5.0`, commit `bebd1b8d92bf4cc917844d6335ed1ecf9c2a75fb`).
 
 Source directory at vendor time:
-`/Users/ascotti/.local/share/mise/installs/node/22.22.3/include/node/`.
+`mise` `node@26.5.0` `include/node/`.
 Files below were copied verbatim; no edits were applied to the copied
 bytes. Internal `#include "js_native_api_types.h"` etc. references need
 no adjustment: all four files live in this directory and include each
@@ -17,10 +18,10 @@ only — see the License section below (upstream Node.js MIT).
 
 | File | SHA-256 | Declarations at `NAPI_VERSION=8` (see generator) |
 |---|---|---|
-| `js_native_api.h` | `582e64ead4d5fdf663e2bd934f2fc97e8e155a7740d28995830393d19d089705` | engine surface (Table A) |
-| `js_native_api_types.h` | `05e3d86e24c814f94a8b52b6a70cec11d7e91c810008253553528637e3a15b2f` | types only (no `NAPI_EXTERN` declarations) |
+| `js_native_api.h` | `8808ef8899a1691411928ef5dd7dae0537aedc93d3a34e223b2d89692e79c788` | engine surface (Table A) |
+| `js_native_api_types.h` | `c12406a8c0036aefdb66b98065fc88e2e7a053c1f274deef33af6c26c099b933` | types only (no `NAPI_EXTERN` declarations) |
 | `node_api.h` | `2d4560831e525b47b060ec8a0864ab73993df9e20215ce9f0fe7b24cd31af32a` | host surface (Table B) |
-| `node_api_types.h` | `088766b3cf1f0cd9b292c361ad30f7a04e7cc6db35a20ca52c572c1adf9635e7` | types only (no `NAPI_EXTERN` declarations) |
+| `node_api_types.h` | `a25356630d3058f0a0c8937d9f297e9471e037fda58c2696d8a505c2bd99cb00` | types only (no `NAPI_EXTERN` declarations) |
 
 Verify with:
 
@@ -57,7 +58,7 @@ or test code: defining it would hide
 Node.js headers are licensed under the MIT License. The vendored
 headers carry no license block; the MIT notice is included by
 reference in this manifest only (no license text was added to or
-removed from the copied bytes). Upstream Node.js 22.22.3 paths: the
+removed from the copied bytes). Upstream Node.js 26.5.0 paths: the
 four headers as `src/js_native_api.h`, `src/js_native_api_types.h`,
 `src/node_api.h`, `src/node_api_types.h` in the Node source tree
 (installed as `include/node/js_native_api.h`,

@@ -32,6 +32,7 @@
 #include <cstring>
 #include <limits>
 #include <type_traits>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -220,16 +221,80 @@ bool IsNameValue(napi_value key) {
 // ToPropertyKey coercion for the permissive value-key APIs
 // (napi_get_property / set / has / delete). Mirrors Node's
 // V8 Object::Get/Set/Has/Delete with a Value key, which runs
-// ToPropertyKey (numbers/objects/booleans/null/undefined coerce
-// to strings; symbols pass through). JsObject* (Jsrt.cpp
-// InternalGetPropertyRecord) only accepts String/Symbol, so the
-// provider must coerce non-Names via JsConvertValueToString.
-// Known limitation: an object key whose Symbol.toPrimitive
-// returns a symbol would be coerced to a string here (Node
-// would return the symbol); ToString throws for Symbol
-// results. This edge is not exercised by the vendored suites.
+// ToPropertyKey (strings/symbols pass through; primitive values
+// stringify; objects invoke Symbol.toPrimitive("string") or
+// OrdinaryToPrimitive("string"), preserving returned Symbols).
 // The caller must hold *key_root alive for the JsObject* call;
 // on direct Names *key_root stays empty.
+bool IsPrimitiveType(JsValueType t) {
+  return t == JsUndefined || t == JsNull || t == JsNumber ||
+         t == JsBoolean || t == JsString || t == JsSymbol;
+}
+
+void SetCannotConvertToPrimitiveTypeError() {
+  bool has = false;
+  if (JsHasException(&has) == JsNoError && has) return;
+  JsValueRef msg = JS_INVALID_REFERENCE;
+  if (JsCreateString("Cannot convert object to primitive value", 40, &msg) !=
+      JsNoError) {
+    return;
+  }
+  ScratchRoot msgRoot(msg);
+  JsValueRef err = JS_INVALID_REFERENCE;
+  if (JsCreateTypeError(msg, &err) != JsNoError) return;
+  ScratchRoot errRoot(err);
+  (void)JsSetException(err);
+}
+
+napi_status FinishPrimitiveKey(napi_env env, JsValueRef prim, JsValueType pt,
+                               ScratchRoot* key_root, JsValueRef* out_key) {
+  if (pt == JsString || pt == JsSymbol) {
+    *key_root = ScratchRoot(prim);
+    *out_key = prim;
+    return napi_ok;
+  }
+  ScratchRoot prim_root(prim);
+  JsValueRef converted = JS_INVALID_REFERENCE;
+  JsErrorCode ce = JsConvertValueToString(prim, &converted);
+  if (ce != JsNoError) return MapJsError(env, ce, "ToPropertyKey");
+  *key_root = ScratchRoot(converted);
+  *out_key = converted;
+  return napi_ok;
+}
+
+napi_status OrdinaryToPrimitiveString(napi_env env, JsValueRef obj,
+                                      ScratchRoot* key_root,
+                                      JsValueRef* out_key) {
+  const char* const method_names[2] = {"toString", "valueOf"};
+  for (int i = 0; i < 2; ++i) {
+    JsPropertyIdRef pid = JS_INVALID_REFERENCE;
+    JsErrorCode e = JsCreatePropertyId(method_names[i],
+                                       std::strlen(method_names[i]), &pid);
+    if (e != JsNoError) return MapJsError(env, e, "ToPropertyKey: method id");
+    JsValueRef method = JS_INVALID_REFERENCE;
+    e = JsGetProperty(obj, pid, &method);
+    if (e != JsNoError) return MapJsError(env, e, "ToPropertyKey: method get");
+    ScratchRoot method_root(method);
+    JsValueType mt = JsUndefined;
+    e = JsGetValueType(method, &mt);
+    if (e != JsNoError) return MapJsError(env, e, "ToPropertyKey: method type");
+    if (mt != JsFunction) continue;
+    JsValueRef args[1] = {obj};
+    JsValueRef res = JS_INVALID_REFERENCE;
+    e = JsCallFunction(method, args, 1, &res);
+    if (e != JsNoError) return MapJsError(env, e, "ToPropertyKey: method call");
+    JsValueType rt = JsUndefined;
+    e = JsGetValueType(res, &rt);
+    if (e != JsNoError) return MapJsError(env, e, "ToPropertyKey: result type");
+    if (IsPrimitiveType(rt)) {
+      return FinishPrimitiveKey(env, res, rt, key_root, out_key);
+    }
+  }
+  SetCannotConvertToPrimitiveTypeError();
+  nodeapi::SetLastError(env, napi_pending_exception, "ToPropertyKey");
+  return napi_pending_exception;
+}
+
 napi_status CoercePropertyKey(napi_env env, napi_value key,
                               ScratchRoot* key_root, JsValueRef* out_key) {
   JsValueType t = JsUndefined;
@@ -239,12 +304,52 @@ napi_status CoercePropertyKey(napi_env env, napi_value key,
     *out_key = ToJs(key);
     return napi_ok;
   }
-  JsValueRef converted = JS_INVALID_REFERENCE;
-  JsErrorCode ce = JsConvertValueToString(ToJs(key), &converted);
-  if (ce != JsNoError) return MapJsError(env, ce, "ToPropertyKey");
-  *key_root = ScratchRoot(converted);
-  *out_key = converted;
-  return napi_ok;
+  if (IsPrimitiveType(t)) {
+    JsValueRef converted = JS_INVALID_REFERENCE;
+    JsErrorCode ce = JsConvertValueToString(ToJs(key), &converted);
+    if (ce != JsNoError) return MapJsError(env, ce, "ToPropertyKey");
+    *key_root = ScratchRoot(converted);
+    *out_key = converted;
+    return napi_ok;
+  }
+  JsValueRef symToPrim = nodeapi::GetCachedSymbolToPrimitive(env);
+  if (symToPrim != JS_INVALID_REFERENCE) {
+    JsValueRef exotic = JS_INVALID_REFERENCE;
+    JsErrorCode e = JsObjectGetProperty(ToJs(key), symToPrim, &exotic);
+    if (e != JsNoError) return MapJsError(env, e, "ToPropertyKey: toPrimitive");
+    ScratchRoot exotic_root(exotic);
+    JsValueType et = JsUndefined;
+    e = JsGetValueType(exotic, &et);
+    if (e != JsNoError) return MapJsError(env, e, "ToPropertyKey: exotic type");
+    if (et != JsUndefined && et != JsNull) {
+      if (et != JsFunction) {
+        JsValueRef dummy = JS_INVALID_REFERENCE;
+        e = JsConvertValueToString(ToJs(key), &dummy);
+        if (e != JsNoError) return MapJsError(env, e, "ToPropertyKey");
+        *key_root = ScratchRoot(dummy);
+        *out_key = dummy;
+        return napi_ok;
+      }
+      JsValueRef hint = JS_INVALID_REFERENCE;
+      e = JsCreateString("string", 6, &hint);
+      if (e != JsNoError) return MapJsError(env, e, "ToPropertyKey: hint");
+      ScratchRoot hint_root(hint);
+      JsValueRef call_args[2] = {ToJs(key), hint};
+      JsValueRef prim = JS_INVALID_REFERENCE;
+      e = JsCallFunction(exotic, call_args, 2, &prim);
+      if (e != JsNoError) return MapJsError(env, e, "ToPropertyKey: call");
+      JsValueType pt = JsUndefined;
+      e = JsGetValueType(prim, &pt);
+      if (e != JsNoError) return MapJsError(env, e, "ToPropertyKey: prim type");
+      if (IsPrimitiveType(pt)) {
+        return FinishPrimitiveKey(env, prim, pt, key_root, out_key);
+      }
+      SetCannotConvertToPrimitiveTypeError();
+      nodeapi::SetLastError(env, napi_pending_exception, "ToPropertyKey");
+      return napi_pending_exception;
+    }
+  }
+  return OrdinaryToPrimitiveString(env, ToJs(key), key_root, out_key);
 }
 
 // Root helpers: every returned napi_value goes through
@@ -266,41 +371,9 @@ napi_status RootAndPublish(napi_env env, JsValueRef value,
   return napi_ok;
 }
 
-// PropertyId helpers.
+// PropertyId helper for C string property names.
 JsErrorCode MakeId(const char* name, JsPropertyIdRef* out) {
   return JsCreatePropertyId(name, std::strlen(name), out);
-}
-
-JsErrorCode IdFromValue(napi_env /*env*/, napi_value key, JsPropertyIdRef* out) {
-  // Caller has already run CheckName.
-  JsValueType t = JsUndefined;
-  JsErrorCode te = JsGetValueType(ToJs(key), &t);
-  if (te != JsNoError) return te;
-  if (t == JsSymbol) {
-    return JsGetPropertyIdFromSymbol(ToJs(key), out);
-  }
-  // String key: copy UTF-8 bytes, then JsCreatePropertyId (the
-  // JsGetPropertyIdFromName spelling exists only in
-  // ChakraCommonWindows.h on this platform; JsCreatePropertyId is
-  // the portable equivalent for arbitrary string property names,
-  // including all-digit names per its contract).
-  size_t needed = 0;
-  JsErrorCode ce = JsCopyString(ToJs(key), nullptr, 0, &needed);
-  if (ce != JsNoError) return ce;
-  if (needed == SIZE_MAX) return JsErrorOutOfMemory;
-  std::vector<char> buf;
-  try {
-    buf.assign(needed + 1, '\0');
-  } catch (...) {
-    /* H1: bad_alloc/length_error must not escape extern "C";
-     * MapJsError maps JsErrorOutOfMemory to napi_generic_failure. */
-    return JsErrorOutOfMemory;
-  }
-  size_t written = 0;
-  ce = JsCopyString(ToJs(key), buf.data(), buf.size(), &written);
-  if (ce != JsNoError) return ce;
-  buf[written] = '\0';
-  return JsCreatePropertyId(buf.data(), written, out);
 }
 
 // Descriptor field read for filtering (data: writable present;
@@ -518,10 +591,29 @@ napi_status CollectPropertyNames(napi_env env, napi_value object,
   if (e != JsNoError) return MapJsError(env, e, "property-names: flag ids");
 
   ScratchVector keys;
+  ScratchVector visited_protos;
+  std::unordered_set<JsValueRef> visited_set;
+  if (!visited_protos.push(ToJs(object))) {
+    nodeapi::SetLastError(env, napi_generic_failure,
+                          "property-names: proto OOM");
+    return napi_generic_failure;
+  }
+  try {
+    visited_set.insert(ToJs(object));
+  } catch (...) {
+    nodeapi::SetLastError(env, napi_generic_failure,
+                          "property-names: proto OOM");
+    return napi_generic_failure;
+  }
   napi_value level = object;
-  ScratchRoot level_root(FromJs(ToJs(object)));  // holds proto chain refs
-  int depth_guard = 0;
-  while (level != nullptr && ++depth_guard <= 1024) {
+  constexpr size_t kMaxProtoDepth = 65536;
+  size_t depth_guard = 0;
+  while (level != nullptr) {
+    if (++depth_guard > kMaxProtoDepth) {
+      nodeapi::SetLastError(env, napi_generic_failure,
+                            "property-names: prototype chain too deep");
+      return napi_generic_failure;
+    }
     JsValueRef names = JS_INVALID_REFERENCE;
     e = JsGetOwnPropertyNames(ToJs(level), &names);
     if (e != JsNoError) return MapJsError(env, e, "property-names: names");
@@ -585,10 +677,21 @@ napi_status CollectPropertyNames(napi_env env, napi_value object,
     JsErrorCode pe = JsGetValueType(proto, &pt);
     if (pe != JsNoError) return MapJsError(env, pe, "property-names: proto type");
     if (pt == JsNull) break;
-    level_root.reset();
-    // Root the next level for its iteration; the ScratchVector owns
-    // extracted keys, so releasing the previous level is safe.
-    level_root = ScratchRoot(proto);
+    if (visited_set.find(proto) != visited_set.end()) {
+      break;
+    }
+    if (!visited_protos.push(proto)) {
+      nodeapi::SetLastError(env, napi_generic_failure,
+                            "property-names: proto OOM");
+      return napi_generic_failure;
+    }
+    try {
+      visited_set.insert(proto);
+    } catch (...) {
+      nodeapi::SetLastError(env, napi_generic_failure,
+                            "property-names: proto OOM");
+      return napi_generic_failure;
+    }
     level = FromJs(proto);
   }
 
@@ -1208,24 +1311,34 @@ napi_status NAPI_CDECL napi_delete_element(napi_env env, napi_value object,
   napi_status s = ToObject(env, object, &obj);
   if (s != napi_ok) return s;
   ScratchRoot obj_root(ToJs(obj));
-  JsValueRef idx = IndexNumber(index);
-  ScratchRoot idx_root(idx);
-  bool need_bool = (result != nullptr);
-  bool had_before = false;
-  if (need_bool) {
-    JsErrorCode e = JsHasIndexedProperty(ToJs(obj), idx, &had_before);
-    if (e != JsNoError) return MapJsError(env, e, "delete_element: has-before");
+  JsValueRef idx_num = IndexNumber(index);
+  if (idx_num == JS_INVALID_REFERENCE) {
+    nodeapi::SetLastError(env, napi_generic_failure,
+                          "delete_element: create index");
+    return napi_generic_failure;
   }
-  JsErrorCode e = JsDeleteIndexedProperty(ToJs(obj), idx);
+  ScratchRoot idx_root(idx_num);
+  JsValueRef reflect_del = nodeapi::GetCachedReflectDeleteProperty(env);
+  if (reflect_del != JS_INVALID_REFERENCE) {
+    JsValueRef args[3] = {UndefinedScratch(), ToJs(obj), idx_num};
+    JsValueRef deleted = JS_INVALID_REFERENCE;
+    JsErrorCode e = JsCallFunction(reflect_del, args, 3, &deleted);
+    if (e != JsNoError) return MapJsError(env, e, "delete_element");
+    if (result != nullptr) {
+      bool b = false;
+      if (JsBooleanToBool(deleted, &b) != JsNoError) {
+        nodeapi::SetLastError(env, napi_generic_failure,
+                              "delete_element: bad delete result");
+        return napi_generic_failure;
+      }
+      *result = b;
+    }
+    nodeapi::ClearLastError(env);
+    return napi_ok;
+  }
+  JsErrorCode e = JsDeleteIndexedProperty(ToJs(obj), idx_num);
   if (e != JsNoError) return MapJsError(env, e, "delete_element");
-  if (need_bool) {
-    bool has_after = true;
-    e = JsHasIndexedProperty(ToJs(obj), idx, &has_after);
-    if (e != JsNoError) return MapJsError(env, e, "delete_element: has-after");
-    // JsDeleteIndexedProperty yields no deleted flag; the documented
-    // bool is "deleted iff present before and absent after".
-    *result = (had_before && !has_after);
-  }
+  if (result != nullptr) *result = true;
   nodeapi::ClearLastError(env);
   return napi_ok;
 }
@@ -1281,14 +1394,14 @@ napi_status NAPI_CDECL napi_define_properties(
     const napi_property_descriptor& d = properties[i];
     // --- Name resolution (exactly one of utf8name / name) ---
     JsPropertyIdRef pid = JS_INVALID_REFERENCE;
+    bool use_value_key = false;
     if (d.utf8name != nullptr) {
       e = MakeId(d.utf8name, &pid);
       if (e != JsNoError) return MapJsError(env, e, "define_properties: name id");
     } else if (d.name != nullptr) {
       s = CheckName(env, d.name);
       if (s != napi_ok) return s;
-      e = IdFromValue(env, d.name, &pid);
-      if (e != JsNoError) return MapJsError(env, e, "define_properties: name id");
+      use_value_key = true;
     } else {
       nodeapi::SetLastError(env, napi_invalid_arg,
                             "define_properties: descriptor has no name");
@@ -1375,7 +1488,9 @@ napi_status NAPI_CDECL napi_define_properties(
       if (s != napi_ok) return s;
     }
     bool defined = false;
-    e = JsDefineProperty(ToJs(obj), pid, desc_obj, &defined);
+    e = use_value_key
+            ? JsObjectDefineProperty(ToJs(obj), ToJs(d.name), desc_obj, &defined)
+            : JsDefineProperty(ToJs(obj), pid, desc_obj, &defined);
     if (e == JsErrorScriptException || e == JsErrorInExceptionState) {
       // MED-2: JsRT throws a pending TypeError for a failing define on
       // a non-extensible (frozen/sealed) object, where V8 in Node's

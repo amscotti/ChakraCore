@@ -4091,7 +4091,7 @@ ExitTempAllocator:
         this->recycler->EnumerateObjects(JavascriptLibrary::EnumFunctionClass, &ScriptContext::RecyclerFunctionCallbackForDebugger);
     }
 
-#ifdef ASMJS_PLAT
+#if defined(ASMJS_PLAT) || defined(ENABLE_WASM)
     void ScriptContext::TransitionEnvironmentForDebugger(ScriptFunction * scriptFunction)
     {
         FunctionBody* functionBody = scriptFunction->GetFunctionBody();
@@ -4110,9 +4110,10 @@ ExitTempAllocator:
             // Make sure the function and the function body are using the same entry point
             scriptFunction->ChangeEntryPoint(functionBody->GetDefaultEntryPointInfo(), functionBody->GetDefaultEntryPointInfo()->jsMethod);
             Assert(scriptFunction->GetFunctionEntryPointInfo()->GetIsAsmJSFunction());
+            return;
         }
-        else
 #endif
+#ifdef ASMJS_PLAT
         if (scriptFunction->GetScriptContext()->IsScriptContextInDebugMode())
         {
             if (functionBody->IsInDebugMode() &&
@@ -4134,6 +4135,7 @@ ExitTempAllocator:
                 }
             }
         }
+#endif
     }
 #endif
 
@@ -4228,7 +4230,7 @@ ExitTempAllocator:
         }
 #endif
 
-#ifdef ASMJS_PLAT
+#if defined(ASMJS_PLAT) || defined(ENABLE_WASM)
         ScriptFunction * scriptFunction = VarTo<ScriptFunction>(pFunction);
         scriptContext->TransitionEnvironmentForDebugger(scriptFunction);
 #endif

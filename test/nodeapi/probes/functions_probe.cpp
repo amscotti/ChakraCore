@@ -935,11 +935,30 @@ int main() {
     expect(g_class_ctor_calls == 1, "class: ctor invoked once");
     StoreGlobal("__inst2c", inst2);
     expect(RunBool("__inst2c instanceof __MyClass"), "class: napi instance instanceof");
-    // A zero-property class.
+    // Zero-property class.
     napi_value bare = nullptr;
     expect_status(napi_define_class(g_env, "Bare", NAPI_AUTO_LENGTH,
                                     ClassCtorCb, nullptr, 0, nullptr, &bare),
                   napi_ok, "class: bare ok");
+    // GR-NA11: subclassing + call-without-new + prototype-method receiver brand checks.
+    expect(RunBool("class __SubClass extends __MyClass {} new __SubClass().echo('sub') === 'sub'"),
+           "class: subclass inherits brand on super()");
+    expect(RunBool("(function(){ __MyClass(); return true; })()"),
+           "class: calling constructor without new does not fail brand");
+    expect(RunBool("(function(){ try { __MyClass.prototype.echo.call({}); return false; } catch (e) { return e instanceof TypeError && /Illegal invocation/.test(e.message); } })()"),
+           "class: method on plain {} throws Illegal invocation");
+    expect(RunBool("(function(){ try { Object.create(__inst).echo('x'); return false; } catch (e) { return e instanceof TypeError; } })()"),
+           "class: method on Object.create(inst) throws TypeError");
+    expect(RunBool("(function(){ try { Object.create(__MyClass.prototype).echo('x'); return false; } catch (e) { return e instanceof TypeError; } })()"),
+           "class: method on Object.create(proto) throws TypeError");
+    expect(RunBool("(function(){ try { __MyClass.prototype.echo.call(null); return false; } catch (e) { return e instanceof TypeError; } })()"),
+           "class: method on null throws TypeError");
+    expect(RunBool("(function(){ try { __MyClass.prototype.echo.call(123); return false; } catch (e) { return e instanceof TypeError; } })()"),
+           "class: method on primitive throws TypeError");
+    expect(RunBool("Object.getOwnPropertyDescriptor(__MyClass.prototype, 'acc').get.call({}) === 11"),
+           "class: prototype accessor stays unbranded (Node oracle)");
+    expect(RunBool("__MyClass.staticEcho.call({}, 9) === 9"),
+           "class: static method stays unbranded (Node oracle)");
     // Validation.
     napi_value tmp = reinterpret_cast<napi_value>((uintptr_t)0xDEAD);
     expect_status(napi_define_class(g_env, nullptr, NAPI_AUTO_LENGTH,

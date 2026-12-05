@@ -8,6 +8,9 @@
 #include "DataStructures/BigUInt.h"
 #include "Library/EngineInterfaceObject.h"
 #include "Library/IntlEngineInterfaceExtensionObject.h"
+#ifdef INTL_ICU
+#include "Library/IntlModernShared.h"
+#endif
 
 #if ENABLE_NATIVE_CODEGEN
 #include "../Backend/JITRecyclableObject.h"
@@ -2902,6 +2905,44 @@ case_2:
         return isPadStart ? Concat(finalPad, mainString) : Concat(mainString, finalPad);
     }
 
+#ifdef INTL_ICU
+    static const char* MatchCaseSensitiveLocale(const char* tag, size_t len)
+    {
+        if (tag == nullptr || len < 2)
+        {
+            return nullptr;
+        }
+        if (len > 2 && tag[2] != '-' && tag[2] != '_')
+        {
+            return nullptr;
+        }
+        char c0 = (tag[0] >= 'A' && tag[0] <= 'Z') ? static_cast<char>(tag[0] + ('a' - 'A')) : tag[0];
+        char c1 = (tag[1] >= 'A' && tag[1] <= 'Z') ? static_cast<char>(tag[1] + ('a' - 'A')) : tag[1];
+        if (c0 == 't' && c1 == 'r') return "tr";
+        if (c0 == 'a' && c1 == 'z') return "az";
+        if (c0 == 'l' && c1 == 't') return "lt";
+        if (c0 == 'e' && c1 == 'l') return "el";
+        return nullptr;
+    }
+
+    static const char* ResolveDefaultCaseSensitiveLocale()
+    {
+        const char* icuDef = uloc_getDefault();
+        if (icuDef == nullptr || icuDef[0] == '\0')
+        {
+            return nullptr;
+        }
+        UErrorCode err = U_ZERO_ERROR;
+        char tagBuf[ULOC_FULLNAME_CAPACITY] = { 0 };
+        int32_t tagLen = uloc_toLanguageTag(icuDef, tagBuf, static_cast<int32_t>(sizeof(tagBuf)), FALSE, &err);
+        if (U_SUCCESS(err) && tagLen > 0 && static_cast<size_t>(tagLen) < sizeof(tagBuf))
+        {
+            return MatchCaseSensitiveLocale(tagBuf, static_cast<size_t>(tagLen));
+        }
+        return MatchCaseSensitiveLocale(icuDef, strlen(icuDef));
+    }
+#endif
+
     Var JavascriptString::EntryToLocaleLowerCase(RecyclableObject* function, CallInfo callInfo, ...)
     {
         PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
@@ -2914,7 +2955,7 @@ case_2:
         JavascriptString * pThis = nullptr;
         GetThisStringArgument(args, scriptContext, _u("String.prototype.toLocaleLowerCase"), &pThis);
 
-        return ToLocaleCaseHelper<false /* toUpper */>(pThis);
+        return ToLocaleCaseHelper<false /* toUpper */>(pThis, args, scriptContext);
     }
 
     Var JavascriptString::EntryToLocaleUpperCase(RecyclableObject* function, CallInfo callInfo, ...)
@@ -2929,15 +2970,115 @@ case_2:
         JavascriptString * pThis = nullptr;
         GetThisStringArgument(args, scriptContext, _u("String.prototype.toLocaleUpperCase"), &pThis);
 
-        return ToLocaleCaseHelper<true /* toUpper */>(pThis);
+        return ToLocaleCaseHelper<true /* toUpper */>(pThis, args, scriptContext);
     }
 
     template<bool toUpper>
-    JavascriptString* JavascriptString::ToLocaleCaseHelper(JavascriptString* pThis)
+    JavascriptString* JavascriptString::ToLocaleCaseHelper(JavascriptString* pThis, Arguments& args, ScriptContext* scriptContext)
     {
-        // TODO: implement locale-sensitive Intl versions of these functions
+#ifdef INTL_ICU
+        const char* matchedLocale = nullptr;
+        if (args.Info.Count <= 1 || JavascriptOperators::IsUndefined(args[1]))
+        {
+            if (pThis->GetLength() == 0)
+            {
+                return pThis;
+            }
+            matchedLocale = ResolveDefaultCaseSensitiveLocale();
+        }
+        else
+        {
+            // CanonicalizeLocaleList runs even for empty strings so invalid tags/objects throw per ECMA-402.
+            JavascriptArray* requestedLocales = IntlModern::CanonicalizeLocaleList(args[1], scriptContext);
+            if (pThis->GetLength() == 0)
+            {
+                return pThis;
+            }
+            if (requestedLocales->GetLength() > 0)
+            {
+                JavascriptString* firstLocale = VarTo<JavascriptString>(requestedLocales->DirectGetItem(0));
+                IntlModern::ScopedAsciiString ascii;
+                if (!ascii.Init(firstLocale))
+                {
+                    if (ascii.IsOom())
+                    {
+                        Throw::OutOfMemory();
+                    }
+                    matchedLocale = nullptr;
+                }
+                else
+                {
+                    matchedLocale = MatchCaseSensitiveLocale(ascii.Data(), ascii.Length());
+                }
+            }
+            else
+            {
+                matchedLocale = ResolveDefaultCaseSensitiveLocale();
+            }
+        }
+
+        if (matchedLocale != nullptr)
+        {
+            return ToCaseCoreForLocale<toUpper>(pThis, matchedLocale);
+        }
+        return ToCaseCore<toUpper, true>(pThis);
+#else
+        UNREFERENCED_PARAMETER(args);
+        UNREFERENCED_PARAMETER(scriptContext);
         return ToCaseCore<toUpper, false>(pThis);
+#endif
     }
+
+#ifdef INTL_ICU
+    template<bool toUpper>
+    JavascriptString* JavascriptString::ToCaseCoreForLocale(JavascriptString* pThis, const char* locale)
+    {
+        using namespace PlatformAgnostic::UnicodeText;
+        Assert(pThis->GetLength() > 0 && locale != nullptr);
+
+        ScriptContext* scriptContext = pThis->type->GetScriptContext();
+        ApiError error = ApiError::NoError;
+        charcount_t pThisLength = pThis->GetLength();
+
+        charcount_t guessBufferLength = UInt32Math::Add(pThisLength, 1);
+        char16* guessBuffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, guessBufferLength);
+
+        charcount_t requiredStringLength = ChangeStringLinguisticCaseForLocale<toUpper>(pThis->GetSz(), pThisLength, guessBuffer, guessBufferLength, locale, &error);
+        if (error == ApiError::OutOfMemory)
+        {
+            Throw::OutOfMemory();
+        }
+        if (requiredStringLength == 0)
+        {
+            return scriptContext->GetLibrary()->GetEmptyString();
+        }
+        if (!IsValidCharCount(requiredStringLength))
+        {
+            JavascriptError::ThrowRangeError(scriptContext, JSERR_OutOfBoundString);
+        }
+
+        if (error == ApiError::NoError)
+        {
+            if (requiredStringLength == 1)
+            {
+                return scriptContext->GetLibrary()->GetCharStringCache().GetStringForChar(guessBuffer[0]);
+            }
+            return JavascriptString::NewWithBuffer(guessBuffer, requiredStringLength, scriptContext);
+        }
+
+        AssertOrFailFast(error == ApiError::InsufficientBuffer);
+
+        charcount_t bufferLength = UInt32Math::Add(requiredStringLength, 1);
+        char16* buffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, bufferLength);
+        charcount_t actualStringLength = ChangeStringLinguisticCaseForLocale<toUpper>(pThis->GetSz(), pThisLength, buffer, bufferLength, locale, &error);
+        AssertOrFailFast(actualStringLength == requiredStringLength && error == ApiError::NoError);
+        if (actualStringLength == 1)
+        {
+            return scriptContext->GetLibrary()->GetCharStringCache().GetStringForChar(buffer[0]);
+        }
+        return JavascriptString::NewWithBuffer(buffer, actualStringLength, scriptContext);
+    }
+#endif
 
 
     Var JavascriptString::EntryToLowerCase(RecyclableObject* function, CallInfo callInfo, ...)

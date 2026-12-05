@@ -700,27 +700,27 @@ namespace Js
         return returnValue;
     }
 #elif defined(_M_ARM64)
-    // Bridge to JIT-compiled wasm/async.js code (Thunks.S AsmJsJitCall).
-    // Loads the slot image from the layout buffer (x0-x7 + [sp] overflow),
-    // calls the entrypoint, writes x0/d0 to outRet (16 bytes).
-    extern "C" void AsmJsJitCall(void* entry, void* layout, void* outRet);
+    // Bridge to JIT-compiled wasm/asm.js code (Thunks.S AsmJsJitCall).
+    // Copies the 16-aligned slot image below its CFI-tracked bridge frame, loads
+    // x0-x7 (+ [sp] overflow), calls the entrypoint, and writes x0/d0 to outRet.
+    extern "C" void AsmJsJitCall(void* entry, const void* layout, size_t layoutBytes, void* outRet);
 
     // doc/memory-management.md section 3 Stack-reserve & JIT entrypoint invariant:
-    // - Domain / owner: per-call _alloca slot-image + reserve buffer on the
-    //   executing script thread stack, bracketed by ThreadContext::WasmStackReserveFloorGuard.
-    //   No heap/Recycler retention; valid strictly for the dynamic extent of AsmJsJitCall.
+    // - Domain / owner: per-call _alloca source slot image in InvokeAsmJsJitSlotImage
+    //   and downward-growing outgoing slot image allocated by AsmJsJitCall below its
+    //   CFI-tracked bridge frame [fp..fp+32) (restoring fp/lr/x19/x20 on all unwind
+    //   paths). No heap/Recycler retention; valid strictly for the dynamic extent of
+    //   AsmJsJitCall. `func` stays rooted in the caller C++ frame; unboxed args are
+    //   untraced (skipped by the stack walker).
     // - JIT entrypoint contract: ResolveAsmJsJitEntryPoint polls CheckAsmJsCodeGen(func)
     //   only when jsMethod == GetCheckAsmJsCodeGenThunk() (never on DelayThunks), and
     //   verifies IsCodeGenDone() && jsMethod == entryPointInfo->GetNativeEntrypoint()
     //   plus exclusion of all Var-convention/trap/intermediate thunks, multi-value
     //   returns, and v128 SIMD signatures before bridging into AsmJsJitCall.
-    // - Stack-reserve & C++ unwind invariant: AsmJsJitCall saves its bridge frame
-    //   (fp/lr/callee-saved regs, 144B) immediately below `raw`. Setting
-    //   wasmStackReserveFloor to (uintptr_t)raw + unwindHeadroom (32KB, matching
-    //   MinStackRuntime) keeps the full 64KB JIT recursion budget above `floor`
-    //   while guaranteeing >= 32KB + MinStackJIT below `ProbeWasmReserveFloor` so
-    //   Throw::StackOverflow / __cxa_throw / libunwind cannot descend into and
-    //   clobber AsmJsJitCall's bridge frame. Nested calls restore prior floor on unwind.
+    // - Downward stack & unwind invariant: AsmJsJitCall copies `slotImageBytes` below
+    //   its bridge frame instead of setting `sp` into a caller `_alloca` hole above the
+    //   bridge frame, keeping `sp` strictly monotonic across nested JIT <-> Interpreter
+    //   <-> JS calls and C++ unwinds while standard stack probes bound recursion.
     JavascriptMethod ResolveAsmJsJitEntryPoint(ScriptFunction* func)
     {
         if (func == nullptr)
@@ -797,22 +797,16 @@ namespace Js
         uint slotImageBytes = info->GetArgByteSize() + (uint)(3 * MachPtr);
         if (slotImageBytes < (uint)(8 * MachPtr))
         {
-            // AsmJsJitCall loads x0-x7 (64 bytes) from `base`.
+            // AsmJsJitCall loads x0-x7 (64 bytes) from the outgoing slot image.
             slotImageBytes = (uint)(8 * MachPtr);
         }
-        // W6 + unwind safety: 64KB JIT recursion budget from `base` down to
-        // `floor`, plus 32KB unwind headroom below `floor` so ProbeWasmReserveFloor
-        // + __cxa_throw + libunwind cannot overwrite AsmJsJitCall's bridge frame.
-        const uint jitStackBudget = 65536;
-        const uint unwindHeadroom = 32768;
-        const uint reserve = jitStackBudget + unwindHeadroom;
+        slotImageBytes = ::Math::Align<uint>(slotImageBytes, 16);
         ScriptContext* scriptContext = func->GetScriptContext();
-        PROBE_STACK_CALL(scriptContext, func, slotImageBytes + 16 + reserve + Js::Constants::MinStackDefault);
-        byte* raw = (byte*)_alloca(slotImageBytes + 16 + reserve);
-        byte* base = (byte*)(((uintptr_t)raw + 15) & ~(uintptr_t)15) + reserve;
+        PROBE_STACK_CALL(scriptContext, func, slotImageBytes * 2 + 64 + Js::Constants::MinStackDefault);
+        byte* raw = (byte*)_alloca(slotImageBytes + 16);
+        byte* base = (byte*)(((uintptr_t)raw + 15) & ~(uintptr_t)15);
+        memset(base, 0, slotImageBytes);
         *(ScriptFunction**)base = func;
-        *(uint64*)(base + MachPtr) = 0;
-        *(uint64*)(base + 2 * MachPtr) = 0;
         if (unboxExternalArgs)
         {
             // UnboxAsmJsArguments skips one MachPtr slot (argDst + MachPtr);
@@ -824,9 +818,7 @@ namespace Js
             Assert(internalArgv != nullptr);
             memcpy(base + 3 * MachPtr, (const byte*)internalArgv + MachPtr, internalArgBytes);
         }
-        ThreadContext::WasmStackReserveFloorGuard floorGuard(
-            scriptContext->GetThreadContext(), (uintptr_t)raw + unwindHeadroom);
-        AsmJsJitCall((void*)jsMethod, (void*)base, outRet);
+        AsmJsJitCall((void*)jsMethod, (void*)base, (size_t)slotImageBytes, outRet);
     }
 
     // ARM64 external (JS -> wasm/asm.js) entry, W3 interpreter-only

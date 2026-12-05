@@ -74,9 +74,9 @@ Install on **Windows 10 / 11 x64** (`x86_64-windows-msvc`):
      $env:PATH = "$env:CHAKRA_ICU_DIR\bin;$env:PATH"
      ```
    - **Critical `PATH` note:** `vcpkg` `icu:x64-windows` provides dynamic DLLs (`icuuc*.dll`, `icuin*.dll`, `icudt*.dll`) under `installed\x64-windows\bin`. Keep that `bin` directory on `PATH` (or copy the ICU DLLs next to `zig-out\bin\`) before running `ch.exe`, `GCStress.exe`, `ch-nodeapi.exe`, or any `check-*` step.
-4. **Python `3.10+`, Node.js `v22.x`, & Git for Windows:**
+4. **Python `3.10+`, Node.js `v26.x`, & Git for Windows:**
    - Python `3.10+` (`python` / `python3` on `PATH`) for `tools/build/*`, `tools/package/*`, `test/runtests.py`, `tools/test262/*`, and `tools/bench/*`.
-   - Node.js `v22.x` (`v22.22.3` pinned for Test262 harness and Node-API differential runs).
+   - Node.js `v26.x` (`v26.5.0` pinned for Test262 harness and Node-API differential runs).
    - Git for Windows (provides `git` and Git Bash for running `tools/StyleChecks/check_*.sh`).
 
 ---

@@ -672,8 +672,49 @@ int main() {
                   napi_ok, "bigint info after detach");
     expect(dgl == 0, "bigint detached len 0");
     expect(dgd == nullptr, "bigint detached data null");
-    // Float16Array (JS intrinsic if available): is_typedarray true, get_typedarray_info generic_failure cleanly
+    // Float16Array: create, unaligned offset, detach, and JS-intrinsic inspection
     {
+      void* f16abData = nullptr;
+      napi_value f16ab = nullptr;
+      expect_status(napi_create_arraybuffer(env, 16, &f16abData, &f16ab), napi_ok,
+                    "float16 backing ab 16");
+      napi_value f16ta = nullptr;
+      expect_status(
+          napi_create_typedarray(env, napi_float16_array, 4, f16ab, 2, &f16ta),
+          napi_ok, "float16 create view offset 2");
+      napi_typedarray_type f16t = napi_int8_array;
+      size_t f16l = 0;
+      void* f16d = nullptr;
+      napi_value f16got_ab = nullptr;
+      size_t f16off = 999;
+      expect_status(napi_get_typedarray_info(env, f16ta, &f16t, &f16l, &f16d,
+                                             &f16got_ab, &f16off),
+                    napi_ok, "float16 get_typedarray_info ok");
+      expect(f16t == napi_float16_array, "float16 create type matches");
+      expect(f16l == 4, "float16 create len 4");
+      expect(f16off == 2, "float16 create offset 2");
+      expect(f16d == static_cast<unsigned char*>(f16abData) + 2,
+             "float16 create data offset");
+      expect(f16got_ab == f16ab, "float16 create buffer matches");
+
+      napi_value bad_f16 = nullptr;
+      expect_status(
+          napi_create_typedarray(env, napi_float16_array, 1, f16ab, 1, &bad_f16),
+          napi_pending_exception, "float16 unaligned offset pending RangeError");
+      JsValueRef f16_ex = JS_INVALID_REFERENCE;
+      JsGetAndClearException(&f16_ex);
+      if (f16_ex) JsRelease(f16_ex, nullptr);
+
+      expect_status(napi_detach_arraybuffer(env, f16ab), napi_ok,
+                    "float16 backing detach ok");
+      void* df16d = reinterpret_cast<void*>(0x1);
+      size_t df16l = 99;
+      expect_status(napi_get_typedarray_info(env, f16ta, nullptr, &df16l, &df16d,
+                                             nullptr, nullptr),
+                    napi_ok, "float16 info after detach");
+      expect(df16l == 0, "float16 detached len 0");
+      expect(df16d == nullptr, "float16 detached data null");
+
       JsValueRef f16_script = JS_INVALID_REFERENCE;
       JsValueRef f16_url = JS_INVALID_REFERENCE;
       const char* f16_src = "(typeof Float16Array === 'function') ? new Float16Array(2) : null";
@@ -690,8 +731,12 @@ int main() {
           expect_status(napi_is_typedarray(env, nf16, &is_ta), napi_ok, "float16 is_typedarray");
           expect(is_ta, "float16 is_typedarray true");
           napi_typedarray_type ft_out = napi_int8_array;
-          expect_status(napi_get_typedarray_info(env, nf16, &ft_out, nullptr, nullptr, nullptr, nullptr),
-                        napi_generic_failure, "float16 get_typedarray_info generic_failure");
+          size_t js_f16_len = 0;
+          expect_status(napi_get_typedarray_info(env, nf16, &ft_out, &js_f16_len,
+                                                 nullptr, nullptr, nullptr),
+                        napi_ok, "float16 get_typedarray_info ok");
+          expect(ft_out == napi_float16_array, "float16 type matches");
+          expect(js_f16_len == 2, "float16 js len 2");
         }
       }
       if (f16_script) JsRelease(f16_script, nullptr);

@@ -1,6 +1,6 @@
 # Node-API inventory (generated)
 
-Generated from the vendored Node 22.22.3 headers in
+Generated from the vendored Node 26.5.0 headers in
 `include/nodeapi/` at `NAPI_VERSION=10` by
 `tools/nodeapi/gen_inventory.py`. Do not edit by hand —
 regenerate with `python3 tools/nodeapi/gen_inventory.py`.
@@ -8,7 +8,7 @@ Normative source: `doc/node-api-plan.md` §4 (Q1.1 v10 counts).
 
 ## Summary
 
-- `js_native_api.h`: 123 symbols visible at `NAPI_VERSION=10` (126 total declarations; 3 excluded: 3 experimental).
+- `js_native_api.h`: 123 symbols visible at `NAPI_VERSION=10` (129 total declarations; 6 excluded: 6 experimental).
 - `node_api.h`: 32 symbols visible at `NAPI_VERSION=10` (32 total declarations; 0 excluded: none).
 - Provider target at v10: **155 symbols** (expected 123 + 32 = 155).
 
@@ -178,6 +178,9 @@ Visibility rule: a declaration is listed iff it is outside `NAPI_EXPERIMENTAL` b
 
 | Symbol | Header | Reason |
 |---|---|---|
+| `node_api_create_external_sharedarraybuffer` | `js_native_api.h` | #ifdef NAPI_EXPERIMENTAL |
+| `node_api_create_object_with_properties` | `js_native_api.h` | #ifdef NAPI_EXPERIMENTAL |
 | `node_api_create_sharedarraybuffer` | `js_native_api.h` | #ifdef NAPI_EXPERIMENTAL |
 | `node_api_is_sharedarraybuffer` | `js_native_api.h` | #ifdef NAPI_EXPERIMENTAL |
 | `node_api_post_finalizer` | `js_native_api.h` | #ifdef NAPI_EXPERIMENTAL |
+| `node_api_set_prototype` | `js_native_api.h` | #ifdef NAPI_EXPERIMENTAL |

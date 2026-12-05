@@ -824,6 +824,40 @@ LowererMD::LowerExitInstrAsmJs(IR::ExitInstr * exitInstr)
     return LowerExitInstr(exitInstr);
 }
 
+// Zero-extend a 32-bit operand (or widen a 32-bit constant) to 64-bit before
+// emitting 64-bit UBFX / comparison instructions so ARM64 EncoderMD sees
+// matching 64-bit register widths.
+static IR::Opnd *
+ZeroExtendToInt64(IR::Opnd * opnd, IR::Instr * insertBefore, Func * func)
+{
+    if (opnd->GetSize() == 8)
+    {
+        return opnd;
+    }
+    if (opnd->IsIntConstOpnd())
+    {
+        return IR::Int64ConstOpnd::New(
+            (int64)(uint32)opnd->AsIntConstOpnd()->GetValue(), TyInt64, func);
+    }
+    IR::RegOpnd * srcReg;
+    if (opnd->IsRegOpnd())
+    {
+        srcReg = opnd->AsRegOpnd();
+    }
+    else
+    {
+        srcReg = IR::RegOpnd::New(TyUint32, func);
+        Lowerer::InsertMove(srcReg, opnd, insertBefore);
+    }
+    IR::RegOpnd * extReg = IR::RegOpnd::New(TyInt64, func);
+    IR::Instr * ubfx = IR::Instr::New(Js::OpCode::UBFX, extReg,
+        srcReg->UseWithNewType(TyInt64, func),
+        IR::IntConstOpnd::New(BITFIELD(0, 32), TyMachReg, func, true), func);
+    insertBefore->InsertBefore(ubfx);
+    LegalizeMD::LegalizeInstr(ubfx);
+    return extReg;
+}
+
 // W4 slice 2 (doc/wasm-arm64-plan.md): memory ops with explicit bounds
 // checks against the generic buffer (D3, doc/wasm-arm64-abi.md section 8).
 // Ports the x64 LowerWasmArrayBoundsCheck / LowerAsmJs{Ld,St}ElemHelper
@@ -848,7 +882,7 @@ LowererMD::LowerWasmArrayBoundsCheck(IR::Instr * instr, IR::Opnd *addrOpnd)
     IR::LabelInstr * loadLabel = Lowerer::InsertLabel(false, instr);
     IR::LabelInstr * doneLabel = Lowerer::InsertLabel(false, instr);
     uint32 offset = indirOpnd->GetOffset();
-    IR::Opnd *arrayLenOpnd = instr->GetSrc2();
+    IR::Opnd *arrayLenOpnd = ZeroExtendToInt64(instr->GetSrc2(), helperLabel, m_func);
     IR::Int64ConstOpnd * constOffsetOpnd = IR::Int64ConstOpnd::New((int64)addrOpnd->GetSize() + (int64)offset, TyInt64, m_func);
     IR::Opnd *cmpOpnd;
     if (indexOpnd != nullptr)
@@ -857,12 +891,7 @@ LowererMD::LowerWasmArrayBoundsCheck(IR::Instr * instr, IR::Opnd *addrOpnd)
         // 64-bit before the 64-bit bounds add. A 32-bit add would wrap
         // (0xFFFFFFFC + 4 -> 0) and let negative/wraparound addresses
         // escape the check and fault (test/wasm/memory.js segfault).
-        IR::RegOpnd *extIndex = IR::RegOpnd::New(TyInt64, m_func);
-        IR::Instr *ubfx = IR::Instr::New(Js::OpCode::UBFX, extIndex,
-            indexOpnd->UseWithNewType(TyInt32, m_func),
-            IR::IntConstOpnd::New(BITFIELD(0, 32), TyMachReg, m_func, true), m_func);
-        helperLabel->InsertBefore(ubfx);
-        LegalizeMD::LegalizeInstr(ubfx);
+        IR::Opnd *extIndex = ZeroExtendToInt64(indexOpnd, helperLabel, m_func);
         cmpOpnd = IR::RegOpnd::New(TyInt64, m_func);
         Lowerer::InsertAdd(true, cmpOpnd, extIndex, constOffsetOpnd, helperLabel);
     }
@@ -3562,7 +3591,8 @@ LowererMD::Simd128LowerShift(IR::Instr *instr)
         if (is64Bit)
         {
             IR::RegOpnd *wide = IR::RegOpnd::New(TyInt64, m_func);
-            IR::Instr *widen = IR::Instr::New(Js::OpCode::UBFX, wide, masked,
+            IR::Instr *widen = IR::Instr::New(Js::OpCode::UBFX, wide,
+                masked->UseWithNewType(TyInt64, m_func),
                 IR::IntConstOpnd::New(BITFIELD(0, 32), TyMachReg, m_func), m_func);
             instr->InsertBefore(widen);
             LegalizeMD::LegalizeInstr(widen);
@@ -3585,7 +3615,8 @@ LowererMD::Simd128LowerShift(IR::Instr *instr)
     else if (is64Bit)
     {
         shiftScalar64 = IR::RegOpnd::New(TyInt64, m_func);
-        IR::Instr *widen = IR::Instr::New(Js::OpCode::UBFX, shiftScalar64, masked,
+        IR::Instr *widen = IR::Instr::New(Js::OpCode::UBFX, shiftScalar64,
+            masked->UseWithNewType(TyInt64, m_func),
             IR::IntConstOpnd::New(BITFIELD(0, 32), TyMachReg, m_func), m_func);
         instr->InsertBefore(widen);
         LegalizeMD::LegalizeInstr(widen);
@@ -3816,7 +3847,7 @@ LowererMD::Simd128AsmJsLowerLoadElem(IR::Instr * instr)
             // rationale as LowerWasmArrayBoundsCheck).
             extIndex = IR::RegOpnd::New(TyInt64, m_func);
             IR::Instr *ubfx = IR::Instr::New(Js::OpCode::UBFX, extIndex,
-                indexOpnd->UseWithNewType(TyInt32, m_func),
+                indexOpnd->UseWithNewType(TyInt64, m_func),
                 IR::IntConstOpnd::New(BITFIELD(0, 32), TyMachReg, m_func, true), m_func);
             helperLabel->InsertBefore(ubfx);
             LegalizeMD::LegalizeInstr(ubfx);
@@ -3827,7 +3858,8 @@ LowererMD::Simd128AsmJsLowerLoadElem(IR::Instr * instr)
         {
             cmpOpnd = constEndOff;
         }
-        m_lowerer->InsertCompareBranch(cmpOpnd, instr->UnlinkSrc2(), Js::OpCode::BrGt_A, true, helperLabel, helperLabel);
+        IR::Opnd *arrayLenOpnd = ZeroExtendToInt64(instr->UnlinkSrc2(), helperLabel, m_func);
+        m_lowerer->InsertCompareBranch(cmpOpnd, arrayLenOpnd, Js::OpCode::BrGt_A, true, helperLabel, helperLabel);
         Lowerer::InsertBranch(Js::OpCode::Br, loadLabel, helperLabel);
         // SIMD OOB load is a trap (mirrors x64 LowerAsmJsLdElemHelper
         // isSimdLoad). Insert at loadLabel so the call lands at the end of
@@ -3842,7 +3874,7 @@ LowererMD::Simd128AsmJsLowerLoadElem(IR::Instr * instr)
         {
             extIndex = IR::RegOpnd::New(TyInt64, m_func);
             IR::Instr *ubfx = IR::Instr::New(Js::OpCode::UBFX, extIndex,
-                indexOpnd->UseWithNewType(TyInt32, m_func),
+                indexOpnd->UseWithNewType(TyInt64, m_func),
                 IR::IntConstOpnd::New(BITFIELD(0, 32), TyMachReg, m_func, true), m_func);
             instr->InsertBefore(ubfx);
             LegalizeMD::LegalizeInstr(ubfx);
@@ -3893,7 +3925,7 @@ LowererMD::Simd128AsmJsLowerStoreElem(IR::Instr * instr)
         {
             extIndex = IR::RegOpnd::New(TyInt64, m_func);
             IR::Instr *ubfx = IR::Instr::New(Js::OpCode::UBFX, extIndex,
-                indexOpnd->UseWithNewType(TyInt32, m_func),
+                indexOpnd->UseWithNewType(TyInt64, m_func),
                 IR::IntConstOpnd::New(BITFIELD(0, 32), TyMachReg, m_func, true), m_func);
             helperLabel->InsertBefore(ubfx);
             LegalizeMD::LegalizeInstr(ubfx);
@@ -3904,7 +3936,8 @@ LowererMD::Simd128AsmJsLowerStoreElem(IR::Instr * instr)
         {
             cmpOpnd = constEndOff;
         }
-        m_lowerer->InsertCompareBranch(cmpOpnd, instr->UnlinkSrc2(), Js::OpCode::BrGt_A, true, helperLabel, helperLabel);
+        IR::Opnd *arrayLenOpnd = ZeroExtendToInt64(instr->UnlinkSrc2(), helperLabel, m_func);
+        m_lowerer->InsertCompareBranch(cmpOpnd, arrayLenOpnd, Js::OpCode::BrGt_A, true, helperLabel, helperLabel);
         Lowerer::InsertBranch(Js::OpCode::Br, storeLabel, helperLabel);
         // SIMD OOB store is a trap (mirrors x64 LowerAsmJsStElemHelper
         // isSimdStore). Insert at storeLabel so the call lands at the end
@@ -3919,7 +3952,7 @@ LowererMD::Simd128AsmJsLowerStoreElem(IR::Instr * instr)
         {
             extIndex = IR::RegOpnd::New(TyInt64, m_func);
             IR::Instr *ubfx = IR::Instr::New(Js::OpCode::UBFX, extIndex,
-                indexOpnd->UseWithNewType(TyInt32, m_func),
+                indexOpnd->UseWithNewType(TyInt64, m_func),
                 IR::IntConstOpnd::New(BITFIELD(0, 32), TyMachReg, m_func, true), m_func);
             instr->InsertBefore(ubfx);
             LegalizeMD::LegalizeInstr(ubfx);
@@ -7767,8 +7800,8 @@ LowererMD::GenerateFastRecyclerAlloc(size_t allocSize, IR::RegOpnd* newObjDst, I
 void
 LowererMD::GenerateClz(IR::Instr * instr)
 {
-    Assert(instr->GetSrc1()->IsIntegral32());
-    Assert(IRType_IsNativeInt(instr->GetDst()->GetType()));
+    Assert(instr->GetSrc1()->IsInt32() || instr->GetSrc1()->IsUInt32() || instr->GetSrc1()->IsInt64() || instr->GetSrc1()->IsUint64());
+    Assert(instr->GetDst()->IsInt32() || instr->GetDst()->IsUInt32() || instr->GetDst()->IsInt64() || instr->GetDst()->IsUint64());
     instr->m_opcode = Js::OpCode::CLZ;
     LegalizeMD::LegalizeInstr(instr);
 }
@@ -7776,8 +7809,8 @@ LowererMD::GenerateClz(IR::Instr * instr)
 void
 LowererMD::GenerateCtz(IR::Instr * instr)
 {
-    Assert(instr->GetSrc1()->IsInt32() || instr->GetSrc1()->IsUInt32() || instr->GetSrc1()->IsInt64());
-    Assert(instr->GetDst()->IsInt32() || instr->GetDst()->IsUInt32() || instr->GetDst()->IsInt64());
+    Assert(instr->GetSrc1()->IsInt32() || instr->GetSrc1()->IsUInt32() || instr->GetSrc1()->IsInt64() || instr->GetSrc1()->IsUint64());
+    Assert(instr->GetDst()->IsInt32() || instr->GetDst()->IsUInt32() || instr->GetDst()->IsInt64() || instr->GetDst()->IsUint64());
     // ARM64 has no ctz; ctz(x) = clz(rbit(x)). RBIT reverses bit order so
     // trailing zeros become leading zeros; zero maps correctly (rbit(0)=0, clz(0)=width).
     IR::Opnd *src = instr->GetSrc1();
@@ -7789,7 +7822,7 @@ LowererMD::GenerateCtz(IR::Instr * instr)
     IR::Instr *rbitInstr = IR::Instr::New(Js::OpCode::RBIT, reversed, src->UseWithNewType(regType, m_func), m_func);
     instr->InsertBefore(rbitInstr);
     LegalizeMD::LegalizeInstr(rbitInstr);
-    instr->SetSrc1(reversed);
+    instr->ReplaceSrc1(reversed);
     instr->m_opcode = Js::OpCode::CLZ;
     LegalizeMD::LegalizeInstr(instr);
 }
@@ -7797,8 +7830,8 @@ LowererMD::GenerateCtz(IR::Instr * instr)
 void
 LowererMD::GeneratePopCnt(IR::Instr * instr)
 {
-    Assert(instr->GetSrc1()->IsInt32() || instr->GetSrc1()->IsUInt32() || instr->GetSrc1()->IsInt64());
-    Assert(instr->GetDst()->IsInt32() || instr->GetDst()->IsUInt32() || instr->GetDst()->IsInt64());
+    Assert(instr->GetSrc1()->IsInt32() || instr->GetSrc1()->IsUInt32() || instr->GetSrc1()->IsInt64() || instr->GetSrc1()->IsUint64());
+    Assert(instr->GetDst()->IsInt32() || instr->GetDst()->IsUInt32() || instr->GetDst()->IsInt64() || instr->GetDst()->IsUint64());
     // Helper-based popcount (LowerMDShared fallback path). Uses existing
     // HelperPopCnt32/64 which are implemented in the runtime and take a
     // single int arg. This avoids NEON CNT plumbing for slice 3; record
@@ -9559,7 +9592,7 @@ LowererMD::EmitIntToFloat(IR::Opnd *dst, IR::Opnd *src, IR::Instr *instrInsert)
 {
     IR::Instr *instr;
 
-    Assert(dst->IsRegOpnd() && dst->IsFloat64());
+    Assert(dst->IsRegOpnd() && dst->IsFloat());
     Assert(src->IsRegOpnd() && src->IsInt32());
 
     // Convert to Float
@@ -9572,7 +9605,7 @@ LowererMD::EmitUIntToFloat(IR::Opnd *dst, IR::Opnd *src, IR::Instr *instrInsert)
 {
     IR::Instr *instr;
 
-    Assert(dst->IsRegOpnd() && dst->IsFloat64());
+    Assert(dst->IsRegOpnd() && dst->IsFloat());
     Assert(src->IsRegOpnd() && src->IsUInt32());
 
     // Convert to Float
@@ -9620,9 +9653,19 @@ void
 LowererMD::EmitLongToInt(IR::Opnd *dst, IR::Opnd *src, IR::Instr *instrInsert)
 {
     Assert(dst->IsRegOpnd() && dst->IsInt32());
-    Assert(src->IsInt64());
-    // Truncate low 32 bits; MOV_TRUNC is the ARM64 truncating move.
-    IR::Instr *instr = IR::Instr::New(Js::OpCode::MOV_TRUNC, dst, src, instrInsert->m_func);
+    Assert(src->IsInt64() || src->IsUint64());
+    IR::RegOpnd *srcReg;
+    if (src->IsRegOpnd())
+    {
+        srcReg = src->AsRegOpnd();
+    }
+    else
+    {
+        srcReg = IR::RegOpnd::New(TyInt64, m_func);
+        Lowerer::InsertMove(srcReg, src, instrInsert);
+    }
+    // Truncate low 32 bits; MOV_TRUNC expects matching 32-bit operands in EncoderMD.
+    IR::Instr *instr = IR::Instr::New(Js::OpCode::MOV_TRUNC, dst, srcReg->UseWithNewType(TyInt32, instrInsert->m_func), instrInsert->m_func);
     instrInsert->InsertBefore(instr);
     LegalizeMD::LegalizeInstr(instr);
 }

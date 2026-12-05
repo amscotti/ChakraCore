@@ -290,6 +290,15 @@ struct NodeEnv {
     JsValueRef arraybuffer_detached_getter = JS_INVALID_REFERENCE;
     JsValueRef dataview_buffer_getter = JS_INVALID_REFERENCE;
     JsValueRef dataview_byte_offset_getter = JS_INVALID_REFERENCE;
+    JsValueRef weakmap_ctor = JS_INVALID_REFERENCE;
+    JsValueRef weakmap_get = JS_INVALID_REFERENCE;
+    JsValueRef weakmap_set = JS_INVALID_REFERENCE;
+    JsValueRef weakset_ctor = JS_INVALID_REFERENCE;
+    JsValueRef weakset_add = JS_INVALID_REFERENCE;
+    JsValueRef weakset_has = JS_INVALID_REFERENCE;
+    JsValueRef class_brand_map = JS_INVALID_REFERENCE;
+    JsValueRef symbol_to_primitive = JS_INVALID_REFERENCE;
+    JsValueRef reflect_delete_property = JS_INVALID_REFERENCE;
   };
   CachedIntrinsics cached_intrinsics{};
 };
@@ -513,6 +522,22 @@ CHAKRA_NODEAPI_HIDDEN
 JsValueRef GetCachedDataViewBufferGetter(napi_env env);
 CHAKRA_NODEAPI_HIDDEN
 JsValueRef GetCachedDataViewByteOffsetGetter(napi_env env);
+
+struct ClassBrandIntrinsics {
+  JsValueRef brand_map = JS_INVALID_REFERENCE;
+  JsValueRef wm_get = JS_INVALID_REFERENCE;
+  JsValueRef wm_set = JS_INVALID_REFERENCE;
+  JsValueRef ws_ctor = JS_INVALID_REFERENCE;
+  JsValueRef ws_add = JS_INVALID_REFERENCE;
+  JsValueRef ws_has = JS_INVALID_REFERENCE;
+};
+CHAKRA_NODEAPI_HIDDEN
+bool GetClassBrandIntrinsics(napi_env env, bool create_map,
+                             ClassBrandIntrinsics* out);
+CHAKRA_NODEAPI_HIDDEN
+JsValueRef GetCachedSymbolToPrimitive(napi_env env);
+CHAKRA_NODEAPI_HIDDEN
+JsValueRef GetCachedReflectDeleteProperty(napi_env env);
 
 } /* namespace nodeapi */
 

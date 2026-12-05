@@ -13,7 +13,7 @@
 
 ## 0A. Phase-4 (`G0-phase4`) Single-Pass Linux x64 Revalidation Runbook
 
-Run from the repository root on **Ubuntu 24.04 x86_64** (`x86_64-linux-gnu`, glibc `2.39`, ICU `74`, `libicu-dev binutils clang make`, pinned Node `v22.22.3`, Zig `0.17.0` via `mise exec --`; on non-Ubuntu-24.04 hosts add `-Dglibc=<M.m> -Dicu-major=<N> -Dicu-include=<dir> -Dicu-libdir=<dir>` per §2). Stop at the first unexpected failure and record all results in [b4-linux-run.md](b4-linux-run.md).
+Run from the repository root on **Ubuntu 24.04 x86_64** (`x86_64-linux-gnu`, glibc `2.39`, ICU `74`, `libicu-dev binutils clang make`, pinned Node `v26.5.0`, Zig `0.17.0` via `mise exec --`; on non-Ubuntu-24.04 hosts add `-Dglibc=<M.m> -Dicu-major=<N> -Dicu-include=<dir> -Dicu-libdir=<dir>` per §2). Stop at the first unexpected failure and record all results in [b4-linux-run.md](b4-linux-run.md).
 
 1. **Step 1 — Portable `StyleChecks` & Bytecode-Header Purity:**
    ```sh
@@ -99,7 +99,7 @@ Run from the repository root on **Ubuntu 24.04 x86_64** (`x86_64-linux-gnu`, gli
    Also run `I1`/`I2`/`C3.1`/`Q1.5`/`Q3` tests under `./out/sanitize-{address,undefined}/bin/ch -CollectGarbage`, and under TSan run `bash test/nodeapi/probes/run_host_async_probe.sh` and `./out/sanitize-thread/bin/ch test/es7/s6-growable-cross-agent.js`.
    Expected: ASan & UBSan clean (`27+` legs incl. `nodeapi:v10_multi_addon_probe`, `nodeapi:stub_provider` via `dlsym` + `dlopen`-only linkage, instrumented `u8a_codec.o`, explicit `EncodeOpCode<MediumLayout>`/`<LargeLayout>`, and all Phase-4 legs; §§32-33 landed the `tools/build/linux.zig` sanitizer `--profile`, `check_metadata_linux.py` per-member archive, `test-timer-cancel.cpp` `<cstring>`, and `ch-nodeapi` fixes, [open-cards.md](open-cards.md) §§32-33); keep Linux TSan (`9/24` failing, `27` GC-level reports on the prior branch) explicitly open without masking concurrent-GC paths with blanket suppressions (§30).
 
-7. **Step 7 — Node-API v10 Stack (`161` Exports, `19/19` Probes, `--addon`, `52/17/0` C Matrix):**
+7. **Step 7 — Node-API v10 Stack (`161` Exports, `19/19` Probes, `--addon`, `43/27/0` C Matrix):**
    ```sh
    mise exec -- zig build libChakraNodeApi ch-nodeapi check-nodeapi
    export SKIP_BUILD=1
@@ -113,8 +113,8 @@ Run from the repository root on **Ubuntu 24.04 x86_64** (`x86_64-linux-gnu`, gli
    python3 test/nodeapi/run_matrix.py --suite all --host ch-nodeapi
    python3 test/nodeapi/run_node_addon_api_matrix.py --hosts both
    ```
-   (Verify `node --version` is pinned `v22.22.3`; smoke repeatable multi-addon `--addon` loading via `tools/nodeapi/addons/hello_world.node` + `promise_probe.node` or `run_v10_multi_addon_probe.sh`.)
-   Expected: `check-nodeapi` **`161`** exports (`155` `napi_*`/`node_api_*` + `6` host); `19/19` `run_*_probe.sh` + `run_probe.sh` ALL PASS; `REPEATS=5` stress ALL PASS; `run_matrix.py` **`52 pass / 17 skip / 0 fail`**; `run_node_addon_api_matrix.py` **`52 pass / 61 skip / 6 fail`** (only the 6 documented PR-12 `test/object/*` V8 error-text diffs).
+   (Verify `node --version` is pinned `v26.5.0`; smoke repeatable multi-addon `--addon` loading via `tools/nodeapi/addons/hello_world.node` + `promise_probe.node` or `run_v10_multi_addon_probe.sh`.)
+   Expected: `check-nodeapi` **`161`** exports (`155` `napi_*`/`node_api_*` + `6` host); `19/19` `run_*_probe.sh` + `run_probe.sh` ALL PASS; `REPEATS=5` stress ALL PASS; `run_matrix.py` **`43 pass / 27 skip / 0 fail`**; `run_node_addon_api_matrix.py` **`52 pass / 61 skip / 6 fail`** (only the 6 documented PR-12 `test/object/*` V8 error-text diffs).
 
 8. **Step 8 — Deterministic Release Packaging (`package` & `check-package`):**
    ```sh

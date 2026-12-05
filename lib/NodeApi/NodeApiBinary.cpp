@@ -27,11 +27,10 @@
 //     + 268-298), which is indistinguishable from a zero-length attached
 //     buffer (also NULL/0). See the detached-evidence comment on
 //     IsDetachedViaProperty.
-//   - BigInt64/BigUint64 typed arrays wire directly to JsRT's
-//     `JsArrayTypeBigInt64` and `JsArrayTypeBigUint64` via
-//     `JsCreateTypedArray`, `JsGetTypedArrayInfo`, and
-//     `JsGetTypedArrayStorage(..., &elemSize)`. `JsArrayTypeFloat16` has no
-//     N-API v8 enum counterpart and returns `napi_generic_failure` cleanly.
+//   - BigInt64/BigUint64/Float16 typed arrays wire directly to JsRT's
+//     `JsArrayTypeBigInt64`, `JsArrayTypeBigUint64`, and
+//     `JsArrayTypeFloat16` via `JsCreateTypedArray`, `JsGetTypedArrayInfo`,
+//     and `JsGetTypedArrayStorage(..., &elemSize)`.
 //
 // Ownership records (memory-management.md section 3; plan section 3.7/3.4 R4):
 //
@@ -494,6 +493,7 @@ bool NapiTypeToJs(napi_typedarray_type n, JsTypedArrayType* out) {
     case napi_float64_array: *out = JsArrayTypeFloat64; return true;
     case napi_bigint64_array: *out = JsArrayTypeBigInt64; return true;
     case napi_biguint64_array: *out = JsArrayTypeBigUint64; return true;
+    case napi_float16_array: *out = JsArrayTypeFloat16; return true;
     default: return false;
   }
 }
@@ -511,7 +511,7 @@ bool JsTypeToNapi(JsTypedArrayType j, napi_typedarray_type* out) {
     case JsArrayTypeFloat64: *out = napi_float64_array; return true;
     case JsArrayTypeBigInt64: *out = napi_bigint64_array; return true;
     case JsArrayTypeBigUint64: *out = napi_biguint64_array; return true;
-    case JsArrayTypeFloat16: return false;  // No N-API v8 counterpart.
+    case JsArrayTypeFloat16: *out = napi_float16_array; return true;
     default: return false;
   }
 }
@@ -912,7 +912,7 @@ napi_status NAPI_CDECL napi_create_typedarray(napi_env env,
   std::memcpy(&raw_type, &type, sizeof(raw_type));
   JsTypedArrayType jsType = JsArrayTypeUint8;
   if (raw_type < static_cast<RawType>(napi_int8_array) ||
-      raw_type > static_cast<RawType>(napi_biguint64_array) ||
+      raw_type > static_cast<RawType>(napi_float16_array) ||
       !NapiTypeToJs(static_cast<napi_typedarray_type>(raw_type), &jsType)) {
     nodeapi::SetLastError(env, napi_invalid_arg,
                           "create_typedarray: bad type");

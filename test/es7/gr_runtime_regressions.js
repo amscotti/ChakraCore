@@ -440,6 +440,122 @@ check(smallLike[0] === 1 && smallLike[1] === 2 && smallLike[2] === 3, "GR-RT8: n
         "GR-FE8: subsequent non-throwing call reads current .prototype");
 })();
 
+// --- GR-RT5: String.prototype.toLocaleLowerCase / toLocaleUpperCase (ECMA-402) ---
+(function testGRRT5() {
+    check(String.prototype.toLocaleLowerCase.length === 0,
+        "GR-RT5: toLocaleLowerCase.length === 0");
+    check(String.prototype.toLocaleUpperCase.length === 0,
+        "GR-RT5: toLocaleUpperCase.length === 0");
+
+    // Turkish ("tr", region/extension tags, locale array, Intl.Locale)
+    check("I".toLocaleLowerCase("tr") === "\u0131",
+        "GR-RT5: Turkish I -> dotless i");
+    check("I".toLocaleLowerCase("tr-TR") === "\u0131",
+        "GR-RT5: tr-TR I -> dotless i");
+    check("I".toLocaleLowerCase("tr-u-ca-gregory") === "\u0131",
+        "GR-RT5: tr-u-ca-gregory I -> dotless i");
+    check("I".toLocaleLowerCase(["tr", "en"]) === "\u0131",
+        "GR-RT5: ['tr','en'] selects tr");
+    check("I".toLocaleLowerCase(["en", "tr"]) === "i",
+        "GR-RT5: ['en','tr'] selects en");
+    check("I".toLocaleLowerCase("und") === "i",
+        "GR-RT5: und selects root");
+    if (typeof Intl === "object" && typeof Intl.Locale === "function") {
+        check("I".toLocaleLowerCase(new Intl.Locale("tr")) === "\u0131",
+            "GR-RT5: Intl.Locale('tr') direct");
+        check("i".toLocaleUpperCase([new Intl.Locale("tr")]) === "\u0130",
+            "GR-RT5: [Intl.Locale('tr')] upper i -> dotted I");
+    }
+    check("\u0130".toLocaleLowerCase("tr") === "i",
+        "GR-RT5: Turkish dotted I -> i");
+    check("I\u0307".toLocaleLowerCase("tr") === "i",
+        "GR-RT5: Turkish I+dot-above -> i");
+    check("i".toLocaleUpperCase("tr") === "\u0130",
+        "GR-RT5: Turkish i -> dotted I");
+    check("\u0131".toLocaleUpperCase("tr") === "I",
+        "GR-RT5: Turkish dotless i -> I");
+
+    // Azerbaijani
+    check("I".toLocaleLowerCase("az") === "\u0131",
+        "GR-RT5: Azerbaijani I -> dotless i");
+    check("i".toLocaleUpperCase("az-Latn-AZ") === "\u0130",
+        "GR-RT5: Azerbaijani i -> dotted I");
+
+    // Lithuanian
+    check("I\u0300".toLocaleLowerCase("lt") === "i\u0307\u0300",
+        "GR-RT5: Lithuanian I+grave lower");
+    check("i\u0307\u0300".toLocaleUpperCase("lt-LT") === "I\u0300",
+        "GR-RT5: Lithuanian i+dot+grave upper");
+
+    // Greek
+    check("\u03AC".toLocaleUpperCase("el") === "\u0391",
+        "GR-RT5: Greek alpha+tonos upper");
+    check("\u0390".toLocaleUpperCase("el-GR") === "\u03AA",
+        "GR-RT5: Greek iota+dialytika+tonos upper");
+    check("\u03B0".toLocaleUpperCase("el") === "\u03AB",
+        "GR-RT5: Greek upsilon+dialytika+tonos upper");
+
+    // Root/expansion/contraction contrast
+    check("\u00DF".toLocaleUpperCase("de") === "SS",
+        "GR-RT5: German sharp s upper -> SS");
+    check("\u0130".toLocaleLowerCase("en") === "i\u0307",
+        "GR-RT5: English dotted I -> i+dot-above");
+
+    // Spec errors & evaluation ordering (including empty string `this`)
+    checkThrows(RangeError, function () {
+        "".toLocaleLowerCase("not_a_locale");
+    }, "GR-RT5: empty string validates locale tag (lower)");
+    checkThrows(RangeError, function () {
+        "".toLocaleUpperCase("not_a_locale");
+    }, "GR-RT5: empty string validates locale tag (upper)");
+    checkThrows(TypeError, function () {
+        "".toLocaleLowerCase(null);
+    }, "GR-RT5: null locales throws TypeError");
+    checkThrows(TypeError, function () {
+        "".toLocaleUpperCase([123]);
+    }, "GR-RT5: non-string element in locales throws TypeError");
+    check("".toLocaleUpperCase(123) === "",
+        "GR-RT5: numeric locales coerces to empty requestedLocales");
+    checkThrows(TypeError, function () {
+        String.prototype.toLocaleLowerCase.call(null, "not_a_locale");
+    }, "GR-RT5: RequireObjectCoercible(this) precedes locale validation");
+
+    var order = [];
+    var thisObj = {
+        toString: function () {
+            order.push("this");
+            return ["III", "III"].join("");
+        }
+    };
+    var localeArg = {
+        length: 1,
+        get 0() {
+            order.push("locales");
+            if (typeof CollectGarbage === "function") {
+                CollectGarbage();
+            }
+            return "tr";
+        }
+    };
+    var orderRes = String.prototype.toLocaleLowerCase.call(thisObj, localeArg);
+    check(order.join(",") === "this,locales",
+        "GR-RT5: this coerced before locales getter");
+    check(orderRes === "\u0131\u0131\u0131\u0131\u0131\u0131",
+        "GR-RT5: non-interned string survives GC during locales getter");
+
+    // Hot JIT loop exercising HelperString_ToLocale{Lower,Upper}Case
+    for (var i = 0; i < 200; i++) {
+        if ("I".toLocaleLowerCase("tr") !== "\u0131") {
+            check(false, "GR-RT5: hot loop toLocaleLowerCase failed at " + i);
+            break;
+        }
+        if ("i".toLocaleUpperCase("tr") !== "\u0130") {
+            check(false, "GR-RT5: hot loop toLocaleUpperCase failed at " + i);
+            break;
+        }
+    }
+})();
+
 if (typeof CollectGarbage === "function") {
     CollectGarbage();
 }

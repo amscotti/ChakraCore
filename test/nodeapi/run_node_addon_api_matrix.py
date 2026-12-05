@@ -496,11 +496,11 @@ def gate_lock_command(*args: str) -> list[str]:
     return cmd_args
 
 
-PINNED_NODE_VERSION = "22.22.3"
+PINNED_NODE_VERSION = "26.5.0"
 
 
 def _find_mise_pinned_node(version: str) -> Path | None:
-    """Resolve the pinned Node binary installed by mise (e.g. node@22.22.3)."""
+    """Resolve the pinned Node binary installed by mise (e.g. node@26.5.0)."""
     mise_bin = shutil.which("mise")
     if not mise_bin:
         return None
@@ -678,7 +678,7 @@ def main() -> int:
                         help="only run entries whose test id contains SUBSTR")
     parser.add_argument("--node", default=None,
                         help="Node binary for the differential "
-                             "(default: mise Node 22.22.3, then 'node')")
+                             "(default: mise Node 26.5.0, then 'node')")
     parser.add_argument("--results", default=None,
                         help=f"results JSON file (default: {DEFAULT_RESULTS})")
     parser.add_argument("--timeout", type=int, default=60,
@@ -796,7 +796,7 @@ def main() -> int:
                     rec.update(status="skip", reason=PROVIDER_GAP,
                                detail="node binary not found (set "
                                       "NODEAPI_NODE or install mise Node "
-                                      "22.22.3)")
+                                      "26.5.0)")
                 else:
                     try:
                         code, out, err = run_node_direct(node, driver,

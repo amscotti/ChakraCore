@@ -1229,6 +1229,19 @@ struct PumpState {
   std::vector<JsValueRef> tasks; /* each JsAddRef'd */
 };
 
+// Host unhandled promise rejection tracking (GR-TL5).
+// Ownership: main script thread only; entries hold JsAddRef on promise +
+// reason until handled == true (erased) or shutdown_all releases all before
+// dispose_runtime().
+struct UnhandledRejectionEntry {
+  JsValueRef promise = JS_INVALID_REFERENCE;
+  JsValueRef reason = JS_INVALID_REFERENCE;
+};
+
+struct UnhandledRejectionState {
+  std::vector<UnhandledRejectionEntry> entries;
+};
+
 struct PendingTask {
   void (*fn)(void*) = nullptr;
   void* arg = nullptr;
@@ -1444,6 +1457,60 @@ void promise_continuation(JsValueRef task, void* state) {
   if (JsAddRef(task, nullptr) == JsNoError) {
     pump->tasks.push_back(task);
   }
+}
+
+void CHAKRA_CALLBACK promise_rejection_tracker(JsValueRef promise,
+                                                JsValueRef reason,
+                                                bool handled,
+                                                void* callback_state) {
+  auto* state = static_cast<UnhandledRejectionState*>(callback_state);
+  if (!state || promise == JS_INVALID_REFERENCE) return;
+  if (!handled) {
+    for (const auto& entry : state->entries) {
+      bool eq = false;
+      if (JsStrictEquals(entry.promise, promise, &eq) == JsNoError && eq) {
+        return;
+      }
+    }
+    if (JsAddRef(promise, nullptr) != JsNoError) return;
+    if (reason != JS_INVALID_REFERENCE &&
+        JsAddRef(reason, nullptr) != JsNoError) {
+      (void)JsRelease(promise, nullptr);
+      return;
+    }
+    try {
+      state->entries.push_back(UnhandledRejectionEntry{promise, reason});
+    } catch (...) {
+      if (reason != JS_INVALID_REFERENCE) (void)JsRelease(reason, nullptr);
+      (void)JsRelease(promise, nullptr);
+    }
+  } else {
+    for (size_t i = 0; i < state->entries.size(); ++i) {
+      bool eq = false;
+      if (JsStrictEquals(state->entries[i].promise, promise, &eq) == JsNoError &&
+          eq) {
+        if (state->entries[i].reason != JS_INVALID_REFERENCE) {
+          (void)JsRelease(state->entries[i].reason, nullptr);
+        }
+        (void)JsRelease(state->entries[i].promise, nullptr);
+        state->entries.erase(state->entries.begin() +
+                             static_cast<std::ptrdiff_t>(i));
+        return;
+      }
+    }
+  }
+}
+
+std::string safe_js_to_utf8(JsValueRef v) {
+  if (v == JS_INVALID_REFERENCE) return "undefined";
+  std::string out = js_to_utf8(v);
+  bool has = false;
+  if (JsHasException(&has) == JsNoError && has) {
+    JsValueRef ignored = JS_INVALID_REFERENCE;
+    (void)JsGetAndClearException(&ignored);
+    return "<unprintable rejection reason>";
+  }
+  return out;
 }
 
 // Run queued promise tasks, FIFO host post_task items, and JsIdle until quiet
@@ -1746,6 +1813,7 @@ int main(int argc, char** argv) {
   // alongside `HostLoopState::task_queue` after each JsRun / between
   // registration and teardown.
   PumpState pump;
+  UnhandledRejectionState unhandled;
 
   // --- Load provider RTLD_GLOBAL (PR-3) ---
   if (cfg.provider_path.empty()) {
@@ -1813,6 +1881,7 @@ int main(int argc, char** argv) {
   // callback cleanly without clobbering it. Wire real off-thread post_work,
   // FIFO post_task, cancel_work, and ref_loop/unref_loop host services.
   JsSetPromiseContinuationCallback(promise_continuation, &pump);
+  JsSetHostPromiseRejectionTracker(promise_rejection_tracker, &unhandled);
 
   chakra_nodeapi_host_services services = {};
   services.post_task = host_post_task;
@@ -1874,6 +1943,16 @@ int main(int argc, char** argv) {
     }
 
     bool joined = shutdown_host_loop(host_loop, exit_code == 0);
+    JsSetHostPromiseRejectionTracker(nullptr, nullptr);
+    for (const auto& entry : unhandled.entries) {
+      if (entry.reason != JS_INVALID_REFERENCE) {
+        JsRelease(entry.reason, nullptr);
+      }
+      if (entry.promise != JS_INVALID_REFERENCE) {
+        JsRelease(entry.promise, nullptr);
+      }
+    }
+    unhandled.entries.clear();
     JsSetPromiseContinuationCallback(nullptr, nullptr);
     for (JsValueRef t : pump.tasks) {
       if (t != JS_INVALID_REFERENCE) JsRelease(t, nullptr);
@@ -2187,6 +2266,15 @@ int main(int argc, char** argv) {
         break;
       }
     }
+  }
+
+  if (run_rc == 0 && !unhandled.entries.empty()) {
+    for (const auto& entry : unhandled.entries) {
+      std::string msg = safe_js_to_utf8(entry.reason);
+      std::fprintf(stderr, "ch-nodeapi: unhandled promise rejection: %s\n",
+                   msg.c_str());
+    }
+    run_rc = 1;
   }
 
   return shutdown_all(run_rc);

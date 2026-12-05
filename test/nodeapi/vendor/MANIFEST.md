@@ -9,21 +9,165 @@ sources it needs live in `test/nodeapi/shims/` (ours, not upstream).
 
 | Asset set | Origin | Node version |
 |---|---|---|
-| `js-native-api/` (native sources, JS runners, `binding.gyp`, `common.h`/`common-inl.h`/`entry_point.h`, `testcfg.py`, `LICENSE`) | nodejs/node commit `fdfa0ff0dbaf0fbf4d7d6d89a2ab807f3177fa5c` (tag `v22.22.3`), `https://github.com/nodejs/node/tree/v22.22.3/test/js-native-api` | 22.22.3 (same pinned release as `include/nodeapi/`) |
-| `examples/` (`napi/` variants only, original `src/` paths preserved, plus `LICENSE.md`) | nodejs/node-addon-examples commit `1e4f284f30ed0ac40ec216bdf93ab12f726039a3`, `https://github.com/nodejs/node-addon-examples` | n/a (C-API examples) |
+| `js-native-api/.gitignore` | `27074bba2b4ff8badebc2e75dcf7d513ddd12a91da7b665772d6f4a6a42e817f` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/2_function_arguments/2_function_arguments.c` | `8ce7be221d838ef67fd491437916130a60d02c92a3f75489e0c396730fa8041d` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/2_function_arguments/binding.gyp` | `f47faaff1d45b1b7a25236709762cffd22af1cabfd345020e489f7926759d674` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/2_function_arguments/test.js` | `07fe2dbbf28926ceeabc301f756708537eddc3a50fc619101d96c77723082f30` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/3_callbacks/3_callbacks.c` | `9fc32111d044d31bd92a593a56a14f3af9576c0ea0eaceb57ce16a20976ef9e0` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/3_callbacks/binding.gyp` | `66cb54a2ab54876831eb8561637a68b50645115596739fd415b4d8c8dbd39660` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/3_callbacks/test.js` | `09293ed44e4fb773a76f133b378d2144b9b0455093026c33a0165796996b58c6` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/4_object_factory/4_object_factory.c` | `4c79fd2bffc3a8bf180d3508a27ce1feb4ab8765038f00d08ba9555bfd4851d7` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/4_object_factory/binding.gyp` | `094b31d264ee522aded4b87e0f4ab8c17bab0965437b640a95f34e3d0d398ee6` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/4_object_factory/test.js` | `8de5b177f88c709e88ee2a092abb8d0beaa25b9d27c53da5410ba4799e8b096a` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/5_function_factory/5_function_factory.c` | `b6bb82796b74ed399bca62b65d55da5be36417a70dc5f497454dec60854df6e7` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/5_function_factory/binding.gyp` | `0808fe6890904da82d0956e84541f32fe8d0a676c781610d76820bcd8c766b97` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/5_function_factory/test.js` | `e377215b3728dbe4845eeb99158d97819688af2812b9924eeae63ed88769b627` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/6_object_wrap/binding.gyp` | `098afb39291fc4aebd373fd3ed0a9df68edcad1930eb577e1bf7632427371e0a` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/6_object_wrap/myobject.cc` | `956e7335da2a8b88beec2cc22cb0451604ee4698f0c6192431b41c46f61eecee` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/6_object_wrap/myobject.h` | `ab0e131bb0f750087a8f0efb737215904b63e64fdeaafdcb88cbe4a824fe5140` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/6_object_wrap/nested_wrap.cc` | `f49a6f6c01b066a2e664a7a45c27070c8221498e38f24ab7b8a4860ab0e07f7b` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/6_object_wrap/nested_wrap.h` | `e1b62ddfae8ac5c1148b968206c73191d708c9f83cccab278f060026c588ed0c` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/6_object_wrap/nested_wrap.js` | `e6ee38ced2cd1ad1dc5db7b05418d5bf6f0564b531bb9f6075e70101a3901478` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/6_object_wrap/test-basic-finalizer.js` | `33e1b4f8a5568f126d34ca30af10cc96ee861744bddef52bea881422e120b91b` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/6_object_wrap/test-object-wrap-ref.js` | `b67d420d0321a4f4df4455f32d854189065fc9507eefb8b67871622484804383` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/6_object_wrap/test.js` | `81b2a17302d1c913151c738ed80326a62bbf9cb8c20dca79b34b39bc4baf2b1f` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/7_factory_wrap/7_factory_wrap.cc` | `e07e195231a9a807ad39e775240136ce44aea3929200cad5bbe9e99fcbbf8e00` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/7_factory_wrap/binding.gyp` | `15b728c21648a6b3831986bd6bfeed1ba7a5c16bd07bb3d30d2405a7d50d2bca` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/7_factory_wrap/myobject.cc` | `d977e7270b9fceaf9b5307241d4825bf2176d968d4414453af6724da4be6592d` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/7_factory_wrap/myobject.h` | `8f5154f31fde8aa563ec7c70d506364810f9a22061ed80194dbf82da9c055a1d` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/7_factory_wrap/test.js` | `5c8fbb9f6a32f9e3838ecbdc49aea5e6063970fb31d37fe447b82dbbbcdd0a03` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/8_passing_wrapped/8_passing_wrapped.cc` | `9eb1a132c33f9346a991abc5c0304b1b5fc8854a4736f48e6340b79d0c92c4ca` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/8_passing_wrapped/binding.gyp` | `540c980583157d052dd5ce0735f28dc1365735085f0de1d47c5e6d21767d93c4` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/8_passing_wrapped/myobject.cc` | `4fa4c7a130060c5656ccff2cea59684bf5d7cf4c0a1e2a6f839ecdeecc4433da` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/8_passing_wrapped/myobject.h` | `935b95b281326a11971681250aafc328b0c704cc0d82e2dcf9316fdbcb2be6c6` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/8_passing_wrapped/test.js` | `9a9389285334d29bb8967f9ba52de0569d4ce4148c7fa9fba44e8651a8540fb1` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/LICENSE` | `148eacf7863ef4329224a29398623077200a27194aa075569faf4a0a85566ca5` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/common-inl.h` | `cf88560187040541c9e144974f92247c7de093980495faff75487426a741dfd7` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/common.h` | `98404bfb5411054608cc0516e46585331233dd31714336ed33538b1842ca6344` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/entry_point.h` | `4a679af218acb2cad7f602d5c1c793b1fdd5b3fdf2e89907c4f904c0b5d999dc` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_array/binding.gyp` | `55b09acff909f311e8a19aa1ec7311ecf2850b282690d0a585a1590f92917cb3` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_array/test.js` | `00728a00b6bc665e53a3ac989092ae4f5a683b2f1e7780f0f979e3b40137f851` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_array/test_array.c` | `4dd6e92c9b0a40d71efd2356aa37dc0796e7c8956d85d13283673b4ff05447ad` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_bigint/binding.gyp` | `5774e5788e6049f3a40565506c7e3b67d5dc68dd3886b5b893088cac0e6ee866` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_bigint/test.js` | `8cf8c21fd5c131f3c70c7c3c27c1e2d0557b5fb74d1349904710c333eaed13c7` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_bigint/test_bigint.c` | `a8a21a60801e71fd4ee891095685e4851a25d70453ba78043607294d46a54ddc` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_cannot_run_js/binding.gyp` | `7e03258f341386baa19ef27ffa7324a8b763e4749f9d1fafa26cc2ef66b63e1c` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_cannot_run_js/test.js` | `4927101369599ba21dbf3ce6a53d5f3032744f55a0143b4f324e182b2e4fc76b` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_cannot_run_js/test_cannot_run_js.c` | `f02b9a82103fdd203fec06aec84a90c927f4090bce4369d16d7267d12015b539` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_constructor/binding.gyp` | `5285c1e9ae6e10698e5ecdb729171fbd542965214aae58cdb334157a7ea5fe78` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_constructor/test.js` | `aac572faf7b07da05d3da1193a3702a165fbe36047955181bd25f6537b290531` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_constructor/test2.js` | `affba5d1c41e2e8eea6832f3138b97a90b77ff70e87d38caaf6ca871fdabce34` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_constructor/test_constructor.c` | `f7f6e7a9021978919a8b984e0861e74b2186ac3041320deaaa0f7ee7ba74de5d` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_constructor/test_null.c` | `cd9380d4d8da8e254e96389444c38add7ed8d74ea40d500d8f47d7c6d380fb64` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_constructor/test_null.h` | `a839c5286afcbc812649bf2b705fe5393f90720e8768b998abb686ad65b5367a` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_constructor/test_null.js` | `f97faf78eeb05ead71ea30e7579a9cfb504012bfbef63de4adfacdb5c6a211c9` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_conversions/binding.gyp` | `70ed581161260886f4b217c4646cac774dbe26715a709444d48ba3423d974410` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_conversions/test.js` | `0f8b9ef25497ae6e18430d8fcc86d2e7f5d807288be1f15a504858c8c4cc1181` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_conversions/test_conversions.c` | `c669f2840b9132b8ee7846bfa71e923156ec0e180f3a150cebe00351586a85d2` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_conversions/test_null.c` | `3051e0ef7ab0db74d6639aaf2cc27bf5c965970dafa00d9dc0544fd3364cae46` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_conversions/test_null.h` | `6ec86f948694ef968214e5468e6d93e4919128c7cecdf9ff8d37ac1e5e759da3` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_dataview/binding.gyp` | `72d21e54852962b65f2596a2d3a925facf90185b1d19d2d2d5411b8df73e9e32` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_dataview/test.js` | `bca73c052c6e17eda974eecb2182843caccf121169e705a37bc6515836784952` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_dataview/test_dataview.c` | `01016063557e5b54de93c26ab76cb08171668c63ef48644cfd616756fdcdc33b` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_date/binding.gyp` | `67ee9cbbd0d349753f7a537cc63b04964015394137e5c653ae831c7b7f2dc42d` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_date/test.js` | `a243309079271a5d62a47ac5704d22763539412fb7a5a08251d0ff417c3c78a9` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_date/test_date.c` | `7c58bd5b7736d43b7223a967cd13833e3edd0984e303d1c262dd84c24e00d9f6` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_error/binding.gyp` | `8495ee2691e0a719daaa5749f12b528bca9d56b019fb3ce01becdde54159f82e` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_error/test.js` | `d952cadc8c73bcee0f514f31b7081b89dc0dd96b5de2ca17b99da92c8d5245e8` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_error/test_error.c` | `19198d705def231ba590e27a0bcabf3ef14b52066fb5c415b5f251fd95fe2408` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_exception/binding.gyp` | `16e04884fd405931648426603be9502675c005c2f2acbff95e4a3d7720172d86` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_exception/test.js` | `5c7b833a2b3f9e4b44a292ee2105adff539e51676cbcf750fa3c194a99cfd85d` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_exception/testFinalizerException.js` | `a8ded426134a8bbc1bcfb08f5aa4ca8db099a474c725c66d312a03f6e145bcf9` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_exception/test_exception.c` | `a70bdda952dc0add0b95ae89352d11373dbbbc4fc29901bdda863814c4861417` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_finalizer/binding.gyp` | `fbba0218807f908159747e231413fe6be5fabbdee42b802a643380777b581967` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_finalizer/test.js` | `53c6ea643b7114a2f5bb2afb538918e5ceb0bb4528aa093dc9040fd6f233b60a` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_finalizer/test_fatal_finalize.js` | `d73645d359354865629bb7bd623ed0bd10dbaa98c5d0c12a3d25d5f151e92c1c` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_finalizer/test_finalizer.c` | `cc260cae0bc877402563121f4c0e696097d8f52843baddc0f7cdce7cd183df5f` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_function/binding.gyp` | `9eaf8c62ecead0cc57934452f491ec6ed13c40390a20220c2311c5a1ac75e021` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_function/test.js` | `283b0657456b144be9c592a00026f3406d1896cd90518048e892bf60b8416574` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_function/test_function.c` | `267886a51df858e7665dbc51b0aab4dda88784f28561693986089f0c360fce5d` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_general/binding.gyp` | `f0172b865ebfc1fb27d471cf16e0e6b9971c3ef2b07bae4f03cc2c63faef5541` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_general/test.js` | `8b4decdf85f442e52def23a3ff111aca5c4fe636f52f166894093859d3b2b673` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_general/testEnvCleanup.js` | `58ebb9fb2cae2645285efabccfe05b4ea350da4f4f8b0486116837e9c3c3e691` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_general/testFinalizer.js` | `3041c61e529a6639c12cd09483aa637dc3bcba84567034328b80eadbc144b24f` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_general/testGlobals.js` | `93db050c00bd0bc577920742d70c4fdc801a6788014f7ba0200caab2d65d8521` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_general/testInstanceOf.js` | `632fc632a7d27af6de1606d293bf474fa12556835791ac2d9d72317de3e0cf5e` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_general/testNapiRun.js` | `e1d63f924e46251e763f26d711087ae45707f7bf35138803e9142dc8c3358959` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_general/testNapiStatus.js` | `1b3943b3e4cebac780f05db766817da3d24ea5f8a6216ce71efcd58b3f015b94` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_general/testV8Instanceof.js` | `6e9fab6c0b6b5c0dfa39d247a7921fc1f41284ef0bc18ddcf864086066c9de48` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_general/testV8Instanceof2.js` | `20f2d2276544fa3d1b4540aca0e0c8d30a52ed9def46354fa4653da215faf31d` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_general/test_general.c` | `216898189cdaf33930915e0205cea5419ad144137303dfb86d8944bd4b37fbea` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_handle_scope/binding.gyp` | `132bdfa67ef4a46f2d6cf7250f5ead4261bbb766211539902bb5b2c93d2ef62e` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_handle_scope/test.js` | `6300d0974eded93fd1855b461c2ea38a69de90e180c8a0ac2e6f64e087818e12` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_handle_scope/test_handle_scope.c` | `ee1186f7576d66a1fd2f3bd1f7650d14fa6adfa2d1c02e1d60bdacc454dfe02b` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_instance_data/binding.gyp` | `634a95269811d600344b983f3dfc58c20632450e6dd4b2d84977414cb072dfdb` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_instance_data/test.js` | `118d7d81f157640c7828f022218bdac5cc6b0ddecea6cb0ccd674fd5e672e42a` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_instance_data/test_instance_data.c` | `b51636b968da67bf05be6cd3f9ece83e75a110e071265a080544f1fcc042447d` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_new_target/binding.gyp` | `33b9e22b1b148de5d6828114e797cd31831fe5988b68d27ccc46bba6149b944e` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_new_target/test.js` | `1fe6525a4c323cb8bc9aeeb04628b1f6b6bc169f43a4c56d08b38c7b908daff7` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_new_target/test_new_target.c` | `748519dc1067bffdf731b5545bddd3a4689f58539a39edcdb1c808a08f212caa` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_number/binding.gyp` | `5797bece329c1bb2df2af0ecca7b5b41fef7765676eceaca540c10a134f4bb70` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_number/test.js` | `3691cba5fbd5723fea57a0c4c76042876a722dc31323f32aaa211612d8f625bf` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_number/test_null.c` | `20fac9844ca862da0e6a7d853f58025b455445e4f8e2df807e6a341425bfa30f` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_number/test_null.h` | `2d19ddca8f62a48e4db9df23f2e62b2b51d051459fdc8eb27413f05be26b52d6` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_number/test_null.js` | `1b0635c17e831abb3d3b95f36c12c8d7c40793d14f45e2bf76ae84ba33d3f234` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_number/test_number.c` | `6e473a1d9b8c60ba9a9e369d8570c88b9dcc4e7e7b328778fcad4e959c7a840e` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_object/binding.gyp` | `e92a4263406dd2da745e80b0388fbc12edb5c2ae599bcdf47198648fa059ca5e` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_object/test.js` | `5a83838baf31f77862ec24eb03815f3cfb174eaa9ad58f82dbe99715c0a81a61` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_object/test_exceptions.c` | `beb239688660625127b9dc48bb03c1a5143409bc0a75a684ba00dea7cad25aec` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_object/test_exceptions.js` | `5225cda74bb8e01c92102cc2236e67c647763da8ed0b85b69903c2060d69ab69` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_object/test_null.c` | `042d1e1ee1fe0a1933f795acab3a1ab64d5c288b7965abdfb194aa13896255e0` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_object/test_null.h` | `a839c5286afcbc812649bf2b705fe5393f90720e8768b998abb686ad65b5367a` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_object/test_null.js` | `d6bdf9a732306970066dc6da0288bdd77e3c25e2b82b13101e36bcc3e2fdd606` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_object/test_object.c` | `9f81a430ce0a6eae6a6c2189c7751f3a84f66f59c064d285962a2595f2adc5cb` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_promise/binding.gyp` | `672bd70748bfaf3b2df30fd5980697d2c3a6a62a2511eb0ae302ec730820cc42` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_promise/test.js` | `367d858307cd978f8240983e70543218a65c12f63ebb7e72cb1611c7d047eabd` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_promise/test_promise.c` | `b5f7108be3182e8537e73db1be07f0d3aec2b412c8d6b7e60c3ec29ac55a7623` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_properties/binding.gyp` | `c2a41cdb44a393b80a5fc2b7d403695fefa46a0c74a3351e71805f50d97eeae0` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_properties/test.js` | `9a95fee026c9cf48b0853b88c68a2fea0b8667135d32fef02a009369a54956f9` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_properties/test_properties.c` | `7faf46171e281c90c0e42f6bfe0b282ce9679b944c913a0453541cdad766be5a` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_reference/binding.gyp` | `a777c42e4810dd5c84646a28043c6d8b5db15a02e79c8273130e64b49c05aeee` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_reference/test.js` | `3fd5886d2ad7d60f42f728d13e3073b3009857c9052804cf28decd4c50796c69` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_reference/test_finalizer.c` | `b4b88e87a99b5e3f45b4547a6c228fbd10ebabebed40c2d32cc471e9a8045e92` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_reference/test_finalizer.js` | `9e384f72938bd81c19f4678e920dca0c94f6a0b8625dba7418fee4056a0cc576` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_reference/test_reference.c` | `ce2a2e881b7b0390ab7e2bb332bd21a7857ed8ba143fc450ad3efd8315e8bdbd` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_reference_double_free/binding.gyp` | `d3ba7151e61391be9b16cb639280455d123ef7994a10f571f5cbf711a10760ee` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_reference_double_free/test.js` | `93fdd5286e70fd16755bf01e81d6417435c9a3e062bc5d505aef006108cffdfd` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_reference_double_free/test_reference_double_free.c` | `9129d9bef4c402398322b7abbaf5ea4ca55cf2043ef80cea6161a7b9c3c3fe76` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_reference_double_free/test_wrap.js` | `178927e81490533deb51238a23873d1e24d03dc4279790695fbbee823c883e51` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_sharedarraybuffer/binding.gyp` | `f972ec0680ceb379411b4c19bd1f98930fddb27010e48e59d87c37801220479f` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_sharedarraybuffer/test.js` | `574a6606e448d0708cde18ecc0504563a8eef6b6acd936323db68d9bf2f2882b` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_sharedarraybuffer/test_sharedarraybuffer.c` | `d8e14c40faa96f26a0a13236962d2369d4aa9f057cc956f7cb81e5c1b77ef8cd` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_string/binding.gyp` | `ac7ffc1ca4cea072416ccaddfd011986db06af533f5afec58900217ce2817aa2` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_string/test.js` | `e138d90f5a661b0e6a118af7afe9e15486d765bc8f3872d31ef0123f7be67e69` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_string/test_null.c` | `704f03ed1b437cf293a5663745c8903d1acbca9f2b235b053e15fed8668bcff4` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_string/test_null.h` | `391627e64cba8535eb61fe919d8df43206ac2814f3964ddac40a00aabc74cec6` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_string/test_null.js` | `202e42d170ba58f05cae67afd01aef170a71fc2631c83912d4c53cf5a184adf5` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_string/test_string.c` | `cb288f80ca16f5b5b29d439292d4eb436706fd12ab58b2093ee4f48edba740e9` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_symbol/binding.gyp` | `f3de57cbd8f4b984b36654213d2c45ccf436c62b348f27edfe0f4aaeef825853` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_symbol/test1.js` | `9bbab6295551d1e4b4e4b688d237183d79d54e6272de3b2768f33f9396d640aa` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_symbol/test2.js` | `db4e7a679da33de35655af9ff782f42ec1a0717263fc3d857d4ab2f5c79798fb` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_symbol/test3.js` | `d96b349e361eed1ec36e16a3f53da17c71ec1d928d08776b165a154b411544aa` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_symbol/test_symbol.c` | `8df6b136a2bef191156e5a05c9bb5037130886b9b7e1501fb794e87270c1bea1` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_typedarray/binding.gyp` | `9152594b8c319f97ff42a8dd663e09c014957fc41f458b84cd38cd3c344df1fb` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_typedarray/test.js` | `d0bcd3db03007e56c2244c89cde4e49d845be0016f2dd07eb20f01861fd513ac` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_typedarray/test_sharedarraybuffer.js` | `a24b5d08cd8717f689c3f9d970be962b8e8d9ef29e79eff8a73b13903e8afc0c` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_typedarray/test_typedarray.c` | `3bceb96a1701a2cc8a632a7e75b3fcbb4312908a365401584280f9de593cc3ad` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/test_typedarray/test_typedarray_sharedarraybuffer.c` | `9975d03f52679cb41ad7b9327ad8a2bd5da3372161c506d5d99bd1aeaba14ea1` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
+| `js-native-api/testcfg.py` | `e2a73db3ef655254937c5800913bb98d8f949edfd9833a9da078658c58144472` | node@bebd1b8 (v26.5.0, Node 26.5.0) |
 | `node-addon-api/` (N5.3 subset only, §below: `napi.h`/`napi-inl.h` + `test/common` + selected `test/*.cc/*.js`, plus `LICENSE.md`, `common.gypi`, `test/binding.gyp`) | nodejs/node-addon-api tag `v8.9.2` commit `2faf3294972dfcb3707fd5e28d451485f19e3dad`, `https://github.com/nodejs/node-addon-api` | n/a (C++ wrapper; pinned for `napi.h`) |
 
-File counts: `js-native-api/` = 144 files (143 upstream files +
+File counts: `js-native-api/` = 146 files (145 upstream files +
 `LICENSE`); `examples/` = 66 files (65 `napi/` files + `LICENSE.md`);
 `node-addon-api/` = 71 files (N5.3 selected subset, 67 upstream +
-`LICENSE.md` included). Total listed files: 281. Files under this
+`LICENSE.md` included). Total listed files: 283. Files under this
 directory were copied verbatim (no edits); every listed file has a per-file SHA-256 below and can be
 re-verified offline (no network).
 
 ```
 test/nodeapi/vendor/
   MANIFEST.md
-  js-native-api/   ... Node v22.22.3 test/js-native-api (verbatim)
+  js-native-api/   ... Node v26.5.0 test/js-native-api (verbatim)
   examples/src/... ... node-addon-examples napi/ variants (verbatim paths)
 ```
 
@@ -97,150 +241,6 @@ test/nodeapi/vendor/
 | `examples/src/8-tooling/build_with_cmake/napi/hello.c` | `7bd2916e46d09a3c8f43a67c61c7b2e2e97dc83b9c233e72c6cfcb96f616bfd5` | examples@1e4f284 (node-addon-examples) |
 | `examples/src/8-tooling/build_with_cmake/napi/hello.js` | `ecc6faac5371f3e500cfe1abe4290c20ba1f86303cf7a24c0aec9f18381e6db0` | examples@1e4f284 (node-addon-examples) |
 | `examples/src/8-tooling/build_with_cmake/napi/package.json` | `69e4162eccbb38b5a6537fbee75e5d41b8343409e1de29309b6ae62aaae54d15` | examples@1e4f284 (node-addon-examples) |
-| `js-native-api/.gitignore` | `27074bba2b4ff8badebc2e75dcf7d513ddd12a91da7b665772d6f4a6a42e817f` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/2_function_arguments/2_function_arguments.c` | `8ce7be221d838ef67fd491437916130a60d02c92a3f75489e0c396730fa8041d` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/2_function_arguments/binding.gyp` | `f47faaff1d45b1b7a25236709762cffd22af1cabfd345020e489f7926759d674` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/2_function_arguments/test.js` | `07fe2dbbf28926ceeabc301f756708537eddc3a50fc619101d96c77723082f30` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/3_callbacks/3_callbacks.c` | `9fc32111d044d31bd92a593a56a14f3af9576c0ea0eaceb57ce16a20976ef9e0` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/3_callbacks/binding.gyp` | `66cb54a2ab54876831eb8561637a68b50645115596739fd415b4d8c8dbd39660` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/3_callbacks/test.js` | `8c5d1b3b5caade9400e7d7db3ae8671b65b667c9260c7392d40bafffb56a84cc` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/4_object_factory/4_object_factory.c` | `4c79fd2bffc3a8bf180d3508a27ce1feb4ab8765038f00d08ba9555bfd4851d7` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/4_object_factory/binding.gyp` | `094b31d264ee522aded4b87e0f4ab8c17bab0965437b640a95f34e3d0d398ee6` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/4_object_factory/test.js` | `8de5b177f88c709e88ee2a092abb8d0beaa25b9d27c53da5410ba4799e8b096a` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/5_function_factory/5_function_factory.c` | `b6bb82796b74ed399bca62b65d55da5be36417a70dc5f497454dec60854df6e7` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/5_function_factory/binding.gyp` | `0808fe6890904da82d0956e84541f32fe8d0a676c781610d76820bcd8c766b97` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/5_function_factory/test.js` | `e377215b3728dbe4845eeb99158d97819688af2812b9924eeae63ed88769b627` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/6_object_wrap/binding.gyp` | `098afb39291fc4aebd373fd3ed0a9df68edcad1930eb577e1bf7632427371e0a` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/6_object_wrap/myobject.cc` | `956e7335da2a8b88beec2cc22cb0451604ee4698f0c6192431b41c46f61eecee` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/6_object_wrap/myobject.h` | `ab0e131bb0f750087a8f0efb737215904b63e64fdeaafdcb88cbe4a824fe5140` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/6_object_wrap/nested_wrap.cc` | `f49a6f6c01b066a2e664a7a45c27070c8221498e38f24ab7b8a4860ab0e07f7b` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/6_object_wrap/nested_wrap.h` | `e1b62ddfae8ac5c1148b968206c73191d708c9f83cccab278f060026c588ed0c` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/6_object_wrap/nested_wrap.js` | `e6ee38ced2cd1ad1dc5db7b05418d5bf6f0564b531bb9f6075e70101a3901478` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/6_object_wrap/test-basic-finalizer.js` | `33e1b4f8a5568f126d34ca30af10cc96ee861744bddef52bea881422e120b91b` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/6_object_wrap/test-object-wrap-ref.js` | `b67d420d0321a4f4df4455f32d854189065fc9507eefb8b67871622484804383` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/6_object_wrap/test.js` | `81b2a17302d1c913151c738ed80326a62bbf9cb8c20dca79b34b39bc4baf2b1f` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/7_factory_wrap/7_factory_wrap.cc` | `e07e195231a9a807ad39e775240136ce44aea3929200cad5bbe9e99fcbbf8e00` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/7_factory_wrap/binding.gyp` | `15b728c21648a6b3831986bd6bfeed1ba7a5c16bd07bb3d30d2405a7d50d2bca` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/7_factory_wrap/myobject.cc` | `d977e7270b9fceaf9b5307241d4825bf2176d968d4414453af6724da4be6592d` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/7_factory_wrap/myobject.h` | `8f5154f31fde8aa563ec7c70d506364810f9a22061ed80194dbf82da9c055a1d` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/7_factory_wrap/test.js` | `5c8fbb9f6a32f9e3838ecbdc49aea5e6063970fb31d37fe447b82dbbbcdd0a03` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/8_passing_wrapped/8_passing_wrapped.cc` | `9eb1a132c33f9346a991abc5c0304b1b5fc8854a4736f48e6340b79d0c92c4ca` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/8_passing_wrapped/binding.gyp` | `540c980583157d052dd5ce0735f28dc1365735085f0de1d47c5e6d21767d93c4` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/8_passing_wrapped/myobject.cc` | `4fa4c7a130060c5656ccff2cea59684bf5d7cf4c0a1e2a6f839ecdeecc4433da` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/8_passing_wrapped/myobject.h` | `935b95b281326a11971681250aafc328b0c704cc0d82e2dcf9316fdbcb2be6c6` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/8_passing_wrapped/test.js` | `9a9389285334d29bb8967f9ba52de0569d4ce4148c7fa9fba44e8651a8540fb1` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/LICENSE` | `c738ae413cf561f174e34f6961f8ca458aae2369a73640dda6234c629b98bcc4` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/common-inl.h` | `cf88560187040541c9e144974f92247c7de093980495faff75487426a741dfd7` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/common.h` | `98404bfb5411054608cc0516e46585331233dd31714336ed33538b1842ca6344` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/entry_point.h` | `4a679af218acb2cad7f602d5c1c793b1fdd5b3fdf2e89907c4f904c0b5d999dc` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_array/binding.gyp` | `55b09acff909f311e8a19aa1ec7311ecf2850b282690d0a585a1590f92917cb3` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_array/test.js` | `00728a00b6bc665e53a3ac989092ae4f5a683b2f1e7780f0f979e3b40137f851` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_array/test_array.c` | `4dd6e92c9b0a40d71efd2356aa37dc0796e7c8956d85d13283673b4ff05447ad` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_bigint/binding.gyp` | `5774e5788e6049f3a40565506c7e3b67d5dc68dd3886b5b893088cac0e6ee866` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_bigint/test.js` | `8cf8c21fd5c131f3c70c7c3c27c1e2d0557b5fb74d1349904710c333eaed13c7` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_bigint/test_bigint.c` | `a8a21a60801e71fd4ee891095685e4851a25d70453ba78043607294d46a54ddc` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_cannot_run_js/binding.gyp` | `7e03258f341386baa19ef27ffa7324a8b763e4749f9d1fafa26cc2ef66b63e1c` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_cannot_run_js/test.js` | `4927101369599ba21dbf3ce6a53d5f3032744f55a0143b4f324e182b2e4fc76b` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_cannot_run_js/test_cannot_run_js.c` | `f02b9a82103fdd203fec06aec84a90c927f4090bce4369d16d7267d12015b539` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_constructor/binding.gyp` | `5285c1e9ae6e10698e5ecdb729171fbd542965214aae58cdb334157a7ea5fe78` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_constructor/test.js` | `aac572faf7b07da05d3da1193a3702a165fbe36047955181bd25f6537b290531` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_constructor/test2.js` | `affba5d1c41e2e8eea6832f3138b97a90b77ff70e87d38caaf6ca871fdabce34` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_constructor/test_constructor.c` | `f7f6e7a9021978919a8b984e0861e74b2186ac3041320deaaa0f7ee7ba74de5d` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_constructor/test_null.c` | `cd9380d4d8da8e254e96389444c38add7ed8d74ea40d500d8f47d7c6d380fb64` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_constructor/test_null.h` | `a839c5286afcbc812649bf2b705fe5393f90720e8768b998abb686ad65b5367a` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_constructor/test_null.js` | `f97faf78eeb05ead71ea30e7579a9cfb504012bfbef63de4adfacdb5c6a211c9` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_conversions/binding.gyp` | `70ed581161260886f4b217c4646cac774dbe26715a709444d48ba3423d974410` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_conversions/test.js` | `0f8b9ef25497ae6e18430d8fcc86d2e7f5d807288be1f15a504858c8c4cc1181` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_conversions/test_conversions.c` | `c669f2840b9132b8ee7846bfa71e923156ec0e180f3a150cebe00351586a85d2` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_conversions/test_null.c` | `3051e0ef7ab0db74d6639aaf2cc27bf5c965970dafa00d9dc0544fd3364cae46` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_conversions/test_null.h` | `6ec86f948694ef968214e5468e6d93e4919128c7cecdf9ff8d37ac1e5e759da3` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_dataview/binding.gyp` | `e97faf5229f359c8ca18c38c0e3e613c90d47bcaaaab47b13a90e647a45a27b5` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_dataview/test.js` | `e5f0116a03c40c394ad6972bcbb9bce7ecb603b0f9ae07de1517ec0e9f7ea17d` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_dataview/test_dataview.c` | `5722b3ff7f6d0bb8334afdc385a3a3f2b237c474bdb611f5d98d9b391d70d186` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_date/binding.gyp` | `67ee9cbbd0d349753f7a537cc63b04964015394137e5c653ae831c7b7f2dc42d` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_date/test.js` | `a243309079271a5d62a47ac5704d22763539412fb7a5a08251d0ff417c3c78a9` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_date/test_date.c` | `7c58bd5b7736d43b7223a967cd13833e3edd0984e303d1c262dd84c24e00d9f6` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_error/binding.gyp` | `8495ee2691e0a719daaa5749f12b528bca9d56b019fb3ce01becdde54159f82e` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_error/test.js` | `d952cadc8c73bcee0f514f31b7081b89dc0dd96b5de2ca17b99da92c8d5245e8` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_error/test_error.c` | `19198d705def231ba590e27a0bcabf3ef14b52066fb5c415b5f251fd95fe2408` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_exception/binding.gyp` | `16e04884fd405931648426603be9502675c005c2f2acbff95e4a3d7720172d86` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_exception/test.js` | `5c7b833a2b3f9e4b44a292ee2105adff539e51676cbcf750fa3c194a99cfd85d` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_exception/testFinalizerException.js` | `a8ded426134a8bbc1bcfb08f5aa4ca8db099a474c725c66d312a03f6e145bcf9` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_exception/test_exception.c` | `a70bdda952dc0add0b95ae89352d11373dbbbc4fc29901bdda863814c4861417` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_finalizer/binding.gyp` | `fbba0218807f908159747e231413fe6be5fabbdee42b802a643380777b581967` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_finalizer/test.js` | `53c6ea643b7114a2f5bb2afb538918e5ceb0bb4528aa093dc9040fd6f233b60a` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_finalizer/test_fatal_finalize.js` | `d73645d359354865629bb7bd623ed0bd10dbaa98c5d0c12a3d25d5f151e92c1c` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_finalizer/test_finalizer.c` | `cc260cae0bc877402563121f4c0e696097d8f52843baddc0f7cdce7cd183df5f` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_function/binding.gyp` | `9eaf8c62ecead0cc57934452f491ec6ed13c40390a20220c2311c5a1ac75e021` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_function/test.js` | `283b0657456b144be9c592a00026f3406d1896cd90518048e892bf60b8416574` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_function/test_function.c` | `267886a51df858e7665dbc51b0aab4dda88784f28561693986089f0c360fce5d` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_general/binding.gyp` | `2426b5f15a42bd759c38e3c45169c5dc12a1dc75286f7139c8c866f4d47877d9` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_general/test.js` | `f5a7307f985eba4d8a6eee1387d09642fc9ecc601e08bee3caabd67e06e702d8` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_general/testEnvCleanup.js` | `58ebb9fb2cae2645285efabccfe05b4ea350da4f4f8b0486116837e9c3c3e691` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_general/testFinalizer.js` | `3041c61e529a6639c12cd09483aa637dc3bcba84567034328b80eadbc144b24f` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_general/testGlobals.js` | `93db050c00bd0bc577920742d70c4fdc801a6788014f7ba0200caab2d65d8521` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_general/testInstanceOf.js` | `632fc632a7d27af6de1606d293bf474fa12556835791ac2d9d72317de3e0cf5e` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_general/testNapiRun.js` | `e1d63f924e46251e763f26d711087ae45707f7bf35138803e9142dc8c3358959` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_general/testNapiStatus.js` | `1b3943b3e4cebac780f05db766817da3d24ea5f8a6216ce71efcd58b3f015b94` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_general/testV8Instanceof.js` | `6e9fab6c0b6b5c0dfa39d247a7921fc1f41284ef0bc18ddcf864086066c9de48` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_general/testV8Instanceof2.js` | `9450afcacebaeb8ddba8c7083637f43e30336d4af0bd2f3f3dad21d7cb40be34` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_general/test_general.c` | `0fe004afd50a798268e9d2322c29861a2c75dbce25f71fdb6f725814b78f6845` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_handle_scope/binding.gyp` | `132bdfa67ef4a46f2d6cf7250f5ead4261bbb766211539902bb5b2c93d2ef62e` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_handle_scope/test.js` | `6300d0974eded93fd1855b461c2ea38a69de90e180c8a0ac2e6f64e087818e12` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_handle_scope/test_handle_scope.c` | `ee1186f7576d66a1fd2f3bd1f7650d14fa6adfa2d1c02e1d60bdacc454dfe02b` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_instance_data/binding.gyp` | `634a95269811d600344b983f3dfc58c20632450e6dd4b2d84977414cb072dfdb` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_instance_data/test.js` | `118d7d81f157640c7828f022218bdac5cc6b0ddecea6cb0ccd674fd5e672e42a` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_instance_data/test_instance_data.c` | `b51636b968da67bf05be6cd3f9ece83e75a110e071265a080544f1fcc042447d` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_new_target/binding.gyp` | `33b9e22b1b148de5d6828114e797cd31831fe5988b68d27ccc46bba6149b944e` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_new_target/test.js` | `1fe6525a4c323cb8bc9aeeb04628b1f6b6bc169f43a4c56d08b38c7b908daff7` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_new_target/test_new_target.c` | `748519dc1067bffdf731b5545bddd3a4689f58539a39edcdb1c808a08f212caa` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_number/binding.gyp` | `5797bece329c1bb2df2af0ecca7b5b41fef7765676eceaca540c10a134f4bb70` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_number/test.js` | `3691cba5fbd5723fea57a0c4c76042876a722dc31323f32aaa211612d8f625bf` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_number/test_null.c` | `20fac9844ca862da0e6a7d853f58025b455445e4f8e2df807e6a341425bfa30f` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_number/test_null.h` | `2d19ddca8f62a48e4db9df23f2e62b2b51d051459fdc8eb27413f05be26b52d6` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_number/test_null.js` | `1b0635c17e831abb3d3b95f36c12c8d7c40793d14f45e2bf76ae84ba33d3f234` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_number/test_number.c` | `6e473a1d9b8c60ba9a9e369d8570c88b9dcc4e7e7b328778fcad4e959c7a840e` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_object/binding.gyp` | `e70279838d58d116abf6e5bf96f2c56d89c7e821c4a34c260a2336aaca56233d` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_object/test.js` | `9abce53eea626485eec16228503919ef044735ffdde174aae2ff44480696a9a1` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_object/test_exceptions.c` | `beb239688660625127b9dc48bb03c1a5143409bc0a75a684ba00dea7cad25aec` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_object/test_exceptions.js` | `5225cda74bb8e01c92102cc2236e67c647763da8ed0b85b69903c2060d69ab69` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_object/test_null.c` | `042d1e1ee1fe0a1933f795acab3a1ab64d5c288b7965abdfb194aa13896255e0` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_object/test_null.h` | `a839c5286afcbc812649bf2b705fe5393f90720e8768b998abb686ad65b5367a` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_object/test_null.js` | `d6bdf9a732306970066dc6da0288bdd77e3c25e2b82b13101e36bcc3e2fdd606` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_object/test_object.c` | `aeb471d91b64b3858ce98633702bee13796c8702fefa0eaabf341339c2c1b524` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_promise/binding.gyp` | `672bd70748bfaf3b2df30fd5980697d2c3a6a62a2511eb0ae302ec730820cc42` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_promise/test.js` | `22b8a67d3019937a2fe3210ef4065ee53efc23f310a7f0e12adb56687d66da3a` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_promise/test_promise.c` | `b5f7108be3182e8537e73db1be07f0d3aec2b412c8d6b7e60c3ec29ac55a7623` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_properties/binding.gyp` | `c2a41cdb44a393b80a5fc2b7d403695fefa46a0c74a3351e71805f50d97eeae0` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_properties/test.js` | `9a95fee026c9cf48b0853b88c68a2fea0b8667135d32fef02a009369a54956f9` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_properties/test_properties.c` | `7faf46171e281c90c0e42f6bfe0b282ce9679b944c913a0453541cdad766be5a` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_reference/binding.gyp` | `a777c42e4810dd5c84646a28043c6d8b5db15a02e79c8273130e64b49c05aeee` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_reference/test.js` | `3fd5886d2ad7d60f42f728d13e3073b3009857c9052804cf28decd4c50796c69` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_reference/test_finalizer.c` | `b4b88e87a99b5e3f45b4547a6c228fbd10ebabebed40c2d32cc471e9a8045e92` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_reference/test_finalizer.js` | `9e384f72938bd81c19f4678e920dca0c94f6a0b8625dba7418fee4056a0cc576` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_reference/test_reference.c` | `ce2a2e881b7b0390ab7e2bb332bd21a7857ed8ba143fc450ad3efd8315e8bdbd` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_reference_double_free/binding.gyp` | `d3ba7151e61391be9b16cb639280455d123ef7994a10f571f5cbf711a10760ee` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_reference_double_free/test.js` | `93fdd5286e70fd16755bf01e81d6417435c9a3e062bc5d505aef006108cffdfd` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_reference_double_free/test_reference_double_free.c` | `9129d9bef4c402398322b7abbaf5ea4ca55cf2043ef80cea6161a7b9c3c3fe76` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_reference_double_free/test_wrap.js` | `178927e81490533deb51238a23873d1e24d03dc4279790695fbbee823c883e51` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_sharedarraybuffer/binding.gyp` | `f972ec0680ceb379411b4c19bd1f98930fddb27010e48e59d87c37801220479f` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_sharedarraybuffer/test.js` | `574a6606e448d0708cde18ecc0504563a8eef6b6acd936323db68d9bf2f2882b` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_sharedarraybuffer/test_sharedarraybuffer.c` | `d8e14c40faa96f26a0a13236962d2369d4aa9f057cc956f7cb81e5c1b77ef8cd` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_string/binding.gyp` | `ac7ffc1ca4cea072416ccaddfd011986db06af533f5afec58900217ce2817aa2` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_string/test.js` | `e138d90f5a661b0e6a118af7afe9e15486d765bc8f3872d31ef0123f7be67e69` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_string/test_null.c` | `704f03ed1b437cf293a5663745c8903d1acbca9f2b235b053e15fed8668bcff4` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_string/test_null.h` | `391627e64cba8535eb61fe919d8df43206ac2814f3964ddac40a00aabc74cec6` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_string/test_null.js` | `202e42d170ba58f05cae67afd01aef170a71fc2631c83912d4c53cf5a184adf5` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_string/test_string.c` | `cb288f80ca16f5b5b29d439292d4eb436706fd12ab58b2093ee4f48edba740e9` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_symbol/binding.gyp` | `f3de57cbd8f4b984b36654213d2c45ccf436c62b348f27edfe0f4aaeef825853` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_symbol/test1.js` | `9bbab6295551d1e4b4e4b688d237183d79d54e6272de3b2768f33f9396d640aa` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_symbol/test2.js` | `db4e7a679da33de35655af9ff782f42ec1a0717263fc3d857d4ab2f5c79798fb` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_symbol/test3.js` | `d96b349e361eed1ec36e16a3f53da17c71ec1d928d08776b165a154b411544aa` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_symbol/test_symbol.c` | `8df6b136a2bef191156e5a05c9bb5037130886b9b7e1501fb794e87270c1bea1` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_typedarray/binding.gyp` | `41f56706f61c72e8ac50e84bdcd6400eb43ada6523a28703107a2ef5414cde81` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_typedarray/test.js` | `9960beaa41351000cd6070adbaaf808b427220e2ad5b56349e5b8346812612f4` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/test_typedarray/test_typedarray.c` | `3f43c32e9a9f8b9e62d92d9681997d580dcd0027ac78651013489e12cb6ebc3c` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
-| `js-native-api/testcfg.py` | `e2a73db3ef655254937c5800913bb98d8f949edfd9833a9da078658c58144472` | node@fdfa0ff (v22.22.3, Node 22.22.3) |
 | `node-addon-api/LICENSE.md` | `89024017b88a9f2b763f79b941a4f2db3b4428edfcacdc0b23866b2da633ad0c` | node-addon-api@2faf329 (v8.9.2) |
 | `node-addon-api/common.gypi` | `c2588f59f1d4eebe14331b2cfabcfdff85e8c282f9f66028385cffece8aa85e9` | node-addon-api@2faf329 (v8.9.2) |
 | `node-addon-api/napi-inl.h` | `83f7520e9028cee918ca876def8cd982ee67906f2b587c60a9d8d79183b881eb` | node-addon-api@2faf329 (v8.9.2) |
@@ -350,67 +350,12 @@ from it verbatim). Result vocabulary (plan N0.5 taxonomy):
 | `examples/1-getting-started/7_factory_wrap/napi/addon.js` | `addon` | C++ | addon.js |
 | `examples/2-js-to-native-conversion/8_passing_wrapped/napi/addon.js` | `addon` | C++ | addon.js |
 | `examples/2-js-to-native-conversion/object-template-demo/napi/index.js` | `object_template_demo` | C++ | index.js |
-| `js-native-api/2_function_arguments/test.js` | `2_function_arguments` | C | test.js |
-| `js-native-api/3_callbacks/test.js` | `3_callbacks` | C | test.js |
-| `js-native-api/4_object_factory/test.js` | `4_object_factory` | C | test.js |
-| `js-native-api/5_function_factory/test.js` | `5_function_factory` | C | test.js |
-| `js-native-api/6_object_wrap/test.js` | `myobject` | C++ | test.js |
-| `js-native-api/test_array/test.js` | `test_array` | C | test.js |
-| `js-native-api/test_bigint/test.js` | `test_bigint` | C | test.js |
-| `js-native-api/test_constructor/test.js` | `test_constructor` | C | test.js |
-| `js-native-api/test_constructor/test2.js` | `test_constructor` | C | test2.js |
-| `js-native-api/test_constructor/test_null.js` | `test_constructor` | C | test_null.js |
-| `js-native-api/test_conversions/test.js` | `test_conversions` | C | test.js |
-| `js-native-api/test_dataview/test.js` | `test_dataview` | C | test.js |
-| `js-native-api/test_date/test.js` | `test_date` | C | test.js |
-| `js-native-api/test_error/test.js` | `test_error` | C | test.js |
-| `js-native-api/test_exception/test.js` | `test_exception` | C | test.js |
-| `js-native-api/test_general/testGlobals.js` | `test_general` | C | testGlobals.js |
-| `js-native-api/test_general/testInstanceOf.js` | `test_general` | C | testInstanceOf.js |
-| `js-native-api/test_general/testNapiRun.js` | `test_general` | C | testNapiRun.js |
-| `js-native-api/test_general/testNapiStatus.js` | `test_general` | C | testNapiStatus.js |
-| `js-native-api/test_general/testV8Instanceof.js` | `test_general` | C | testV8Instanceof.js |
-| `js-native-api/test_general/testV8Instanceof2.js` | `test_general` | C | testV8Instanceof2.js |
-| `js-native-api/test_handle_scope/test.js` | `test_handle_scope` | C | test.js |
-| `js-native-api/test_new_target/test.js` | `test_new_target` | C | test.js |
-| `js-native-api/test_number/test.js` | `test_number` | C | test.js |
-| `js-native-api/test_number/test_null.js` | `test_number` | C | test_null.js |
-| `js-native-api/test_object/test.js` | `test_object` | C | test.js |
-| `js-native-api/test_object/test_exceptions.js` | `test_exceptions` | C | test_exceptions.js |
-| `js-native-api/test_object/test_null.js` | `test_object` | C | test_null.js |
-| `js-native-api/test_promise/test.js` | `test_promise` | C | test.js |
-| `js-native-api/test_properties/test.js` | `test_properties` | C | test.js |
-| `js-native-api/test_reference_double_free/test.js` | `test_reference_double_free` | C | test.js |
-| `js-native-api/test_reference_double_free/test_wrap.js` | `test_reference_double_free` | C | test_wrap.js |
-| `js-native-api/test_symbol/test1.js` | `test_symbol` | C | test1.js |
-| `js-native-api/test_symbol/test2.js` | `test_symbol` | C | test2.js |
-| `js-native-api/test_symbol/test3.js` | `test_symbol` | C | test3.js |
-| `js-native-api/test_typedarray/test.js` | `test_typedarray` | C | test.js |
 
 ### Excluded from the runnable subset (24)
 
 | Test (runner id) | Target | Reason (taxonomy is the runner's `reason` field) |
 |---|---|---|
-| `js-native-api/6_object_wrap/test-object-wrap-ref.js` | `myobject` | driver drives global.gc()/gcUntil; the test host has no gc() hook (N0.5 skeleton scope) -- recorded as needs-gc |
-| `js-native-api/7_factory_wrap/test.js` | `7_factory_wrap` | driver drives global.gc()/gcUntil; the test host has no gc() hook (N0.5 skeleton scope) -- recorded as needs-gc |
-| `js-native-api/8_passing_wrapped/test.js` | `8_passing_wrapped` | driver drives global.gc()/gcUntil; the test host has no gc() hook (N0.5 skeleton scope) -- recorded as needs-gc |
-| `js-native-api/test_function/test.js` | `test_function` | driver drives global.gc()/gcUntil; the test host has no gc() hook (N0.5 skeleton scope) -- recorded as needs-gc |
-| `js-native-api/test_general/test.js` | `test_general` | driver drives global.gc()/gcUntil; the test host has no gc() hook (N0.5 skeleton scope) -- recorded as needs-gc |
-| `js-native-api/test_general/testFinalizer.js` | `test_general` | driver drives global.gc()/gcUntil; the test host has no gc() hook (N0.5 skeleton scope) -- recorded as needs-gc |
-| `js-native-api/test_reference/test.js` | `test_reference` | driver drives global.gc()/gcUntil; the test host has no gc() hook (N0.5 skeleton scope) -- recorded as needs-gc |
 | `examples/3-context-awareness/napi/index.js` | `multiple_load` | driver needs Node runtime builtins (child_process / worker_threads / process.* / Buffer) beyond fs-free assert+common |
-| `js-native-api/test_exception/testFinalizerException.js` | `test_exception` | driver needs Node runtime builtins (child_process / worker_threads / process.* / Buffer) beyond fs-free assert+common |
-| `js-native-api/test_general/testEnvCleanup.js` | `test_general` | driver needs Node runtime builtins (child_process / worker_threads / process.* / Buffer) beyond fs-free assert+common |
-| `js-native-api/test_instance_data/test.js` | `test_instance_data` | driver needs Node runtime builtins (child_process / worker_threads / process.* / Buffer) beyond fs-free assert+common |
-| `js-native-api/test_reference/test_finalizer.js` | `test_finalizer` | driver needs Node runtime builtins (child_process / worker_threads / process.* / Buffer) beyond fs-free assert+common |
-| `js-native-api/6_object_wrap/nested_wrap.js` | `nested_wrap` | binding.gyp defines [NAPI_VERSION=10] require NAPI_VERSION>8 / experimental symbols absent from the v8 provider set |
-| `js-native-api/6_object_wrap/test-basic-finalizer.js` | `myobject_basic_finalizer` | binding.gyp defines [NAPI_EXPERIMENTAL] require NAPI_VERSION>8 / experimental symbols absent from the v8 provider set |
-| `js-native-api/test_cannot_run_js/test.js` | `test_pending_exception` | binding.gyp defines [NAPI_VERSION=9] require NAPI_VERSION>8 / experimental symbols absent from the v8 provider set |
-| `js-native-api/test_finalizer/test.js` | `test_finalizer` | binding.gyp defines [NAPI_EXPERIMENTAL] require NAPI_VERSION>8 / experimental symbols absent from the v8 provider set |
-| `js-native-api/test_finalizer/test_fatal_finalize.js` | `test_finalizer` | binding.gyp defines [NAPI_EXPERIMENTAL] require NAPI_VERSION>8 / experimental symbols absent from the v8 provider set |
-| `js-native-api/test_sharedarraybuffer/test.js` | `test_sharedarraybuffer` | SharedArrayBuffer API is NAPI_EXPERIMENTAL (node_api_*sharedarraybuffer*), absent at NAPI_VERSION=8 |
-| `js-native-api/test_string/test.js` | `test_string` | binding.gyp defines [NAPI_VERSION=10] require NAPI_VERSION>8 / experimental symbols absent from the v8 provider set |
-| `js-native-api/test_string/test_null.js` | `test_string` | binding.gyp defines [NAPI_VERSION=10] require NAPI_VERSION>8 / experimental symbols absent from the v8 provider set |
 | `examples/5-async-work/async_work_promise/napi/index.js` | `binding` | async-work / TSFN (host surface B4/B5) needs host loop services that the skeleton host does not provide (PR-7) |
 | `examples/5-async-work/async_work_thread_safe_function/napi/index.js` | `binding` | async-work / TSFN (host surface B4/B5) needs host loop services that the skeleton host does not provide (PR-7) |
 | `examples/6-threadsafe-function/thread_safe_function_round_trip/napi/index.js` | `round_trip` | source includes <uv.h> (libuv); uv headers are never vendored (PR-2) and no host loop is injected (PR-7) |

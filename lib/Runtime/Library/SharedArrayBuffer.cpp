@@ -1118,10 +1118,6 @@ namespace Js
             return false;
         }
 
-        // Reserve waiter storage before creating OS wait objects or locking
-        // state.mutex so OOM cannot leak handles or unwind with a locked mutex.
-        m_waiters->EnsureArray();
-
 #ifdef _WIN32
         DWORD winTimeout = INFINITE;
         if (!infiniteTimeout)
@@ -1165,6 +1161,10 @@ namespace Js
         CloseHandle(event);
         return awoken;
 #else
+        // Reserve waiter storage before locking state.mutex so OOM cannot
+        // unwind with a locked mutex.
+        m_waiters->EnsureArray();
+
         SyncWaiterState state;
         AgentOfBuffer agent(waiter, &state);
         m_waiters->Add(agent);
@@ -1280,26 +1280,6 @@ namespace Js
             }
         }
         return awoken;
-#endif
-    }
-
-    void WaiterList::RemoveWaiter(DWORD_PTR waiter)
-    {
-        Assert(m_waiters != nullptr);
-        for (int i = m_waiters->Count() - 1; i >= 0; i--)
-        {
-            if (m_waiters->Item(i).identity == waiter && m_waiters->Item(i).asyncRegistration == nullptr)
-            {
-#ifdef _WIN32
-                CloseHandle(m_waiters->Item(i).event);
-#endif
-                m_waiters->RemoveAt(i);
-                return;
-            }
-        }
-
-#ifdef _WIN32
-        Assert(false);
 #endif
     }
 

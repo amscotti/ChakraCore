@@ -113,8 +113,8 @@ RESULTS_DIR = NODEAPI_TEST_DIR / "results"
 DEFAULT_RESULTS = RESULTS_DIR / "results.json"
 
 # Vendored provenance (see vendor/MANIFEST.md for full record).
-NODE_VERSION = "22.22.3"
-NODE_COMMIT = "fdfa0ff0dbaf0fbf4d7d6d89a2ab807f3177fa5c"
+NODE_VERSION = "26.5.0"
+NODE_COMMIT = "bebd1b8d92bf4cc917844d6335ed1ecf9c2a75fb"
 EXAMPLES_COMMIT = "1e4f284f30ed0ac40ec216bdf93ab12f726039a3"
 NAPI_VERSION = 10
 
@@ -160,7 +160,6 @@ PROVIDER_GAP = "provider-gap"
 _VERSION_SAB = re.compile(
     r"node_api_(create|is|get)_sharedarraybuffer|"
     r"node_api_create_get_sharedarraybuffer_info")
-_VERSION_SAB_DRIVER = re.compile(r"SharedArrayBuffer")
 _VERSION_DEFINE_SRC = re.compile(r'#define\s+NAPI_VERSION\s+(\d+)')
 _VERSION_POST_FINALIZER = re.compile(r"node_api_post_finalizer")
 # Engine-message / Proxy-invariant divergences (N5.1 triage, not
@@ -336,7 +335,7 @@ def classify(targets: list[Target], src_text: str, driver_text: str,
         return NEEDS_VERSION, (
             "source uses node_api_post_finalizer (NAPI_EXPERIMENTAL), "
             f"absent from the v{NAPI_VERSION} provider set")
-    if _VERSION_SAB.search(src_text) or _VERSION_SAB_DRIVER.search(driver_text):
+    if _VERSION_SAB.search(src_text):
         return NEEDS_VERSION, (
             "SharedArrayBuffer API is NAPI_EXPERIMENTAL "
             f"(node_api_*sharedarraybuffer*), absent at NAPI_VERSION={NAPI_VERSION}")
@@ -458,7 +457,7 @@ def discover_entries() -> list[Entry]:
 # ---------------------------------------------------------------------------
 
 def _find_mise_pinned_node(version: str) -> str:
-    """Resolve the pinned Node binary installed by mise (e.g. node@22.22.3)."""
+    """Resolve the pinned Node binary installed by mise (e.g. node@26.5.0)."""
     mise_bin = shutil.which("mise")
     if not mise_bin:
         return ""
@@ -596,7 +595,7 @@ def run_entry(entry: Entry, work_root: Path, addons: list[Path],
             cmd += ["--addon", str(addon)]
         cmd += ["--driver", str(driver)]
     else:
-        cmd = [node_bin, str(driver)]
+        cmd = [node_bin, "--expose-gc", str(driver)]
     proc = subprocess.run(cmd, capture_output=True, text=True,
                           timeout=timeout, cwd=str(work_test), env=env)
     return proc.returncode, (proc.stdout or ""), (proc.stderr or "")
@@ -818,7 +817,7 @@ def main() -> int:
                              "else node-direct (real Node differential)")
     parser.add_argument("--node", default=None,
                         help="Node binary for node-direct (default: mise Node "
-                             "22.22.3, then 'node' on PATH)")
+                             "26.5.0, then 'node' on PATH)")
     parser.add_argument("--results", default=None,
                         help=f"results JSON file (default: {DEFAULT_RESULTS})")
     parser.add_argument("--timeout", type=int, default=60,

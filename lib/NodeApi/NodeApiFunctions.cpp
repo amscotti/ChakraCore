@@ -165,6 +165,8 @@ struct ThunkRecord {
   napi_env env = nullptr;
   napi_callback cb = nullptr;
   void* data = nullptr;
+  bool is_class_ctor = false;
+  bool is_class_method = false;
 };
 
 // GC-side trampoline (section 3.7/D4): runs on an arbitrary GC thread with
@@ -271,6 +273,76 @@ void SetMismatchPending(napi_env env) {
   (void)JsSetException(err);
 }
 
+void ThrowIllegalInvocation() {
+  if (HasPending()) return;
+  JsValueRef msg = JS_INVALID_REFERENCE;
+  if (JsCreateString("Illegal invocation", 18, &msg) != JsNoError) return;
+  ScratchRoot msgRoot(msg);
+  JsValueRef err = JS_INVALID_REFERENCE;
+  if (JsCreateTypeError(msg, &err) != JsNoError) return;
+  ScratchRoot errRoot(err);
+  (void)JsSetException(err);
+}
+
+bool LookupBrandSet(napi_env env, JsValueRef callee,
+                    nodeapi::ClassBrandIntrinsics* out_bi,
+                    ScratchRoot* out_set_root, JsValueRef* out_set) {
+  if (callee == JS_INVALID_REFERENCE) return false;
+  if (!nodeapi::GetClassBrandIntrinsics(env, /*create_map=*/false, out_bi)) {
+    return false;
+  }
+  JsValueRef args[2] = {out_bi->brand_map, callee};
+  JsValueRef setVal = JS_INVALID_REFERENCE;
+  if (JsCallFunction(out_bi->wm_get, args, 2, &setVal) != JsNoError ||
+      setVal == JS_INVALID_REFERENCE) {
+    return false;
+  }
+  *out_set_root = ScratchRoot(setVal);
+  JsValueType st = JsUndefined;
+  if (JsGetValueType(setVal, &st) != JsNoError || st != JsObject) {
+    return false;
+  }
+  *out_set = setVal;
+  return true;
+}
+
+void BrandClassInstance(napi_env env, JsValueRef callee, JsValueRef instance) {
+  if (instance == JS_INVALID_REFERENCE) return;
+  JsValueType it = JsUndefined;
+  if (JsGetValueType(instance, &it) != JsNoError ||
+      (it != JsObject && it != JsFunction)) {
+    return;
+  }
+  nodeapi::ClassBrandIntrinsics bi;
+  ScratchRoot setRoot(JS_INVALID_REFERENCE);
+  JsValueRef brandSet = JS_INVALID_REFERENCE;
+  if (!LookupBrandSet(env, callee, &bi, &setRoot, &brandSet)) return;
+  JsValueRef addArgs[2] = {brandSet, instance};
+  JsValueRef ignored = JS_INVALID_REFERENCE;
+  (void)JsCallFunction(bi.ws_add, addArgs, 2, &ignored);
+}
+
+bool HasClassBrand(napi_env env, JsValueRef callee, JsValueRef receiver) {
+  if (receiver == JS_INVALID_REFERENCE) return false;
+  JsValueType rt = JsUndefined;
+  if (JsGetValueType(receiver, &rt) != JsNoError ||
+      (rt != JsObject && rt != JsFunction)) {
+    return false;
+  }
+  nodeapi::ClassBrandIntrinsics bi;
+  ScratchRoot setRoot(JS_INVALID_REFERENCE);
+  JsValueRef brandSet = JS_INVALID_REFERENCE;
+  if (!LookupBrandSet(env, callee, &bi, &setRoot, &brandSet)) return false;
+  JsValueRef hasArgs[2] = {brandSet, receiver};
+  JsValueRef resVal = JS_INVALID_REFERENCE;
+  if (JsCallFunction(bi.ws_has, hasArgs, 2, &resVal) != JsNoError ||
+      resVal == JS_INVALID_REFERENCE) {
+    return false;
+  }
+  bool has = false;
+  return JsBooleanToBool(resVal, &has) == JsNoError && has;
+}
+
 // ---------------------------------------------------------------------
 // Thunk (section 3.8)
 // ---------------------------------------------------------------------
@@ -314,6 +386,15 @@ JsValueRef ThunkInvoke(JsValueRef callee, JsValueRef* arguments,
     newTarget = nullptr;
   }
   if (thisJs == JS_INVALID_REFERENCE) thisJs = undef;
+
+  if (rec->is_class_ctor && isConstruct) {
+    BrandClassInstance(env, callee, thisJs);
+  } else if (rec->is_class_method) {
+    if (!HasClassBrand(env, callee, thisJs)) {
+      ThrowIllegalInvocation();
+      return undef;
+    }
+  }
 
   size_t argc = 0;
   JsValueRef* argvPtr = nullptr;
@@ -638,7 +719,9 @@ napi_status EnsurePrototype(napi_env env, JsValueRef fn) {
 // root-count deltas are one per function).
 napi_status CreateFunctionInternal(napi_env env, const char* utf8name,
                                    size_t length, napi_callback cb,
-                                   void* data, JsValueRef* outFn) {
+                                   void* data, JsValueRef* outFn,
+                                   bool isClassCtor = false,
+                                   bool isClassMethod = false) {
   // Name-length validation (Node CHECK_NEW_FROM_UTF8_LEN): only
   // when a name is present; length must be AUTO or <= INT_MAX.
   if (utf8name != nullptr && length != NAPI_AUTO_LENGTH &&
@@ -649,7 +732,7 @@ napi_status CreateFunctionInternal(napi_env env, const char* utf8name,
   }
   ThunkRecord* rec = nullptr;
   try {
-    rec = new ThunkRecord{env, cb, data};
+    rec = new ThunkRecord{env, cb, data, isClassCtor, isClassMethod};
   } catch (...) {
     nodeapi::SetLastError(env, napi_generic_failure,
                           "create_function: thunk OOM");
@@ -999,9 +1082,28 @@ napi_status NAPI_CDECL napi_define_class(napi_env env, const char* utf8name,
 
   JsValueRef ctor = JS_INVALID_REFERENCE;
   napi_status s = CreateFunctionInternal(env, utf8name, length, constructor,
-                                         data, &ctor);
+                                         data, &ctor, /*isClassCtor=*/true,
+                                         /*isClassMethod=*/false);
   if (s != napi_ok) return s;
   ScratchRoot ctorRoot(ctor);
+
+  nodeapi::ClassBrandIntrinsics brandIntrinsics;
+  JsValueRef brandSet = JS_INVALID_REFERENCE;
+  ScratchRoot brandSetRoot(JS_INVALID_REFERENCE);
+  if (nodeapi::GetClassBrandIntrinsics(env, /*create_map=*/true,
+                                       &brandIntrinsics)) {
+    JsValueRef wsArgs[1] = {brandIntrinsics.ws_ctor};
+    if (JsConstructObject(brandIntrinsics.ws_ctor, wsArgs, 1, &brandSet) ==
+            JsNoError &&
+        brandSet != JS_INVALID_REFERENCE) {
+      brandSetRoot = ScratchRoot(brandSet);
+      JsValueRef setArgs[3] = {brandIntrinsics.brand_map, ctor, brandSet};
+      JsValueRef ignored = JS_INVALID_REFERENCE;
+      (void)JsCallFunction(brandIntrinsics.wm_set, setArgs, 3, &ignored);
+    } else {
+      brandSet = JS_INVALID_REFERENCE;
+    }
+  }
 
   // Partition by napi_static (enhanced ctor + prototype split).
   std::vector<napi_property_descriptor> statics;
@@ -1031,6 +1133,47 @@ napi_status NAPI_CDECL napi_define_class(napi_env env, const char* utf8name,
       nodeapi::SetLastError(env, napi_generic_failure,
                             "define_class: prototype is not an object");
       return napi_generic_failure;
+    }
+    if (brandSet != JS_INVALID_REFERENCE) {
+      for (napi_property_descriptor& p : protos) {
+        if (p.method == nullptr) continue;
+        if (p.utf8name == nullptr) {
+          if (p.name == nullptr) {
+            nodeapi::SetLastError(env, napi_invalid_arg,
+                                  "define_properties: descriptor has no name");
+            return napi_invalid_arg;
+          }
+          JsValueType nt = JsUndefined;
+          JsErrorCode nte = JsGetValueType(ToJs(p.name), &nt);
+          if (nte != JsNoError) {
+            return MapJsError(env, nte, "key type query");
+          }
+          if (nt != JsString && nt != JsSymbol) {
+            nodeapi::SetLastError(env, napi_name_expected,
+                                  "A string or symbol was expected");
+            return napi_name_expected;
+          }
+        }
+        const char* fn_name = (p.utf8name != nullptr) ? p.utf8name : "";
+        size_t fn_name_len =
+            (p.utf8name != nullptr) ? NAPI_AUTO_LENGTH : 0;
+        JsValueRef methodFn = JS_INVALID_REFERENCE;
+        s = CreateFunctionInternal(env, fn_name, fn_name_len, p.method, p.data,
+                                   &methodFn, /*isClassCtor=*/false,
+                                   /*isClassMethod=*/true);
+        if (s != napi_ok) return s;
+        ScratchRoot methodFnRoot(methodFn);
+        JsValueRef setArgs[3] = {brandIntrinsics.brand_map, methodFn, brandSet};
+        JsValueRef ignored = JS_INVALID_REFERENCE;
+        (void)JsCallFunction(brandIntrinsics.wm_set, setArgs, 3, &ignored);
+        napi_value methodVal = nullptr;
+        s = RootAndPublish(env, methodFn, &methodVal);
+        if (s != napi_ok) return s;
+        p.value = methodVal;
+        p.method = nullptr;
+        p.getter = nullptr;
+        p.setter = nullptr;
+      }
     }
     // `proto` is reachable from `ctor` (held by ctorRoot), so no
     // separate root is needed for the define duration.

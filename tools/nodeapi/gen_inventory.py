@@ -404,7 +404,7 @@ def render_inventory(visible, excluded, totals):
     out = []
     out.append("# Node-API inventory (generated)")
     out.append("")
-    out.append("Generated from the vendored Node 22.22.3 headers in")
+    out.append("Generated from the vendored Node 26.5.0 headers in")
     out.append(f"`include/nodeapi/` at `NAPI_VERSION={NAPI_VERSION}` by")
     out.append("`tools/nodeapi/gen_inventory.py`. Do not edit by hand —")
     out.append("regenerate with `python3 tools/nodeapi/gen_inventory.py`.")

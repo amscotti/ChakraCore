@@ -56,6 +56,48 @@ function makeAdder(base)
 
 var addHuge = makeAdder(hugePos);
 
+var boxedZero = Object(0n);
+var boxedOne = Object(1n);
+var boxedOneAlias = boxedOne;
+boxedOneAlias.tag = "boxed";
+var boxedOneDistinct = Object(1n);
+var boxedHugePos = Object(hugePos);
+var boxedHugeNeg = Object(hugeNeg);
+var boxedCustomProto = Object(42n);
+Object.setPrototypeOf(boxedCustomProto, { customMark: 7 });
+
+function verifyBoxedBigInts(label)
+{
+    assertEq(typeof boxedZero, "object", label + " typeof boxedZero");
+    assertEq(typeof boxedOne, "object", label + " typeof boxedOne");
+    assertEq(boxedZero instanceof BigInt, true, label + " zero instanceof");
+    assertEq(boxedOne instanceof BigInt, true, label + " one instanceof");
+    assertEq(boxedOne === boxedOneAlias, true, label + " identity alias");
+    assertEq(boxedOne !== boxedOneDistinct, true, label + " distinct box");
+    assertEq(boxedOne.tag, "boxed", label + " expando tag");
+    assertEq(boxedZero.valueOf(), 0n, label + " boxedZero valueOf");
+    assertEq(boxedOne.valueOf(), 1n, label + " boxedOne valueOf");
+    assertEq(boxedOne == 1n, true, label + " loose eq");
+    assertEq(boxedOne === 1n, false, label + " strict neq");
+    assertEq(boxedHugePos.valueOf(), hugePos, label + " boxedHugePos valueOf");
+    assertEq(boxedHugeNeg.valueOf(), hugeNeg, label + " boxedHugeNeg valueOf");
+    assertEq(boxedHugePos.toString(16), hugePos.toString(16), label + " boxedHugePos hex");
+    assertEq(Object.prototype.toString.call(boxedOne), "[object BigInt]", label + " toStringTag");
+    assertEq(boxedCustomProto.customMark, 7, label + " customProto");
+    assertEq(BigInt.prototype.valueOf.call(boxedCustomProto), 42n, label + " boxedCustomProto valueOf");
+
+    var protoThrew = false;
+    try
+    {
+        BigInt.prototype.valueOf.call(BigInt.prototype);
+    }
+    catch (e)
+    {
+        protoThrew = (e instanceof TypeError);
+    }
+    assertEq(protoThrew, true, label + " BigInt.prototype null slot");
+}
+
 WScript.SetTimeout(step1, 20);
 
 function step1()
@@ -102,6 +144,7 @@ function step1()
     assertEq(u64ta[2], maxU64, "u64ta[2]");
 
     assertEq(addHuge(1n), hugePos + 1n, "closure addHuge");
+    verifyBoxedBigInts("step1");
 
     if (typeof telemetryLog === "function")
     {
@@ -114,6 +157,7 @@ function step2()
 {
     assertEq(addHuge(negOne), hugePos - 1n, "step2 closure");
     assertEq(biMap.get(hugePos) + 1n, hugeNeg + 1n, "step2 map arithmetic");
+    verifyBoxedBigInts("step2");
     if (typeof telemetryLog === "function")
     {
         telemetryLog("step2 ok", true);

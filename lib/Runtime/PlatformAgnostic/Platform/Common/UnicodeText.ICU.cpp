@@ -257,6 +257,39 @@ namespace PlatformAgnostic
             return static_cast<charcount_t>(resultStringLength);
         }
 
+        template<bool toUpper>
+        charcount_t ChangeStringLinguisticCaseForLocale(
+            const char16* sourceString,
+            charcount_t sourceLength,
+            char16* destString,
+            charcount_t destLength,
+            const char* locale,
+            ApiError* pErrorOut)
+        {
+            Assert(sourceString != nullptr && sourceLength > 0);
+            Assert(destString != nullptr || destLength == 0);
+            Assert(pErrorOut != nullptr);
+
+            int32_t resultStringLength = 0;
+            UErrorCode errorCode = U_ZERO_ERROR;
+            *pErrorOut = ApiError::NoError;
+
+            const char* icuLocale = (locale != nullptr) ? locale : "";
+            if (toUpper)
+            {
+                resultStringLength = u_strToUpper((UChar*) destString, destLength,
+                    (const UChar*) sourceString, sourceLength, icuLocale, &errorCode);
+            }
+            else
+            {
+                resultStringLength = u_strToLower((UChar*) destString, destLength,
+                    (const UChar*) sourceString, sourceLength, icuLocale, &errorCode);
+            }
+
+            *pErrorOut = TranslateUErrorCode(errorCode);
+            return static_cast<charcount_t>(resultStringLength);
+        }
+
         bool IsIdStart(codepoint_t ch)
         {
             return u_hasBinaryProperty(ch, UCHAR_ID_START);
@@ -344,6 +377,8 @@ template charcount_t ChangeStringLinguisticCase<true, true>(const char16* source
 template charcount_t ChangeStringLinguisticCase<true, false>(const char16* sourceString, charcount_t sourceLength, char16* destString, charcount_t destLength, ApiError* pErrorOut);
 template charcount_t ChangeStringLinguisticCase<false, true>(const char16* sourceString, charcount_t sourceLength, char16* destString, charcount_t destLength, ApiError* pErrorOut);
 template charcount_t ChangeStringLinguisticCase<false, false>(const char16* sourceString, charcount_t sourceLength, char16* destString, charcount_t destLength, ApiError* pErrorOut);
+template charcount_t ChangeStringLinguisticCaseForLocale<true>(const char16* sourceString, charcount_t sourceLength, char16* destString, charcount_t destLength, const char* locale, ApiError* pErrorOut);
+template charcount_t ChangeStringLinguisticCaseForLocale<false>(const char16* sourceString, charcount_t sourceLength, char16* destString, charcount_t destLength, const char* locale, ApiError* pErrorOut);
 
 } // namespace UnicodeText
 } // namespace PlatformAgnostic

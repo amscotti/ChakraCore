@@ -481,6 +481,47 @@ int main() {
     // NULL result for delete -> ok.
     expect_status(napi_delete_property(g_env, o, ka2, nullptr), napi_ok,
                   "prop: delete null-result ok");
+    // Symbol.toPrimitive / ordinary ToPropertyKey returning Symbol or object (GR-NA14).
+    {
+      Run("var __tpSym = Symbol('tp-key');"
+          "var __tpObj = {}; __tpObj[__tpSym] = 777;"
+          "var __tpKey = {}; __tpKey[Symbol.toPrimitive] = function(){ return __tpSym; };"
+          "var __tsKey = { toString: function(){ return __tpSym; } };"
+          "var __badKey = {}; __badKey[Symbol.toPrimitive] = function(){ return {}; };");
+      napi_value tpObj = reinterpret_cast<napi_value>(Run("__tpObj"));
+      napi_value tpKey = reinterpret_cast<napi_value>(Run("__tpKey"));
+      napi_value tsKey = reinterpret_cast<napi_value>(Run("__tsKey"));
+      napi_value badKey = reinterpret_cast<napi_value>(Run("__badKey"));
+      napi_value gotTp = nullptr;
+      expect_status(napi_get_property(g_env, tpObj, tpKey, &gotTp), napi_ok,
+                    "prop: Symbol.toPrimitive->Symbol get ok");
+      expect(gotTp != nullptr && AsNum(gotTp) == 777,
+             "prop: Symbol.toPrimitive->Symbol value 777");
+      napi_value gotTs = nullptr;
+      expect_status(napi_get_property(g_env, tpObj, tsKey, &gotTs), napi_ok,
+                    "prop: toString->Symbol get ok");
+      expect(gotTs != nullptr && AsNum(gotTs) == 777,
+             "prop: toString->Symbol value 777");
+      bool hasTp = false;
+      expect_status(napi_has_property(g_env, tpObj, tpKey, &hasTp), napi_ok,
+                    "prop: Symbol.toPrimitive->Symbol has ok");
+      expect(hasTp, "prop: Symbol.toPrimitive->Symbol has true");
+      napi_value v888 = reinterpret_cast<napi_value>(Num(888));
+      expect_status(napi_set_property(g_env, tpObj, tpKey, v888), napi_ok,
+                    "prop: Symbol.toPrimitive->Symbol set ok");
+      expect(RunBool("__tpObj[__tpSym] === 888"),
+             "prop: Symbol.toPrimitive->Symbol set updated JS");
+      bool delTp = false;
+      expect_status(napi_delete_property(g_env, tpObj, tsKey, &delTp), napi_ok,
+                    "prop: toString->Symbol delete ok");
+      expect(delTp && RunBool("!(__tpSym in __tpObj)"),
+             "prop: toString->Symbol deleted JS key");
+      expect_status(napi_get_property(g_env, tpObj, badKey, &gotTp),
+                    napi_pending_exception,
+                    "prop: Symbol.toPrimitive->object throws TypeError");
+      expect(HasPending(), "prop: bad ToPropertyKey pending exception");
+      ClearPending();
+    }
     // Non-configurable property delete -> false.
     napi_value nc = NewObj();
     Run("Object.defineProperty(__probeNc = (function(){ return {}; })(), 'nc', {value: 1, configurable: false})");
@@ -522,7 +563,38 @@ int main() {
     expect_status(napi_has_element(g_env, arr, 2, &has), napi_ok, "elem: has2 ok");
     expect(!has, "elem: deleted gone");
     expect_status(napi_delete_element(g_env, arr, 99, &del), napi_ok, "elem: del miss ok");
-    expect(!del, "elem: delete missing false");
+    expect(del, "elem: delete missing true (ES/Node [[Delete]])");
+    // GR-NA13: Proxy delete_element + non-configurable own element.
+    {
+      Run("var __delHas = 0, __delTrap = 0;"
+          "var __delProxyFalse = new Proxy([10], {"
+          "  has: function(){ __delHas++; return true; },"
+          "  deleteProperty: function(){ __delTrap++; return false; }"
+          "});"
+          "var __delProxyTrue = new Proxy([10], {"
+          "  has: function(){ __delHas++; return false; },"
+          "  deleteProperty: function(){ __delTrap++; return true; }"
+          "});"
+          "var __delNonCfg = {};"
+          "Object.defineProperty(__delNonCfg, 0, { value: 42, configurable: false });");
+      napi_value pf = reinterpret_cast<napi_value>(Run("__delProxyFalse"));
+      napi_value pt = reinterpret_cast<napi_value>(Run("__delProxyTrue"));
+      napi_value dnc = reinterpret_cast<napi_value>(Run("__delNonCfg"));
+      bool pdel = true;
+      expect_status(napi_delete_element(g_env, pf, 0, &pdel), napi_ok,
+                    "elem: proxy del false ok");
+      expect(!pdel && RunBool("__delHas === 0 && __delTrap === 1"),
+             "elem: proxy del false calls deleteProperty once without has");
+      pdel = false;
+      expect_status(napi_delete_element(g_env, pt, 0, &pdel), napi_ok,
+                    "elem: proxy del true ok");
+      expect(pdel && RunBool("__delHas === 0 && __delTrap === 2"),
+             "elem: proxy del true calls deleteProperty once without has");
+      pdel = true;
+      expect_status(napi_delete_element(g_env, dnc, 0, &pdel), napi_ok,
+                    "elem: noncfg element del ok");
+      expect(!pdel, "elem: noncfg element delete false");
+    }
     expect_status(napi_delete_element(g_env, arr, 0, nullptr), napi_ok,
                   "elem: del null-result ok");
     // Ordinary object element access (property with numeric key).
@@ -704,6 +776,19 @@ int main() {
                     "def: batch ok");
     }
     expect(RunBool("__defObj.b1 === 11 && __defObj.b2 === 22"), "def: batch values");
+    // GR-NA12: lone surrogate d.name preserves exact UTF-16 code unit + empty fn.name.
+    {
+      Run("var __loneStr = '\\uD800';");
+      napi_value loneKey = reinterpret_cast<napi_value>(Run("__loneStr"));
+      napi_property_descriptor ld{ nullptr, loneKey, MethodCb, nullptr, nullptr,
+                                   nullptr, napi_enumerable, nullptr };
+      expect_status(napi_define_properties(g_env, o, 1, &ld), napi_ok,
+                    "def: lone surrogate method name ok");
+      expect(RunBool("Object.getOwnPropertyNames(__defObj).some(function(k){ return k.length === 1 && k.charCodeAt(0) === 0xD800; })"),
+             "def: lone surrogate property key preserved verbatim");
+      expect(RunBool("typeof __defObj['\\uD800'] === 'function' && __defObj['\\uD800'].name === '' && __defObj['\\uD800']() === 4242"),
+             "def: lone surrogate d.name method callable with empty name");
+    }
     // Failures.
     {
       napi_property_descriptor d{ "x", nullptr, nullptr, nullptr, nullptr,
@@ -973,6 +1058,30 @@ int main() {
                       napi_key_all_properties, napi_key_numbers_to_strings, &res),
                   napi_ok, "names: null-proto ok");
     expect(ArrLenJs(JsV(res)) == 0, "names: null-proto has no names");
+    // GR-NA14: prototype chains > 1024 levels + cyclic Proxy getPrototypeOf guard.
+    {
+      Run("var __deepProtoRoot = { deepKey: 42 };"
+          "var __deepLeaf = __deepProtoRoot;"
+          "for (var __di = 0; __di < 1500; __di++) __deepLeaf = Object.create(__deepLeaf);"
+          "var __cycProto = new Proxy({}, { getPrototypeOf: function(){ return __cycProto; } });");
+      napi_value deepLeaf = reinterpret_cast<napi_value>(Run("__deepLeaf"));
+      napi_value cycProto = reinterpret_cast<napi_value>(Run("__cycProto"));
+      napi_value deepNames = nullptr;
+      expect_status(napi_get_all_property_names(
+                        g_env, deepLeaf, napi_key_include_prototypes,
+                        napi_key_enumerable, napi_key_numbers_to_strings,
+                        &deepNames),
+                    napi_ok, "names: 1500-proto walk ok");
+      auto deepGot = ExtractArray(deepNames);
+      expect(deepGot.size() == 1 && deepGot[0].str == "deepKey",
+             "names: 1500-proto walk finds deepKey");
+      napi_value cycNames = nullptr;
+      expect_status(napi_get_all_property_names(
+                        g_env, cycProto, napi_key_include_prototypes,
+                        napi_key_all_properties, napi_key_numbers_to_strings,
+                        &cycNames),
+                    napi_ok, "names: cyclic getPrototypeOf terminates cleanly");
+    }
   }
   AtBaseline("names: ends at baseline");
 

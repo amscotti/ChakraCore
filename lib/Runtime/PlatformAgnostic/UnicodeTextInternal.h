@@ -19,6 +19,11 @@ extern template charcount_t ChangeStringLinguisticCase<true, false>(const char16
 extern template charcount_t ChangeStringLinguisticCase<false, true>(const char16* sourceString, charcount_t sourceLength, char16* destString, charcount_t destLength, ApiError* pErrorOut);
 extern template charcount_t ChangeStringLinguisticCase<false, false>(const char16* sourceString, charcount_t sourceLength, char16* destString, charcount_t destLength, ApiError* pErrorOut);
 
+#ifdef INTL_ICU
+extern template charcount_t ChangeStringLinguisticCaseForLocale<true>(const char16* sourceString, charcount_t sourceLength, char16* destString, charcount_t destLength, const char* locale, ApiError* pErrorOut);
+extern template charcount_t ChangeStringLinguisticCaseForLocale<false>(const char16* sourceString, charcount_t sourceLength, char16* destString, charcount_t destLength, const char* locale, ApiError* pErrorOut);
+#endif
+
 namespace Internal
 {
 

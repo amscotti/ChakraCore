@@ -1617,7 +1617,7 @@ private:
         void UpdateRecyclerFunctionEntryPointsForDebugger();
         static void RecyclerFunctionCallbackForDebugger(void *address, size_t size);
         void SetFunctionInRecyclerToProfileMode(bool enumerateNonUserFunctionsOnly = false);
-#ifdef ASMJS_PLAT
+#if defined(ASMJS_PLAT) || defined(ENABLE_WASM)
         void TransitionEnvironmentForDebugger(ScriptFunction * scriptFunction);
 #endif
 #endif

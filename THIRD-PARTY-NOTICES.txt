@@ -2079,7 +2079,7 @@ END OF PAL NOTICES, INFORMATION, AND LICENSE
 =========================================
 Applies to the vendored Node-API headers in include/nodeapi/
 (js_native_api.h, js_native_api_types.h, node_api.h, node_api_types.h,
-sourced from Node.js v22.22.3; see include/nodeapi/MANIFEST.md).
+sourced from Node.js v26.5.0; see include/nodeapi/MANIFEST.md).
 
 Node.js is licensed for use as follows:
 

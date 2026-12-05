@@ -348,7 +348,11 @@ namespace Js
         static void ReplaceValueHelper(ScriptContext* scriptContext, Var aValue, RecyclableObject** ppReplaceFn, JavascriptString ** ppReplaceString);
 
         template<bool toUpper>
-        static JavascriptString* ToLocaleCaseHelper(JavascriptString* thisObj);
+        static JavascriptString* ToLocaleCaseHelper(JavascriptString* thisObj, Arguments& args, ScriptContext* scriptContext);
+#ifdef INTL_ICU
+        template<bool toUpper>
+        static JavascriptString* ToCaseCoreForLocale(JavascriptString* pThis, const char* locale);
+#endif
 
         static void InstantiateForceInlinedMembers();
 

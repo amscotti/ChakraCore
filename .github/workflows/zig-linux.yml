@@ -10,7 +10,7 @@
 #     debug-static) + check-smoke / check-metadata / verify-bytecode / check-native /
 #     check-package;
 #   - nodeapi: libChakraNodeApi + ch-nodeapi + check-nodeapi (161 exports) +
-#     metadata leak/export check + 19/19 probes + 52/17/0 matrix + node-addon-api.
+#     metadata leak/export check + 19/19 probes + 43/27/0 matrix + node-addon-api.
 
 name: zig-linux (x86_64 Linux build + check + Node-API)
 
@@ -367,8 +367,8 @@ jobs:
           grep -F 'check_metadata_linux: PASS' ci-evidence/nodeapi-metadata.log
           grep -F 'run_probe: ALL PASS' ci-evidence/nodeapi-run-probe.log
           grep -F 'probes=19/19' ci-evidence/nodeapi-probes.log
-          grep -F 'nodeapi-matrix: pass=52 skip=17 fail=0' ci-evidence/nodeapi-matrix-summary.txt
-          line="nodeapi-linux: provider=built host=built exports=161 probes=19/19 matrix=52/17/0"
+          grep -F 'nodeapi-matrix: pass=43 skip=27 fail=0' ci-evidence/nodeapi-matrix-summary.txt
+          line="nodeapi-linux: provider=built host=built exports=161 probes=19/19 matrix=43/27/0"
           echo "$line" | tee ci-evidence/tally.txt
           echo "tally=$line" >> "$GITHUB_OUTPUT"
           echo "- $line" >> "$GITHUB_STEP_SUMMARY"

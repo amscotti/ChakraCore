@@ -140,4 +140,31 @@ fi
 printf '%s\n' "$QWORK_OUT" | grep -q "timed out"
 printf '%s\n' "$QWORK_OUT" | grep -q "active_works=8"
 
+echo "===== case 6: unhandled promise rejection fails host cleanly (GR-TL5) ====="
+UNHANDLED_JS="$WORK/unhandled_rejection.js"
+cat > "$UNHANDLED_JS" <<'EOF'
+Promise.reject(new Error("boom-unhandled"));
+EOF
+set +e
+UNHANDLED_OUT=$("$HOST" --provider "$PROVIDER" --driver "$UNHANDLED_JS" --pump-timeout-ms 1000 2>&1)
+RC=$?
+set -e
+echo "$UNHANDLED_OUT"
+if [ "$RC" -eq 0 ]; then
+  echo "run_host_async_probe: expected non-zero exit on unhandled promise rejection" >&2
+  exit 1
+fi
+printf '%s\n' "$UNHANDLED_OUT" | grep -q "unhandled promise rejection"
+printf '%s\n' "$UNHANDLED_OUT" | grep -q "boom-unhandled"
+
+echo "===== case 7: late-handled promise rejection exits 0 (GR-TL5) ====="
+LATE_JS="$WORK/late_handled_rejection.js"
+cat > "$LATE_JS" <<'EOF'
+const p = Promise.reject("late-handled");
+Promise.resolve().then(function () {
+  p.catch(function () {});
+});
+EOF
+"$HOST" --provider "$PROVIDER" --driver "$LATE_JS" --pump-timeout-ms 1000
+
 echo "run_host_async_probe: ALL PASS"

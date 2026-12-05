@@ -82,36 +82,41 @@ NESTED_END _ZN19NativeCodeGenerator22CheckAsmJsCodeGenThunkEPN2Js16RecyclableObj
 ;;============================================================================================================
 ; AsmJsJitCall: bridge from C++ (AsmJsExternalEntryPoint / CallAsmJsFunction) to
 ; JIT-compiled wasm/asm.js code. The JIT body is called as if by JIT code
-; (doc/wasm-arm64-abi.md section 3, AAPCS64): the args slot image at layout is
-; [func][gap][gap][args...] (wasm param k at arg slot 3+k). x0-x7 are loaded
-; from [layout + 8*slot]; overflow args (slots >= 8) are read from
-; [sp + 8*slot] (the caller out-area), so the callee sp is layout itself.
-; The JIT prologue (LowerEntryInstr) then sub sp,sp,#F for its frame, which
-; descends BELOW layout; the caller reserves free space below the image
-; so the frame never reaches the bridge frame saved below. Writes x0/d0 to outRet.
+; (doc/wasm-arm64-abi.md section 3, AAPCS64): the caller prepares a 16-aligned
+; source slot image at layout: [func][gap][gap][args...] (wasm param k at slot 3+k).
+; AsmJsJitCall allocates layoutBytes BELOW its CFI-tracked bridge frame (matching
+; arm64_CallFunction), copies the slot image there, loads x0-x7 from [sp + 8*slot],
+; and leaves callee sp at the outgoing slot image base so overflow args (slots >= 8)
+; sit at [sp + 8*slot]. Callee stack growth and nested calls remain strictly downward
+; with valid DWARF/compact unwind across x19/x20/fp/lr. Writes x0/d0 to outRet.
 ;   x0 = entrypoint (JIT code only; C-function entrypoints are excluded by
-;        the callers), x1 = layout (16-aligned args slot image),
-;        x2 = outRet (16 bytes: x0 at +0, d0 at +8)
+;        the callers), x1 = layout (source args slot image),
+;        x2 = layoutBytes (16-aligned byte size >= 64),
+;        x3 = outRet (16 bytes: x0 at +0, d0 at +8)
 ;;============================================================================================================
 NESTED_ENTRY AsmJsJitCall, _TEXT, NoHandler
-    PROLOG_SAVE_REG_PAIR_INDEXED  fp, lr, -(16+16*8)   ; establish stack frame
-    stp     x19, x20, [sp, #16+0*8]
-    stp     x21, x22, [sp, #16+2*8]
+    PROLOG_SAVE_REG_PAIR_INDEXED  fp, lr, -32      ; establish stack frame (fp = sp)
+    PROLOG_SAVE_REG_PAIR          x19, x20, 16     ; CFI-tracked callee-saved pair
     mov     x9, x0              ; entrypoint (saved before ldp clobbers x0)
-    mov     x19, x1             ; layout (16-aligned)
-    mov     x20, x2             ; outRet (16 bytes: x0 at +0, d0 at +8)
-    ldp     x0, x1, [x19, #0]
-    ldp     x2, x3, [x19, #16]
-    ldp     x4, x5, [x19, #32]
-    ldp     x6, x7, [x19, #48]
-    mov     sp, x19             ; callee sp = image base: arg slot s at [sp + 8*s]
-    blr     x9                  ; call JIT entry (LR = return here)
+    mov     x20, x3             ; outRet (16 bytes: x0 at +0, d0 at +8)
+    sub     sp, sp, x2          ; allocate 16-aligned outgoing slot image BELOW bridge frame
+    mov     x10, x1             ; src = layout
+    mov     x11, sp             ; dst = outgoing slot image
+    mov     x12, x2             ; remaining bytes (16-aligned, >= 64)
+LOCAL_LABEL(AsmJsJitCallCopy):
+    ldp     x13, x14, [x10], #16
+    stp     x13, x14, [x11], #16
+    subs    x12, x12, #16
+    bgt     LOCAL_LABEL(AsmJsJitCallCopy)
+    ldp     x0, x1, [sp, #0]
+    ldp     x2, x3, [sp, #16]
+    ldp     x4, x5, [sp, #32]
+    ldp     x6, x7, [sp, #48]
+    blr     x9                  ; call JIT entry (callee sp = outgoing slot image base)
     str     x0, [x20, #0]       ; int return (x0)
     str     d0, [x20, #8]       ; float return (d0)
-    ldr     x19, [fp, #16+0*8]
-    ldr     x20, [fp, #16+1*8]
-    ldp     x21, x22, [fp, #16+2*8]
-    mov     sp, fp              ; back to bridge frame
-    EPILOG_RESTORE_REG_PAIR_INDEXED  fp, lr, (16+16*8)
+    mov     sp, fp              ; reclaim outgoing slot image
+    EPILOG_RESTORE_REG_PAIR       x19, x20, 16
+    EPILOG_RESTORE_REG_PAIR_INDEXED  fp, lr, 32
     ret
 NESTED_END AsmJsJitCall, _TEXT

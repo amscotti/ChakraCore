@@ -1954,7 +1954,21 @@ skipThunk:
 #if defined(_M_IX86) || defined(_M_X64)
     void InterpreterStackFrame::StaticInterpreterAsmThunk(RecyclableObject* function, ...)
     {
+#if defined(_WIN32) && defined(_M_X64) && defined(__clang__)
+        // Clang-MSVC spills fixed register param (rcx=function) into a private local
+        // instead of the Win64 32-byte home space above the return address. Force
+        // varargs (rdx/r8/r9) homing via va_start and explicitly home function right
+        // above the return address so AsmJsCallStackLayout observes [function, arg0, ...].
+        va_list _vl;
+        va_start(_vl, function);
+        Unused(_vl);
+        auto* layout = reinterpret_cast<AsmJsCallStackLayout*>(
+            static_cast<void**>(_AddressOfReturnAddress()) + 1);
+        layout->functionObject = Js::UnsafeVarTo<Js::JavascriptFunction>(function);
+        InterpreterAsmThunk(layout);
+#else
         InterpreterAsmThunk((AsmJsCallStackLayout*)&function);
+#endif
     }
 #elif defined(_M_ARM64)
     void InterpreterStackFrame::StaticInterpreterAsmThunk(RecyclableObject* function, ...)

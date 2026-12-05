@@ -680,7 +680,6 @@ namespace Js
         void Cleanup();
 
         bool _Requires_lock_held_(csForAccess.cs) AddAndSuspendWaiter(DWORD_PTR waiter, double timeoutMs, bool infiniteTimeout);
-        void RemoveWaiter(DWORD_PTR waiter);
         // Notify pops up to `count` entries in waiter-list (FIFO) order.
         // Same-ThreadContext async entries are linked into *asyncAwoken
         // through their nextAwoken field (no allocation while the critical
