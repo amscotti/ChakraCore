@@ -74,6 +74,7 @@ namespace Js
         }
 #endif
     public:
+        friend class SharedContents;
         DEFINE_VTABLE_CTOR_ABSTRACT(ArrayBufferBase, DynamicObject);
 
         virtual void MarshalToScriptContext(Js::ScriptContext * scriptContext) = 0;

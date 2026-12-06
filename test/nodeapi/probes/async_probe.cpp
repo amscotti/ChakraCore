@@ -386,22 +386,31 @@ void WorkComplete(napi_env env, napi_status status, void* data) {
 
 std::atomic<int> g_finalize_calls{0};
 std::thread::id g_finalize_thread;
+void* g_finalize_last_hint = nullptr;
 
 void TsfnFinalize(napi_env env, void* finalize_data, void* hint) {
   (void)env;
-  (void)hint;
+  g_finalize_last_hint = hint;
   g_finalize_calls.fetch_add(1, std::memory_order_acq_rel);
   g_finalize_thread = std::this_thread::get_id();
   (void)finalize_data;
 }
 
 std::atomic<long> g_calljs_delivered{0};
+std::atomic<long> g_calljs_aborted{0};
 std::atomic<long> g_calljs_sum{0};
 std::atomic<int> g_calljs_errors{0};
 
-/* call_js_cb form: convert native int to JS double and call the JS func. */
+/* call_js_cb form: convert native int to JS double and call the JS func.
+ * When env == NULL && js_cb == NULL (abort/teardown drain), free data cleanly
+ * without invoking JS. */
 void TsfnCallJsCb(napi_env env, napi_value js_cb, void* context, void* data) {
   (void)context;
+  if (env == nullptr && js_cb == nullptr) {
+    g_calljs_aborted.fetch_add(1, std::memory_order_acq_rel);
+    delete static_cast<int*>(data);
+    return;
+  }
   if (js_cb == nullptr) {
     g_calljs_errors.fetch_add(1, std::memory_order_relaxed);
     delete static_cast<int*>(data);
@@ -626,14 +635,21 @@ int main() {
     napi_value js_fn = EvalJS(
         env,
         "(function(v){ globalThis.__t1_seen = v; return v; })");
-    Check(js_fn != nullptr, "T1 JS func created");
+    napi_value direct_js_fn = EvalJS(
+        env,
+        "(function(){ globalThis.__t1_direct_argc = arguments.length; "
+        "globalThis.__t1_direct_calls = (globalThis.__t1_direct_calls || 0) + 1; })");
+    Check(js_fn != nullptr && direct_js_fn != nullptr, "T1 JS funcs created");
     SetGlobalNumber("__t1_seen", -1);
+    SetGlobalNumber("__t1_direct_argc", -1);
+    SetGlobalNumber("__t1_direct_calls", 0);
     int ctx_marker = 0xC0FFEE;
-    /* Direct form: call_js_cb==NULL, data is napi_value. */
+    /* Direct form: call_js_cb==NULL invokes JS func with 0 arguments (never
+     * casting opaque void* data to JsValueRef). */
     {
       napi_threadsafe_function f = nullptr;
       CheckStatus(napi_create_threadsafe_function(
-                      env, js_fn, res, name, 0, 1, nullptr, TsfnFinalize,
+                      env, direct_js_fn, res, name, 0, 1, nullptr, TsfnFinalize,
                       &ctx_marker, nullptr, &f),
                   napi_ok, "T1 create direct ok");
       Check(f != nullptr, "T1 direct handle non-null");
@@ -646,21 +662,26 @@ int main() {
       CheckStatus(napi_get_threadsafe_function_context(f, nullptr),
                   napi_invalid_arg, "T1 get_context NULL out => invalid_arg");
       Check(NodeApiAsync_TsfnThreadCount(f) == 1, "T1 thread count 1");
-      double expected = 99.0;
-      napi_value v = nullptr;
-      CheckStatus(napi_create_double(env, expected, &v), napi_ok,
-                  "T1 create double ok");
-      CheckStatus(napi_call_threadsafe_function(f, v, napi_tsfn_nonblocking),
+      /* Pass a non-JS opaque native pointer to prove direct form never casts it
+       * to JsValueRef and invokes the JS function with 0 arguments. */
+      void* non_js_data = reinterpret_cast<void*>(static_cast<uintptr_t>(0x1234));
+      CheckStatus(napi_call_threadsafe_function(f, non_js_data,
+                                                napi_tsfn_nonblocking),
                   napi_ok, "T1 call direct ok");
       Check(NodeApiAsync_TsfnQueueDepth(f) == 1, "T1 queue depth 1");
       bool done = WaitFor(&host, [&]() {
-        double s = -2;
-        return GetGlobalNumber("__t1_seen", &s) && s == 99.0;
+        double calls = 0;
+        return GetGlobalNumber("__t1_direct_calls", &calls) && calls == 1.0;
       });
-      Check(done, "T1 direct delivered 99 to JS");
+      Check(done, "T1 direct invoked JS func");
+      double direct_argc = -1;
+      Check(GetGlobalNumber("__t1_direct_argc", &direct_argc) &&
+                direct_argc == 0.0,
+            "T1 direct invoked JS func with 0 args");
       Check(NodeApiAsync_TsfnQueueDepth(f) == 0, "T1 queue empty after drain");
-      /* Release with graceful mode; finalize via post_task. */
+      /* Release with abort mode; finalize via post_task receives hint==context. */
       g_finalize_calls.store(0);
+      g_finalize_last_hint = nullptr;
       CheckStatus(napi_release_threadsafe_function(f, napi_tsfn_abort),
                   napi_ok, "T1 release direct ok");
       Check(NodeApiAsync_TsfnThreadCount(f) == 0, "T1 thread count 0");
@@ -669,8 +690,11 @@ int main() {
       });
       Check(fin, "T1 finalize ran after release");
       Check(g_finalize_thread == g_main_thread, "T1 finalize on env thread");
+      Check(g_finalize_last_hint == &ctx_marker,
+            "T1 finalize hint == context");
       /* Post-finalize: stale handle. */
-      CheckStatus(napi_call_threadsafe_function(f, v, napi_tsfn_nonblocking),
+      CheckStatus(napi_call_threadsafe_function(f, non_js_data,
+                                                napi_tsfn_nonblocking),
                   napi_generic_failure, "T1 call after finalize => generic");
       CheckStatus(napi_acquire_threadsafe_function(f),
                   napi_generic_failure, "T1 acquire after finalize => generic");
@@ -947,13 +971,16 @@ int main() {
     napi_value js_fn = EvalJS(env, "(function(v){ return v; })");
     Check(js_fn != nullptr, "D1 JS func");
     g_calljs_delivered.store(0);
+    g_calljs_aborted.store(0);
     g_calljs_sum.store(0);
     g_finalize_calls.store(0);
+    g_finalize_last_hint = nullptr;
+    int d1_ctx = 0xD1D1;
     /* TSFN with 5 queued items (drain tasks posted, not pumped). */
     napi_threadsafe_function f = nullptr;
     CheckStatus(napi_create_threadsafe_function(
                     env, js_fn, res, name, 0, 1, nullptr, TsfnFinalize,
-                    nullptr, TsfnCallJsCb, &f),
+                    &d1_ctx, TsfnCallJsCb, &f),
                 napi_ok, "D1 create TSFN ok");
     for (int i = 0; i < 5; i++) {
       int* p = new int(100 + i);
@@ -973,8 +1000,10 @@ int main() {
     /* Do NOT pump: destroy with in-flight items + queued drain tasks. */
     chakra_nodeapi_destroy_env(env);
     Check(g_finalize_calls.load() == 1, "D1 finalize exactly once at destroy");
+    Check(g_finalize_last_hint == &d1_ctx, "D1 teardown finalize hint == context");
     Check(g_finalize_thread == g_main_thread, "D1 finalize on env thread");
-    Check(g_calljs_delivered.load() == 0, "D1 no TSFN callback pre-pump");
+    Check(g_calljs_delivered.load() == 0, "D1 no TSFN JS callback pre-pump");
+    Check(g_calljs_aborted.load() == 5, "D1 all 5 queued items aborted via call_js_cb(NULL,NULL)");
     Check(wd.complete_calls.load() == 0, "D1 no complete pre-pump");
     /* Post-destroy: release held work + pump everything. No user JS
      * may run (no-callback-after-destroy); counts stay frozen. */

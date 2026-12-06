@@ -65,6 +65,7 @@ namespace WAsmJs
         FLOAT32,
         FLOAT64,
         SIMD,
+        REF,
         LIMIT
     };
     const Types FirstType = (Types)0;

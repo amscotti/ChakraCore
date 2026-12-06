@@ -640,6 +640,27 @@ void NativeCodeGenerator::GenerateLoopBody(Js::FunctionBody * fn, Js::LoopHeader
     {
         return;
     }
+#ifdef ENABLE_WASM
+    if (fn->IsWasmFunction())
+    {
+        Js::AsmJsFunctionInfo* asmInfo = fn->GetAsmJsFunctionInfo();
+        if (asmInfo != nullptr &&
+            (asmInfo->CallsMultiValue() ||
+             asmInfo->HasTailCall() ||
+             (asmInfo->GetWasmSignature() != nullptr && asmInfo->GetWasmSignature()->IsMultiValue())))
+        {
+            loopHeader->isUnjittable = true;
+            return;
+        }
+    }
+#endif
+#if defined(_M_ARM64) && defined(ENABLE_WASM_SIMD)
+    if (fn->GetIsAsmJsFunction() && WAsmJs::FunctionUsesSimd(fn))
+    {
+        loopHeader->isUnjittable = true;
+        return;
+    }
+#endif
     Assert(entryPoint->jsMethod == nullptr);
     Assert(!loopHeader->hasYield);
 

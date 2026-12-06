@@ -133,6 +133,17 @@ public:
             // 0/1). Negate and abs map directly (see Simd128InitOpcodeMap).
             IR::Instr *         Simd128LowerBitSelect_NEON(IR::Instr * instr);
             IR::Instr *         Simd128LowerAnyTrue_NEON(IR::Instr * instr, bool isAll);
+            // Wasm 2.0 Fixed-Width SIMD NEON lowerings
+            IR::Instr *         Simd128LowerBitMask_NEON(IR::Instr * instr);
+            IR::Instr *         Simd128LowerUnaryTyped_NEON(IR::Instr * instr, Js::OpCode mdOp, IRType srcType, IRType dstType);
+            IR::Instr *         Simd128LowerBinaryTyped_NEON(IR::Instr * instr, Js::OpCode mdOp, IRType laneType);
+            IR::Instr *         Simd128LowerNarrow_NEON(IR::Instr * instr, Js::OpCode narrowOp, IRType srcType);
+            IR::Instr *         Simd128LowerDotI8I4_NEON(IR::Instr * instr);
+            IR::Instr *         Simd128LowerMulI2_NEON(IR::Instr * instr);
+            IR::Instr *         Simd128LowerCmpI2_NEON(IR::Instr * instr);
+            IR::Instr *         Simd128LowerPMinMax_NEON(IR::Instr * instr, IRType floatType, bool isMax);
+            IR::Instr *         Simd128LowerTruncSatZeroD2_NEON(IR::Instr * instr, bool isUnsigned);
+            IR::Instr *         Simd128LowerConvertLowI4D2_NEON(IR::Instr * instr, bool isUnsigned);
             IR::RegOpnd *       Simd128MaterializeConst(AsmJsSIMDValue value, IRType type, IR::Instr * insertBeforeInstr);
             void                Simd128TrapIfMaskNonZero(IR::RegOpnd * mask, IR::Instr * instr);
             // Local equivalent of the shared x86 helper (LowerMDSharedSimd128

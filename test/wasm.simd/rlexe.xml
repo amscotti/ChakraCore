@@ -45,7 +45,7 @@
 <test>
   <default>
     <files>comparisonTests.js</files>
-    <compile-flags> -wasm -wasmsimd -off:jitloopbody</compile-flags>
+    <compile-flags> -wasm -wasmsimd</compile-flags>
   </default>
 </test>
 <test>
@@ -81,6 +81,19 @@
 <test>
   <default>
     <files>absNegZeroTests.js</files>
+    <compile-flags> -wasm -wasmsimd</compile-flags>
+  </default>
+</test>
+<test>
+  <default>
+    <files>v128GlobalsAndAbiTests.js</files>
+    <compile-flags> -wasm -wasmsimd</compile-flags>
+  </default>
+</test>
+<test>
+  <default>
+    <files>wasm2SimdSpecTests.js</files>
+    <baseline>wasm2SimdSpecTests.baseline</baseline>
     <compile-flags> -wasm -wasmsimd</compile-flags>
   </default>
 </test>

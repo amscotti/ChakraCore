@@ -354,7 +354,7 @@ void JavascriptAsyncGenerator::UnwrapValue(Var value, PendingState pendingState)
         return;
     }
 
-    auto* unused = JavascriptPromise::UnusedPromiseCapability(scriptContext);
+    auto* unused = JavascriptPromise::UnusedPromiseCapability(scriptContext, promise);
     JavascriptPromise::PerformPromiseThen(promise, unused, onFulfilled, onRejected, scriptContext);
 }
 

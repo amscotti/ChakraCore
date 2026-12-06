@@ -7,6 +7,7 @@ if(CC_TARGETS_AMD64)
     WasmLibrary.cpp
     WebAssembly.cpp
     WebAssemblyEnvironment.cpp
+    WebAssemblyGlobal.cpp
     WebAssemblyInstance.cpp
     WebAssemblyMemory.cpp
     WebAssemblyModule.cpp
@@ -42,6 +43,10 @@ set(CRLIB_SOURCE_CODES
     ExternalLibraryBase.cpp
     ForInObjectEnumerator.cpp
     GlobalObject.cpp
+    IntlCollator.cpp
+    IntlPluralRules.cpp
+    IntlNumberFormat.cpp
+    IntlDateTimeFormat.cpp
     IntlDisplayNames.cpp
     IntlDurationFormat.cpp
     IntlEngineInterfaceExtensionObject.cpp

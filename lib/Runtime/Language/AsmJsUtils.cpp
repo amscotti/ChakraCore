@@ -230,49 +230,51 @@ namespace Js
             }
             else if (info->GetArgType(i).isInt64())
             {
+                int64 val = 0;
 #if ENABLE_DEBUG_CONFIG_OPTIONS
-                if (!allowTestInputs)
-#endif
+                if (allowTestInputs)
                 {
-                    JavascriptError::ThrowTypeError(scriptContext, WASMERR_InvalidTypeConversion);
-                }
+                    if (i < actualArgCount)
+                    {
+                        if (VarIs<JavascriptBigInt>(*origArgs))
+                        {
+                            val = static_cast<int64>(VarTo<JavascriptBigInt>(*origArgs)->ToUInt64Low());
+                        }
+                        else if (VarIs<JavascriptString>(*origArgs))
+                        {
+                            val = ConvertStringToInt64(*origArgs, scriptContext);
+                        }
+                        else if (DynamicObject::IsBaseDynamicObject(*origArgs))
+                        {
+                            RecyclableObject* object = VarTo<RecyclableObject>(*origArgs);
+                            PropertyRecord const * lowPropRecord = nullptr;
+                            PropertyRecord const * highPropRecord = nullptr;
+                            scriptContext->GetOrAddPropertyRecord(_u("low"), (int)wcslen(_u("low")), &lowPropRecord);
+                            scriptContext->GetOrAddPropertyRecord(_u("high"), (int)wcslen(_u("high")), &highPropRecord);
+                            Var low = JavascriptOperators::OP_GetProperty(object, lowPropRecord->GetPropertyId(), scriptContext);
+                            Var high = JavascriptOperators::OP_GetProperty(object, highPropRecord->GetPropertyId(), scriptContext);
 
-#if ENABLE_DEBUG_CONFIG_OPTIONS
-                int64 val;
-                if (i < actualArgCount)
-                {
-                    if (VarIs<JavascriptString>(*origArgs))
-                    {
-                        val = ConvertStringToInt64(*origArgs, scriptContext);
-                    }
-                    else if (DynamicObject::IsBaseDynamicObject(*origArgs))
-                    {
-                        RecyclableObject* object = VarTo<RecyclableObject>(*origArgs);
-                        PropertyRecord const * lowPropRecord = nullptr;
-                        PropertyRecord const * highPropRecord = nullptr;
-                        scriptContext->GetOrAddPropertyRecord(_u("low"), (int)wcslen(_u("low")), &lowPropRecord);
-                        scriptContext->GetOrAddPropertyRecord(_u("high"), (int)wcslen(_u("high")), &highPropRecord);
-                        Var low = JavascriptOperators::OP_GetProperty(object, lowPropRecord->GetPropertyId(), scriptContext);
-                        Var high = JavascriptOperators::OP_GetProperty(object, highPropRecord->GetPropertyId(), scriptContext);
-
-                        uint64 lowVal = JavascriptMath::ToInt32(low, scriptContext);
-                        uint64 highVal = JavascriptMath::ToInt32(high, scriptContext);
-                        val = (highVal << 32) | (lowVal & 0xFFFFFFFF);
-                    }
-                    else
-                    {
-                        int32 intVal = JavascriptMath::ToInt32(*origArgs, scriptContext);
-                        val = (int64)intVal;
+                            uint64 lowVal = JavascriptMath::ToInt32(low, scriptContext);
+                            uint64 highVal = JavascriptMath::ToInt32(high, scriptContext);
+                            val = (highVal << 32) | (lowVal & 0xFFFFFFFF);
+                        }
+                        else
+                        {
+                            int32 intVal = JavascriptMath::ToInt32(*origArgs, scriptContext);
+                            val = (int64)intVal;
+                        }
                     }
                 }
                 else
+#endif
                 {
-                    val = 0;
+                    Var argVal = (i < actualArgCount) ? *origArgs : scriptContext->GetLibrary()->GetUndefined();
+                    JavascriptBigInt* bigInt = JavascriptConversion::ToBigInt(argVal, scriptContext);
+                    val = static_cast<int64>(bigInt->ToUInt64Low());
                 }
 
                 *(int64*)(argDst) = val;
                 argDst += sizeof(int64);
-#endif
             }
             else if (info->GetArgType(i).isFloat())
             {
@@ -327,6 +329,18 @@ namespace Js
                 // Todo:: support test input for wasm.simd
                 JavascriptError::ThrowTypeError(scriptContext, WASMERR_InvalidTypeConversion);
             }
+#ifdef ENABLE_WASM
+            else if (info->GetArgType(i).isRef())
+            {
+                const Wasm::WasmSignature* sig = info->GetWasmSignature();
+                AssertOrFailFast(sig != nullptr);
+                Wasm::WasmTypes::WasmType paramType = sig->GetParam(i);
+                Var argVal = (i < actualArgCount) ? *origArgs : scriptContext->GetLibrary()->GetUndefined();
+                Var refVal = WebAssembly::ToWebAssemblyRefValue(argVal, paramType, scriptContext);
+                *(Var*)argDst = refVal;
+                argDst += sizeof(Var);
+            }
+#endif
             else
             {
                 Assert(UNREACHED);
@@ -351,7 +365,7 @@ namespace Js
     }
 
 #ifdef ENABLE_WASM
-    static size_t GetWasmMultiRetBufSize(const Wasm::WasmSignature* sig)
+    size_t GetWasmMultiRetBufSize(const Wasm::WasmSignature* sig)
     {
         if (sig == nullptr || !sig->IsMultiValue())
         {
@@ -426,7 +440,8 @@ namespace Js
                 break;
             }
 #endif
-            JavascriptError::ThrowTypeError(scriptContext, WASMERR_InvalidTypeConversion);
+            returnValue = JavascriptBigInt::CreateFromInt64(intRetVal, scriptContext);
+            break;
         }
         case AsmJsRetType::Double:
         {
@@ -438,6 +453,13 @@ namespace Js
             returnValue = JavascriptNumber::NewWithCheck(floatRetVal, scriptContext);
             break;
         }
+#ifdef ENABLE_WASM
+        case AsmJsRetType::WasmRef:
+        {
+            returnValue = WebAssembly::FromWebAssemblyRefValue((Var)(intptr_t)intRetVal, scriptContext);
+            break;
+        }
+#endif
 #ifdef ENABLE_WASM_SIMD
         case AsmJsRetType::Bool32x4:
         case AsmJsRetType::Bool16x8:
@@ -489,7 +511,7 @@ namespace Js
                     break;
                 }
 #endif
-                JavascriptError::ThrowTypeError(scriptContext, WASMERR_InvalidTypeConversion);
+                element = JavascriptBigInt::CreateFromInt64((int64)raw, scriptContext);
                 break;
             }
             case Wasm::WasmTypes::F64:
@@ -505,6 +527,12 @@ namespace Js
                 const uint32 bits32 = (uint32)raw;
                 __builtin_memcpy(&f, &bits32, sizeof(float));
                 element = JavascriptNumber::NewWithCheck(f, scriptContext);
+                break;
+            }
+            case Wasm::WasmTypes::FuncRef:
+            case Wasm::WasmTypes::ExternRef:
+            {
+                element = WebAssembly::FromWebAssemblyRefValue((Var)(uintptr_t)raw, scriptContext);
                 break;
             }
             default:
@@ -623,16 +651,18 @@ namespace Js
                 mov iLow, eax;
                 mov iHigh, edx;
             }
+            uint64 lHigh = ((uint64)iHigh) << 32;
+            uint64 lLow = (uint64)(uint32)iLow;
+            int64 fullVal = (int64)(lHigh | lLow);
 #if ENABLE_DEBUG_CONFIG_OPTIONS
             if (CONFIG_FLAG(WasmI64))
             {
-                uint64 lHigh = ((uint64)iHigh) << 32;
-                uint64 lLow = (uint64)(uint32)iLow;
-                returnValue = CreateI64ReturnObject((int64)(lHigh | lLow), func->GetScriptContext());
+                returnValue = CreateI64ReturnObject(fullVal, func->GetScriptContext());
                 break;
             }
 #endif
-            JavascriptError::ThrowTypeError(func->GetScriptContext(), WASMERR_InvalidTypeConversion);
+            returnValue = JavascriptBigInt::CreateFromInt64(fullVal, func->GetScriptContext());
+            break;
         }
         case AsmJsRetType::Double:{
             double dval = 0;
@@ -734,12 +764,13 @@ namespace Js
             return nullptr;
         }
 #ifdef ENABLE_WASM
-        // W7: the JIT single-return convention cannot carry N results
-        // (LowerRet/LowerAsmJsCallI still single-valued), so multi-value
-        // functions always take the interpreter path. JIT-tier runs thus
-        // stay correct; the x8 area is a later step.
+        // W7 / W2.3a: the JIT single-return convention cannot carry N results
+        // (LowerRet/LowerAsmJsCallI still single-valued), so both multi-value
+        // callees AND callers that invoke a multi-value callee stay on the
+        // interpreter path (preventing a JIT caller from entering
+        // AsmJsDelayDynamicInterpreterThunk and receiving a boxed JS Array).
         const Wasm::WasmSignature* wasmSig = info->GetWasmSignature();
-        if (wasmSig != nullptr && wasmSig->IsMultiValue())
+        if ((wasmSig != nullptr && wasmSig->IsMultiValue()) || info->CallsMultiValue() || info->HasTailCall())
         {
             return nullptr;
         }
@@ -907,6 +938,11 @@ namespace Js
                     int64 ret = *(int64*)outRet;
                     return BoxAsmJsReturnValue(func, ret, 0.0, 0.0f, zeroSimd2);
                 }
+                case AsmJsRetType::WasmRef:
+                {
+                    int64 ret = *(int64*)outRet;
+                    return BoxAsmJsReturnValue(func, ret, 0.0, 0.0f, zeroSimd2);
+                }
                 case AsmJsRetType::Double:
                 {
                     double ret = *(double*)(outRet + 8);
@@ -962,6 +998,11 @@ namespace Js
         {
             int64 ret = InterpreterStackFrame::AsmJsInterpreter<int64>(layout);
             return BoxAsmJsReturnValue(func, ret, 0.0, 0.0f, zeroSimd);
+        }
+        case AsmJsRetType::WasmRef:
+        {
+            Var ret = InterpreterStackFrame::AsmJsInterpreter<Var>(layout);
+            return BoxAsmJsReturnValue(func, (int64)(intptr_t)ret, 0.0, 0.0f, zeroSimd);
         }
         case AsmJsRetType::Double:
         {

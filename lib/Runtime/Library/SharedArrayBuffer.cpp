@@ -140,6 +140,28 @@ namespace Js
         return ret;
     }
 
+    long SharedContents::ReleaseAndDeleteIfZero()
+    {
+        long ret = Release();
+        if (ret == 0)
+        {
+            if (buffer != nullptr)
+            {
+                if (isVirtualAllocated)
+                {
+                    ArrayBufferBase::FreeMemAlloc(buffer);
+                }
+                else
+                {
+                    HeapDeleteArray(allocatedByteLength, buffer);
+                }
+            }
+            Cleanup();
+            HeapDelete(this);
+        }
+        return ret;
+    }
+
     void SharedContents::Cleanup()
     {
         Assert(refCount == 0);
@@ -611,11 +633,14 @@ namespace Js
             }
 
             Assert(buffer != nullptr);
+            this->chargedExternalBytes += allocationLength;
             // Zero the whole capacity: grow only exposes bytes in this range and
             // never reallocates, and the zero-fill contract starts here.
             ZeroMemory(buffer, isGrowable ? maxLength : length);
         }
         localSharedContents->buffer = buffer;
+        localSharedContents->isVirtualAllocated = (!isGrowable && this->IsValidVirtualBufferLength(length));
+        localSharedContents->allocatedByteLength = maxLength;
 #if DBG
         localSharedContents->AddAgent((DWORD_PTR)GetScriptContext());
 #endif
@@ -624,12 +649,12 @@ namespace Js
     }
 
     SharedArrayBuffer::SharedArrayBuffer(DynamicType * type) :
-        ArrayBufferBase(type), sharedContents(nullptr)
+        ArrayBufferBase(type), sharedContents(nullptr), chargedExternalBytes(0)
     {
     }
 
     SharedArrayBuffer::SharedArrayBuffer(SharedContents * contents, DynamicType * type) :
-        ArrayBufferBase(type), sharedContents(nullptr)
+        ArrayBufferBase(type), sharedContents(nullptr), chargedExternalBytes(0)
     {
         if (contents == nullptr || contents->bufferLength.load(std::memory_order_acquire) > MaxSharedArrayBufferLength)
         {
@@ -809,6 +834,16 @@ namespace Js
         // wrapper is not scanned, so its records may already have been swept.
         CancelAsyncWaiters();
 
+        // Always release back the exact external bytes charged by THIS wrapper
+        // to its own Recycler/AllocationPolicyManager, independent of whether
+        // other runtimes or host content handles still hold SharedContents refs.
+        if (chargedExternalBytes > 0)
+        {
+            Recycler* recycler = GetType()->GetLibrary()->GetRecycler();
+            recycler->ReportExternalMemoryFree(chargedExternalBytes);
+            chargedExternalBytes = 0;
+        }
+
         if (sharedContents == nullptr)
         {
             return;
@@ -819,12 +854,6 @@ namespace Js
         {
             uint32 currentByteLength = sharedContents->bufferLength.load(std::memory_order_acquire);
             this->FreeBuffer(sharedContents->buffer, currentByteLength, sharedContents->maxBufferLength, sharedContents->isGrowable);
-
-            Recycler* recycler = GetType()->GetLibrary()->GetRecycler();
-            // Growable JS buffers are charged for their whole capacity; fixed
-            // and WebAssembly buffers keep the current-length accounting.
-            recycler->ReportExternalMemoryFree(sharedContents->isGrowable ? sharedContents->maxBufferLength : currentByteLength);
-
             sharedContents->Cleanup();
             HeapDelete(sharedContents);
         }
@@ -961,6 +990,7 @@ namespace Js
                     return false;
                 }
 
+                this->chargedExternalBytes += growSize;
                 this->GetRecycler()->AddExternalMemoryUsage(growSize);
             }
             else
@@ -1006,7 +1036,17 @@ namespace Js
             }
         }
         // Allocate the full size of the buffer if we can't do VirtualAlloc
-        return HeapNewNoThrowArray(BYTE, maxLength);
+        BYTE* buffer = HeapNewNoThrowArray(BYTE, maxLength);
+        if (buffer == nullptr)
+        {
+            if (additionalSize > 0)
+            {
+                this->GetRecycler()->ReportExternalMemoryFailure(additionalSize);
+            }
+            return nullptr;
+        }
+        this->chargedExternalBytes += additionalSize;
+        return buffer;
     }
 
     void WebAssemblySharedArrayBuffer::FreeBuffer(BYTE* buffer, uint32 length, uint32 maxLength, bool isGrowable)
@@ -1019,15 +1059,6 @@ namespace Js
         else
         {
             HeapDeleteArray(maxLength, buffer);
-
-            AssertOrFailFast(maxLength >= length);
-            // JavascriptSharedArrayBuffer::Finalize will only report freeing `length`, we have to take care of the balance
-            uint32 additionalSize = maxLength - length;
-            if (additionalSize > 0)
-            {
-                Recycler* recycler = GetType()->GetLibrary()->GetRecycler();
-                recycler->ReportExternalMemoryFree(additionalSize);
-            }
         }
     }
 #endif
@@ -1107,7 +1138,30 @@ namespace Js
     }
 #endif
 
-    bool _Requires_lock_held_(csForAccess.cs) WaiterList::AddAndSuspendWaiter(DWORD_PTR waiter, double timeoutMs, bool infiniteTimeout)
+    namespace
+    {
+#ifdef _WIN32
+        void WakeSyncWaiterOnInterrupt(void* context)
+        {
+            HANDLE event = static_cast<HANDLE>(context);
+            SetEvent(event);
+        }
+#else
+        void WakeSyncWaiterOnInterrupt(void* context)
+        {
+            SyncWaiterState* state = static_cast<SyncWaiterState*>(context);
+            int rc = pthread_mutex_lock(&state->mutex);
+            AssertOrFailFast(rc == 0);
+            state->interrupted = true;
+            rc = pthread_cond_signal(&state->cond);
+            AssertOrFailFast(rc == 0);
+            rc = pthread_mutex_unlock(&state->mutex);
+            AssertOrFailFast(rc == 0);
+        }
+#endif
+    }
+
+    bool _Requires_lock_held_(csForAccess.cs) WaiterList::AddAndSuspendWaiter(DWORD_PTR waiter, double timeoutMs, bool infiniteTimeout, ThreadContext* threadContext)
     {
         Assert(m_waiters != nullptr);
         Assert(waiter != NULL);
@@ -1132,11 +1186,28 @@ namespace Js
         HANDLE event = CreateEvent(NULL, TRUE, FALSE, NULL);
         AssertOrFailFast(event != NULL);
 
+        // Lock ordering: csForAccess -> ThreadContext::csActiveSyncWait.
+        // If execution is already disabled, skip waiting immediately so
+        // JsDisableRuntimeExecution cannot miss this waiter.
+        if (threadContext != nullptr &&
+            !threadContext->TryRegisterActiveSyncWait(&WakeSyncWaiterOnInterrupt, event))
+        {
+            CloseHandle(event);
+            return false;
+        }
+
         AgentOfBuffer agent(waiter, event);
         m_waiters->Add(agent);
 
         csForAccess.Leave();
         (void)WaitForSingleObject(event, winTimeout);
+        // Unregister BEFORE closing `event` or reacquiring csForAccess: holding
+        // csActiveSyncWait inside DisableExecution guarantees no concurrent
+        // SetEvent(event) can race CloseHandle(event).
+        if (threadContext != nullptr)
+        {
+            threadContext->UnregisterActiveSyncWait(event);
+        }
         csForAccess.Enter();
 
         // Determine wake status under csForAccess so timeout-vs-notify stays
@@ -1161,11 +1232,21 @@ namespace Js
         CloseHandle(event);
         return awoken;
 #else
-        // Reserve waiter storage before locking state.mutex so OOM cannot
-        // unwind with a locked mutex.
+        // Reserve waiter storage before locking state.mutex or registering
+        // the interrupt hook so OOM cannot unwind with a live registration.
         m_waiters->EnsureArray();
 
         SyncWaiterState state;
+
+        // Lock ordering: csForAccess -> ThreadContext::csActiveSyncWait -> state.mutex.
+        // Register before leaving csForAccess; if execution was already disabled,
+        // TryRegisterActiveSyncWait returns false and we skip waiting immediately.
+        if (threadContext != nullptr &&
+            !threadContext->TryRegisterActiveSyncWait(&WakeSyncWaiterOnInterrupt, &state))
+        {
+            return false;
+        }
+
         AgentOfBuffer agent(waiter, &state);
         m_waiters->Add(agent);
 
@@ -1180,7 +1261,7 @@ namespace Js
 
         if (infiniteTimeout)
         {
-            while (!state.notified)
+            while (!state.notified && !state.interrupted)
             {
                 rc = pthread_cond_wait(&state.cond, &state.mutex);
                 AssertOrFailFast(rc == 0);
@@ -1189,7 +1270,7 @@ namespace Js
         else
         {
             double remainingMs = timeoutMs;
-            while (!state.notified && remainingMs > 0.0)
+            while (!state.notified && !state.interrupted && remainingMs > 0.0)
             {
                 // Chunk large finite JS timeouts to 1-day slices so timespec
                 // seconds never overflow regardless of huge double values.
@@ -1203,7 +1284,7 @@ namespace Js
                 struct timespec sliceDeadline;
                 AddNsToTimespec(sliceStart, sliceNs, &sliceDeadline);
 
-                while (!state.notified)
+                while (!state.notified && !state.interrupted)
                 {
                     struct timespec now;
                     rc = clock_gettime(CLOCK_MONOTONIC, &now);
@@ -1232,7 +1313,7 @@ namespace Js
                     AssertOrFailFast(rc == 0 || rc == ETIMEDOUT || rc == EINTR);
                 }
 
-                if (state.notified)
+                if (state.notified || state.interrupted)
                 {
                     break;
                 }
@@ -1252,10 +1333,18 @@ namespace Js
             }
         }
 
-        // Unlock state.mutex BEFORE acquiring csForAccess to keep lock order
-        // strictly csForAccess -> state.mutex.
+        // Unlock state.mutex BEFORE acquiring csActiveSyncWait or csForAccess
+        // to preserve strict lock order: csForAccess -> csActiveSyncWait -> state.mutex.
         rc = pthread_mutex_unlock(&state.mutex);
         AssertOrFailFast(rc == 0);
+
+        // Unregister BEFORE reacquiring csForAccess and BEFORE `state` leaves
+        // stack scope, guaranteeing no concurrent DisableExecution() can touch
+        // `state` after this returns.
+        if (threadContext != nullptr)
+        {
+            threadContext->UnregisterActiveSyncWait(&state);
+        }
 
         csForAccess.Enter();
 

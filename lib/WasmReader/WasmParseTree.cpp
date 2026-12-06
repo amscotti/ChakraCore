@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft Corporation and contributors. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -56,6 +57,54 @@ bool IsEnabled()
 }
 }
 
+namespace ExtendedConst
+{
+bool IsEnabled()
+{
+#ifdef ENABLE_WASM
+    return CONFIG_FLAG(WasmExtendedConst);
+#else
+    return false;
+#endif
+}
+}
+
+namespace BulkMemory
+{
+bool IsEnabled()
+{
+#ifdef ENABLE_WASM
+    return CONFIG_FLAG(WasmBulkMemory);
+#else
+    return false;
+#endif
+}
+}
+
+namespace TailCall
+{
+bool IsEnabled()
+{
+#ifdef ENABLE_WASM
+    return CONFIG_FLAG_RELEASE(WasmTailCall);
+#else
+    return false;
+#endif
+}
+}
+
+namespace ReferenceTypes
+{
+bool IsEnabled()
+{
+#ifdef ENABLE_WASM
+    return CONFIG_FLAG_RELEASE(WasmReferenceTypes);
+#else
+    return false;
+#endif
+}
+}
+
 }
 
 
@@ -86,6 +135,10 @@ bool IsLocalType(WasmTypes::WasmType type)
         return false;
     }
 #endif
+    if (IsRefType(type) && !ReferenceTypes::IsEnabled())
+    {
+        return false;
+    }
     return type >= WasmTypes::FirstLocalType && type < WasmTypes::Limit;
 }
 
@@ -104,6 +157,9 @@ uint32 GetTypeByteSize(WasmType type)
         CompileAssert(sizeof(Simd::simdvec) == 16);
         return sizeof(Simd::simdvec);
 #endif
+    case FuncRef:
+    case ExternRef:
+        return sizeof(Js::Var);
     case Ptr: return sizeof(void*);
     default:
         Js::Throw::InternalError();
@@ -123,6 +179,8 @@ const char16 * GetTypeName(WasmType type)
         Simd::EnsureSimdIsEnabled();
         return _u("m128");
 #endif
+    case WasmTypes::WasmType::FuncRef: return _u("funcref");
+    case WasmTypes::WasmType::ExternRef: return _u("externref");
     case WasmTypes::WasmType::Any: return _u("any");
     default: Assert(UNREACHED); break;
     }
@@ -144,6 +202,18 @@ WasmTypes::WasmType LanguageTypes::ToWasmType(int8 binType)
         Simd::EnsureSimdIsEnabled();
         return WasmTypes::V128;
 #endif
+    case LanguageTypes::funcref:
+        if (!ReferenceTypes::IsEnabled())
+        {
+            throw WasmCompilationException(_u("WebAssembly reference types support is not enabled"));
+        }
+        return WasmTypes::FuncRef;
+    case LanguageTypes::externref:
+        if (!ReferenceTypes::IsEnabled())
+        {
+            throw WasmCompilationException(_u("WebAssembly reference types support is not enabled"));
+        }
+        return WasmTypes::ExternRef;
     default:
         throw WasmCompilationException(_u("Invalid binary type %d"), binType);
     }

@@ -9,16 +9,34 @@ namespace Js
 {
     void StreamWriter::Write(const void* pv, size_t cb)
     {
-        ScriptContext* scriptContext = GetScriptContext();
-        uint32 newSize = UInt32Math::Add((uint32)m_current, (uint32)cb);
-        if (newSize >= m_capacity)
+        if (cb == 0)
         {
-            size_t newCapacity = UInt32Math::Add(max(newSize, UInt32Math::Mul((uint32)m_capacity, 2)), 100);
+            return;
+        }
+        ScriptContext* scriptContext = GetScriptContext();
+        if (cb > UINT32_MAX || m_current > UINT32_MAX - cb)
+        {
+            throw Js::OutOfMemoryException();
+        }
+        size_t newSize = m_current + cb;
+        if (newSize > m_capacity)
+        {
+            size_t doubled = (m_capacity <= (UINT32_MAX / 2)) ? (m_capacity * 2) : UINT32_MAX;
+            size_t targetSize = newSize > doubled ? newSize : doubled;
+            size_t newCapacity = (targetSize <= UINT32_MAX - 100) ? (targetSize + 100) : newSize;
+            byte* newBuffer = nullptr;
+            size_t actualCapacity = 0;
             BEGIN_LEAVE_SCRIPT(scriptContext)
             {
-                m_buffer = m_stream->ExtendBuffer(m_buffer, newCapacity, &m_capacity);
+                newBuffer = m_stream->ExtendBuffer(m_buffer, newCapacity, &actualCapacity);
             }
             END_LEAVE_SCRIPT(scriptContext);
+            if (newBuffer == nullptr || actualCapacity < newSize)
+            {
+                throw Js::OutOfMemoryException();
+            }
+            m_buffer = newBuffer;
+            m_capacity = actualCapacity;
         }
 
         Assert(m_buffer != nullptr);
@@ -29,11 +47,20 @@ namespace Js
     void StreamWriter::WriteHostObject(void* data)
     {
         ScriptContext* scriptContext = GetScriptContext();
+        bool written = false;
         BEGIN_LEAVE_SCRIPT(scriptContext)
         {
-            m_stream->WriteHostObject(data);
+            written = m_stream->WriteHostObject(data);
         }
         END_LEAVE_SCRIPT(scriptContext);
+        if (!written)
+        {
+            if (scriptContext->HasRecordedException())
+            {
+                scriptContext->RethrowRecordedException(nullptr);
+            }
+            this->ThrowSCAUnsupported();
+        }
     }
 
     //

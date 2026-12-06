@@ -9,6 +9,8 @@
 #include "Library/JavascriptNumberObject.h"
 #include "Library/JavascriptStringObject.h"
 #include "Library/JavascriptBooleanObject.h"
+#include "Library/JavascriptBigInt.h"
+#include "Library/JavascriptBigIntObject.h"
 #include "Library/DateImplementation.h"
 #include "Library/JavascriptDate.h"
 #include "Library/DataView.h"
@@ -69,6 +71,13 @@ namespace Js
             }
             break;
 
+        case TypeIds_BigInt:
+            {
+                WriteTypeId(SCA_BigIntValue);
+                WriteBigIntPayload(VarTo<JavascriptBigInt>(src));
+            }
+            break;
+
         default:
             return false; // Not a recognized primitive type
         }
@@ -114,10 +123,14 @@ namespace Js
                 break;
 
             case TypeIds_Proxy:
+            case TypeIds_Function:
+            case TypeIds_Symbol:
+            case TypeIds_WeakMap:
+            case TypeIds_WeakSet:
+            case TypeIds_Promise:
                 {
-                // Currently SCA algorithm does not support proxy. We'll see 
-                // if the spec will be updated. I don't support QueryObjectInterface in proxy
-                // so we don't want to go through the default code path.
+                    // Non-cloneable JS types must throw DataClone / unsupported error
+                    // rather than falling through to WriteHostObject.
                     return false;
                 }
             case TypeIds_Array:
@@ -168,6 +181,18 @@ namespace Js
                 }
                 break;
 
+            case TypeIds_BigIntObject:
+                {
+                    JavascriptBigInt* bigIntVal = VarTo<JavascriptBigIntObject>(src)->GetValue();
+                    if (bigIntVal == nullptr)
+                    {
+                        return false;
+                    }
+                    WriteTypeId(SCA_BigIntObject);
+                    WriteBigIntPayload(bigIntVal);
+                }
+                break;
+
             case TypeIds_ArrayBuffer:
                 {
                     ArrayBuffer* buf = VarTo<ArrayBuffer>(src);
@@ -178,26 +203,16 @@ namespace Js
 
             case TypeIds_SharedArrayBuffer:
                 {
-                    // TBD
-
-                    //SCAContextType contextType;
-                    //if (FAILED(this->m_pSCAContext->GetContext(&contextType)))
-                    //{
-                    //    return false;
-                    //}
-                    //
-                    //if(contextType == SCAContext_CrossProcess || contextType == SCAContext_Persist)
-                    //{
-                    //    return false;
-                    //}
-
                     SharedArrayBuffer* buf = VarTo<SharedArrayBuffer>(src);
                     SharedContents* sharedContents = buf->GetSharedContents();
+                    if (sharedContents == nullptr)
+                    {
+                        return false;
+                    }
                     Assert(buf->IsWebAssemblyArrayBuffer() == sharedContents->IsWebAssembly());
-                    sharedContents->AddRef();
-                    this->m_sharedContentsrList->Add(sharedContents);
+                    uint32 id = AddOrGetSharedContentsId(sharedContents);
                     WriteTypeId(SCA_SharedArrayBuffer);
-                    m_writer->Write((intptr_t)sharedContents);
+                    Write(id);
                 }
                 break;
 
@@ -236,9 +251,12 @@ namespace Js
                 {
                     WebAssemblySharedArrayBuffer* buf = VarTo<WebAssemblySharedArrayBuffer>(buffer);
                     SharedContents* sharedContents = buf->GetSharedContents();
-                    sharedContents->AddRef();
-                    this->m_sharedContentsrList->Add(sharedContents);
-                    m_writer->Write((intptr_t)sharedContents);
+                    if (sharedContents == nullptr)
+                    {
+                        return false;
+                    }
+                    uint32 id = AddOrGetSharedContentsId(sharedContents);
+                    Write(id);
                 }
                 else
 #endif
@@ -381,13 +399,63 @@ namespace Js
     void SerializationCloner<Writer>::Write(const BYTE* bytes, uint32 len) const
     {
         m_writer->Write(len);
-        m_writer->Write(bytes, len);
-        uint32 unalignedLen = len % sizeof(uint32);
-        if (unalignedLen)
+        if (len > 0)
         {
-            uint32 padding = 0;
-            m_writer->Write(&padding, sizeof(uint32) - unalignedLen);
+            m_writer->Write(bytes, len);
+            uint32 unalignedLen = len % sizeof(uint32);
+            if (unalignedLen)
+            {
+                uint32 padding = 0;
+                m_writer->Write(&padding, sizeof(uint32) - unalignedLen);
+            }
         }
+    }
+
+    //
+    // Write BigInt layout: [signFlag (0 or 1)] [unitCount] [little-endian uint32 magnitude units]
+    //
+    template <class Writer>
+    void SerializationCloner<Writer>::WriteBigIntPayload(JavascriptBigInt* bigInt) const
+    {
+        uint32 signFlag = bigInt->isNegative() && !bigInt->IsZeroValue() ? 1u : 0u;
+        uint32 unitCount = bigInt->GetMagnitudeUint32UnitCount();
+        m_writer->Write(signFlag);
+        m_writer->Write(unitCount);
+        if (unitCount > 0)
+        {
+            if (unitCount <= 16)
+            {
+                uint32 stackUnits[16];
+                bigInt->CopyMagnitudeToUint32Units(stackUnits, unitCount);
+                m_writer->Write(stackUnits, static_cast<size_t>(unitCount) * sizeof(uint32));
+            }
+            else
+            {
+                uint32* units = RecyclerNewArrayLeaf(this->GetScriptContext()->GetRecycler(), uint32, unitCount);
+                bigInt->CopyMagnitudeToUint32Units(units, unitCount);
+                m_writer->Write(units, static_cast<size_t>(unitCount) * sizeof(uint32));
+            }
+        }
+    }
+
+    template <class Writer>
+    uint32 SerializationCloner<Writer>::AddOrGetSharedContentsId(SharedContents* sharedContents) const
+    {
+        if (this->m_sharedContentsrList == nullptr)
+        {
+            this->ThrowSCAUnsupported();
+        }
+        for (int i = 0; i < this->m_sharedContentsrList->Count(); i++)
+        {
+            if (this->m_sharedContentsrList->Item(i) == sharedContents)
+            {
+                return static_cast<uint32>(i);
+            }
+        }
+        uint32 id = static_cast<uint32>(this->m_sharedContentsrList->Count());
+        sharedContents->AddRef();
+        this->m_sharedContentsrList->Add(sharedContents);
+        return id;
     }
 
     //
@@ -398,6 +466,8 @@ namespace Js
     {
         return (typeId >= TypeIds_TypedArraySCAMin && typeId <= TypeIds_TypedArraySCAMax)
             || typeId == TypeIds_Float16Array
+            || typeId == TypeIds_Int64Array
+            || typeId == TypeIds_Uint64Array
             || typeId == TypeIds_DataView;
     }
 
@@ -512,6 +582,14 @@ namespace Js
             // No virtual-array variant: the raw 2-byte patterns serialize
             // as-is and widen on load.
             WriteTypedArray<Float16Bits, false>(src);
+            break;
+
+        case TypeIds_Int64Array:
+            WriteTypedArray<int64, false>(src);
+            break;
+
+        case TypeIds_Uint64Array:
+            WriteTypedArray<uint64, false>(src);
             break;
 
         case TypeIds_DataView:

@@ -126,8 +126,11 @@ case wb##opname: \
     case wbBr:
     case wbBrIf: Output::Print(_u(" depth: %u"), GetReader()->m_currentNode.br.depth); break;
     case wbBrTable: Output::Print(_u(" %u cases, default: %u"), GetReader()->m_currentNode.brTable.numTargets, GetReader()->m_currentNode.brTable.defaultTarget); break;
-    case wbCallIndirect: PrintSignature(GetReader()->m_currentNode.call.num); break;
+    case wbCallIndirect:
+    case wbReturnCallIndirect:
+        PrintSignature(GetReader()->m_currentNode.call.num); break;
     case wbCall:
+    case wbReturnCall:
     {
         uint32 id = GetReader()->m_currentNode.call.num;
         if (id < m_module->GetWasmFunctionCount())
@@ -209,8 +212,11 @@ Js::AsmJsRetType WasmToAsmJs::GetAsmJsReturnType(WasmTypes::WasmType wasmType)
         Simd::EnsureSimdIsEnabled();
         return Js::AsmJsRetType::Float32x4;
 #endif
+    case WasmTypes::FuncRef:
+    case WasmTypes::ExternRef:
+        return Js::AsmJsRetType::WasmRef;
     default:
-        WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE>();
+        WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE, WasmTypes::FuncRef, WasmTypes::ExternRef>();
         throw WasmCompilationException(_u("Unknown return type %u"), wasmType);
     }
 }
@@ -230,8 +236,11 @@ Js::AsmJsVarType WasmToAsmJs::GetAsmJsVarType(WasmTypes::WasmType wasmType)
         Simd::EnsureSimdIsEnabled();
         return Js::AsmJsVarType::Float32x4;
 #endif
+    case WasmTypes::FuncRef:
+    case WasmTypes::ExternRef:
+        return Js::AsmJsVarType::WasmRef;
     default:
-        WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE>();
+        WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE, WasmTypes::FuncRef, WasmTypes::ExternRef>();
         throw WasmCompilationException(_u("Unknown var type %u"), wasmType);
     }
 }
@@ -250,6 +259,27 @@ WasmModuleGenerator::WasmModuleGenerator(Js::ScriptContext* scriptContext, Js::W
     m_sourceInfo->GetSrcInfo()->sourceContextInfo->EnsureInitialized();
 }
 
+static uint8 GetSectionOrderRank(SectionCode code)
+{
+    switch (code)
+    {
+    case bSectCustom:         return 0;
+    case bSectType:           return 1;
+    case bSectImport:         return 2;
+    case bSectFunction:       return 3;
+    case bSectTable:          return 4;
+    case bSectMemory:         return 5;
+    case bSectGlobal:         return 6;
+    case bSectExport:         return 7;
+    case bSectStartFunction:  return 8;
+    case bSectElement:        return 9;
+    case bSectDataCount:      return 10;
+    case bSectFunctionBodies: return 11;
+    case bSectData:           return 12;
+    default:                  return 255;
+    }
+}
+
 Js::WebAssemblyModule* WasmModuleGenerator::GenerateModule()
 {
     Js::AutoProfilingPhase wasmPhase(m_scriptContext, Js::WasmReaderPhase);
@@ -259,7 +289,7 @@ Js::WebAssemblyModule* WasmModuleGenerator::GenerateModule()
 
     BVStatic<bSectLimit + 1> visitedSections;
 
-    SectionCode nextExpectedSection = bSectCustom;
+    uint8 nextExpectedRank = 1;
     while (true)
     {
         SectionHeader sectionHeader = GetReader()->ReadNextSection();
@@ -280,14 +310,16 @@ Js::WebAssemblyModule* WasmModuleGenerator::GenerateModule()
         }
         visitedSections.Set(sectionCode);
 
-        // Custom section are allowed in any order
+        // Custom sections are allowed in any order; known sections follow
+        // the WebAssembly section order (Element=9 -> DataCount=12 -> Code=10 -> Data=11).
         if (sectionCode != bSectCustom)
         {
-            if (sectionCode < nextExpectedSection)
+            const uint8 rank = GetSectionOrderRank(sectionCode);
+            if (rank < nextExpectedRank)
             {
                 throw WasmCompilationException(_u("Invalid Section %s"), sectionHeader.name);
             }
-            nextExpectedSection = SectionCode(sectionCode + 1);
+            nextExpectedRank = rank + 1;
         }
 
         if (!GetReader()->ProcessCurrentSection())
@@ -295,6 +327,11 @@ Js::WebAssemblyModule* WasmModuleGenerator::GenerateModule()
             throw WasmCompilationException(_u("Error while reading section %s"), sectionHeader.name);
         }
     }
+
+    // Finalize global layout (assign external vs internal offsets) once all
+    // Import, Global, and Export sections have been decoded, before generating
+    // function headers or compiling function bodies.
+    m_module->FinalizeGlobalsLayout();
 
     uint32 funcCount = m_module->GetWasmFunctionCount();
     SourceContextInfo * sourceContextInfo = m_sourceInfo->GetSrcInfo()->sourceContextInfo;
@@ -351,6 +388,11 @@ Js::WebAssemblyModule* WasmModuleGenerator::GenerateModule()
     if (visitedSections.Test(bSectFunction) && !visitedSections.Test(bSectFunctionBodies))
     {
         throw WasmCompilationException(_u("Missing required section: %s"), SectionInfo::All[bSectFunctionBodies].name);
+    }
+
+    if (m_module->HasDataCount() && m_module->GetDataCount() != m_module->GetDataSegCount())
+    {
+        throw WasmCompilationException(_u("Data count section and data section length mismatch"));
     }
 
     return m_module;
@@ -512,10 +554,17 @@ WasmBytecodeGenerator::WasmBytecodeGenerator(Js::ScriptContext* scriptContext, W
     m_scriptContext(scriptContext),
     m_alloc(_u("WasmBytecodeGen"), scriptContext->GetThreadContext()->GetPageAllocator(), Js::Throw::OutOfMemory),
     m_evalStack(&m_alloc),
-    mTypedRegisterAllocator(&m_alloc, AllocateRegisterSpace, Simd::IsEnabled() ? 0 : 1 << WAsmJs::SIMD),
+    mTypedRegisterAllocator(&m_alloc, AllocateRegisterSpace, (Simd::IsEnabled() ? 0 : (1 << WAsmJs::SIMD)) | (ReferenceTypes::IsEnabled() ? 0 : (1 << WAsmJs::REF))),
     m_blockInfos(&m_alloc),
     currentProfileId(0),
-    isUnreachable(false)
+    isUnreachable(false),
+    m_callsMultiValue(false),
+    m_hasTailCall(false),
+#ifdef ENABLE_WASM_SIMD
+    m_hasSimdCall(false),
+#endif
+    m_multiRetCallSites(&m_alloc),
+    m_multiRetDstRegs(&m_alloc)
 {
     m_emptyWriter = Anew(&m_alloc, Js::EmptyWasmByteCodeWriter);
     m_writer = m_originalWriter = validateOnly ? m_emptyWriter : Anew(&m_alloc, Js::WasmByteCodeWriter);
@@ -627,7 +676,30 @@ void WasmBytecodeGenerator::GenerateFunction()
         // asserts on a second commit.
         mTypedRegisterAllocator.CommitToFunctionBody(GetFunctionBody());
         mTypedRegisterAllocator.CommitToFunctionInfo(info, GetFunctionBody());
+#ifdef ENABLE_WASM_SIMD
+        info->SetHasSimdCall(m_hasSimdCall);
+#endif
         GetFunctionBody()->CheckAndSetOutParamMaxDepth(m_maxArgOutDepth);
+        info->SetCallsMultiValue(m_callsMultiValue);
+        info->SetHasTailCall(m_hasTailCall);
+        const uint32 siteCount = (uint32)m_multiRetCallSites.Count();
+        if (siteCount > 0)
+        {
+            const uint32 dstRegCount = (uint32)m_multiRetDstRegs.Count();
+            Recycler* recycler = m_scriptContext->GetRecycler();
+            Js::AsmJsFunctionInfo::WasmMultiRetCallSite* sites =
+                RecyclerNewArrayLeaf(recycler, Js::AsmJsFunctionInfo::WasmMultiRetCallSite, siteCount);
+            Js::RegSlot* dstRegs = RecyclerNewArrayLeaf(recycler, Js::RegSlot, dstRegCount);
+            for (uint32 i = 0; i < siteCount; ++i)
+            {
+                sites[i] = m_multiRetCallSites.Item(i);
+            }
+            for (uint32 i = 0; i < dstRegCount; ++i)
+            {
+                dstRegs[i] = m_multiRetDstRegs.Item(i);
+            }
+            info->SetMultiRetCallSites(sites, siteCount, dstRegs, dstRegCount);
+        }
     }
     autoDisableInterrupt.Completed();
 }
@@ -674,6 +746,10 @@ void WasmBytecodeGenerator::EnregisterLocals()
                 break;
             }
 #endif
+            case WasmTypes::FuncRef:
+            case WasmTypes::ExternRef:
+                m_writer->AsmReg1(Js::OpCodeAsmJs::Ld_RefNull, m_locals[i].location);
+                break;
             default:
                 Assume(UNREACHED);
             }
@@ -746,6 +822,14 @@ void WasmBytecodeGenerator::EmitExpr(WasmOp op)
     case wbCallIndirect:
         info = EmitCall<wbCallIndirect>();
         break;
+    case wbReturnCall:
+        EmitReturnCall<wbReturnCall>();
+        info = EmitInfo(WasmTypes::Any);
+        break;
+    case wbReturnCallIndirect:
+        EmitReturnCall<wbReturnCallIndirect>();
+        info = EmitInfo(WasmTypes::Any);
+        break;
     case wbIf:
         info = EmitIfElseExpr();
         break;
@@ -761,7 +845,10 @@ void WasmBytecodeGenerator::EmitExpr(WasmOp op)
         info = EmitBrIf();
         break;
     case wbSelect:
-        info = EmitSelect();
+        info = EmitSelect(false);
+        break;
+    case wbTypedSelect:
+        info = EmitSelect(true);
         break;
     case wbBrTable:
         EmitBrTable();
@@ -785,6 +872,65 @@ void WasmBytecodeGenerator::EmitExpr(WasmOp op)
         info = EmitGrowMemory();
         break;
     }
+    case wbMemoryInit:
+    {
+        EmitMemoryInit();
+        break;
+    }
+    case wbDataDrop:
+    {
+        EmitSegmentDrop(Js::OpCodeAsmJs::WasmDataDrop);
+        break;
+    }
+    case wbMemoryCopy:
+    {
+        EmitMemoryBulkOp(Js::OpCodeAsmJs::WasmMemoryCopy);
+        break;
+    }
+    case wbMemoryFill:
+    {
+        EmitMemoryBulkOp(Js::OpCodeAsmJs::WasmMemoryFill);
+        break;
+    }
+    case wbTableInit:
+    {
+        EmitTableInit();
+        break;
+    }
+    case wbElemDrop:
+    {
+        EmitSegmentDrop(Js::OpCodeAsmJs::WasmElemDrop);
+        break;
+    }
+    case wbTableCopy:
+    {
+        EmitTableCopy();
+        break;
+    }
+    case wbTableGet:
+        info = EmitTableGet();
+        break;
+    case wbTableSet:
+        info = EmitTableSet();
+        break;
+    case wbTableSize:
+        info = EmitTableSize();
+        break;
+    case wbTableGrow:
+        info = EmitTableGrow();
+        break;
+    case wbTableFill:
+        info = EmitTableFill();
+        break;
+    case wbRefNull:
+        info = EmitRefNull();
+        break;
+    case wbRefIsNull:
+        info = EmitRefIsNull();
+        break;
+    case wbRefFunc:
+        info = EmitRefFunc();
+        break;
     case wbUnreachable:
         m_writer->EmptyAsm(Js::OpCodeAsmJs::Unreachable_Void);
         SetUnreachableState(true);
@@ -840,6 +986,33 @@ void WasmBytecodeGenerator::EmitExpr(WasmOp op)
         Assert(WasmOpCodeSignatures::n##sig > 0);\
         info = EmitSimdMemAccess(Js::OpCodeAsmJs::##asmjsop, WasmOpCodeSignatures::sig, viewtype, dataWidth, true); \
         break;
+#ifdef ENABLE_WASM_SIMD
+#define WASM_SIMD_MEMEXTEND_OPCODE(opname, opcode, sig, viewtype, extendOp, ...) \
+    case wb##opname: \
+        Simd::EnsureSimdIsEnabled();\
+        info = EmitSimdMemExtend(viewtype, Js::OpCodeAsmJs::##extendOp); \
+        break;
+#define WASM_SIMD_MEMSPLAT_OPCODE(opname, opcode, sig, viewtype, splatOp, ...) \
+    case wb##opname: \
+        Simd::EnsureSimdIsEnabled();\
+        info = EmitSimdMemSplat(viewtype, Js::OpCodeAsmJs::##splatOp); \
+        break;
+#define WASM_SIMD_MEMZERO_OPCODE(opname, opcode, sig, viewtype, replaceOp, ...) \
+    case wb##opname: \
+        Simd::EnsureSimdIsEnabled();\
+        info = EmitSimdMemZero(viewtype, Js::OpCodeAsmJs::##replaceOp); \
+        break;
+#define WASM_SIMD_MEMLOADLANE_OPCODE(opname, opcode, sig, viewtype, replaceOp, ...) \
+    case wb##opname: \
+        Simd::EnsureSimdIsEnabled();\
+        info = EmitSimdMemLoadLane(viewtype, Js::OpCodeAsmJs::##replaceOp); \
+        break;
+#define WASM_SIMD_MEMSTORELANE_OPCODE(opname, opcode, sig, viewtype, extractOp, ...) \
+    case wb##opname: \
+        Simd::EnsureSimdIsEnabled();\
+        info = EmitSimdMemStoreLane(viewtype, Js::OpCodeAsmJs::##extractOp); \
+        break;
+#endif
 #define WASM_BINARY_OPCODE(opname, opcode, sig, asmjsop, imp, wat) \
     case wb##opname: \
         Assert(WasmOpCodeSignatures::n##sig == 3);\
@@ -859,10 +1032,11 @@ void WasmBytecodeGenerator::EmitExpr(WasmOp op)
         throw WasmCompilationException(_u("Unknown expression's op 0x%X"), op);
     }
 
-    // unreachable/br/br_table/return have no result value; their handlers
-    // reset the polymorphic stack. Pushing the Any placeholder would leave a
-    // spurious unconsumed operand at the end of a valid block or function.
-    if (op != wbUnreachable && op != wbBr && op != wbBrTable && op != wbReturn)
+    // unreachable/br/br_table/return/return_call/return_call_indirect have no
+    // result value; their handlers reset the polymorphic stack. Pushing the Any
+    // placeholder would leave a spurious unconsumed operand at the end of a
+    // valid block or function.
+    if (op != wbUnreachable && op != wbBr && op != wbBrTable && op != wbReturn && op != wbReturnCall && op != wbReturnCallIndirect)
     {
         PushEvalStack(info);
     }
@@ -877,24 +1051,53 @@ EmitInfo WasmBytecodeGenerator::EmitGetGlobal()
 
     WasmTypes::WasmType type = global->GetType();
 
-    Js::RegSlot slot = m_module->GetOffsetForGlobal(global);
-
     CompileAssert(WasmTypes::I32 == 1);
     CompileAssert(WasmTypes::I64 == 2);
     CompileAssert(WasmTypes::F32 == 3);
     CompileAssert(WasmTypes::F64 == 4);
+#ifdef ENABLE_WASM_SIMD
+    CompileAssert(WasmTypes::V128 == 5);
+#endif
     static const Js::OpCodeAsmJs globalOpcodes[] = {
         Js::OpCodeAsmJs::LdSlot_Int,
         Js::OpCodeAsmJs::LdSlot_Long,
         Js::OpCodeAsmJs::LdSlot_Flt,
-        Js::OpCodeAsmJs::LdSlot_Db
+        Js::OpCodeAsmJs::LdSlot_Db,
+#ifdef ENABLE_WASM_SIMD
+        Js::OpCodeAsmJs::Simd128_LdSlot_I4,
+#endif
+        Js::OpCodeAsmJs::LdSlot_Ref,
+        Js::OpCodeAsmJs::LdSlot_Ref
     };
+    static const Js::OpCodeAsmJs extGlobalOpcodes[] = {
+        Js::OpCodeAsmJs::LdExtSlot_Int,
+        Js::OpCodeAsmJs::LdExtSlot_Long,
+        Js::OpCodeAsmJs::LdExtSlot_Flt,
+        Js::OpCodeAsmJs::LdExtSlot_Db,
+#ifdef ENABLE_WASM_SIMD
+        Js::OpCodeAsmJs::Simd128_LdExtSlot_I4,
+#endif
+        Js::OpCodeAsmJs::LdExtSlot_Ref,
+        Js::OpCodeAsmJs::LdExtSlot_Ref
+    };
+
+    Assert(type >= WasmTypes::I32 && (uint)(type - 1) < _countof(globalOpcodes));
+    Assert((uint)(type - 1) < _countof(extGlobalOpcodes));
 
     WasmRegisterSpace* regSpace = GetRegisterSpace(type);
     Js::RegSlot tmpReg = regSpace->AcquireTmpRegister();
     EmitInfo info(tmpReg, type);
 
-    m_writer->AsmSlot(globalOpcodes[type - 1], tmpReg, WasmBytecodeGenerator::ModuleEnvRegister, slot);
+    if (global->IsExternal())
+    {
+        Js::RegSlot envSlot = m_module->GetExternalGlobalEnvSlot(global);
+        m_writer->AsmSlot(extGlobalOpcodes[type - 1], tmpReg, WasmBytecodeGenerator::ModuleEnvRegister, envSlot);
+    }
+    else
+    {
+        Js::RegSlot slot = m_module->GetOffsetForGlobal(global);
+        m_writer->AsmSlot(globalOpcodes[type - 1], tmpReg, WasmBytecodeGenerator::ModuleEnvRegister, slot);
+    }
 
     return info;
 }
@@ -903,7 +1106,10 @@ EmitInfo WasmBytecodeGenerator::EmitSetGlobal()
 {
     uint32 globalIndex = GetReader()->m_currentNode.var.num;
     WasmGlobal* global = m_module->GetGlobal(globalIndex);
-    Js::RegSlot slot = m_module->GetOffsetForGlobal(global);
+    if (!global->IsMutable())
+    {
+        throw WasmCompilationException(_u("global is immutable"));
+    }
 
     WasmTypes::WasmType type = global->GetType();
     EmitInfo info = PopEvalStack(type);
@@ -912,14 +1118,45 @@ EmitInfo WasmBytecodeGenerator::EmitSetGlobal()
     CompileAssert(WasmTypes::I64 == 2);
     CompileAssert(WasmTypes::F32 == 3);
     CompileAssert(WasmTypes::F64 == 4);
+#ifdef ENABLE_WASM_SIMD
+    CompileAssert(WasmTypes::V128 == 5);
+#endif
     static const Js::OpCodeAsmJs globalOpcodes[] = {
         Js::OpCodeAsmJs::StSlot_Int,
         Js::OpCodeAsmJs::StSlot_Long,
         Js::OpCodeAsmJs::StSlot_Flt,
-        Js::OpCodeAsmJs::StSlot_Db
+        Js::OpCodeAsmJs::StSlot_Db,
+#ifdef ENABLE_WASM_SIMD
+        Js::OpCodeAsmJs::Simd128_StSlot_I4,
+#endif
+        Js::OpCodeAsmJs::StSlot_Ref,
+        Js::OpCodeAsmJs::StSlot_Ref
+    };
+    static const Js::OpCodeAsmJs extGlobalOpcodes[] = {
+        Js::OpCodeAsmJs::StExtSlot_Int,
+        Js::OpCodeAsmJs::StExtSlot_Long,
+        Js::OpCodeAsmJs::StExtSlot_Flt,
+        Js::OpCodeAsmJs::StExtSlot_Db,
+#ifdef ENABLE_WASM_SIMD
+        Js::OpCodeAsmJs::Simd128_StExtSlot_I4,
+#endif
+        Js::OpCodeAsmJs::StExtSlot_Ref,
+        Js::OpCodeAsmJs::StExtSlot_Ref
     };
 
-    m_writer->AsmSlot(globalOpcodes[type - 1], info.location, WasmBytecodeGenerator::ModuleEnvRegister, slot);
+    Assert(type >= WasmTypes::I32 && (uint)(type - 1) < _countof(globalOpcodes));
+    Assert((uint)(type - 1) < _countof(extGlobalOpcodes));
+
+    if (global->IsExternal())
+    {
+        Js::RegSlot envSlot = m_module->GetExternalGlobalEnvSlot(global);
+        m_writer->AsmSlot(extGlobalOpcodes[type - 1], info.location, WasmBytecodeGenerator::ModuleEnvRegister, envSlot);
+    }
+    else
+    {
+        Js::RegSlot slot = m_module->GetOffsetForGlobal(global);
+        m_writer->AsmSlot(globalOpcodes[type - 1], info.location, WasmBytecodeGenerator::ModuleEnvRegister, slot);
+    }
     ReleaseLocation(&info);
 
     return EmitInfo();
@@ -1007,8 +1244,12 @@ void WasmBytecodeGenerator::EmitLoadConst(EmitInfo dst, WasmConstLitNode cnst)
         break;
     }
 #endif
+    case WasmTypes::FuncRef:
+    case WasmTypes::ExternRef:
+        m_writer->AsmReg1(Js::OpCodeAsmJs::Ld_RefNull, dst.location);
+        break;
     default:
-        WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE>();
+        WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE, WasmTypes::FuncRef, WasmTypes::ExternRef>();
         throw WasmCompilationException(_u("Unknown type %u"), dst.type);
     }
 }
@@ -1167,6 +1408,38 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitLoop()
     return loopInfo;
 }
 
+uint32 WasmBytecodeGenerator::RecordMultiRetCallSite(WasmSignature* calleeSignature, const PolymorphicEmitInfo& retInfo)
+{
+    Assert(calleeSignature != nullptr && calleeSignature->IsMultiValue());
+    Assert(retInfo.Count() == calleeSignature->GetResultCount());
+    if (IsValidating() || IsUnreachable())
+    {
+        return 0;
+    }
+    const uint32 callSiteIdx = (uint32)m_multiRetCallSites.Count();
+    if (callSiteIdx >= (uint32)INT32_MAX)
+    {
+        throw WasmCompilationException(_u("Too many multi-value call sites"));
+    }
+    const uint32 resultCount = calleeSignature->GetResultCount();
+    const uint32 regOffset = (uint32)m_multiRetDstRegs.Count();
+    uint32 nextRegCount = 0;
+    if (UInt32Math::Add(regOffset, resultCount, &nextRegCount) || nextRegCount >= (uint32)INT32_MAX)
+    {
+        throw WasmCompilationException(_u("Too many multi-value call results"));
+    }
+    for (uint32 i = 0; i < resultCount; ++i)
+    {
+        m_multiRetDstRegs.Add(retInfo.GetInfo(i).location);
+    }
+    Js::AsmJsFunctionInfo::WasmMultiRetCallSite site;
+    site.signatureId = calleeSignature->GetSignatureId();
+    site.regOffset = regOffset;
+    site.resultCount = resultCount;
+    m_multiRetCallSites.Add(site);
+    return callSiteIdx;
+}
+
 template<WasmOp wasmOp>
 PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
 {
@@ -1186,7 +1459,7 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
         calleeSignature = calleeInfo->GetSignature();
         // currently only handle inlining internal function calls
         // in future we can expand to all calls by adding checks in inliner and falling back to call in case ScriptFunction doesn't match
-        if (GetReader()->m_currentNode.call.funcType == FunctionIndexTypes::Function && !PHASE_TRACE1(Js::WasmInOutPhase))
+        if (GetReader()->m_currentNode.call.funcType == FunctionIndexTypes::Function && !PHASE_TRACE1(Js::WasmInOutPhase) && !calleeSignature->IsMultiValue())
         {
             profileId = GetNextProfileId();
         }
@@ -1200,6 +1473,27 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
     default:
         Assume(UNREACHED);
     }
+
+#ifdef ENABLE_WASM_SIMD
+    if (!m_hasSimdCall)
+    {
+        for (Js::ArgSlot i = 0; i < calleeSignature->GetParamCount(); ++i)
+        {
+            if (calleeSignature->GetParam(i) == WasmTypes::V128)
+            {
+                m_hasSimdCall = true;
+                break;
+            }
+        }
+        for (uint32 i = 0; !m_hasSimdCall && i < calleeSignature->GetResultCount(); ++i)
+        {
+            if (calleeSignature->GetResult(i) == WasmTypes::V128)
+            {
+                m_hasSimdCall = true;
+            }
+        }
+    }
+#endif
 
     const auto argOverflow = []
     {
@@ -1267,6 +1561,10 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
             argOp = isImportCall ? Js::OpCodeAsmJs::Simd128_ArgOut_F4 : Js::OpCodeAsmJs::Simd128_I_ArgOut_F4;
             break;
 #endif
+        case WasmTypes::FuncRef:
+        case WasmTypes::ExternRef:
+            argOp = isImportCall ? Js::OpCodeAsmJs::ArgOut_Ref : Js::OpCodeAsmJs::I_ArgOut_Ref;
+            break;
         case WasmTypes::Any:
             // In unreachable mode allow any type as argument since we won't actually emit the call
             Assert(IsUnreachable());
@@ -1277,7 +1575,7 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
             }
             // Fall through
         default:
-            WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE>();
+            WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE, WasmTypes::FuncRef, WasmTypes::ExternRef>();
             throw WasmCompilationException(_u("Unknown argument type %u"), info.type);
         }
 
@@ -1310,8 +1608,9 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
     }
     case wbCallIndirect:
     {
+        uint32 tableIdx = GetReader()->m_currentNode.call.tableIdx;
         Js::RegSlot slotReg = GetRegisterSpace(WasmTypes::Ptr)->AcquireTmpRegister();
-        m_writer->AsmSlot(Js::OpCodeAsmJs::LdSlotArr, slotReg, Js::AsmJsFunctionMemory::ModuleEnvRegister, m_module->GetTableEnvironmentOffset());
+        m_writer->AsmSlot(Js::OpCodeAsmJs::LdSlotArr, slotReg, Js::AsmJsFunctionMemory::ModuleEnvRegister, m_module->GetTableEnvironmentOffset(tableIdx));
         m_writer->AsmSlot(Js::OpCodeAsmJs::LdArr_WasmFunc, funcReg, slotReg, indirectIndexInfo.location);
         GetRegisterSpace(WasmTypes::Ptr)->ReleaseTmpRegister(slotReg);
         m_writer->AsmReg1IntConst1(Js::OpCodeAsmJs::CheckSignature, funcReg, calleeSignature->GetSignatureId());
@@ -1335,8 +1634,8 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
         ArgSlotMath::Inc(args, argOverflow);
 
         Js::RegSlot varRetReg = GetRegisterSpace(WasmTypes::Ptr)->AcquireTmpRegister();
-        AssertOrFailFastMsg(calleeSignature->GetResultCount() <= 1, "Multiple results from function imports not supported");
-        WasmTypes::WasmType singleResType = calleeSignature->GetResultCount() > 0 ? calleeSignature->GetResult(0) : WasmTypes::Void;
+        const uint32 resultCount = calleeSignature->GetResultCount();
+        WasmTypes::WasmType singleResType = resultCount == 1 ? calleeSignature->GetResult(0) : WasmTypes::Void;
         m_writer->AsmCall(Js::OpCodeAsmJs::Call, varRetReg, funcReg, args, WasmToAsmJs::GetAsmJsReturnType(singleResType), profileId);
 
         GetRegisterSpace(WasmTypes::Ptr)->ReleaseTmpRegister(varRetReg);
@@ -1350,7 +1649,7 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
         }
 
         // emit result coercion
-        if (calleeSignature->GetResultCount() > 0)
+        if (resultCount == 1)
         {
             Js::OpCodeAsmJs convertOp = Js::OpCodeAsmJs::Nop;
             switch (singleResType)
@@ -1371,13 +1670,31 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
             case WasmTypes::V128:
                 throw WasmCompilationException(_u("Return type: v128 not supported in import calls"));
 #endif
+            case WasmTypes::FuncRef:
+                convertOp = Js::OpCodeAsmJs::Conv_VTFuncRef;
+                break;
+            case WasmTypes::ExternRef:
+                convertOp = Js::OpCodeAsmJs::Conv_VTExternRef;
+                break;
             default:
-                WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE>();
+                WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE, WasmTypes::FuncRef, WasmTypes::ExternRef>();
                 throw WasmCompilationException(_u("Unknown call return type %u"), singleResType);
             }
             Js::RegSlot location = GetRegisterSpace(singleResType)->AcquireTmpRegister();
             retInfo.SetInfo(EmitInfo(location, singleResType), 0);
             m_writer->AsmReg2(convertOp, location, varRetReg);
+        }
+        else if (resultCount > 1)
+        {
+            m_callsMultiValue = true;
+            for (uint32 i = 0; i < resultCount; ++i)
+            {
+                EmitInfo info(calleeSignature->GetResult(i));
+                info.location = GetRegisterSpace(info.type)->AcquireTmpRegister();
+                retInfo.SetInfo(info, i);
+            }
+            uint32 callSiteIdx = RecordMultiRetCallSite(calleeSignature, retInfo);
+            m_writer->AsmReg1IntConst1(Js::OpCodeAsmJs::UnpackMultiRet, varRetReg, (int)callSiteIdx);
         }
     }
     else
@@ -1397,10 +1714,18 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
             retInfo.SetInfo(info, i);
         }
 
-        EmitInfo singleResultInfo = retInfo.Count() > 0 ? retInfo.GetInfo(0) : EmitInfo(WasmTypes::Void);
         args = (Js::ArgSlot)(::ceil((double)(argSize / sizeof(Js::Var))));
-        // todo:: add bytecode to call and set aside multi results
-        m_writer->AsmCall(Js::OpCodeAsmJs::I_Call, singleResultInfo.location, funcReg, args, WasmToAsmJs::GetAsmJsReturnType(singleResultInfo.type), profileId);
+        if (calleeSignature->IsMultiValue())
+        {
+            m_callsMultiValue = true;
+            uint32 callSiteIdx = RecordMultiRetCallSite(calleeSignature, retInfo);
+            m_writer->AsmCall(Js::OpCodeAsmJs::I_CallMulti, (Js::RegSlot)callSiteIdx, funcReg, args, Js::AsmJsRetType::Void, Js::Constants::NoProfileId);
+        }
+        else
+        {
+            EmitInfo singleResultInfo = retInfo.Count() > 0 ? retInfo.GetInfo(0) : EmitInfo(WasmTypes::Void);
+            m_writer->AsmCall(Js::OpCodeAsmJs::I_Call, singleResultInfo.location, funcReg, args, WasmToAsmJs::GetAsmJsReturnType(singleResultInfo.type), profileId);
+        }
     }
     AdeleteArray(&m_alloc, nArgs, argsList);
 
@@ -1416,6 +1741,171 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
     }
 
     return retInfo;
+}
+
+template<WasmOp wasmOp>
+void WasmBytecodeGenerator::EmitReturnCall()
+{
+    uint32 funcNum = Js::Constants::UninitializedValue;
+    WasmSignature* calleeSignature = nullptr;
+    EmitInfo indirectIndexInfo;
+
+    switch (wasmOp)
+    {
+    case wbReturnCall:
+    {
+        funcNum = GetReader()->m_currentNode.call.num;
+        Assert(GetReader()->m_currentNode.call.funcType == FunctionIndexTypes::Function ||
+               GetReader()->m_currentNode.call.funcType == FunctionIndexTypes::ImportThunk);
+        WasmFunctionInfo* calleeInfo = m_module->GetWasmFunctionInfo(funcNum);
+        calleeSignature = calleeInfo->GetSignature();
+        break;
+    }
+    case wbReturnCallIndirect:
+    {
+        indirectIndexInfo = PopEvalStack(WasmTypes::I32, _u("Indirect call index must be int type"));
+        uint32 signatureId = GetReader()->m_currentNode.call.num;
+        calleeSignature = m_module->GetSignature(signatureId);
+        break;
+    }
+    default:
+        Assume(UNREACHED);
+    }
+
+    WasmSignature* callerSignature = m_funcInfo->GetSignature();
+    if (calleeSignature->GetResultCount() != callerSignature->GetResultCount())
+    {
+        throw WasmCompilationException(_u("Tail call result count mismatch"));
+    }
+    for (uint32 i = 0; i < calleeSignature->GetResultCount(); ++i)
+    {
+        if (calleeSignature->GetResult(i) != callerSignature->GetResult(i))
+        {
+            throw WasmCompilationException(_u("Tail call result type mismatch"));
+        }
+    }
+
+    const auto argOverflow = []
+    {
+        throw WasmCompilationException(_u("Argument size too big"));
+    };
+
+    Js::ArgSlot argSize = calleeSignature->GetParamsSize();
+    argSize = ArgSlotMath::Add(argSize, sizeof(Js::Var), argOverflow);
+    if (!Math::IsAligned<Js::ArgSlot>(argSize, sizeof(Js::Var)))
+    {
+        AssertMsg(UNREACHED, "Wasm argument size should always be Var aligned");
+        throw WasmCompilationException(_u("Internal Error"));
+    }
+
+    m_writer->AsmStartCall(Js::OpCodeAsmJs::I_StartCall, argSize);
+
+    Js::ArgSlot nArgs = calleeSignature->GetParamCount();
+    EmitInfo* argsList = AnewArray(&m_alloc, EmitInfo, nArgs);
+    for (int i = int(nArgs) - 1; i >= 0; --i)
+    {
+        EmitInfo info = PopEvalStack(calleeSignature->GetParam((Js::ArgSlot)i), _u("Call argument does not match formal type"));
+        argsList[i] = info;
+    }
+
+    // Skip slot 0 (this / functionObject slot).
+    uint32 argLoc = 1;
+    for (Js::ArgSlot i = 0; i < nArgs; ++i)
+    {
+        EmitInfo info = argsList[i];
+        Js::OpCodeAsmJs argOp = Js::OpCodeAsmJs::Nop;
+        switch (info.type)
+        {
+        case WasmTypes::F32:
+            argOp = Js::OpCodeAsmJs::I_ArgOut_Flt;
+            break;
+        case WasmTypes::F64:
+            argOp = Js::OpCodeAsmJs::I_ArgOut_Db;
+            break;
+        case WasmTypes::I32:
+            argOp = Js::OpCodeAsmJs::I_ArgOut_Int;
+            break;
+        case WasmTypes::I64:
+            argOp = Js::OpCodeAsmJs::I_ArgOut_Long;
+            break;
+#ifdef ENABLE_WASM_SIMD
+        case WasmTypes::V128:
+            Simd::EnsureSimdIsEnabled();
+            argOp = Js::OpCodeAsmJs::Simd128_I_ArgOut_F4;
+            break;
+#endif
+        case WasmTypes::FuncRef:
+        case WasmTypes::ExternRef:
+            argOp = Js::OpCodeAsmJs::I_ArgOut_Ref;
+            break;
+        case WasmTypes::Any:
+            Assert(IsUnreachable());
+            if (IsUnreachable())
+            {
+                argOp = Js::OpCodeAsmJs::I_ArgOut_Int;
+                break;
+            }
+            // Fall through
+        default:
+            WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE, WasmTypes::FuncRef, WasmTypes::ExternRef>();
+            throw WasmCompilationException(_u("Unknown argument type %u"), info.type);
+        }
+
+        m_writer->AsmReg2(argOp, argLoc, info.location);
+
+        const Js::ArgSlot currentArgSize = calleeSignature->GetParamSize(i);
+        Assert(Math::IsAligned<Js::ArgSlot>(currentArgSize, sizeof(Js::Var)));
+        argLoc += currentArgSize / sizeof(Js::Var);
+    }
+
+    Js::RegSlot funcReg = GetRegisterSpace(WasmTypes::Ptr)->AcquireTmpRegister();
+    switch (wasmOp)
+    {
+    case wbReturnCall:
+    {
+        // Always load from GetFuncOffset() + funcNum: local functions resolve
+        // to their WasmScriptFunction*, imported WASM functions resolve directly
+        // to the target module's WasmScriptFunction* (O(1) cross-module tail call),
+        // and imported JS functions resolve to their ImportThunk WasmScriptFunction*
+        // (popping this WASM frame before invoking JS).
+        uint32 index = UInt32Math::Add(m_module->GetFuncOffset(), funcNum);
+        m_writer->AsmSlot(Js::OpCodeAsmJs::LdSlot, funcReg, Js::AsmJsFunctionMemory::ModuleEnvRegister, index);
+        break;
+    }
+    case wbReturnCallIndirect:
+    {
+        uint32 tableIdx = GetReader()->m_currentNode.call.tableIdx;
+        Js::RegSlot slotReg = GetRegisterSpace(WasmTypes::Ptr)->AcquireTmpRegister();
+        m_writer->AsmSlot(Js::OpCodeAsmJs::LdSlotArr, slotReg, Js::AsmJsFunctionMemory::ModuleEnvRegister, m_module->GetTableEnvironmentOffset(tableIdx));
+        m_writer->AsmSlot(Js::OpCodeAsmJs::LdArr_WasmFunc, funcReg, slotReg, indirectIndexInfo.location);
+        GetRegisterSpace(WasmTypes::Ptr)->ReleaseTmpRegister(slotReg);
+        m_writer->AsmReg1IntConst1(Js::OpCodeAsmJs::CheckSignature, funcReg, calleeSignature->GetSignatureId());
+        break;
+    }
+    default:
+        Assume(UNREACHED);
+    }
+
+    m_writer->AsmReg1(Js::OpCodeAsmJs::I_TailCall, funcReg);
+
+    GetRegisterSpace(WasmTypes::Ptr)->ReleaseTmpRegister(funcReg);
+    ReleaseLocation(&indirectIndexInfo);
+    for (uint32 i = nArgs; i > 0; --i)
+    {
+        ReleaseLocation(&(argsList[i - 1]));
+    }
+    AdeleteArray(&m_alloc, nArgs, argsList);
+
+    const Js::ArgSlot args = (Js::ArgSlot)(argSize / sizeof(Js::Var));
+    const uint32 maxDepthForLevel = (uint32)args + 1;
+    if (maxDepthForLevel > m_maxArgOutDepth)
+    {
+        m_maxArgOutDepth = maxDepthForLevel;
+    }
+
+    m_hasTailCall = true;
+    m_writer->AsmBr(m_funcInfo->GetExitLabel());
+    SetUnreachableState(true);
 }
 
 PolymorphicEmitInfo WasmBytecodeGenerator::EmitIfElseExpr()
@@ -1549,6 +2039,239 @@ EmitInfo WasmBytecodeGenerator::EmitGrowMemory()
 
     m_writer->AsmReg2(Js::OpCodeAsmJs::GrowMemory, info.location, info.location);
     return info;
+}
+
+void WasmBytecodeGenerator::EmitMemoryBulkOp(Js::OpCodeAsmJs op)
+{
+    SetUsesMemory(0);
+
+    EmitInfo lenInfo = PopEvalStack(WasmTypes::I32, _u("Invalid len type for bulk memory op"));
+    EmitInfo srcOrValInfo = PopEvalStack(WasmTypes::I32, _u("Invalid src/val type for bulk memory op"));
+    EmitInfo dstInfo = PopEvalStack(WasmTypes::I32, _u("Invalid dst type for bulk memory op"));
+
+    m_writer->AsmReg3(op, dstInfo.location, srcOrValInfo.location, lenInfo.location);
+
+    ReleaseLocation(&lenInfo);
+    ReleaseLocation(&srcOrValInfo);
+    ReleaseLocation(&dstInfo);
+}
+
+void WasmBytecodeGenerator::EmitMemoryInit()
+{
+    SetUsesMemory(0);
+    const uint32 dataIdx = GetReader()->m_currentNode.bulkSeg.segIdx;
+
+    EmitInfo lenInfo = PopEvalStack(WasmTypes::I32, _u("Invalid len type for memory.init"));
+    EmitInfo srcInfo = PopEvalStack(WasmTypes::I32, _u("Invalid src type for memory.init"));
+    EmitInfo dstInfo = PopEvalStack(WasmTypes::I32, _u("Invalid dst type for memory.init"));
+
+    WasmConstLitNode segCnst = {0};
+    segCnst.i32 = (int32)dataIdx;
+    EmitInfo segIdxInfo = EmitConst(WasmTypes::I32, segCnst);
+
+    m_writer->AsmReg4(Js::OpCodeAsmJs::WasmMemoryInit, dstInfo.location, srcInfo.location, lenInfo.location, segIdxInfo.location);
+
+    ReleaseLocation(&segIdxInfo);
+    ReleaseLocation(&lenInfo);
+    ReleaseLocation(&srcInfo);
+    ReleaseLocation(&dstInfo);
+}
+
+void WasmBytecodeGenerator::EmitTableInit()
+{
+    const uint32 elemIdx = GetReader()->m_currentNode.bulkSeg.segIdx;
+    const uint32 tableIdx = GetReader()->m_currentNode.bulkSeg.targetIdx;
+    if (tableIdx >= m_module->GetTableCount())
+    {
+        throw WasmCompilationException(_u("unknown table"));
+    }
+
+    EmitInfo lenInfo = PopEvalStack(WasmTypes::I32, _u("Invalid len type for table.init"));
+    EmitInfo srcInfo = PopEvalStack(WasmTypes::I32, _u("Invalid src type for table.init"));
+    EmitInfo dstInfo = PopEvalStack(WasmTypes::I32, _u("Invalid dst type for table.init"));
+
+    WasmConstLitNode segCnst = {0};
+    segCnst.i32 = (int32)elemIdx;
+    EmitInfo segIdxInfo = EmitConst(WasmTypes::I32, segCnst);
+
+    WasmConstLitNode tblCnst = {0};
+    tblCnst.i32 = (int32)tableIdx;
+    EmitInfo tblIdxInfo = EmitConst(WasmTypes::I32, tblCnst);
+
+    m_writer->AsmReg5(Js::OpCodeAsmJs::WasmTableInit, dstInfo.location, srcInfo.location, lenInfo.location, segIdxInfo.location, tblIdxInfo.location);
+
+    ReleaseLocation(&tblIdxInfo);
+    ReleaseLocation(&segIdxInfo);
+    ReleaseLocation(&lenInfo);
+    ReleaseLocation(&srcInfo);
+    ReleaseLocation(&dstInfo);
+}
+
+void WasmBytecodeGenerator::EmitSegmentDrop(Js::OpCodeAsmJs op)
+{
+    const uint32 segIdx = GetReader()->m_currentNode.bulkSeg.segIdx;
+    m_writer->AsmReg1IntConst1(op, WasmBytecodeGenerator::ModuleEnvRegister, (int)segIdx);
+}
+
+void WasmBytecodeGenerator::EmitTableCopy()
+{
+    const uint32 dstTableIdx = GetReader()->m_currentNode.bulkSeg.targetIdx;
+    const uint32 srcTableIdx = GetReader()->m_currentNode.bulkSeg.segIdx;
+    if (dstTableIdx >= m_module->GetTableCount() || srcTableIdx >= m_module->GetTableCount())
+    {
+        throw WasmCompilationException(_u("unknown table"));
+    }
+
+    EmitInfo lenInfo = PopEvalStack(WasmTypes::I32, _u("Invalid len type for table.copy"));
+    EmitInfo srcInfo = PopEvalStack(WasmTypes::I32, _u("Invalid src type for table.copy"));
+    EmitInfo dstInfo = PopEvalStack(WasmTypes::I32, _u("Invalid dst type for table.copy"));
+
+    WasmConstLitNode dstTblCnst = {0};
+    dstTblCnst.i32 = (int32)dstTableIdx;
+    EmitInfo dstTblInfo = EmitConst(WasmTypes::I32, dstTblCnst);
+
+    WasmConstLitNode srcTblCnst = {0};
+    srcTblCnst.i32 = (int32)srcTableIdx;
+    EmitInfo srcTblInfo = EmitConst(WasmTypes::I32, srcTblCnst);
+
+    m_writer->AsmReg5(Js::OpCodeAsmJs::WasmTableCopy, dstInfo.location, srcInfo.location, lenInfo.location, dstTblInfo.location, srcTblInfo.location);
+
+    ReleaseLocation(&srcTblInfo);
+    ReleaseLocation(&dstTblInfo);
+    ReleaseLocation(&lenInfo);
+    ReleaseLocation(&srcInfo);
+    ReleaseLocation(&dstInfo);
+}
+
+EmitInfo WasmBytecodeGenerator::EmitTableGet()
+{
+    const uint32 tableIdx = GetReader()->m_currentNode.var.num;
+    const WasmTypes::WasmType elemType = m_module->GetTableDesc(tableIdx).elementType;
+
+    EmitInfo idxInfo = PopEvalStack(WasmTypes::I32, _u("Invalid index type for table.get"));
+
+    WasmConstLitNode tblCnst = {0};
+    tblCnst.i32 = (int32)tableIdx;
+    EmitInfo tblIdxInfo = EmitConst(WasmTypes::I32, tblCnst);
+
+    ReleaseLocation(&tblIdxInfo);
+    ReleaseLocation(&idxInfo);
+
+    Js::RegSlot resultReg = GetRegisterSpace(elemType)->AcquireTmpRegister();
+    m_writer->AsmReg3(Js::OpCodeAsmJs::WasmTableGet, resultReg, tblIdxInfo.location, idxInfo.location);
+    return EmitInfo(resultReg, elemType);
+}
+
+EmitInfo WasmBytecodeGenerator::EmitTableSet()
+{
+    const uint32 tableIdx = GetReader()->m_currentNode.var.num;
+    const WasmTypes::WasmType elemType = m_module->GetTableDesc(tableIdx).elementType;
+
+    EmitInfo valInfo = PopEvalStack(elemType, _u("Invalid value type for table.set"));
+    EmitInfo idxInfo = PopEvalStack(WasmTypes::I32, _u("Invalid index type for table.set"));
+
+    WasmConstLitNode tblCnst = {0};
+    tblCnst.i32 = (int32)tableIdx;
+    EmitInfo tblIdxInfo = EmitConst(WasmTypes::I32, tblCnst);
+
+    m_writer->AsmReg3(Js::OpCodeAsmJs::WasmTableSet, tblIdxInfo.location, idxInfo.location, valInfo.location);
+
+    ReleaseLocation(&tblIdxInfo);
+    ReleaseLocation(&valInfo);
+    ReleaseLocation(&idxInfo);
+    return EmitInfo();
+}
+
+EmitInfo WasmBytecodeGenerator::EmitTableSize()
+{
+    const uint32 tableIdx = GetReader()->m_currentNode.var.num;
+    WasmConstLitNode tblCnst = {0};
+    tblCnst.i32 = (int32)tableIdx;
+    EmitInfo tblIdxInfo = EmitConst(WasmTypes::I32, tblCnst);
+    ReleaseLocation(&tblIdxInfo);
+
+    Js::RegSlot resultReg = GetRegisterSpace(WasmTypes::I32)->AcquireTmpRegister();
+    m_writer->AsmReg2(Js::OpCodeAsmJs::WasmTableSize, resultReg, tblIdxInfo.location);
+    return EmitInfo(resultReg, WasmTypes::I32);
+}
+
+EmitInfo WasmBytecodeGenerator::EmitTableGrow()
+{
+    const uint32 tableIdx = GetReader()->m_currentNode.var.num;
+    const WasmTypes::WasmType elemType = m_module->GetTableDesc(tableIdx).elementType;
+
+    EmitInfo deltaInfo = PopEvalStack(WasmTypes::I32, _u("Invalid delta type for table.grow"));
+    EmitInfo initInfo = PopEvalStack(elemType, _u("Invalid init value type for table.grow"));
+
+    WasmConstLitNode tblCnst = {0};
+    tblCnst.i32 = (int32)tableIdx;
+    EmitInfo tblIdxInfo = EmitConst(WasmTypes::I32, tblCnst);
+
+    ReleaseLocation(&tblIdxInfo);
+    ReleaseLocation(&deltaInfo);
+    ReleaseLocation(&initInfo);
+
+    Js::RegSlot resultReg = GetRegisterSpace(WasmTypes::I32)->AcquireTmpRegister();
+    m_writer->AsmReg4(Js::OpCodeAsmJs::WasmTableGrow, resultReg, tblIdxInfo.location, initInfo.location, deltaInfo.location);
+    return EmitInfo(resultReg, WasmTypes::I32);
+}
+
+EmitInfo WasmBytecodeGenerator::EmitTableFill()
+{
+    const uint32 tableIdx = GetReader()->m_currentNode.var.num;
+    const WasmTypes::WasmType elemType = m_module->GetTableDesc(tableIdx).elementType;
+
+    EmitInfo lenInfo = PopEvalStack(WasmTypes::I32, _u("Invalid len type for table.fill"));
+    EmitInfo valInfo = PopEvalStack(elemType, _u("Invalid value type for table.fill"));
+    EmitInfo dstInfo = PopEvalStack(WasmTypes::I32, _u("Invalid dst type for table.fill"));
+
+    WasmConstLitNode tblCnst = {0};
+    tblCnst.i32 = (int32)tableIdx;
+    EmitInfo tblIdxInfo = EmitConst(WasmTypes::I32, tblCnst);
+
+    m_writer->AsmReg4(Js::OpCodeAsmJs::WasmTableFill, tblIdxInfo.location, dstInfo.location, valInfo.location, lenInfo.location);
+
+    ReleaseLocation(&tblIdxInfo);
+    ReleaseLocation(&lenInfo);
+    ReleaseLocation(&valInfo);
+    ReleaseLocation(&dstInfo);
+    return EmitInfo();
+}
+
+EmitInfo WasmBytecodeGenerator::EmitRefNull()
+{
+    const WasmTypes::WasmType refType = GetReader()->m_currentNode.refType.type;
+    Js::RegSlot resultReg = GetRegisterSpace(refType)->AcquireTmpRegister();
+    m_writer->AsmReg1(Js::OpCodeAsmJs::Ld_RefNull, resultReg);
+    return EmitInfo(resultReg, refType);
+}
+
+EmitInfo WasmBytecodeGenerator::EmitRefIsNull()
+{
+    EmitInfo refInfo = PopEvalStack(WasmTypes::Any);
+    if (refInfo.type != WasmTypes::Any && !WasmTypes::IsRefType(refInfo.type))
+    {
+        throw WasmCompilationException(_u("ref.is_null operand must have reference type"));
+    }
+    ReleaseLocation(&refInfo);
+
+    Js::RegSlot resultReg = GetRegisterSpace(WasmTypes::I32)->AcquireTmpRegister();
+    m_writer->AsmReg2(Js::OpCodeAsmJs::Ref_IsNull, resultReg, refInfo.location);
+    return EmitInfo(resultReg, WasmTypes::I32);
+}
+
+EmitInfo WasmBytecodeGenerator::EmitRefFunc()
+{
+    const uint32 funcIdx = GetReader()->m_currentNode.var.num;
+    if (!m_module->IsFuncDeclared(funcIdx))
+    {
+        throw WasmCompilationException(_u("undeclared function reference %u"), funcIdx);
+    }
+
+    Js::RegSlot resultReg = GetRegisterSpace(WasmTypes::FuncRef)->AcquireTmpRegister();
+    uint32 slot = UInt32Math::Add(m_module->GetFuncOffset(), funcIdx);
+    m_writer->AsmSlot(Js::OpCodeAsmJs::LdSlot_Ref, resultReg, WasmBytecodeGenerator::ModuleEnvRegister, slot);
+    return EmitInfo(resultReg, WasmTypes::FuncRef);
 }
 
 EmitInfo WasmBytecodeGenerator::EmitDrop()
@@ -1768,6 +2491,140 @@ EmitInfo WasmBytecodeGenerator::EmitSimdMemAccess(Js::OpCodeAsmJs op, const Wasm
 
     return yieldInfo;
 }
+
+EmitInfo WasmBytecodeGenerator::EmitSimdMemSplat(Js::ArrayBufferView::ViewType viewType, Js::OpCodeAsmJs splatOp)
+{
+    SetUsesMemory(0);
+    const uint32 naturalAlignment = Js::ArrayBufferView::NaturalAlignment[viewType];
+    const uint32 alignment = GetReader()->m_currentNode.mem.alignment;
+    const uint32 offset = GetReader()->m_currentNode.mem.offset;
+    if (alignment > naturalAlignment)
+    {
+        throw WasmCompilationException(_u("alignment must not be larger than natural"));
+    }
+
+    EmitInfo addrInfo = PopEvalStack(WasmTypes::I32, _u("Index expression must be of type i32"));
+    ReleaseLocation(&addrInfo);
+
+    const WasmTypes::WasmType scalarType = (viewType == Js::ArrayBufferView::TYPE_INT64) ? WasmTypes::I64 : WasmTypes::I32;
+    Js::RegSlot scalarReg = GetRegisterSpace(scalarType)->AcquireTmpRegister();
+    m_writer->WasmMemAccess(Js::OpCodeAsmJs::LdArrWasm, scalarReg, addrInfo.location, offset, viewType);
+    EmitInfo scalarInfo(scalarReg, scalarType);
+    ReleaseLocation(&scalarInfo);
+
+    Js::RegSlot resultReg = GetRegisterSpace(WasmTypes::V128)->AcquireTmpRegister();
+    m_writer->AsmReg2(splatOp, resultReg, scalarReg);
+    return EmitInfo(resultReg, WasmTypes::V128);
+}
+
+EmitInfo WasmBytecodeGenerator::EmitSimdMemZero(Js::ArrayBufferView::ViewType viewType, Js::OpCodeAsmJs replaceOp)
+{
+    SetUsesMemory(0);
+    const uint32 naturalAlignment = Js::ArrayBufferView::NaturalAlignment[viewType];
+    const uint32 alignment = GetReader()->m_currentNode.mem.alignment;
+    const uint32 offset = GetReader()->m_currentNode.mem.offset;
+    if (alignment > naturalAlignment)
+    {
+        throw WasmCompilationException(_u("alignment must not be larger than natural"));
+    }
+
+    EmitInfo addrInfo = PopEvalStack(WasmTypes::I32, _u("Index expression must be of type i32"));
+    ReleaseLocation(&addrInfo);
+
+    const WasmTypes::WasmType scalarType = (viewType == Js::ArrayBufferView::TYPE_INT64) ? WasmTypes::I64 : WasmTypes::I32;
+    Js::RegSlot scalarReg = GetRegisterSpace(scalarType)->AcquireTmpRegister();
+    m_writer->WasmMemAccess(Js::OpCodeAsmJs::LdArrWasm, scalarReg, addrInfo.location, offset, viewType);
+    EmitInfo scalarInfo(scalarReg, scalarType);
+
+    WasmConstLitNode zeroIdx = {};
+    zeroIdx.i32 = 0;
+    EmitInfo laneInfo = EmitConst(WasmTypes::I32, zeroIdx);
+
+    Js::RegSlot resultReg = GetRegisterSpace(WasmTypes::V128)->AcquireTmpRegister();
+    m_writer->WasmSimdConst(Js::OpCodeAsmJs::Simd128_LdC, resultReg, 0, 0, 0, 0);
+    m_writer->AsmReg4(replaceOp, resultReg, resultReg, laneInfo.location, scalarInfo.location);
+
+    ReleaseLocation(&laneInfo);
+    ReleaseLocation(&scalarInfo);
+    return EmitInfo(resultReg, WasmTypes::V128);
+}
+
+EmitInfo WasmBytecodeGenerator::EmitSimdMemExtend(Js::ArrayBufferView::ViewType viewType, Js::OpCodeAsmJs extendOp)
+{
+    EmitInfo loVec = EmitSimdMemZero(viewType, Js::OpCodeAsmJs::Simd128_ReplaceLane_I2);
+    ReleaseLocation(&loVec);
+    Js::RegSlot resultReg = GetRegisterSpace(WasmTypes::V128)->AcquireTmpRegister();
+    m_writer->AsmReg2(extendOp, resultReg, loVec.location);
+    return EmitInfo(resultReg, WasmTypes::V128);
+}
+
+EmitInfo WasmBytecodeGenerator::EmitSimdMemLoadLane(Js::ArrayBufferView::ViewType viewType, Js::OpCodeAsmJs replaceOp)
+{
+    SetUsesMemory(0);
+    const uint32 naturalAlignment = Js::ArrayBufferView::NaturalAlignment[viewType];
+    const uint32 alignment = GetReader()->m_currentNode.mem.alignment;
+    const uint32 offset = GetReader()->m_currentNode.mem.offset;
+    const uint32 laneIndex = GetReader()->m_currentNode.mem.laneIndex;
+    if (alignment > naturalAlignment)
+    {
+        throw WasmCompilationException(_u("alignment must not be larger than natural"));
+    }
+    CheckLaneIndex(replaceOp, laneIndex);
+
+    EmitInfo vecInfo = PopEvalStack(WasmTypes::V128, _u("simd argument type mismatch"));
+    EmitInfo addrInfo = PopEvalStack(WasmTypes::I32, _u("Index expression must be of type i32"));
+    ReleaseLocation(&addrInfo);
+
+    const WasmTypes::WasmType scalarType = (viewType == Js::ArrayBufferView::TYPE_INT64) ? WasmTypes::I64 : WasmTypes::I32;
+    Js::RegSlot scalarReg = GetRegisterSpace(scalarType)->AcquireTmpRegister();
+    m_writer->WasmMemAccess(Js::OpCodeAsmJs::LdArrWasm, scalarReg, addrInfo.location, offset, viewType);
+    EmitInfo scalarInfo(scalarReg, scalarType);
+
+    WasmConstLitNode idxNode = {};
+    idxNode.i32 = (int32)laneIndex;
+    EmitInfo laneInfo = EmitConst(WasmTypes::I32, idxNode);
+
+    ReleaseLocation(&vecInfo);
+    Js::RegSlot resultReg = GetRegisterSpace(WasmTypes::V128)->AcquireTmpRegister();
+    m_writer->AsmReg4(replaceOp, resultReg, vecInfo.location, laneInfo.location, scalarInfo.location);
+
+    ReleaseLocation(&laneInfo);
+    ReleaseLocation(&scalarInfo);
+    return EmitInfo(resultReg, WasmTypes::V128);
+}
+
+EmitInfo WasmBytecodeGenerator::EmitSimdMemStoreLane(Js::ArrayBufferView::ViewType viewType, Js::OpCodeAsmJs extractOp)
+{
+    SetUsesMemory(0);
+    const uint32 naturalAlignment = Js::ArrayBufferView::NaturalAlignment[viewType];
+    const uint32 alignment = GetReader()->m_currentNode.mem.alignment;
+    const uint32 offset = GetReader()->m_currentNode.mem.offset;
+    const uint32 laneIndex = GetReader()->m_currentNode.mem.laneIndex;
+    if (alignment > naturalAlignment)
+    {
+        throw WasmCompilationException(_u("alignment must not be larger than natural"));
+    }
+    CheckLaneIndex(extractOp, laneIndex);
+
+    EmitInfo vecInfo = PopEvalStack(WasmTypes::V128, _u("Invalid type for store op"));
+    EmitInfo addrInfo = PopEvalStack(WasmTypes::I32, _u("Index expression must be of type i32"));
+
+    const WasmTypes::WasmType scalarType = (viewType == Js::ArrayBufferView::TYPE_INT64) ? WasmTypes::I64 : WasmTypes::I32;
+    WasmConstLitNode idxNode = {};
+    idxNode.i32 = (int32)laneIndex;
+    EmitInfo laneInfo = EmitConst(WasmTypes::I32, idxNode);
+
+    Js::RegSlot scalarReg = GetRegisterSpace(scalarType)->AcquireTmpRegister();
+    EmitInfo scalarInfo(scalarReg, scalarType);
+    m_writer->AsmReg3(extractOp, scalarReg, vecInfo.location, laneInfo.location);
+    m_writer->WasmMemAccess(Js::OpCodeAsmJs::StArrWasm, scalarReg, addrInfo.location, offset, viewType);
+
+    ReleaseLocation(&scalarInfo);
+    ReleaseLocation(&laneInfo);
+    ReleaseLocation(&addrInfo);
+    ReleaseLocation(&vecInfo);
+    return EmitInfo();
+}
 #endif
 
 template<bool isStore, bool isAtomic>
@@ -1832,7 +2689,7 @@ void WasmBytecodeGenerator::EmitReturnExpr(PolymorphicEmitInfo* explicitRetInfo)
     SetUnreachableState(true);
 }
 
-EmitInfo WasmBytecodeGenerator::EmitSelect()
+EmitInfo WasmBytecodeGenerator::EmitSelect(bool isTyped)
 {
     // `select` is explicitly polymorphic: in unreachable code it may draw
     // unknown operands from the bottom of the stack. Other operators must not
@@ -1847,15 +2704,30 @@ EmitInfo WasmBytecodeGenerator::EmitSelect()
         return PopEvalStack(expectedType, mismatchMessage);
     };
 
+    WasmTypes::WasmType explicitType = isTyped ? GetReader()->m_currentNode.refType.type : WasmTypes::Any;
     EmitInfo conditionInfo = popSelectOperand(WasmTypes::I32, _u("select condition must have i32 type"));
-    EmitInfo falseInfo = popSelectOperand(WasmTypes::Any);
-    EmitInfo trueInfo = popSelectOperand(falseInfo.type, _u("select operands must both have same type"));
+    EmitInfo falseInfo = popSelectOperand(explicitType, _u("select operand type mismatch"));
+    WasmTypes::WasmType trueExpected = isTyped ? explicitType : falseInfo.type;
+    EmitInfo trueInfo = popSelectOperand(trueExpected, _u("select operands must both have same type"));
     ReleaseLocation(&conditionInfo);
     ReleaseLocation(&falseInfo);
     ReleaseLocation(&trueInfo);
 
+    if (!isTyped)
+    {
+        // Per WebAssembly 2.0 spec, untyped select (0x1B) only permits numeric or vector types.
+        if (WasmTypes::IsRefType(falseInfo.type) || WasmTypes::IsRefType(trueInfo.type))
+        {
+            throw WasmCompilationException(_u("untyped select cannot be used with reference types"));
+        }
+    }
+
     if (IsUnreachable())
     {
+        if (isTyped)
+        {
+            return EmitInfo(explicitType);
+        }
         if (trueInfo.type == WasmTypes::Any)
         {
             // Report the type of falseInfo for type checking
@@ -1864,7 +2736,7 @@ EmitInfo WasmBytecodeGenerator::EmitSelect()
         // Otherwise report the type of trueInfo for type checking
         return EmitInfo(trueInfo.type);
     }
-    WasmTypes::WasmType selectType = trueInfo.type;
+    WasmTypes::WasmType selectType = isTyped ? explicitType : trueInfo.type;
     EmitInfo resultInfo = EmitInfo(GetRegisterSpace(selectType)->AcquireTmpRegister(), selectType);
 
     Js::ByteCodeLabel falseLabel = m_writer->DefineLabel();
@@ -1953,6 +2825,9 @@ Js::OpCodeAsmJs WasmBytecodeGenerator::GetLoadOp(WasmTypes::WasmType wasmType)
         Simd::EnsureSimdIsEnabled();
         return Js::OpCodeAsmJs::Simd128_Ld_F4;
 #endif
+    case WasmTypes::FuncRef:
+    case WasmTypes::ExternRef:
+        return Js::OpCodeAsmJs::Ld_Ref;
     case WasmTypes::Any:
         // In unreachable mode load the any type like an int since we won't actually emit the load
         Assert(IsUnreachable());
@@ -1961,7 +2836,7 @@ Js::OpCodeAsmJs WasmBytecodeGenerator::GetLoadOp(WasmTypes::WasmType wasmType)
             return Js::OpCodeAsmJs::Ld_Int;
         }
     default:
-        WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE>();
+        WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE, WasmTypes::FuncRef, WasmTypes::ExternRef>();
         throw WasmCompilationException(_u("Unknown load operator %u"), wasmType);
     }
 }
@@ -1989,6 +2864,10 @@ Js::OpCodeAsmJs WasmBytecodeGenerator::GetReturnOp(WasmTypes::WasmType type)
         retOp = Js::OpCodeAsmJs::Simd128_Return_F4;
         break;
 #endif
+    case WasmTypes::FuncRef:
+    case WasmTypes::ExternRef:
+        retOp = Js::OpCodeAsmJs::Return_Ref;
+        break;
     case WasmTypes::Any:
         // In unreachable mode load the any type like an int since we won't actually emit the load
         Assert(IsUnreachable());
@@ -1997,7 +2876,7 @@ Js::OpCodeAsmJs WasmBytecodeGenerator::GetReturnOp(WasmTypes::WasmType type)
             return Js::OpCodeAsmJs::Return_Int;
         }
     default:
-        WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE>();
+        WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE, WasmTypes::FuncRef, WasmTypes::ExternRef>();
         throw WasmCompilationException(_u("Unknown return type %u"), type);
     }
     return retOp;
@@ -2211,8 +3090,11 @@ WasmRegisterSpace* WasmBytecodeGenerator::GetRegisterSpace(WasmTypes::WasmType t
         Simd::EnsureSimdIsEnabled();
         return mTypedRegisterAllocator.GetRegisterSpace(WAsmJs::SIMD);
 #endif
+    case WasmTypes::FuncRef:
+    case WasmTypes::ExternRef:
+        return mTypedRegisterAllocator.GetRegisterSpace(WAsmJs::REF);
     default:
-        WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE>();
+        WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE, WasmTypes::FuncRef, WasmTypes::ExternRef>();
         throw WasmCompilationException(_u("Unknown type %u"), type);
     }
 }

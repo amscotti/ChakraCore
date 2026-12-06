@@ -1811,6 +1811,10 @@ LowererMDArch::LowerEntryInstr(IR::EntryInstr * entryInstr)
                 this->MovArgFromReg2Stack(entryInstr, i == 0 ? RegRDX : i == 1 ? RegR8 : RegR9, offset, TyInt64);
                 offset++;
                 break;
+            case Js::AsmJsVarType::WasmRef:
+                this->MovArgFromReg2Stack(entryInstr, i == 0 ? RegRDX : i == 1 ? RegR8 : RegR9, offset, TyVar);
+                offset++;
+                break;
             case Js::AsmJsVarType::Float:
                 // registers we need are contiguous, so calculate it from XMM1
                 this->MovArgFromReg2Stack(entryInstr, (RegNum)(RegXMM1 + i), offset, TyFloat32);
@@ -2174,6 +2178,7 @@ LowererMDArch::LowerExitInstr(IR::ExitInstr * exitInstr)
 #endif
         case Js::AsmJsRetType::Int64:
         case Js::AsmJsRetType::Signed:
+        case Js::AsmJsRetType::WasmRef:
             retReg = IR::RegOpnd::New(nullptr, this->GetRegReturn(TyMachReg), TyMachReg, this->m_func);
             break;
         case Js::AsmJsRetType::Void:

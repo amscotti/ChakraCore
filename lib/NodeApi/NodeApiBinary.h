@@ -38,9 +38,18 @@
 // (deleted at enqueue time), so no stale dispatch is possible.
 void DrainExternalFinalizers(napi_env env);
 
+// True iff the live env has >= 1 external-ArrayBuffer finalizer queued.
+bool NodeApiBinary_HasQueuedForEnv(napi_env env);
+
+// Destroy step 6 backstop (Closing env, context entered): atomically claim and
+// invoke finalize_cb for all still-live and queued external-ArrayBuffer records
+// belonging to `generation` so native buffers do not leak on destroy_env and a
+// later GC ExternalArrayBufferTrampoline during JsDisposeRuntime is a no-op.
+void NodeApiBinary_TeardownForEnv(napi_env env, uint64_t generation);
+
 // Destroy tail (call after the live registry entry is erased): delete any
-// records still queued for `generation` WITHOUT invoking user finalizers.
-// Pure native (no context/JS). Only that generation's queue is touched.
+// remaining straggler records for `generation` WITHOUT invoking user finalizers.
+// Pure native (no context/JS). Only that generation's records are touched.
 void NodeApiBinary_DestroyForEnv(napi_env env, uint64_t generation);
 
 // Detached query shared across NodeApiBinary and NodeApiBuffers.

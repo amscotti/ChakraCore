@@ -10,6 +10,7 @@
 #include "Library/IntlEngineInterfaceExtensionObject.h"
 #ifdef INTL_ICU
 #include "Library/IntlModernShared.h"
+#include "Library/IntlCollator.h"
 #endif
 
 #if ENABLE_NATIVE_CODEGEN
@@ -1388,6 +1389,12 @@ case_2:
 #ifdef ENABLE_INTL_OBJECT
         if (CONFIG_FLAG(IntlBuiltIns) && scriptContext->IsIntlEnabled())
         {
+#ifdef INTL_ICU
+            Var undefined = scriptContext->GetLibrary()->GetUndefined();
+            Var locales = args.Info.Count > 2 ? args[2] : undefined;
+            Var options = args.Info.Count > 3 ? args[3] : undefined;
+            return IntlCollator::CompareStrings(pThis, pThat, locales, options, scriptContext);
+#else
             EngineInterfaceObject* nativeEngineInterfaceObj = scriptContext->GetLibrary()->GetEngineInterfaceObject();
             if (nativeEngineInterfaceObj)
             {
@@ -1433,6 +1440,7 @@ case_2:
                     END_SAFE_REENTRANT_CALL
                 }
             }
+#endif
         }
 #endif
 

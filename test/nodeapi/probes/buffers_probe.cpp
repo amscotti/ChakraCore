@@ -677,9 +677,10 @@ int main() {
     expect(RootCount() == Baseline(), "keep-ab at baseline");
   }
 
-  // ---- Plain Uint8Array is NOT a Buffer ----
+  // ---- Plain Uint8Array IS a Buffer (Node.js Buffer::HasInstance interop);
+  //      non-Uint8Array TypedArray / ArrayBuffer / object / primitive are NOT ----
   {
-    std::fprintf(stdout, "-- case plain-uint8-not-buffer --\n");
+    std::fprintf(stdout, "-- case uint8-buffer-interop --\n");
     napi_handle_scope s = OpenScope();
     napi_value backing = nullptr;
     void* backingData = nullptr;
@@ -688,13 +689,25 @@ int main() {
     napi_value ta = nullptr;
     expect_status(napi_create_typedarray(env, napi_uint8_array, 8, backing, 0, &ta),
                   napi_ok, "create plain Uint8Array ok");
-    bool isBuf = true;
-    expect_status(napi_is_buffer(env, ta, &isBuf), napi_ok, "is_buffer on plain ok");
-    expect(isBuf == false, "plain Uint8Array is NOT a Buffer");
-    void* d = reinterpret_cast<void*>(0xdeadbeef);
-    size_t l = 12345;
-    expect_status(napi_get_buffer_info(env, ta, &d, &l), napi_invalid_arg,
-                  "get_buffer_info on plain invalid_arg");
+    bool isBuf = false;
+    expect_status(napi_is_buffer(env, ta, &isBuf), napi_ok, "is_buffer on Uint8Array ok");
+    expect(isBuf == true, "plain Uint8Array IS recognized as Buffer");
+    void* d = nullptr;
+    size_t l = 0;
+    expect_status(napi_get_buffer_info(env, ta, &d, &l), napi_ok,
+                  "get_buffer_info on Uint8Array ok");
+    expect(l == 8 && d == backingData, "get_buffer_info on Uint8Array matches storage");
+    // Int32Array is NOT a Buffer.
+    napi_value i32 = nullptr;
+    expect_status(napi_create_typedarray(env, napi_int32_array, 2, backing, 0, &i32),
+                  napi_ok, "create Int32Array ok");
+    isBuf = true;
+    expect_status(napi_is_buffer(env, i32, &isBuf), napi_ok, "is_buffer on Int32Array ok");
+    expect(isBuf == false, "Int32Array is NOT a Buffer");
+    d = reinterpret_cast<void*>(0xdeadbeef);
+    l = 12345;
+    expect_status(napi_get_buffer_info(env, i32, &d, &l), napi_invalid_arg,
+                  "get_buffer_info on Int32Array invalid_arg");
     expect(l == 12345, "invalid_arg leaves out untouched (length)");
     expect(d == reinterpret_cast<void*>(0xdeadbeef), "invalid_arg leaves out untouched (data)");
     // Plain ArrayBuffer is not a Buffer.

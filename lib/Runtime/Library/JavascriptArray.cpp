@@ -11515,7 +11515,7 @@ namespace Js
             promise = JavascriptPromise::InternalPromiseResolve(value, scriptContext);
         }
         END_SAFE_REENTRANT_CALL
-        JavascriptPromiseCapability* unused = JavascriptPromise::UnusedPromiseCapability(scriptContext);
+        JavascriptPromiseCapability* unused = JavascriptPromise::UnusedPromiseCapability(scriptContext, promise);
         RecyclableObject* onFulfilled = FromAsyncCreateCallback(state, onFulfilledKind, scriptContext);
         RecyclableObject* onRejected = FromAsyncCreateCallback(state, onRejectedKind, scriptContext);
         JavascriptPromise::PerformPromiseThen(promise, unused, onFulfilled, onRejected, scriptContext);
@@ -11740,7 +11740,7 @@ namespace Js
                     JavascriptPromise::CreateRejectedPromise(thrown, scriptContext));
             }
 
-            JavascriptPromiseCapability* unused = JavascriptPromise::UnusedPromiseCapability(scriptContext);
+            JavascriptPromiseCapability* unused = JavascriptPromise::UnusedPromiseCapability(scriptContext, returnPromise);
             RecyclableObject* finishClose = FromAsyncCreateCallback(
                 state,
                 ArrayFromAsyncCallbackKind::IterFinishClose,

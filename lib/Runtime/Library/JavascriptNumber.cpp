@@ -7,6 +7,9 @@
 #include "errstr.h"
 #include "Library/EngineInterfaceObject.h"
 #include "Library/IntlEngineInterfaceExtensionObject.h"
+#ifdef INTL_ICU
+#include "Library/IntlNumberFormat.h"
+#endif
 
 using namespace PlatformAgnostic;
 
@@ -845,8 +848,29 @@ namespace Js
 
     JavascriptString* JavascriptNumber::ToLocaleStringIntl(ArgumentReader& args, CallInfo callInfo, ScriptContext* scriptContext)
     {
-       Assert(scriptContext);
-#ifdef ENABLE_INTL_OBJECT
+        Assert(scriptContext);
+#if defined(ENABLE_INTL_OBJECT) && defined(INTL_ICU)
+        if (CONFIG_FLAG(IntlBuiltIns) && scriptContext->IsIntlEnabled())
+        {
+            double value = 0.0;
+            if (!GetThisValue(args[0], &value))
+            {
+                if (JavascriptOperators::GetTypeId(args[0]) == TypeIds_HostDispatch)
+                {
+                    Var result;
+                    if (VarTo<RecyclableObject>(args[0])->InvokeBuiltInOperationRemotely(EntryToLocaleString, args, &result))
+                    {
+                        return VarTo<JavascriptString>(result);
+                    }
+                }
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_This_NeedNumber, _u("Number.prototype.toLocaleString"));
+            }
+            Var undefined = scriptContext->GetLibrary()->GetUndefined();
+            Var locales = args.Info.Count > 1 ? args[1] : undefined;
+            Var options = args.Info.Count > 2 ? args[2] : undefined;
+            return IntlNumberFormat::FormatNumber(value, locales, options, scriptContext);
+        }
+#elif defined(ENABLE_INTL_OBJECT)
         if(CONFIG_FLAG(IntlBuiltIns) && scriptContext->IsIntlEnabled()){
 
             EngineInterfaceObject* nativeEngineInterfaceObj = scriptContext->GetLibrary()->GetEngineInterfaceObject();

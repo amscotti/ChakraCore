@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft Corporation and contributors. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 // Default all macro to nothing
@@ -304,6 +305,13 @@ MACRO_EXTEND_WMS( Nearest_Db                 , Double2         , None           
 MACRO_EXTEND_WMS( Nearest_Flt                , Float2          , None            )
 MACRO_EXTEND_WMS( MemorySize_Int             , AsmReg1         , None            )
 MACRO_EXTEND_WMS( GrowMemory                 , Int2            , None            )
+MACRO_EXTEND_WMS( WasmMemoryCopy             , Int3            , None            )
+MACRO_EXTEND_WMS( WasmMemoryFill             , Int3            , None            )
+MACRO_EXTEND_WMS( WasmMemoryInit             , Int4            , None            )
+MACRO_EXTEND_WMS( WasmDataDrop               , Reg1IntConst1   , None            )
+MACRO_EXTEND_WMS( WasmTableInit              , Int5            , None            )
+MACRO_EXTEND_WMS( WasmElemDrop               , Reg1IntConst1   , None            )
+MACRO_EXTEND_WMS( WasmTableCopy              , Int5            , None            )
 MACRO_EXTEND    ( Unreachable_Void           , Empty           , OpNoFallThrough )
 MACRO_EXTEND_WMS( Conv_Check_DTI             , Int1Double1     , None            )
 MACRO_EXTEND_WMS( Conv_Check_FTI             , Int1Float1      , None            )
@@ -322,6 +330,41 @@ MACRO_EXTEND_WMS( Conv_Sat_FTL             , Long1Float1     , None            )
 MACRO_EXTEND_WMS( Conv_Sat_FTUL            , Long1Float1     , None            )
 MACRO_EXTEND_WMS( Conv_Sat_DTL             , Long1Double1    , None            )
 MACRO_EXTEND_WMS( Conv_Sat_DTUL            , Long1Double1    , None            )
+
+// Wasm multi-value calls & import return unpacking
+MACRO_EXTEND_WMS( I_CallMulti                , AsmCall         , None            ) // Execute internal multi-value call and scatter results
+MACRO_EXTEND_WMS( UnpackMultiRet             , Reg1IntConst1   , None            ) // Unpack JS iterable return into multi-value result slots
+// Wasm tail calls
+MACRO_EXTEND_WMS( I_TailCall                 , AsmReg1         , None            ) // Execute internal tail call via interpreter trampoline
+
+// Wasm external (shared WebAssembly.Global) slot accesses
+MACRO_EXTEND_WMS( LdExtSlot_Int              , ElementSlot     , None            ) // Loads an Int from shared WebAssemblyGlobal*
+MACRO_EXTEND_WMS( LdExtSlot_Long             , ElementSlot     , None            ) // Loads an Int64 from shared WebAssemblyGlobal*
+MACRO_EXTEND_WMS( LdExtSlot_Flt              , ElementSlot     , None            ) // Loads a Float from shared WebAssemblyGlobal*
+MACRO_EXTEND_WMS( LdExtSlot_Db               , ElementSlot     , None            ) // Loads a Double from shared WebAssemblyGlobal*
+MACRO_EXTEND_WMS( StExtSlot_Int              , ElementSlot     , None            ) // Stores an Int to shared WebAssemblyGlobal*
+MACRO_EXTEND_WMS( StExtSlot_Long             , ElementSlot     , None            ) // Stores an Int64 to shared WebAssemblyGlobal*
+MACRO_EXTEND_WMS( StExtSlot_Flt              , ElementSlot     , None            ) // Stores a Float to shared WebAssemblyGlobal*
+MACRO_EXTEND_WMS( StExtSlot_Db               , ElementSlot     , None            ) // Stores a Double to shared WebAssemblyGlobal*
+
+// Wasm reference types & table operations (W2.6)
+MACRO_EXTEND_WMS( Ld_Ref                     , Ref2            , None            ) // Copies a Ref register
+MACRO_EXTEND_WMS( Ld_RefNull                 , AsmReg1         , None            ) // Loads ref.null (nullptr) into a Ref register
+MACRO_EXTEND_WMS( Return_Ref                 , Ref2            , None            ) // Copies Ref value to return/yield register
+MACRO_EXTEND_WMS( Ref_IsNull                 , Int1Ref1        , None            ) // Tests whether Ref register is ref.null (nullptr)
+MACRO_EXTEND_WMS( ArgOut_Ref                 , Reg1Ref1        , None            ) // Converts Ref to JS Var and sets as external outparam
+MACRO_EXTEND_WMS( I_ArgOut_Ref               , Reg1Ref1        , None            ) // Sets Ref as internal outparam
+MACRO_EXTEND_WMS( Conv_VTFuncRef             , Ref1Reg1        , None            ) // Converts JS Var to Wasm funcref
+MACRO_EXTEND_WMS( Conv_VTExternRef           , Ref1Reg1        , None            ) // Converts JS Var to Wasm externref
+MACRO_EXTEND_WMS( LdSlot_Ref                 , ElementSlot     , None            ) // Loads a Ref from env slot (internal global or ref.func)
+MACRO_EXTEND_WMS( StSlot_Ref                 , ElementSlot     , None            ) // Stores a Ref to env slot with Field(Var) write barrier
+MACRO_EXTEND_WMS( LdExtSlot_Ref              , ElementSlot     , None            ) // Loads a Ref from shared WebAssemblyGlobal*
+MACRO_EXTEND_WMS( StExtSlot_Ref              , ElementSlot     , None            ) // Stores a Ref to shared WebAssemblyGlobal* with Field(Var) write barrier
+MACRO_EXTEND_WMS( WasmTableGet               , Ref1Int2        , None            ) // table.get
+MACRO_EXTEND_WMS( WasmTableSet               , Int2Ref1        , None            ) // table.set
+MACRO_EXTEND_WMS( WasmTableSize              , Int2            , None            ) // table.size
+MACRO_EXTEND_WMS( WasmTableGrow              , Int2Ref1Int1    , None            ) // table.grow
+MACRO_EXTEND_WMS( WasmTableFill              , Int2Ref1Int1    , None            ) // table.fill
 
 
 // InOut tracing opcodes

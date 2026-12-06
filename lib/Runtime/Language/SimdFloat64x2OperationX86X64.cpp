@@ -1,9 +1,11 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft Corporation and contributors. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
 #include "RuntimeLanguagePch.h"
+#include <cmath>
 
 #if _M_IX86 || _M_AMD64
 
@@ -209,26 +211,56 @@ namespace Js
 
     SIMDValue SIMDFloat64x2Operation::OpMin(const SIMDValue& aValue, const SIMDValue& bValue)
     {
-        X86SIMDValue x86Result;
-        X86SIMDValue tmpaValue = X86SIMDValue::ToX86SIMDValue(aValue);
-        X86SIMDValue tmpbValue = X86SIMDValue::ToX86SIMDValue(bValue);
-
-        // choose the smaller value of the two parameters a and b
-        x86Result.m128d_value = _mm_min_pd(tmpaValue.m128d_value, tmpbValue.m128d_value);
-
-        return X86SIMDValue::ToSIMDValue(x86Result);
+        SIMDValue result;
+        for (uint i = 0; i < 2; i++)
+        {
+            double a = aValue.f64[i];
+            double b = bValue.f64[i];
+            if (a != a)
+            {
+                result.f64[i] = a + a;
+            }
+            else if (b != b)
+            {
+                result.f64[i] = b + b;
+            }
+            else if (a == 0.0 && b == 0.0)
+            {
+                result.f64[i] = (std::signbit(a) || std::signbit(b)) ? -0.0 : 0.0;
+            }
+            else
+            {
+                result.f64[i] = (a < b) ? a : b;
+            }
+        }
+        return result;
     }
 
     SIMDValue SIMDFloat64x2Operation::OpMax(const SIMDValue& aValue, const SIMDValue& bValue)
     {
-        X86SIMDValue x86Result;
-        X86SIMDValue tmpaValue = X86SIMDValue::ToX86SIMDValue(aValue);
-        X86SIMDValue tmpbValue = X86SIMDValue::ToX86SIMDValue(bValue);
-
-        // choose the larger value of the two parameters a and b
-        x86Result.m128d_value = _mm_max_pd(tmpaValue.m128d_value, tmpbValue.m128d_value);
-
-        return X86SIMDValue::ToSIMDValue(x86Result);
+        SIMDValue result;
+        for (uint i = 0; i < 2; i++)
+        {
+            double a = aValue.f64[i];
+            double b = bValue.f64[i];
+            if (a != a)
+            {
+                result.f64[i] = a + a;
+            }
+            else if (b != b)
+            {
+                result.f64[i] = b + b;
+            }
+            else if (a == 0.0 && b == 0.0)
+            {
+                result.f64[i] = (std::signbit(a) && std::signbit(b)) ? -0.0 : 0.0;
+            }
+            else
+            {
+                result.f64[i] = (a > b) ? a : b;
+            }
+        }
+        return result;
     }
 
     SIMDValue SIMDFloat64x2Operation::OpScale(const SIMDValue& Value, double scaleValue)

@@ -14,6 +14,10 @@
 #include "Library/IntlSegmenter.h"
 #include "Library/IntlEnumeration.h"
 #include "Library/IntlDurationFormat.h"
+#include "Library/IntlCollator.h"
+#include "Library/IntlPluralRules.h"
+#include "Library/IntlNumberFormat.h"
+#include "Library/IntlDateTimeFormat.h"
 #endif
 
 namespace Js

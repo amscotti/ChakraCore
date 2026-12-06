@@ -45,6 +45,10 @@ namespace Js
             {
                 Output::Print(_u("int64(In%hu)"), i);
             }
+            else if (var.isRef())
+            {
+                Output::Print(_u("ref(In%hu)"), i);
+            }
             else if (var.isSIMD())
             {
                 switch (var.which())
@@ -100,6 +104,7 @@ namespace Js
             uint32 dArg = iArgs[WAsmJs::FLOAT64];
             uint32 fArg = iArgs[WAsmJs::FLOAT32];
             uint32 simdArg = iArgs[WAsmJs::SIMD];
+            uint32 refArg = iArgs[WAsmJs::REF];
             for (ArgSlot i = 0; i < argCount; i++)
             {
                 AsmJsVarType var = funcInfo->GetArgType(i);
@@ -122,6 +127,10 @@ namespace Js
                 else if (var.isSIMD())
                 {
                     Output::Print(_u(" SIMD%d  In%d"), simdArg++, i);
+                }
+                else if (var.isRef())
+                {
+                    Output::Print(_u(" RF%d  In%d"), refArg++, i);
                 }
                 else
                 {
@@ -249,6 +258,7 @@ namespace Js
                                   v.i8[8], v.i8[9], v.i8[10], v.i8[11], v.i8[12], v.i8[13], v.i8[14], v.i8[15]);
                     });
                     break;
+                case WAsmJs::REF:     PrintTypedConstants<Js::Var>(tableOffseted, type, constCount, [](Js::Var v) {Output::Print(_u("%p"), v);}); break;
                 default:
                     Assert(false);
                     break;
@@ -305,6 +315,10 @@ namespace Js
     void AsmJsByteCodeDumper::DumpFloatReg(RegSlot reg)
     {
         Output::Print(_u(" F%d "), (int)reg);
+    }
+    void AsmJsByteCodeDumper::DumpRefReg(RegSlot reg)
+    {
+        Output::Print(_u(" RF%d "), (int)reg);
     }
     void AsmJsByteCodeDumper::DumpR8Float(float value)
     {
@@ -409,33 +423,50 @@ namespace Js
             Output::Print(_u(" R%d = R%d[I%d]"), data->Value, data->Instance, data->SlotIndex);
             break;
         case OpCodeAsmJs::StSlot_Int:
+        case OpCodeAsmJs::StExtSlot_Int:
             Output::Print(_u(" R%d[%d] = I%d"), data->Instance, data->SlotIndex, data->Value);
             break;
         case OpCodeAsmJs::StSlot_Long:
+        case OpCodeAsmJs::StExtSlot_Long:
             Output::Print(_u(" R%d[%d] = L%d"), data->Instance, data->SlotIndex, data->Value);
             break;
         case OpCodeAsmJs::StSlot_Flt:
+        case OpCodeAsmJs::StExtSlot_Flt:
             Output::Print(_u(" R%d[%d] = F%d"), data->Instance, data->SlotIndex, data->Value);
             break;
         case OpCodeAsmJs::StSlot_Db:
+        case OpCodeAsmJs::StExtSlot_Db:
             Output::Print(_u(" R%d[%d] = D%d"), data->Instance, data->SlotIndex, data->Value);
             break;
+        case OpCodeAsmJs::StSlot_Ref:
+        case OpCodeAsmJs::StExtSlot_Ref:
+            Output::Print(_u(" R%d[%d] = RF%d"), data->Instance, data->SlotIndex, data->Value);
+            break;
         case OpCodeAsmJs::LdSlot_Int:
+        case OpCodeAsmJs::LdExtSlot_Int:
             Output::Print(_u(" I%d = R%d[%d]"), data->Value, data->Instance, data->SlotIndex);
             break;
         case OpCodeAsmJs::LdSlot_Long:
+        case OpCodeAsmJs::LdExtSlot_Long:
             Output::Print(_u(" L%d = R%d[%d]"), data->Value, data->Instance, data->SlotIndex);
             break;
         case OpCodeAsmJs::LdSlot_Flt:
+        case OpCodeAsmJs::LdExtSlot_Flt:
             Output::Print(_u(" F%d = R%d[%d]"), data->Value, data->Instance, data->SlotIndex);
             break;
         case OpCodeAsmJs::LdSlot_Db:
+        case OpCodeAsmJs::LdExtSlot_Db:
             Output::Print(_u(" D%d = R%d[%d]"), data->Value, data->Instance, data->SlotIndex);
+            break;
+        case OpCodeAsmJs::LdSlot_Ref:
+        case OpCodeAsmJs::LdExtSlot_Ref:
+            Output::Print(_u(" RF%d = R%d[%d]"), data->Value, data->Instance, data->SlotIndex);
             break;
         case OpCodeAsmJs::Simd128_LdSlot_F4:
             Output::Print(_u(" F4_%d = R%d[%d]"), data->Value, data->Instance, data->SlotIndex);
             break;
         case OpCodeAsmJs::Simd128_LdSlot_I4:
+        case OpCodeAsmJs::Simd128_LdExtSlot_I4:
             Output::Print(_u(" I4_%d = R%d[%d]"), data->Value, data->Instance, data->SlotIndex);
             break;
         case OpCodeAsmJs::Simd128_LdSlot_I8:
@@ -473,6 +504,7 @@ namespace Js
             Output::Print(_u(" R%d[%d]  = F4_%d"), data->Instance, data->SlotIndex, data->Value);
             break;
         case OpCodeAsmJs::Simd128_StSlot_I4:
+        case OpCodeAsmJs::Simd128_StExtSlot_I4:
             Output::Print(_u(" R%d[%d]  = I4_%d"), data->Instance, data->SlotIndex, data->Value);
             break;
         case OpCodeAsmJs::Simd128_StSlot_I8:

@@ -126,7 +126,8 @@ namespace Js
             Bool8x16,
             Float32x4,
             Float64x2,
-            Int64x2
+            Int64x2,
+            WasmRef
         };
 
     private:
@@ -199,8 +200,9 @@ namespace Js
             Int8x16 = AsmJsType::Int8x16,
             Uint32x4 = AsmJsType::Uint32x4,
             Uint16x8 = AsmJsType::Uint16x8,
-            Uint8x16 = AsmJsType::Uint8x16
+            Uint8x16 = AsmJsType::Uint8x16,
 #endif
+            WasmRef = AsmJsType::WasmRef
         };
 
     private:
@@ -259,7 +261,8 @@ namespace Js
             Uint32x4 = AsmJsType::Uint32x4,
             Uint16x8 = AsmJsType::Uint16x8,
             Uint8x16 = AsmJsType::Uint8x16,
-            Int64x2 = AsmJsType::Int64x2
+            Int64x2 = AsmJsType::Int64x2,
+            WasmRef = AsmJsType::WasmRef
         };
 
     private:
@@ -277,6 +280,7 @@ namespace Js
         inline bool isInt64()const {return which_ == Int64; }
         inline bool isDouble()const {return which_ == Double; }
         inline bool isFloat()const {return which_ == Float; }
+        inline bool isRef()const {return which_ == WasmRef; }
         inline bool isInt32x4()const    { return which_ == Int32x4; }
         inline bool isBool32x4()const   { return which_ == Bool32x4; }
         inline bool isBool16x8()const   { return which_ == Bool16x8; }
@@ -886,11 +890,41 @@ namespace Js
         Field(ArgSlot) mArgByteSize;
         Field(AsmJsRetType) mReturnType;
 #ifdef ENABLE_WASM
+    public:
+        // Per-callsite multi-value result descriptor (all plain uint32 leaf data).
+        // Ownership record (doc/memory-management.md):
+        // - Allocation domain: Recycler leaf arrays (RecyclerNewArrayLeaf) on
+        //   ScriptContext's Recycler, committed once in WasmBytecodeGenerator::GenerateFunction
+        //   when !IsValidating().
+        // - Owner: AsmJsFunctionInfo (Recycler-allocated, owned by FunctionBody)
+        //   via Field() write-barriered pointers mMultiRetCallSites and mMultiRetDstRegs.
+        // - Signature lifetime: signatureId indexes mWasmModule->GetSignatures()
+        //   (Recycler-allocated array rooted by Field(WebAssemblyModule*) mWasmModule).
+        // - Invalidation / release: immutable after commit; reclaimed automatically
+        //   by Recycler when AsmJsFunctionInfo becomes unreachable.
+        // - Thread / context: written on script thread during bytecode generation
+        //   and read-only on script thread during interpreter execution.
+        struct WasmMultiRetCallSite
+        {
+            uint32 signatureId;
+            uint32 regOffset;
+            uint32 resultCount;
+        };
+    private:
         Field(Wasm::WasmSignature *) mSignature;
         Field(Wasm::WasmReaderInfo*) mWasmReaderInfo;
         Field(WebAssemblyModule*) mWasmModule;
+        Field(WasmMultiRetCallSite*) mMultiRetCallSites;
+        Field(RegSlot*) mMultiRetDstRegs;
+        Field(uint32) mMultiRetCallSiteCount;
+        Field(uint32) mMultiRetDstRegCount;
+        Field(bool) mCallsMultiValue;
+        Field(bool) mHasTailCall;
 #endif
         Field(bool) mUsesHeapBuffer;
+#ifdef ENABLE_WASM_SIMD
+        Field(bool) mHasSimdCall;
+#endif
 
         Field(FunctionBody*) asmJsModuleFunctionBody;
         Field(Js::JavascriptError *) mLazyError;
@@ -907,8 +941,17 @@ namespace Js
                               mWasmReaderInfo(nullptr),
                               mSignature(nullptr),
                               mWasmModule(nullptr),
+                              mMultiRetCallSites(nullptr),
+                              mMultiRetDstRegs(nullptr),
+                              mMultiRetCallSiteCount(0),
+                              mMultiRetDstRegCount(0),
+                              mCallsMultiValue(false),
+                              mHasTailCall(false),
 #endif
                               mUsesHeapBuffer(false),
+#ifdef ENABLE_WASM_SIMD
+                              mHasSimdCall(false),
+#endif
                               mArgType(nullptr),
                               mArgSizes(nullptr) {}
         // the key is the bytecode address
@@ -941,6 +984,10 @@ namespace Js
 
         inline void SetUsesHeapBuffer(bool val) { mUsesHeapBuffer = val; }
         inline bool UsesHeapBuffer() const{ return mUsesHeapBuffer; }
+#ifdef ENABLE_WASM_SIMD
+        inline void SetHasSimdCall(bool val) { mHasSimdCall = val; }
+        inline bool HasSimdCall() const { return mHasSimdCall; }
+#endif
 
         Js::JavascriptError * GetLazyError() const { return mLazyError; }
         void SetLazyError(Js::JavascriptError * val) { mLazyError = val; }
@@ -997,6 +1044,28 @@ namespace Js
         void SetWasmReaderInfo(Wasm::WasmReaderInfo* reader) { Assert(reader);  mWasmReaderInfo = reader; }
         WebAssemblyModule* GetWebAssemblyModule() const { return mWasmModule; }
         void SetWebAssemblyModule(WebAssemblyModule * module) { mWasmModule = module; }
+        bool CallsMultiValue() const { return mCallsMultiValue; }
+        void SetCallsMultiValue(bool val) { mCallsMultiValue = val; }
+        bool HasTailCall() const { return mHasTailCall; }
+        void SetHasTailCall(bool val) { mHasTailCall = val; }
+        void SetMultiRetCallSites(WasmMultiRetCallSite* sites, uint32 siteCount, RegSlot* dstRegs, uint32 dstRegCount)
+        {
+            Assert(mMultiRetCallSites == nullptr && mMultiRetDstRegs == nullptr);
+            mMultiRetCallSites = sites;
+            mMultiRetCallSiteCount = siteCount;
+            mMultiRetDstRegs = dstRegs;
+            mMultiRetDstRegCount = dstRegCount;
+        }
+        const WasmMultiRetCallSite& GetMultiRetCallSite(uint32 index) const
+        {
+            AssertOrFailFast(index < mMultiRetCallSiteCount && mMultiRetCallSites != nullptr);
+            return mMultiRetCallSites[index];
+        }
+        const RegSlot* GetMultiRetDstRegs(const WasmMultiRetCallSite& site) const
+        {
+            AssertOrFailFast(mMultiRetDstRegs != nullptr && site.regOffset <= mMultiRetDstRegCount && site.resultCount <= mMultiRetDstRegCount - site.regOffset);
+            return mMultiRetDstRegs + site.regOffset;
+        }
 #endif
     };
 };

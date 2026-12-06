@@ -307,14 +307,14 @@ namespace Js
 
         count = count & SIMDUtils::SIMDGetShiftAmountMask(2);
 
-        result.i16[0] = value.i16[0] << count;
-        result.i16[1] = value.i16[1] << count;
-        result.i16[2] = value.i16[2] << count;
-        result.i16[3] = value.i16[3] << count;
-        result.i16[4] = value.i16[4] << count;
-        result.i16[5] = value.i16[5] << count;
-        result.i16[6] = value.i16[6] << count;
-        result.i16[7] = value.i16[7] << count;
+        result.u16[0] = static_cast<uint16>(static_cast<uint32>(value.u16[0]) << count);
+        result.u16[1] = static_cast<uint16>(static_cast<uint32>(value.u16[1]) << count);
+        result.u16[2] = static_cast<uint16>(static_cast<uint32>(value.u16[2]) << count);
+        result.u16[3] = static_cast<uint16>(static_cast<uint32>(value.u16[3]) << count);
+        result.u16[4] = static_cast<uint16>(static_cast<uint32>(value.u16[4]) << count);
+        result.u16[5] = static_cast<uint16>(static_cast<uint32>(value.u16[5]) << count);
+        result.u16[6] = static_cast<uint16>(static_cast<uint32>(value.u16[6]) << count);
+        result.u16[7] = static_cast<uint16>(static_cast<uint32>(value.u16[7]) << count);
 
         return result;
     }

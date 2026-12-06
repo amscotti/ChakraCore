@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft Corporation and contributors. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #include "Backend.h"
@@ -838,6 +839,14 @@ GlobOpt::ProcessArrayValueKills(IR::Instr *instr)
     case Js::OpCode::ScopedDeleteFld:
     case Js::OpCode::ScopedDeleteFldStrict:
     case Js::OpCode::StArrViewElem:
+    case Js::OpCode::WasmMemoryCopy:
+    case Js::OpCode::WasmMemoryFill:
+    case Js::OpCode::WasmMemoryInit:
+    case Js::OpCode::WasmTableInit:
+    case Js::OpCode::WasmTableCopy:
+    case Js::OpCode::WasmTableSet:
+    case Js::OpCode::WasmTableGrow:
+    case Js::OpCode::WasmTableFill:
     // These array helpers may change A.length (and A[i] could be A.length)...
     case Js::OpCode::InlineArrayPush:
     case Js::OpCode::InlineArrayPop:

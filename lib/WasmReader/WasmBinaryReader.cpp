@@ -103,6 +103,9 @@ bool WasmBinaryReader::ProcessCurrentSection()
     case bSectData:
         ReadDataSection();
         break;
+    case bSectDataCount:
+        ReadDataCountSection();
+        break;
     case bSectTable:
         ReadTableSection(false);
         break;
@@ -139,7 +142,8 @@ SectionHeader WasmBinaryReader::ReadSectionHeader()
     CompileAssert(sizeof(SectionCode) == sizeof(uint8));
     SectionCode sectionId = (SectionCode)LEB128<uint8, 7>(len);
 
-    if (sectionId > bsectLastKnownSection)
+    if (sectionId > bsectLastKnownSection ||
+        (sectionId == bSectDataCount && !Wasm::BulkMemory::IsEnabled()))
     {
         ThrowDecodingError(_u("Invalid known section opcode %u"), sectionId);
     }
@@ -347,9 +351,14 @@ WasmOp WasmBinaryReader::ReadPrefixedOpCode(WasmOp prefix, bool isSupported, con
     {
         ThrowDecodingError(notSupportedMsg);
     }
-    CheckBytesLeft(1);
-    ++m_funcState.count;
-    return (WasmOp)((prefix << 8) | (*m_pc++));
+    uint32 len = 0;
+    uint32 subOp = LEB128(len);
+    m_funcState.count += len;
+    if (subOp > 0xFF)
+    {
+        ThrowDecodingError(_u("Unknown prefixed opcode 0x%x 0x%x"), (uint32)prefix, subOp);
+    }
+    return (WasmOp)((prefix << 8) | subOp);
 }
 
 WasmOp WasmBinaryReader::ReadOpCode()
@@ -399,6 +408,20 @@ WasmOp WasmBinaryReader::ReadExpr()
     case wbCallIndirect:
         CallIndirectNode();
         break;
+    case wbReturnCall:
+        if (!TailCall::IsEnabled())
+        {
+            ThrowDecodingError(_u("Operator return_call is not enabled"));
+        }
+        CallNode();
+        break;
+    case wbReturnCallIndirect:
+        if (!TailCall::IsEnabled())
+        {
+            ThrowDecodingError(_u("Operator return_call_indirect is not enabled"));
+        }
+        CallIndirectNode();
+        break;
     case wbBr:
     case wbBrIf:
         BrNode();
@@ -432,6 +455,44 @@ WasmOp WasmBinaryReader::ReadExpr()
     case wbSetGlobal:
         VarNode();
         break;
+    case wbTypedSelect:
+        if (!Wasm::ReferenceTypes::IsEnabled())
+        {
+            ThrowDecodingError(_u("WebAssembly reference types support is not enabled"));
+        }
+        TypedSelectNode();
+        break;
+    case wbRefNull:
+        if (!Wasm::ReferenceTypes::IsEnabled())
+        {
+            ThrowDecodingError(_u("WebAssembly reference types support is not enabled"));
+        }
+        RefNullNode();
+        break;
+    case wbRefIsNull:
+        if (!Wasm::ReferenceTypes::IsEnabled())
+        {
+            ThrowDecodingError(_u("WebAssembly reference types support is not enabled"));
+        }
+        break;
+    case wbRefFunc:
+        if (!Wasm::ReferenceTypes::IsEnabled())
+        {
+            ThrowDecodingError(_u("WebAssembly reference types support is not enabled"));
+        }
+        RefFuncNode();
+        break;
+    case wbTableGet:
+    case wbTableSet:
+    case wbTableGrow:
+    case wbTableSize:
+    case wbTableFill:
+        if (!Wasm::ReferenceTypes::IsEnabled())
+        {
+            ThrowDecodingError(_u("WebAssembly reference types support is not enabled"));
+        }
+        TableIdxNode();
+        break;
     case wbDrop:
         break;
     case wbEnd:
@@ -452,6 +513,178 @@ WasmOp WasmBinaryReader::ReadExpr()
         }
         break;
     }
+    case wbMemoryInit:
+    {
+        if (!Wasm::BulkMemory::IsEnabled())
+        {
+            ThrowDecodingError(_u("WebAssembly bulk-memory support is not enabled"));
+        }
+        uint32 len = 0;
+        uint32 dataIdx = LEB128(len);
+        m_funcState.count += len;
+        uint8 memIdx = ReadConst<uint8>();
+        ++m_funcState.count;
+        if (memIdx != 0)
+        {
+            ThrowDecodingError(_u("memory.init reserved value must be 0"));
+        }
+        if (!m_module->HasDataCount())
+        {
+            ThrowDecodingError(_u("data count section required"));
+        }
+        if (dataIdx >= m_module->GetDataCount())
+        {
+            ThrowDecodingError(_u("unknown data segment %u"), dataIdx);
+        }
+        m_currentNode.bulkSeg.segIdx = dataIdx;
+        m_currentNode.bulkSeg.targetIdx = memIdx;
+        if (EndOfFunc())
+        {
+            ThrowDecodingError(_u("missing function end opcode"));
+        }
+        break;
+    }
+    case wbDataDrop:
+    {
+        if (!Wasm::BulkMemory::IsEnabled())
+        {
+            ThrowDecodingError(_u("WebAssembly bulk-memory support is not enabled"));
+        }
+        uint32 len = 0;
+        uint32 dataIdx = LEB128(len);
+        m_funcState.count += len;
+        if (!m_module->HasDataCount())
+        {
+            ThrowDecodingError(_u("data count section required"));
+        }
+        if (dataIdx >= m_module->GetDataCount())
+        {
+            ThrowDecodingError(_u("unknown data segment %u"), dataIdx);
+        }
+        m_currentNode.bulkSeg.segIdx = dataIdx;
+        m_currentNode.bulkSeg.targetIdx = 0;
+        if (EndOfFunc())
+        {
+            ThrowDecodingError(_u("missing function end opcode"));
+        }
+        break;
+    }
+    case wbMemoryCopy:
+    {
+        if (!Wasm::BulkMemory::IsEnabled())
+        {
+            ThrowDecodingError(_u("WebAssembly bulk-memory support is not enabled"));
+        }
+        uint8 dstMemIdx = ReadConst<uint8>();
+        uint8 srcMemIdx = ReadConst<uint8>();
+        m_funcState.count += 2;
+        if (dstMemIdx != 0 || srcMemIdx != 0)
+        {
+            ThrowDecodingError(_u("memory.copy reserved value must be 0"));
+        }
+        if (EndOfFunc())
+        {
+            ThrowDecodingError(_u("missing function end opcode"));
+        }
+        break;
+    }
+    case wbMemoryFill:
+    {
+        if (!Wasm::BulkMemory::IsEnabled())
+        {
+            ThrowDecodingError(_u("WebAssembly bulk-memory support is not enabled"));
+        }
+        uint8 memIdx = ReadConst<uint8>();
+        ++m_funcState.count;
+        if (memIdx != 0)
+        {
+            ThrowDecodingError(_u("memory.fill reserved value must be 0"));
+        }
+        if (EndOfFunc())
+        {
+            ThrowDecodingError(_u("missing function end opcode"));
+        }
+        break;
+    }
+    case wbTableInit:
+    {
+        if (!Wasm::BulkMemory::IsEnabled())
+        {
+            ThrowDecodingError(_u("WebAssembly bulk-memory support is not enabled"));
+        }
+        uint32 len = 0;
+        uint32 elemIdx = LEB128(len);
+        m_funcState.count += len;
+        uint32 tableIdx = LEB128(len);
+        m_funcState.count += len;
+        if (tableIdx >= m_module->GetTableCount())
+        {
+            ThrowDecodingError(_u("unknown table %u"), tableIdx);
+        }
+        if (elemIdx >= m_module->GetElementSegCount())
+        {
+            ThrowDecodingError(_u("unknown elem segment %u"), elemIdx);
+        }
+        if (m_module->GetTableDesc(tableIdx).elementType != m_module->GetElementSeg(elemIdx)->GetElementType())
+        {
+            ThrowDecodingError(_u("table.init element type mismatch"));
+        }
+        m_currentNode.bulkSeg.segIdx = elemIdx;
+        m_currentNode.bulkSeg.targetIdx = tableIdx;
+        if (EndOfFunc())
+        {
+            ThrowDecodingError(_u("missing function end opcode"));
+        }
+        break;
+    }
+    case wbElemDrop:
+    {
+        if (!Wasm::BulkMemory::IsEnabled())
+        {
+            ThrowDecodingError(_u("WebAssembly bulk-memory support is not enabled"));
+        }
+        uint32 len = 0;
+        uint32 elemIdx = LEB128(len);
+        m_funcState.count += len;
+        if (elemIdx >= m_module->GetElementSegCount())
+        {
+            ThrowDecodingError(_u("unknown elem segment %u"), elemIdx);
+        }
+        m_currentNode.bulkSeg.segIdx = elemIdx;
+        m_currentNode.bulkSeg.targetIdx = 0;
+        if (EndOfFunc())
+        {
+            ThrowDecodingError(_u("missing function end opcode"));
+        }
+        break;
+    }
+    case wbTableCopy:
+    {
+        if (!Wasm::BulkMemory::IsEnabled())
+        {
+            ThrowDecodingError(_u("WebAssembly bulk-memory support is not enabled"));
+        }
+        uint32 len = 0;
+        uint32 dstTableIdx = LEB128(len);
+        m_funcState.count += len;
+        uint32 srcTableIdx = LEB128(len);
+        m_funcState.count += len;
+        if (dstTableIdx >= m_module->GetTableCount() || srcTableIdx >= m_module->GetTableCount())
+        {
+            ThrowDecodingError(_u("unknown table"));
+        }
+        if (m_module->GetTableDesc(dstTableIdx).elementType != m_module->GetTableDesc(srcTableIdx).elementType)
+        {
+            ThrowDecodingError(_u("table.copy element type mismatch"));
+        }
+        m_currentNode.bulkSeg.targetIdx = dstTableIdx;
+        m_currentNode.bulkSeg.segIdx = srcTableIdx;
+        if (EndOfFunc())
+        {
+            ThrowDecodingError(_u("missing function end opcode"));
+        }
+        break;
+    }
 #ifdef ENABLE_WASM_SIMD
     case wbV8X16Shuffle:
         ShuffleNode();
@@ -459,6 +692,10 @@ WasmOp WasmBinaryReader::ReadExpr()
 #define WASM_LANE_OPCODE(opname, ...) \
     case wb##opname: \
         LaneNode(); \
+        break;
+#define WASM_SIMD_MEMLANE_OPCODE(opname, ...) \
+    case wb##opname: \
+        MemLaneNode(); \
         break;
 #endif
 #define WASM_MEM_OPCODE(opname, ...) \
@@ -521,24 +758,108 @@ void WasmBinaryReader::CallIndirectNode()
     uint32 length = 0;
 
     uint32 funcNum = LEB128(length);
-    // Reserved value currently unused
-    uint8 reserved = ReadConst<uint8>();
-    if (reserved != 0)
+    m_funcState.count += length;
+
+    uint32 tableIdx = 0;
+    if (Wasm::ReferenceTypes::IsEnabled())
     {
-        ThrowDecodingError(_u("call_indirect reserved value must be 0"));
+        uint32 tableLen = 0;
+        tableIdx = LEB128(tableLen);
+        m_funcState.count += tableLen;
     }
-    if (!m_module->HasTable() && !m_module->HasTableImport())
+    else
     {
-        ThrowDecodingError(_u("Found call_indirect operator, but no table"));
+        // MVP reserved byte must be single 0x00 byte
+        uint8 reserved = ReadConst<uint8>();
+        if (reserved != 0)
+        {
+            ThrowDecodingError(_u("call_indirect reserved value must be 0"));
+        }
+        m_funcState.count += 1;
     }
 
-    m_funcState.count += length;
+    if (tableIdx >= m_module->GetTableCount())
+    {
+        ThrowDecodingError(_u("Found call_indirect operator, but table %u does not exist"), tableIdx);
+    }
+    if (m_module->GetTableDesc(tableIdx).elementType != WasmTypes::FuncRef)
+    {
+        ThrowDecodingError(_u("call_indirect table %u must have element type funcref"), tableIdx);
+    }
     if (funcNum >= m_module->GetSignatureCount())
     {
         ThrowDecodingError(_u("Function is out of bound"));
     }
     m_currentNode.call.num = funcNum;
+    m_currentNode.call.tableIdx = tableIdx;
     m_currentNode.call.funcType = FunctionIndexTypes::Function;
+}
+
+void WasmBinaryReader::TypedSelectNode()
+{
+    uint32 len = 0;
+    uint32 count = LEB128(len);
+    m_funcState.count += len;
+    if (count != 1)
+    {
+        ThrowDecodingError(_u("invalid result arity for typed select: %u"), count);
+    }
+    WasmTypes::WasmType type = ReadWasmType(len);
+    m_funcState.count += len;
+    if (!WasmTypes::IsLocalType(type))
+    {
+        ThrowDecodingError(_u("Invalid type in typed select"));
+    }
+    m_currentNode.refType.type = type;
+    if (EndOfFunc())
+    {
+        ThrowDecodingError(_u("missing function end opcode"));
+    }
+}
+
+void WasmBinaryReader::RefNullNode()
+{
+    uint32 len = 0;
+    WasmTypes::WasmType type = ReadRefType(len);
+    m_funcState.count += len;
+    m_currentNode.refType.type = type;
+    if (EndOfFunc())
+    {
+        ThrowDecodingError(_u("missing function end opcode"));
+    }
+}
+
+void WasmBinaryReader::RefFuncNode()
+{
+    uint32 len = 0;
+    uint32 funcIdx = LEB128(len);
+    m_funcState.count += len;
+    FunctionIndexTypes::Type funcType = m_module->GetFunctionIndexType(funcIdx);
+    if (!FunctionIndexTypes::CanBeExported(funcType))
+    {
+        ThrowDecodingError(_u("unknown function %u"), funcIdx);
+    }
+    m_currentNode.var.num = funcIdx;
+    if (EndOfFunc())
+    {
+        ThrowDecodingError(_u("missing function end opcode"));
+    }
+}
+
+void WasmBinaryReader::TableIdxNode()
+{
+    uint32 len = 0;
+    uint32 tableIdx = LEB128(len);
+    m_funcState.count += len;
+    if (tableIdx >= m_module->GetTableCount())
+    {
+        ThrowDecodingError(_u("unknown table %u"), tableIdx);
+    }
+    m_currentNode.var.num = tableIdx;
+    if (EndOfFunc())
+    {
+        ThrowDecodingError(_u("missing function end opcode"));
+    }
 }
 
 void WasmBinaryReader::BlockNode()
@@ -639,13 +960,21 @@ void WasmBinaryReader::MemNode()
 {
     uint32 len = 0;
 
-    // flags
+    // flags (alignment log2 exponent; preserve full u32 so align >= 256 does not wrap)
     const uint32 flags = LEB128(len);
-    m_currentNode.mem.alignment = (uint8)flags;
+    m_currentNode.mem.alignment = flags;
     m_funcState.count += len;
 
     m_currentNode.mem.offset = LEB128(len);
     m_funcState.count += len;
+    m_currentNode.mem.laneIndex = 0;
+}
+
+void WasmBinaryReader::MemLaneNode()
+{
+    MemNode();
+    m_currentNode.mem.laneIndex = ReadConst<uint8>();
+    m_funcState.count++;
 }
 
 // Locals/Globals
@@ -686,15 +1015,16 @@ void WasmBinaryReader::ConstNode()
 #ifdef ENABLE_WASM_SIMD
     case WasmTypes::V128:
         Simd::EnsureSimdIsEnabled();
-        for (uint i = 0; i < Simd::VEC_WIDTH; i++) 
+        CompileAssert(sizeof(Simd::simdvec) == 16);
+        for (uint i = 0; i < Simd::VEC_WIDTH; i++)
         {
             m_currentNode.cnst.v128[i] = ReadConst<uint>();
         }
-        m_funcState.count += Simd::VEC_WIDTH;
+        m_funcState.count += Simd::VEC_WIDTH * sizeof(uint);
         break;
 #endif
     default:
-        WasmTypes::CompileAssertCases<Wasm::WasmTypes::I32, Wasm::WasmTypes::I64, Wasm::WasmTypes::F32, Wasm::WasmTypes::F64, WASM_V128_CHECK_TYPE>();
+        WasmTypes::CompileAssertCases<Wasm::WasmTypes::I32, Wasm::WasmTypes::I64, Wasm::WasmTypes::F32, Wasm::WasmTypes::F64, WASM_V128_CHECK_TYPE, Wasm::WasmTypes::FuncRef, Wasm::WasmTypes::ExternRef>();
     }
 }
 
@@ -868,6 +1198,7 @@ void WasmBinaryReader::ReadExportSection()
             {
                 ThrowDecodingError(_u("Invalid Export %u => func[%u]"), iExport, index);
             }
+            m_module->MarkFuncDeclared(index);
             m_module->SetExport(iExport, index, exportName, nameLength, kind);
 
 #if DBG_DUMP
@@ -891,7 +1222,7 @@ void WasmBinaryReader::ReadExportSection()
             m_module->SetExport(iExport, index, exportName, nameLength, kind);
             break;
         case ExternalKinds::Table:
-            if (index != 0)
+            if (index >= m_module->GetTableCount())
             {
                 ThrowDecodingError(_u("Unknown table index %u for export %s"), index, exportName);
             }
@@ -902,10 +1233,7 @@ void WasmBinaryReader::ReadExportSection()
             {
                 ThrowDecodingError(_u("Unknown global %u for export %s"), index, exportName);
             }
-            if (m_module->GetGlobal(index)->IsMutable())
-            {
-                ThrowDecodingError(_u("Mutable globals cannot be exported"), index, exportName);
-            }
+            m_module->GetGlobal(index)->SetExternal(true);
             m_module->SetExport(iExport, index, exportName, nameLength, kind);
             break;
         default:
@@ -928,21 +1256,28 @@ void WasmBinaryReader::ReadTableSection(bool isImportSection)
     {
         entries = LEB128(length);
     }
-    if (entries > 1)
+    if (!Wasm::ReferenceTypes::IsEnabled())
     {
-        ThrowDecodingError(_u("Maximum of one table allowed"));
+        if (entries > 1 || (entries == 1 && m_module->GetTableCount() >= 1))
+        {
+            ThrowDecodingError(_u("Maximum of one table allowed"));
+        }
+    }
+    else
+    {
+        uint32 totalTables = 0;
+        if (UInt32Math::Add(entries, m_module->GetTableCount(), &totalTables) || totalTables > Limits::GetMaxTables())
+        {
+            ThrowDecodingError(_u("Too many tables"));
+        }
     }
 
-    if (entries == 1)
+    for (uint32 i = 0; i < entries; ++i)
     {
-        int8 elementType = SLEB128<int8, 7>(length);
-        if (elementType != LanguageTypes::anyfunc)
-        {
-            ThrowDecodingError(_u("Only anyfunc type is supported. Unknown type %d"), elementType);
-        }
+        WasmTypes::WasmType elementType = ReadRefType(length);
         TableSectionLimits limits = ReadSectionLimitsBase<TableSectionLimits>(Limits::GetMaxTableSize(), Limits::GetMaxTableSize(), _u("table too big"));
-        m_module->InitializeTable(&limits);
-        TRACE_WASM_DECODER(_u("Indirect table: %u to %u entries"), limits.initial, limits.maximum);
+        m_module->AddTable(elementType, &limits, isImportSection);
+        TRACE_WASM_DECODER(_u("Table #%u (%s): %u to %u entries"), m_module->GetTableCount() - 1, WasmTypes::GetTypeName(elementType), limits.initial, limits.maximum);
     }
 }
 
@@ -963,34 +1298,173 @@ void WasmBinaryReader::ReadElementSection()
 
     for (uint32 i = 0; i < numSegments; ++i)
     {
-        uint32 index = LEB128(length); // Table id
-        if (index != 0 || !(m_module->HasTable() || m_module->HasTableImport()))
+        uint32 flags = LEB128(length);
+        WasmElementSegment* eSeg = nullptr;
+
+        if (flags == 0)
         {
-            ThrowDecodingError(_u("Unknown table index %d"), index); //MVP limitation
-        }
-
-        WasmNode initExpr = ReadInitExpr(true);
-        uint32 numElem = LEB128(length);
-
-        if (numElem > Limits::GetMaxTableSize())
-        {
-            ThrowDecodingError(_u("Too many table element"));
-        }
-
-        WasmElementSegment* eSeg = Anew(m_alloc, WasmElementSegment, m_alloc, index, initExpr, numElem);
-
-        for (uint32 iElem = 0; iElem < numElem; ++iElem)
-        {
-            uint32 elem = LEB128(length);
-            FunctionIndexTypes::Type funcType = m_module->GetFunctionIndexType(elem);
-            if (!FunctionIndexTypes::CanBeExported(funcType))
+            // Active element segment targeting implicit table 0 (MVP & Bulk-Memory).
+            if (m_module->GetTableCount() == 0)
             {
-                ThrowDecodingError(_u("Invalid function to insert in the table %u"), elem);
+                ThrowDecodingError(_u("Unknown table index %d"), 0);
             }
-            eSeg->AddElement(elem);
+            if (m_module->GetTableDesc(0).elementType != WasmTypes::FuncRef)
+            {
+                ThrowDecodingError(_u("Element segment type mismatch with table 0"));
+            }
+            WasmConstExpr initExpr = ReadInitExpr(WasmTypes::I32);
+            uint32 numElem = LEB128(length);
+            if (numElem > Limits::GetMaxTableSize())
+            {
+                ThrowDecodingError(_u("Too many table element"));
+            }
+            eSeg = Anew(m_alloc, WasmElementSegment, m_alloc, 0, initExpr, numElem, ElemSegmentMode::Active, WasmTypes::FuncRef, false);
+        }
+        else if (Wasm::BulkMemory::IsEnabled() && (flags == 1 || flags == 2 || flags == 3))
+        {
+            uint32 tableIdx = 0;
+            WasmConstExpr initExpr;
+            ElemSegmentMode mode = ElemSegmentMode::Passive;
+
+            if (flags == 2)
+            {
+                mode = ElemSegmentMode::Active;
+                tableIdx = LEB128(length);
+                if (tableIdx >= m_module->GetTableCount())
+                {
+                    ThrowDecodingError(_u("Unknown table index %u"), tableIdx);
+                }
+                if (m_module->GetTableDesc(tableIdx).elementType != WasmTypes::FuncRef)
+                {
+                    ThrowDecodingError(_u("Element segment type mismatch with table %u"), tableIdx);
+                }
+                initExpr = ReadInitExpr(WasmTypes::I32);
+            }
+            else if (flags == 3)
+            {
+                mode = ElemSegmentMode::Declarative;
+            }
+
+            uint8 elemKind = ReadConst<uint8>();
+            if (elemKind != 0x00)
+            {
+                ThrowDecodingError(_u("Invalid element kind 0x%x"), elemKind);
+            }
+
+            uint32 numElem = LEB128(length);
+            if (numElem > Limits::GetMaxTableSize())
+            {
+                ThrowDecodingError(_u("Too many table element"));
+            }
+
+            if (mode == ElemSegmentMode::Active)
+            {
+                eSeg = Anew(m_alloc, WasmElementSegment, m_alloc, tableIdx, initExpr, numElem, ElemSegmentMode::Active, WasmTypes::FuncRef, false);
+            }
+            else
+            {
+                eSeg = Anew(m_alloc, WasmElementSegment, m_alloc, numElem, mode, WasmTypes::FuncRef, false);
+            }
+        }
+        else if (Wasm::ReferenceTypes::IsEnabled() && (flags >= 4 && flags <= 7))
+        {
+            uint32 tableIdx = 0;
+            WasmConstExpr initExpr;
+            ElemSegmentMode mode = ElemSegmentMode::Passive;
+            WasmTypes::WasmType elemType = WasmTypes::FuncRef;
+
+            if (flags == 4)
+            {
+                mode = ElemSegmentMode::Active;
+                tableIdx = 0;
+                if (m_module->GetTableCount() == 0)
+                {
+                    ThrowDecodingError(_u("Unknown table index %d"), 0);
+                }
+                if (m_module->GetTableDesc(0).elementType != WasmTypes::FuncRef)
+                {
+                    ThrowDecodingError(_u("Element segment type mismatch with table 0"));
+                }
+                initExpr = ReadInitExpr(WasmTypes::I32);
+            }
+            else if (flags == 6)
+            {
+                mode = ElemSegmentMode::Active;
+                tableIdx = LEB128(length);
+                if (tableIdx >= m_module->GetTableCount())
+                {
+                    ThrowDecodingError(_u("Unknown table index %u"), tableIdx);
+                }
+                initExpr = ReadInitExpr(WasmTypes::I32);
+                elemType = ReadRefType(length);
+                if (m_module->GetTableDesc(tableIdx).elementType != elemType)
+                {
+                    ThrowDecodingError(_u("Element segment type mismatch with table %u"), tableIdx);
+                }
+            }
+            else
+            {
+                mode = (flags == 5) ? ElemSegmentMode::Passive : ElemSegmentMode::Declarative;
+                elemType = ReadRefType(length);
+            }
+
+            uint32 numElem = LEB128(length);
+            if (numElem > Limits::GetMaxTableSize())
+            {
+                ThrowDecodingError(_u("Too many table element"));
+            }
+
+            if (mode == ElemSegmentMode::Active)
+            {
+                eSeg = Anew(m_alloc, WasmElementSegment, m_alloc, tableIdx, initExpr, numElem, ElemSegmentMode::Active, elemType, true);
+            }
+            else
+            {
+                eSeg = Anew(m_alloc, WasmElementSegment, m_alloc, numElem, mode, elemType, true);
+            }
+        }
+        else
+        {
+            ThrowDecodingError(_u("Unknown table index %u"), flags);
+        }
+
+        const uint32 numElem = eSeg->GetNumElements();
+        if (eSeg->IsExprs())
+        {
+            WasmTypes::WasmType elemType = eSeg->GetElementType();
+            for (uint32 iElem = 0; iElem < numElem; ++iElem)
+            {
+                WasmConstExpr elemExpr = ReadInitExpr(elemType);
+                eSeg->AddElementExpr(elemExpr);
+            }
+        }
+        else
+        {
+            for (uint32 iElem = 0; iElem < numElem; ++iElem)
+            {
+                uint32 elem = LEB128(length);
+                FunctionIndexTypes::Type funcType = m_module->GetFunctionIndexType(elem);
+                if (!FunctionIndexTypes::CanBeExported(funcType))
+                {
+                    ThrowDecodingError(_u("Invalid function to insert in the table %u"), elem);
+                }
+                m_module->MarkFuncDeclared(elem);
+                eSeg->AddElement(elem);
+            }
         }
         m_module->SetElementSeg(eSeg, i);
     }
+}
+
+void WasmBinaryReader::ReadDataCountSection()
+{
+    uint32 len = 0;
+    const uint32 dataCount = LEB128(len);
+    if (dataCount > Limits::GetMaxDataSegments())
+    {
+        ThrowDecodingError(_u("Too many data segments"));
+    }
+    m_module->SetDataCount(dataCount);
 }
 
 void WasmBinaryReader::ReadDataSection()
@@ -1009,18 +1483,49 @@ void WasmBinaryReader::ReadDataSection()
 
     for (uint32 i = 0; i < numSegments; ++i)
     {
-        uint32 index = LEB128(len);
-        if (index != 0 || !(m_module->HasMemory() || m_module->HasMemoryImport()))
-        {
-            ThrowDecodingError(_u("Unknown memory index %u"), index);
-        }
-        TRACE_WASM_DECODER(_u("Data Segment #%u"), i);
-        WasmNode initExpr = ReadInitExpr(true);
-        uint32 dataByteLen = LEB128(len);
+        uint32 flags = LEB128(len);
+        WasmDataSegment* dseg = nullptr;
 
-        WasmDataSegment* dseg = Anew(m_alloc, WasmDataSegment, m_alloc, initExpr, dataByteLen, m_pc);
-        CheckBytesLeft(dataByteLen);
-        m_pc += dataByteLen;
+        if (flags == 0)
+        {
+            if (!(m_module->HasMemory() || m_module->HasMemoryImport()))
+            {
+                ThrowDecodingError(_u("Unknown memory index %u"), 0);
+            }
+            TRACE_WASM_DECODER(_u("Data Segment #%u"), i);
+            WasmConstExpr initExpr = ReadInitExpr(WasmTypes::I32);
+            uint32 dataByteLen = LEB128(len);
+            CheckBytesLeft(dataByteLen);
+            dseg = Anew(m_alloc, WasmDataSegment, m_alloc, initExpr, dataByteLen, m_pc, 0);
+            m_pc += dataByteLen;
+        }
+        else if (Wasm::BulkMemory::IsEnabled() && flags == 1)
+        {
+            TRACE_WASM_DECODER(_u("Passive Data Segment #%u"), i);
+            uint32 dataByteLen = LEB128(len);
+            CheckBytesLeft(dataByteLen);
+            dseg = Anew(m_alloc, WasmDataSegment, m_alloc, dataByteLen, m_pc);
+            m_pc += dataByteLen;
+        }
+        else if (Wasm::BulkMemory::IsEnabled() && flags == 2)
+        {
+            uint32 memIdx = LEB128(len);
+            if (memIdx != 0 || !(m_module->HasMemory() || m_module->HasMemoryImport()))
+            {
+                ThrowDecodingError(_u("Unknown memory index %u"), memIdx);
+            }
+            TRACE_WASM_DECODER(_u("Data Segment #%u (mem %u)"), i, memIdx);
+            WasmConstExpr initExpr = ReadInitExpr(WasmTypes::I32);
+            uint32 dataByteLen = LEB128(len);
+            CheckBytesLeft(dataByteLen);
+            dseg = Anew(m_alloc, WasmDataSegment, m_alloc, initExpr, dataByteLen, m_pc, memIdx);
+            m_pc += dataByteLen;
+        }
+        else
+        {
+            ThrowDecodingError(_u("Unknown memory index %u"), flags);
+        }
+
         m_module->SetDataSeg(dseg, i);
     }
 }
@@ -1080,35 +1585,17 @@ void WasmBinaryReader::ReadGlobalSection()
         case WasmTypes::F32: break; // Handled
         case WasmTypes::F64: break; // Handled
 #ifdef ENABLE_WASM_SIMD
-        case WasmTypes::V128: ThrowDecodingError(_u("v128 globals not supported"));
+        case WasmTypes::V128: break; // Handled
 #endif
+        case WasmTypes::FuncRef: break; // Handled
+        case WasmTypes::ExternRef: break; // Handled
         default:
-            WasmTypes::CompileAssertCases<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE>();
+            WasmTypes::CompileAssertCases<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE, WasmTypes::FuncRef, WasmTypes::ExternRef>();
         }
         
         bool isMutable = ReadMutableValue();
-        WasmNode globalNode = ReadInitExpr();
-        GlobalReferenceTypes::Type refType = GlobalReferenceTypes::Const;
-        WasmTypes::WasmType initType;
-
-        switch (globalNode.op) {
-        case  wbI32Const: initType = WasmTypes::I32; break;
-        case  wbF32Const: initType = WasmTypes::F32; break;
-        case  wbF64Const: initType = WasmTypes::F64; break;
-        case  wbI64Const: initType = WasmTypes::I64; break;
-        case  wbGetGlobal:
-            initType = m_module->GetGlobal(globalNode.var.num)->GetType();
-            refType = GlobalReferenceTypes::LocalReference;
-            break;
-        default:
-            Assert(UNREACHED);
-            ThrowDecodingError(_u("Unknown global init_expr"));
-        }
-        if (type != initType)
-        {
-            ThrowDecodingError(_u("Type mismatch for global initialization"));
-        }
-        m_module->AddGlobal(refType, type, isMutable, globalNode);
+        WasmConstExpr globalExpr = ReadInitExpr(type);
+        m_module->AddGlobal(GlobalReferenceTypes::Const, type, isMutable, globalExpr);
     }
 }
 
@@ -1195,11 +1682,11 @@ void WasmBinaryReader::ReadImportSection()
         case ExternalKinds::Global:
         {
             WasmTypes::WasmType type = ReadWasmType(len);
-            bool isMutable = ReadMutableValue();
-            if (isMutable)
+            if (!WasmTypes::IsLocalType(type))
             {
-                ThrowDecodingError(_u("Mutable globals cannot be imported"));
+                ThrowDecodingError(_u("Invalid global type %u"), type);
             }
+            bool isMutable = ReadMutableValue();
             m_module->AddGlobal(GlobalReferenceTypes::ImportedReference, type, isMutable, {});
             m_module->AddGlobalImport(modName, modNameLen, fnName, fnNameLen);
             if (m_module->GetGlobalCount() > Limits::GetMaxGlobals())
@@ -1307,11 +1794,16 @@ LEBType WasmBinaryReader::LEB128(uint32 &length)
     return result;
 }
 
-WasmNode WasmBinaryReader::ReadInitExpr(bool isOffset)
+WasmConstExpr WasmBinaryReader::ReadInitExpr(WasmTypes::WasmType expectedType)
 {
     if (m_readerState != READER_STATE_MODULE)
     {
         ThrowDecodingError(_u("Wasm reader in an invalid state to read init_expr"));
+    }
+
+    if (m_pc > m_currentSection.end)
+    {
+        ThrowDecodingError(_u("Unexpected end of section reading init_expr"));
     }
 
     m_funcState.count = 0;
@@ -1319,42 +1811,216 @@ WasmNode WasmBinaryReader::ReadInitExpr(bool isOffset)
 #if TARGET_64
     Assert(m_pc + m_funcState.size == m_currentSection.end);
 #endif
-    ReadExpr();
-    WasmNode node = m_currentNode;
-    switch (node.op)
+
+    // Local RAII growable buffer (stack fast-path for typical short init_exprs;
+    // spills to HeapNewArray/HeapDeleteArray and releases on normal or exception exit).
+    struct ScopedInstrBuf
     {
-    case wbI32Const:
-    case wbF32Const:
-    case wbI64Const:
-    case wbF64Const:
-        break;
-    case wbGetGlobal:
+        enum : uint32 { InlineCap = 32 };
+        WasmConstExprInstr inlineBuf[InlineCap];
+        WasmConstExprInstr* data;
+        uint32 count;
+        uint32 cap;
+        ScopedInstrBuf() : data(inlineBuf), count(0), cap(InlineCap) {}
+        ~ScopedInstrBuf()
+        {
+            if (data != inlineBuf)
+            {
+                HeapDeleteArray(cap, data);
+            }
+        }
+        void Push(const WasmConstExprInstr& item)
+        {
+            if (count == cap)
+            {
+                uint32 newCap = UInt32Math::Mul(cap, 2u);
+                WasmConstExprInstr* next = HeapNewArray(WasmConstExprInstr, newCap);
+                memcpy(next, data, count * sizeof(WasmConstExprInstr));
+                if (data != inlineBuf)
+                {
+                    HeapDeleteArray(cap, data);
+                }
+                data = next;
+                cap = newCap;
+            }
+            data[count++] = item;
+        }
+    };
+
+    struct ScopedTypeStack
     {
-        uint32 globalIndex = node.var.num;
-        WasmGlobal* global = m_module->GetGlobal(globalIndex);
-        if (global->GetReferenceType() != GlobalReferenceTypes::ImportedReference)
+        enum : uint32 { InlineCap = 32 };
+        WasmTypes::WasmType inlineBuf[InlineCap];
+        WasmTypes::WasmType* data;
+        uint32 count;
+        uint32 cap;
+        ScopedTypeStack() : data(inlineBuf), count(0), cap(InlineCap) {}
+        ~ScopedTypeStack()
         {
-            ThrowDecodingError(_u("initializer expression can only use imported globals"));
+            if (data != inlineBuf)
+            {
+                HeapDeleteArray(cap, data);
+            }
         }
-        if (global->IsMutable())
+        void Push(WasmTypes::WasmType t)
         {
-            ThrowDecodingError(_u("initializer expression cannot reference a mutable global"));
+            if (count == cap)
+            {
+                uint32 newCap = UInt32Math::Mul(cap, 2u);
+                WasmTypes::WasmType* next = HeapNewArray(WasmTypes::WasmType, newCap);
+                memcpy(next, data, count * sizeof(WasmTypes::WasmType));
+                if (data != inlineBuf)
+                {
+                    HeapDeleteArray(cap, data);
+                }
+                data = next;
+                cap = newCap;
+            }
+            data[count++] = t;
         }
-        break;
-    }
-    default:
-        ThrowDecodingError(_u("Invalid initexpr opcode"));
+        WasmTypes::WasmType Pop()
+        {
+            Assert(count > 0);
+            return data[--count];
+        }
+    };
+
+    ScopedInstrBuf instrBuf;
+    ScopedTypeStack typeStack;
+
+    while (true)
+    {
+        if (EndOfFunc())
+        {
+            ThrowDecodingError(_u("Missing end opcode after init expr"));
+        }
+
+        WasmOp op = ReadExpr();
+        if (op == wbEnd)
+        {
+            break;
+        }
+
+        WasmConstExprInstr instr = {};
+        instr.op = op;
+        switch (op)
+        {
+        case wbI32Const:
+            instr.cnst = m_currentNode.cnst;
+            typeStack.Push(WasmTypes::I32);
+            break;
+        case wbI64Const:
+            instr.cnst = m_currentNode.cnst;
+            typeStack.Push(WasmTypes::I64);
+            break;
+        case wbF32Const:
+            instr.cnst = m_currentNode.cnst;
+            typeStack.Push(WasmTypes::F32);
+            break;
+        case wbF64Const:
+            instr.cnst = m_currentNode.cnst;
+            typeStack.Push(WasmTypes::F64);
+            break;
+#ifdef ENABLE_WASM_SIMD
+        case wbV128Const:
+            Simd::EnsureSimdIsEnabled();
+            instr.cnst = m_currentNode.cnst;
+            typeStack.Push(WasmTypes::V128);
+            break;
+#endif
+        case wbGetGlobal:
+        {
+            uint32 globalIndex = m_currentNode.var.num;
+            WasmGlobal* global = m_module->GetGlobal(globalIndex);
+            if (global->GetReferenceType() != GlobalReferenceTypes::ImportedReference)
+            {
+                ThrowDecodingError(_u("initializer expression can only use imported globals"));
+            }
+            if (global->IsMutable())
+            {
+                ThrowDecodingError(_u("initializer expression cannot reference a mutable global"));
+            }
+            instr.globalIndex = globalIndex;
+            typeStack.Push(global->GetType());
+            break;
+        }
+        case wbRefNull:
+        {
+            instr.refType = m_currentNode.refType.type;
+            typeStack.Push(m_currentNode.refType.type);
+            break;
+        }
+        case wbRefFunc:
+        {
+            uint32 funcIndex = m_currentNode.var.num;
+            m_module->MarkFuncDeclared(funcIndex);
+            instr.funcIndex = funcIndex;
+            typeStack.Push(WasmTypes::FuncRef);
+            break;
+        }
+        case wbI32Add:
+        case wbI32Sub:
+        case wbI32Mul:
+        {
+            if (!Wasm::ExtendedConst::IsEnabled())
+            {
+                ThrowDecodingError(_u("Invalid initexpr opcode"));
+            }
+            if (typeStack.count < 2)
+            {
+                ThrowDecodingError(_u("Stack underflow in init_expr"));
+            }
+            WasmTypes::WasmType rhs = typeStack.Pop();
+            WasmTypes::WasmType lhs = typeStack.Pop();
+            if (lhs != WasmTypes::I32 || rhs != WasmTypes::I32)
+            {
+                ThrowDecodingError(_u("Type mismatch in init_expr"));
+            }
+            typeStack.Push(WasmTypes::I32);
+            break;
+        }
+        case wbI64Add:
+        case wbI64Sub:
+        case wbI64Mul:
+        {
+            if (!Wasm::ExtendedConst::IsEnabled())
+            {
+                ThrowDecodingError(_u("Invalid initexpr opcode"));
+            }
+            if (typeStack.count < 2)
+            {
+                ThrowDecodingError(_u("Stack underflow in init_expr"));
+            }
+            WasmTypes::WasmType rhs = typeStack.Pop();
+            WasmTypes::WasmType lhs = typeStack.Pop();
+            if (lhs != WasmTypes::I64 || rhs != WasmTypes::I64)
+            {
+                ThrowDecodingError(_u("Type mismatch in init_expr"));
+            }
+            typeStack.Push(WasmTypes::I64);
+            break;
+        }
+        default:
+            ThrowDecodingError(_u("Invalid initexpr opcode"));
+        }
+
+        instrBuf.Push(instr);
     }
 
-    if (ReadExpr() != wbEnd)
+    if (typeStack.count != 1 || instrBuf.count == 0)
     {
-        ThrowDecodingError(_u("Missing end opcode after init expr"));
+        ThrowDecodingError(_u("Invalid init_expr stack height"));
     }
-    if (isOffset)
+
+    if (typeStack.data[0] != expectedType)
     {
-        m_module->ValidateInitExportForOffset(node);
+        ThrowDecodingError(_u("Type mismatch in init_expr"));
     }
-    return node;
+
+    // Owned by WebAssemblyModule::m_alloc (released in WebAssemblyModule::Finalize).
+    WasmConstExprInstr* arenaInstrs = AnewArray(m_alloc, WasmConstExprInstr, instrBuf.count);
+    memcpy(arenaInstrs, instrBuf.data, instrBuf.count * sizeof(WasmConstExprInstr));
+    return WasmConstExpr(arenaInstrs, instrBuf.count, expectedType);
 }
 
 template<typename SectionLimitType>
@@ -1408,6 +2074,20 @@ bool WasmBinaryReader::ReadMutableValue()
 WasmTypes::WasmType WasmBinaryReader::ReadWasmType(uint32& length)
 {
     return LanguageTypes::ToWasmType(SLEB128<int8, 7>(length));
+}
+
+WasmTypes::WasmType WasmBinaryReader::ReadRefType(uint32& length)
+{
+    int8 binType = SLEB128<int8, 7>(length);
+    if (binType == LanguageTypes::anyfunc)
+    {
+        return WasmTypes::FuncRef;
+    }
+    if (binType == LanguageTypes::externref && Wasm::ReferenceTypes::IsEnabled())
+    {
+        return WasmTypes::ExternRef;
+    }
+    ThrowDecodingError(_u("Invalid reference type %d"), binType);
 }
 
 void WasmBinaryReader::CheckBytesLeft(uint32 bytesNeeded)

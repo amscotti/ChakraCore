@@ -1101,7 +1101,8 @@ private:
 #endif
 
     // destruct autoHeap after backgroundProfilerPageAllocator;
-    HeapInfoManager autoHeap;   
+    HeapInfoManager autoHeap;
+    std::atomic<size_t> externalMemoryBytes{ 0 };
 
     template <ObjectInfoBits attributes>
     HeapInfo * GetHeapInfoForAllocation()
@@ -1315,6 +1316,7 @@ public:
     bool RequestExternalMemoryAllocation(size_t size);
     void ReportExternalMemoryFailure(size_t size);
     void ReportExternalMemoryFree(size_t size);
+    size_t GetExternalMemoryBytes() const { return externalMemoryBytes.load(std::memory_order_relaxed); }
     // ExternalAllocFunc returns true when allocation succeeds
     template <typename ExternalAllocFunc>
     bool DoExternalAllocation(size_t size, ExternalAllocFunc externalAllocFunc);

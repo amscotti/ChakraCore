@@ -275,6 +275,8 @@ private:
     IR::Instr *     LowerCheckWasmSignature(IR::Instr * instr);
     IR::Instr *     LowerLdWasmFunc(IR::Instr* instr);
     IR::Instr *     LowerGrowWasmMemory(IR::Instr* instr);
+    void            LowerWasmBulkMemory(IR::Instr* instr, IR::JnHelperMethod helperMethod);
+    void            LowerWasmSegmentDrop(IR::Instr* instr, IR::JnHelperMethod helperMethod);
 #endif
     IR::Instr *     LowerInitCachedScope(IR::Instr * instr);
     IR::Instr *     LowerBrBReturn(IR::Instr * instr, IR::JnHelperMethod helperMethod, bool isHelper);

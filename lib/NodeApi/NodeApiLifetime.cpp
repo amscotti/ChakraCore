@@ -107,6 +107,7 @@ struct AsyncPumpConfig {
   int max_iters = 1000;
   int used_iters = 0;
   bool violated = false;
+  bool explicit_test_config = false;
 };
 static std::mutex g_pump_mutex;
 static std::unordered_map<const void*, AsyncPumpConfig> g_pump_configs;
@@ -127,12 +128,9 @@ static void SetPumpUsed(NodeEnv* env, int used) noexcept {
   try {
     std::lock_guard<std::mutex> lk(g_pump_mutex);
     const void* key = static_cast<const void*>(env);
-    auto& cfg = g_pump_configs[key];
-    if (cfg.max_iters == 0 && cfg.pump == nullptr && cfg.host_ctx == nullptr &&
-        cfg.used_iters == 0 && !cfg.violated) {
-      cfg.max_iters = 1000;
-    }
-    cfg.used_iters = used;
+    auto it = g_pump_configs.find(key);
+    if (it == g_pump_configs.end()) return;
+    it->second.used_iters = used;
   } catch (...) {
   }
 }
@@ -141,12 +139,9 @@ static void MarkViolation(NodeEnv* env) noexcept {
   try {
     std::lock_guard<std::mutex> lk(g_pump_mutex);
     const void* key = static_cast<const void*>(env);
-    auto& cfg = g_pump_configs[key];
-    if (cfg.max_iters == 0 && cfg.pump == nullptr && cfg.host_ctx == nullptr &&
-        cfg.used_iters == 0 && !cfg.violated) {
-      cfg.max_iters = 1000;
-    }
-    cfg.violated = true;
+    auto it = g_pump_configs.find(key);
+    if (it == g_pump_configs.end()) return;
+    it->second.violated = true;
   } catch (...) {
   }
 }
@@ -242,6 +237,7 @@ void Lifetime_SetAsyncPump(NodeEnv* env, void (*pump)(void* host_ctx),
     cfg.max_iters = max_iters > 0 ? max_iters : 1000;
     cfg.used_iters = 0;
     cfg.violated = false;
+    cfg.explicit_test_config = true;
     g_pump_configs[key] = cfg;
   } catch (...) {
   }
@@ -303,7 +299,18 @@ void Lifetime_RunAsyncCleanupHooks(NodeEnv* env) {
       continue;
     }
     // Otherwise pump until it self-removes or the bound hits.
+    // Prefer host-supplied services.pump_async_cleanup when present, falling
+    // back to an internal test pump registered via Lifetime_SetAsyncPump.
     AsyncPumpConfig cfg = GetPumpConfig(env);
+    void (*active_pump)(void*) = nullptr;
+    void* active_ctx = nullptr;
+    if (env->services.pump_async_cleanup != nullptr) {
+      active_pump = env->services.pump_async_cleanup;
+      active_ctx = env->host_ctx;
+    } else if (cfg.pump != nullptr) {
+      active_pump = cfg.pump;
+      active_ctx = cfg.host_ctx;
+    }
     int max_iters = cfg.max_iters > 0 ? cfg.max_iters : 1000;
     int iter = 0;
     while (iter < max_iters) {
@@ -313,8 +320,11 @@ void Lifetime_RunAsyncCleanupHooks(NodeEnv* env) {
       it = std::find(env->async_cleanup_hooks.begin(),
                      env->async_cleanup_hooks.end(), current);
       if (it == env->async_cleanup_hooks.end()) break;
-      if (cfg.pump != nullptr) {
-        cfg.pump(cfg.host_ctx);
+      if (active_pump != nullptr) {
+        try {
+          active_pump(active_ctx);
+        } catch (...) {
+        }
       } else {
         // Default no-op pump: no host work injected. The loop
         // still bounds (hook that only checks removal without
@@ -400,6 +410,17 @@ void Lifetime_DiscardEnvState(NodeEnv* env) {
   env->retired_async_handles.clear();
   env->async_cleanup_hooks.clear();
   env->cleanup_hooks.clear();
+  // Erase any non-test entry from g_pump_configs on env destroy so long-lived
+  // worker churn never leaks map entries (explicit test configs registered via
+  // Lifetime_SetAsyncPump are cleared by Lifetime_ClearAsyncPump after probes
+  // read Lifetime_AsyncViolation post-destroy).
+  {
+    std::lock_guard<std::mutex> lk(g_pump_mutex);
+    auto it = g_pump_configs.find(static_cast<const void*>(env));
+    if (it != g_pump_configs.end() && !it->second.explicit_test_config) {
+      g_pump_configs.erase(it);
+    }
+  }
 }
 
 } /* namespace nodeapi */

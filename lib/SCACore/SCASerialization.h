@@ -38,6 +38,8 @@ namespace Js
 
         void Write(const char16* str, charcount_t len) const;
         void Write(const BYTE* bytes, uint32 len) const;
+        void WriteBigIntPayload(JavascriptBigInt* bigInt) const;
+        uint32 AddOrGetSharedContentsId(SharedContents* sharedContents) const;
 
         //
         // Write a TypedArray or a DataView layout: [SCATypeId] [ArrayBuffer] [byteOffset] [length]
@@ -285,6 +287,14 @@ namespace Js
     {
         static SCATypeId GetSCATypeId() { return SCA_Float16Array; }
     };
+    template<> struct TypedArrayTrace<int64>: TypedArrayTraceBase<int64>
+    {
+        static SCATypeId GetSCATypeId() { return SCA_BigInt64Array; }
+    };
+    template<> struct TypedArrayTrace<uint64>: TypedArrayTraceBase<uint64>
+    {
+        static SCATypeId GetSCATypeId() { return SCA_BigUint64Array; }
+    };
     template<> struct TypedArrayTrace<int8, false,true>: TypedArrayTraceBase<int8,false,true>
     {
         static SCATypeId GetSCATypeId() { return SCA_Int8Array; }
@@ -327,6 +337,11 @@ namespace Js
         static Var CreateTypedArray(ArrayBufferBase* arrayBuffer, uint32 byteOffset, uint32 length,
             ScriptContext* scriptContext)
         {
+            uint32 bufLen = arrayBuffer->GetByteLength();
+            if (byteOffset > bufLen || length > bufLen - byteOffset)
+            {
+                JavascriptError::ThrowRangeError(scriptContext, JSERR_InvalidTypedArrayLength);
+            }
             JavascriptLibrary* lib = scriptContext->GetLibrary();
             return lib->CreateDataView(arrayBuffer, byteOffset, length, false);
         }

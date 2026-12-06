@@ -10,7 +10,23 @@
 #ifndef _CHAKRACOREWINDOWS_H_
 #define _CHAKRACOREWINDOWS_H_
 
+#if defined(_MSC_VER)
 #include <rpc.h>
+#elif defined(__has_include)
+#if __has_include(<rpc.h>)
+#include <rpc.h>
+#else
+typedef struct _CHAKRA_UUID
+{
+    uint32_t Data1;
+    uint16_t Data2;
+    uint16_t Data3;
+    unsigned char Data4[8];
+} UUID;
+#endif
+#else
+#include <rpc.h>
+#endif
 
 /// <summary>
 ///     Globally enables out-of-process JIT.
@@ -23,7 +39,7 @@
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
 CHAKRA_API
-JsEnableOOPJIT();
+JsEnableOOPJIT(void);
 
 /// <summary>
 ///     Globally enables out-of-process JIT and connects to a Chakra JIT process that was initialized

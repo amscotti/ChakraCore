@@ -150,6 +150,17 @@ typedef enum _JsPromiseState
 } JsPromiseState;
 
 /// <summary>
+///     The lifecycle event types delivered to a <c>JsPromiseHookCallback</c>.
+/// </summary>
+typedef enum _JsPromiseHookType
+{
+    JsPromiseHookInit = 0,
+    JsPromiseHookBefore = 1,
+    JsPromiseHookAfter = 2,
+    JsPromiseHookResolve = 3
+} JsPromiseHookType;
+
+/// <summary>
 ///     User implemented callback to fetch additional imported modules in ES modules.
 /// </summary>
 /// <remarks>
@@ -347,6 +358,29 @@ typedef _Ret_maybenull_ JsValueRef(CHAKRA_CALLBACK * JsEnhancedNativeFunction)(_
 ///                         true for promiseHandled: i.e. if it was rejected before without a handler and is now being handled.</param>
 /// <param name="callbackState">The state passed to <c>JsSetHostPromiseRejectionTracker</c>.</param>
 typedef void (CHAKRA_CALLBACK *JsHostPromiseRejectionTrackerCallback)(_In_ JsValueRef promise, _In_ JsValueRef reason, _In_ bool handled, _In_opt_ void *callbackState);
+
+/// <summary>
+///     A Promise lifecycle hook callback.
+/// </summary>
+/// <remarks>
+///     The host can specify a promise hook callback in <c>JsSetPromiseHook</c>.
+///     The callback is invoked synchronously on the runtime thread for Promise lifecycle
+///     events: <c>JsPromiseHookInit</c> (with <c>parentPromise</c> set when chained via
+///     <c>then</c>/<c>await</c>), <c>JsPromiseHookBefore</c> and <c>JsPromiseHookAfter</c>
+///     paired around reaction execution, and <c>JsPromiseHookResolve</c> on first settlement.
+/// </remarks>
+/// <param name="type">The Promise lifecycle event type.</param>
+/// <param name="promise">The Promise associated with this lifecycle event.</param>
+/// <param name="parentPromise">
+///     For <c>JsPromiseHookInit</c>, the parent Promise if chained, or <c>NULL</c>.
+///     <c>NULL</c> for all other event types.
+/// </param>
+/// <param name="callbackState">The state passed to <c>JsSetPromiseHook</c>.</param>
+typedef void (CHAKRA_CALLBACK *JsPromiseHookCallback)(
+    _In_ JsPromiseHookType type,
+    _In_ JsValueRef promise,
+    _In_opt_ JsValueRef parentPromise,
+    _In_opt_ void *callbackState);
 
 /// <summary>
 ///     A structure containing information about interceptors.
@@ -1615,6 +1649,58 @@ CHAKRA_API
         _In_opt_ void *callbackState);
 
 /// <summary>
+///     Sets a Promise lifecycle hook callback for the current script context.
+/// </summary>
+/// <remarks>
+///     Requires an active script context. Pass <c>NULL</c> for <c>promiseHook</c>
+///     to unregister the hook with zero overhead on subsequent Promise operations.
+/// </remarks>
+/// <param name="promiseHook">The Promise lifecycle callback, or <c>NULL</c> to clear.</param>
+/// <param name="callbackState">
+///     User provided state that will be passed back to the callback.
+/// </param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+    JsSetPromiseHook(
+        _In_opt_ JsPromiseHookCallback promiseHook,
+        _In_opt_ void *callbackState);
+
+/// <summary>
+///     Gets the continuation-preserved embedder data for the current script context.
+/// </summary>
+/// <remarks>
+///     Requires an active script context. Returns the JavaScript <c>undefined</c> value
+///     when no embedder data is currently set.
+/// </remarks>
+/// <param name="data">The current continuation-preserved embedder data value.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+    JsGetContinuationPreservedEmbedderData(
+        _Out_ JsValueRef *data);
+
+/// <summary>
+///     Sets the continuation-preserved embedder data for the current script context.
+/// </summary>
+/// <remarks>
+///     Requires an active script context. The stored value is automatically captured
+///     when Promise reactions (<c>Promise.prototype.then</c>, <c>await</c>, <c>for await</c>)
+///     or thenable resolution tasks are created, restored while those continuations execute,
+///     and cleared when <c>data</c> is <c>NULL</c> (<c>JS_INVALID_REFERENCE</c>) or the
+///     JavaScript <c>undefined</c> value.
+/// </remarks>
+/// <param name="data">The JavaScript value to store, or <c>NULL</c>/<c>undefined</c> to clear.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+    JsSetContinuationPreservedEmbedderData(
+        _In_opt_ JsValueRef data);
+
+/// <summary>
 ///     Retrieve the namespace object for a module.
 /// </summary>
 /// <remarks>
@@ -1916,7 +2002,7 @@ JsVarSerializerFree(_In_ JsVarSerializerHandle serializerHandle);
 /// <returns>
 ///     A valid host object is returned upon success, an exception is thrown otherwise.
 /// </returns>
-typedef JsValueRef(*ReadHostObjectFunc)(void* state);
+typedef JsValueRef(CHAKRA_CALLBACK *ReadHostObjectFunc)(void* state);
 
 /// <summary>
 ///     A callback to ask host to retrieve SharedArrayBuffer object from given ID.
@@ -1925,7 +2011,7 @@ typedef JsValueRef(*ReadHostObjectFunc)(void* state);
 /// <returns>
 ///     A valid SharedArrayBuffer is returned upon success, an exception is thrown otherwise.
 /// </returns>
-typedef JsValueRef(*GetSharedArrayBufferFromIdFunc)(void* state, uint32_t id);
+typedef JsValueRef(CHAKRA_CALLBACK *GetSharedArrayBufferFromIdFunc)(void* state, uint32_t id);
 
 /// <summary>
 ///     Initiate Deserialization of the memory buffer to a Javascript object.
@@ -2036,7 +2122,7 @@ CHAKRA_API
 JsDetachArrayBuffer(
     _In_ JsValueRef arrayBuffer);
 
-typedef void(__cdecl *ArrayBufferFreeFn)(void*);
+typedef void(CHAKRA_CALLBACK *ArrayBufferFreeFn)(void*);
 
 /// <summary>
 ///     Returns the function which free the underlying buffer of ArrayBuffer
@@ -2086,6 +2172,289 @@ JsGetEmbedderData(_In_ JsValueRef instance, _Out_ JsValueRef* embedderData);
 /// </returns>
 CHAKRA_API
 JsSetEmbedderData(_In_ JsValueRef instance, _In_ JsValueRef embedderData);
+
+/// <summary>
+///     Creates a JavaScript BigInt primitive from a signed 64-bit integer.
+/// </summary>
+/// <remarks>
+///     Requires an active script context.
+/// </remarks>
+/// <param name="value">The signed 64-bit integer value.</param>
+/// <param name="result">The newly created BigInt value.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsCreateBigIntFromInt64(
+    _In_ int64_t value,
+    _Out_ JsValueRef* result);
+
+/// <summary>
+///     Creates a JavaScript BigInt primitive from an unsigned 64-bit integer.
+/// </summary>
+/// <remarks>
+///     Requires an active script context.
+/// </remarks>
+/// <param name="value">The unsigned 64-bit integer value.</param>
+/// <param name="result">The newly created BigInt value.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsCreateBigIntFromUint64(
+    _In_ uint64_t value,
+    _Out_ JsValueRef* result);
+
+/// <summary>
+///     Creates a JavaScript BigInt primitive from sign bit and little-endian 64-bit magnitude words.
+/// </summary>
+/// <remarks>
+///     Requires an active script context. Zero magnitude is canonicalized to non-negative <c>0n</c>.
+/// </remarks>
+/// <param name="signBit">Non-zero for negative values, zero for non-negative values.</param>
+/// <param name="wordCount">Number of 64-bit words in <c>words</c>.</param>
+/// <param name="words">Little-endian array of unsigned 64-bit magnitude words (may be NULL when <c>wordCount</c> is 0).</param>
+/// <param name="result">The newly created BigInt value.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsCreateBigIntFromWords(
+    _In_ int signBit,
+    _In_ size_t wordCount,
+    _In_opt_ const uint64_t* words,
+    _Out_ JsValueRef* result);
+
+/// <summary>
+///     Extracts the low 64 bits of a JavaScript BigInt primitive as a signed 64-bit integer.
+/// </summary>
+/// <param name="value">A JavaScript BigInt primitive value.</param>
+/// <param name="result">Receives the low 64 bits in two's-complement form.</param>
+/// <param name="lossless">Optional flag set to true if <c>value</c> fit losslessly in <c>int64_t</c>.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsBigIntToInt64(
+    _In_ JsValueRef value,
+    _Out_ int64_t* result,
+    _Out_opt_ bool* lossless);
+
+/// <summary>
+///     Extracts the low 64 bits of a JavaScript BigInt primitive as an unsigned 64-bit integer.
+/// </summary>
+/// <param name="value">A JavaScript BigInt primitive value.</param>
+/// <param name="result">Receives the low 64 bits modulo 2^64.</param>
+/// <param name="lossless">Optional flag set to true if <c>value</c> fit losslessly in <c>uint64_t</c>.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsBigIntToUint64(
+    _In_ JsValueRef value,
+    _Out_ uint64_t* result,
+    _Out_opt_ bool* lossless);
+
+/// <summary>
+///     Returns the number of 64-bit magnitude words required to represent a JavaScript BigInt primitive.
+/// </summary>
+/// <param name="value">A JavaScript BigInt primitive value.</param>
+/// <param name="wordCount">Receives the required 64-bit word count (0 for <c>0n</c>).</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsBigIntGetWordCount(
+    _In_ JsValueRef value,
+    _Out_ size_t* wordCount);
+
+/// <summary>
+///     Extracts the sign bit and little-endian 64-bit magnitude words of a JavaScript BigInt primitive.
+/// </summary>
+/// <param name="value">A JavaScript BigInt primitive value.</param>
+/// <param name="signBit">Optional pointer set to 1 if negative, 0 if non-negative.</param>
+/// <param name="wordCount">On entry, capacity of <c>words</c>; on exit, total required 64-bit word count (0 for <c>0n</c>).</param>
+/// <param name="words">Optional buffer receiving up to <c>min(provided, required)</c> little-endian 64-bit magnitude words.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsBigIntToWords(
+    _In_ JsValueRef value,
+    _Out_opt_ int* signBit,
+    _Inout_ size_t* wordCount,
+    _Out_opt_ uint64_t* words);
+
+/// <summary>
+///     Host evaluation callback invoked when a synthetic module record is evaluated.
+/// </summary>
+/// <remarks>
+///     Inside this callback the host may populate exports via <c>JsSetSyntheticModuleExport</c>
+///     and/or call <c>JsSetException</c> and return a failure code to abort module evaluation.
+/// </remarks>
+/// <param name="moduleRecord">The synthetic module record being evaluated.</param>
+/// <param name="callbackState">Optional host state supplied to <c>JsCreateSyntheticModuleRecord</c>.</param>
+/// <returns>
+///     <c>JsNoError</c> on success, or a failure code to throw/reject evaluation.
+/// </returns>
+typedef JsErrorCode (CHAKRA_CALLBACK *JsSyntheticModuleEvaluationCallback)(
+    _In_ JsModuleRecord moduleRecord,
+    _In_opt_ void* callbackState);
+
+/// <summary>
+///     Creates a synthetic ES module record with fixed export names and a host evaluation callback.
+/// </summary>
+/// <remarks>
+///     Requires an active script context. All export bindings are initialized to <c>undefined</c>
+///     and support live updates via <c>JsSetSyntheticModuleExport</c> during or after evaluation.
+/// </remarks>
+/// <param name="specifier">Optional module specifier string.</param>
+/// <param name="exportNames">Array of unique JavaScript string export names (may be NULL if <c>exportNameCount</c> is 0).</param>
+/// <param name="exportNameCount">Number of export names in <c>exportNames</c>.</param>
+/// <param name="evaluateCallback">Host callback invoked when the synthetic module evaluates.</param>
+/// <param name="callbackState">Optional host state passed to <c>evaluateCallback</c>.</param>
+/// <param name="moduleRecord">Receives the created synthetic module record.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsCreateSyntheticModuleRecord(
+    _In_opt_ JsValueRef specifier,
+    _In_reads_(exportNameCount) const JsValueRef* exportNames,
+    _In_ size_t exportNameCount,
+    _In_ JsSyntheticModuleEvaluationCallback evaluateCallback,
+    _In_opt_ void* callbackState,
+    _Outptr_result_maybenull_ JsModuleRecord* moduleRecord);
+
+/// <summary>
+///     Sets or updates the live value of a declared export on a synthetic module record.
+/// </summary>
+/// <param name="moduleRecord">A synthetic module record created by <c>JsCreateSyntheticModuleRecord</c>.</param>
+/// <param name="exportName">A JavaScript string naming an export declared when the module was created.</param>
+/// <param name="exportValue">The JavaScript value to assign to the export binding.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsSetSyntheticModuleExport(
+    _In_ JsModuleRecord moduleRecord,
+    _In_ JsValueRef exportName,
+    _In_ JsValueRef exportValue);
+
+/// <summary>
+///     Build and runtime capability flags returned by <c>JsGetRuntimeCapabilities</c>.
+/// </summary>
+typedef enum _JsRuntimeCapabilities
+{
+    JsRuntimeCapabilityNone = 0,
+    JsRuntimeCapabilityJit = 1 << 0,
+    JsRuntimeCapabilityWasm = 1 << 1,
+    JsRuntimeCapabilityWasm2 = 1 << 2,
+    JsRuntimeCapabilityIcu = 1 << 3,
+    JsRuntimeCapabilityDebugger = 1 << 4,
+    JsRuntimeCapabilityNodeApi = 1 << 5,
+    JsRuntimeCapabilityDebugBuild = 1 << 6,
+    JsRuntimeCapabilityTestBuild = 1 << 7,
+    JsRuntimeCapabilitySharedArrayBuffer = 1 << 8,
+} JsRuntimeCapabilities;
+
+/// <summary>
+///     Retrieves the ChakraCore engine version and optional build commit string.
+/// </summary>
+/// <remarks>
+///     Does not require a runtime or active script context. The optional <c>gitCommit</c>
+///     string is statically owned by the library and must not be freed by the caller.
+/// </remarks>
+/// <param name="major">Receives the major version number.</param>
+/// <param name="minor">Receives the minor version number.</param>
+/// <param name="patch">Receives the patch version number.</param>
+/// <param name="gitCommit">Optional pointer receiving a NUL-terminated build commit string.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsGetVersion(
+    _Out_ unsigned int* major,
+    _Out_ unsigned int* minor,
+    _Out_ unsigned int* patch,
+    _Out_opt_ const char** gitCommit);
+
+/// <summary>
+///     Retrieves a bitmask of <c>JsRuntimeCapabilities</c> enabled in this ChakraCore binary.
+/// </summary>
+/// <remarks>
+///     Does not require a runtime or active script context.
+/// </remarks>
+/// <param name="capabilities">Receives the bitmask of supported capabilities.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsGetRuntimeCapabilities(
+    _Out_ uint64_t* capabilities);
+
+/// <summary>
+///     Reports a signed adjustment in externally allocated native memory associated with a runtime.
+/// </summary>
+/// <remarks>
+///     Positive adjustments increase runtime memory accounting and report GC pressure to the
+///     Recycler so large native allocations behind small JS wrappers trigger timely collection.
+///     Negative adjustments release previously reported memory. Saturating arithmetic prevents
+///     signed overflow. Any residual balance is automatically released on runtime disposal.
+/// </remarks>
+/// <param name="runtimeHandle">The runtime handle whose external memory accounting is updated.</param>
+/// <param name="changeInBytes">Signed byte delta (positive on allocation, negative on free).</param>
+/// <param name="adjustedValue">Optional pointer receiving the updated runtime external memory total.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsAdjustExternalMemory(
+    _In_ JsRuntimeHandle runtimeHandle,
+    _In_ int64_t changeInBytes,
+    _Out_opt_ int64_t* adjustedValue);
+
+/// <summary>
+///     Freezes a JavaScript object (equivalent to <c>Object.freeze</c>).
+/// </summary>
+/// <remarks>
+///     Requires an active script context.
+/// </remarks>
+/// <param name="object">The JavaScript object to freeze.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsObjectFreeze(
+    _In_ JsValueRef object);
+
+/// <summary>
+///     Seals a JavaScript object (equivalent to <c>Object.seal</c>).
+/// </summary>
+/// <remarks>
+///     Requires an active script context.
+/// </remarks>
+/// <param name="object">The JavaScript object to seal.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsObjectSeal(
+    _In_ JsValueRef object);
+
+/// <summary>
+///     Resets process C-library, engine <c>Date</c>, and ICU <c>Intl</c> default time-zone caches.
+/// </summary>
+/// <remarks>
+///     Call after updating <c>TZ</c> (e.g. <c>process.env.TZ</c>) so subsequent <c>Date</c>
+///     and <c>Intl.DateTimeFormat</c> operations observe the new default time zone.
+///     May be called with or without an active script context.
+/// </remarks>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsResetTimeZoneCache(void);
 
 #ifdef _WIN32
 #include "ChakraCoreWindows.h"

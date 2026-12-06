@@ -1036,11 +1036,28 @@ Recycler::AddExternalMemoryUsage(size_t size)
 bool Recycler::RequestExternalMemoryAllocation(size_t size)
 {
     AllocationPolicyManager * allocationPolicyManager = autoHeap.GetAllocationPolicyManager();
-    return !allocationPolicyManager || allocationPolicyManager->RequestAlloc(size);
+    bool approved = !allocationPolicyManager || allocationPolicyManager->RequestAlloc(size);
+    if (approved && size > 0)
+    {
+        externalMemoryBytes.fetch_add(size, std::memory_order_relaxed);
+    }
+    return approved;
 }
 
 void Recycler::ReportExternalMemoryFailure(size_t size)
 {
+    if (size > 0)
+    {
+        size_t current = externalMemoryBytes.load(std::memory_order_relaxed);
+        while (current > 0)
+        {
+            size_t next = (size >= current) ? 0 : (current - size);
+            if (externalMemoryBytes.compare_exchange_weak(current, next, std::memory_order_relaxed))
+            {
+                break;
+            }
+        }
+    }
     AllocationPolicyManager * allocationPolicyManager = autoHeap.GetAllocationPolicyManager();
     if (allocationPolicyManager)
     {
@@ -1050,6 +1067,18 @@ void Recycler::ReportExternalMemoryFailure(size_t size)
 
 void Recycler::ReportExternalMemoryFree(size_t size)
 {
+    if (size > 0)
+    {
+        size_t current = externalMemoryBytes.load(std::memory_order_relaxed);
+        while (current > 0)
+        {
+            size_t next = (size >= current) ? 0 : (current - size);
+            if (externalMemoryBytes.compare_exchange_weak(current, next, std::memory_order_relaxed))
+            {
+                break;
+            }
+        }
+    }
     AllocationPolicyManager * allocationPolicyManager = autoHeap.GetAllocationPolicyManager();
     if (allocationPolicyManager)
     {
@@ -9006,10 +9035,15 @@ void Recycler::SetObjectBeforeCollectCallback(void* object,
     }
     else
     {
-        // null callback means unregister
+        // null callback means unregister. If callbackState is non-null, only
+        // remove entries matching both (object, callbackState) so unregistering
+        // one addon's or embedder's callback does not clobber sibling addons or
+        // host callbacks registered on the same object. NULL callbackState keeps
+        // legacy remove-all-for-object semantics.
         FOREACH_SLIST_ENTRY_EDITING(ObjectBeforeCollectCallbackData, callbackData, this->objectBeforeCollectCallbackList, iter)
         {
-            if (callbackData.object == object)
+            if (callbackData.object == object &&
+                (callbackState == nullptr || callbackData.callbackState == callbackState))
             {
                 iter.RemoveCurrent();
             }

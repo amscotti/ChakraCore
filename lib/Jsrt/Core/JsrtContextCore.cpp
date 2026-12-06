@@ -152,6 +152,12 @@ HRESULT ChakraCoreHostScriptContext::FetchImportedModule(Js::ModuleRecordBase* r
                 *dependentModuleRecord = static_cast<Js::ModuleRecordBase*>(dependentRecord);
                 return NOERROR;
             }
+            if (dependentRecord != JS_INVALID_REFERENCE &&
+                Js::SourceTextModuleRecord::Is(dependentRecord) &&
+                Js::SourceTextModuleRecord::FromHost(dependentRecord)->GetErrorObject() != nullptr)
+            {
+                *dependentModuleRecord = static_cast<Js::ModuleRecordBase*>(dependentRecord);
+            }
         }
         return E_INVALIDARG;
     }
@@ -175,6 +181,12 @@ HRESULT ChakraCoreHostScriptContext::FetchImportedModule(Js::ModuleRecordBase* r
         {
             *dependentModuleRecord = static_cast<Js::ModuleRecordBase*>(dependentRecord);
             return NOERROR;
+        }
+        if (dependentRecord != JS_INVALID_REFERENCE &&
+            Js::SourceTextModuleRecord::Is(dependentRecord) &&
+            Js::SourceTextModuleRecord::FromHost(dependentRecord)->GetErrorObject() != nullptr)
+        {
+            *dependentModuleRecord = static_cast<Js::ModuleRecordBase*>(dependentRecord);
         }
     }
     return E_INVALIDARG;
@@ -201,6 +213,12 @@ HRESULT ChakraCoreHostScriptContext::FetchImportedModuleFromScript(JsSourceConte
                 *dependentModuleRecord = static_cast<Js::ModuleRecordBase*>(dependentRecord);
                 return NOERROR;
             }
+            if (dependentRecord != JS_INVALID_REFERENCE &&
+                Js::SourceTextModuleRecord::Is(dependentRecord) &&
+                Js::SourceTextModuleRecord::FromHost(dependentRecord)->GetErrorObject() != nullptr)
+            {
+                *dependentModuleRecord = static_cast<Js::ModuleRecordBase*>(dependentRecord);
+            }
         }
         return E_INVALIDARG;
     }
@@ -221,6 +239,12 @@ HRESULT ChakraCoreHostScriptContext::FetchImportedModuleFromScript(JsSourceConte
         {
             *dependentModuleRecord = static_cast<Js::ModuleRecordBase*>(dependentRecord);
             return NOERROR;
+        }
+        if (dependentRecord != JS_INVALID_REFERENCE &&
+            Js::SourceTextModuleRecord::Is(dependentRecord) &&
+            Js::SourceTextModuleRecord::FromHost(dependentRecord)->GetErrorObject() != nullptr)
+        {
+            *dependentModuleRecord = static_cast<Js::ModuleRecordBase*>(dependentRecord);
         }
     }
     return E_INVALIDARG;
@@ -277,20 +301,78 @@ bool ChakraCoreHostScriptContext::ReportModuleCompletion(Js::ModuleRecordBase* m
     return false;
 }
 
+HRESULT ChakraCoreHostScriptContext::ThrowIfFailed(HRESULT hr)
+{
+    if (FAILED(hr))
+    {
+        Js::ScriptContext* scriptContext = GetScriptContext();
+        if (hr == E_OUTOFMEMORY)
+        {
+            Js::JavascriptError::ThrowOutOfMemoryError(scriptContext);
+        }
+        const char16* message = _u("Structured clone failed");
+        switch (hr)
+        {
+        case E_SCA_UNSUPPORTED:
+            message = _u("Object could not be cloned");
+            break;
+        case E_SCA_NEWVERSION:
+            message = _u("Unsupported structured clone version");
+            break;
+        case E_SCA_DATACORRUPT:
+            message = _u("Serialized data is corrupt");
+            break;
+        case E_SCA_TRANSFERABLE_NEUTERED:
+            message = _u("Cannot clone a detached ArrayBuffer");
+            break;
+        case E_SCA_TRANSFERABLE_UNSUPPORTED:
+            message = _u("Object in transfer list is not transferable");
+            break;
+        default:
+            break;
+        }
+        Js::JavascriptError* error = scriptContext->GetLibrary()->CreateError();
+        Js::JavascriptError::SetErrorMessageProperties(error, hr, message, scriptContext);
+        Js::JavascriptExceptionOperators::Throw(error, scriptContext);
+    }
+    return S_OK;
+}
+
+// Ownership record (doc/memory-management.md section 3):
+// Resource: ChakraCoreStreamWriter (native C++ heap via HeapNew in JsVarSerializer,
+//   deleted by JsVarSerializerFree -> FreeSelf) + host-allocated output buffer `m_data`.
+// Domain & allocation: `m_data` is allocated/grown strictly by the host callback
+//   `reallocateBufferMemory(callbackState, oldBuffer, newSize, &actualAllocatedSize)`.
+//   ChakraCore never frees `m_data`; on JsVarSerializerReleaseData the buffer pointer
+//   and logical length are handed back to the host, which owns release via its paired
+//   allocator. On OOM (`reallocateBufferMemory` returning nullptr or smaller buffer),
+//   ExtendBuffer preserves `m_data` (oldBuffer) and returns nullptr so StreamWriter::Write
+//   throws a recoverable Js::OutOfMemoryException instead of aborting the process.
+// Thread/context: bound runtime script thread with active JsContextRef.
 ChakraCoreStreamWriter::~ChakraCoreStreamWriter()
 {
-    HeapDelete(m_serializerCore);
+    if (m_serializerCore != nullptr)
+    {
+        HeapDelete(m_serializerCore);
+        m_serializerCore = nullptr;
+    }
 }
 
 byte * ChakraCoreStreamWriter::ExtendBuffer(byte *oldBuffer, size_t newSize, size_t *allocatedSize)
 {
-    m_data = this->reallocateBufferMemory(this->callbackState, oldBuffer, newSize, allocatedSize);
-    m_length = newSize;
-
-    if (m_data == nullptr)
+    size_t actualAllocatedSize = 0;
+    byte* newBuffer = this->reallocateBufferMemory(this->callbackState, oldBuffer, newSize, &actualAllocatedSize);
+    if (newBuffer == nullptr || actualAllocatedSize < newSize)
     {
-        // free(m_data);
-        OutOfMemory_unrecoverable_error();
+        // Preserve oldBuffer in m_data so host can reclaim it; StreamWriter::Write
+        // throws recoverable Js::OutOfMemoryException outside BEGIN_LEAVE_SCRIPT.
+        return nullptr;
+    }
+    m_data = newBuffer;
+    m_length = newSize;
+    if (allocatedSize != nullptr)
+    {
+        *allocatedSize = actualAllocatedSize;
     }
     return m_data;
 }
@@ -359,7 +441,11 @@ void ChakraCoreStreamWriter::FreeSelf()
 
 ChakraHostDeserializerHandle::~ChakraHostDeserializerHandle()
 {
-    HeapDelete(m_deserializer);
+    if (m_deserializer != nullptr)
+    {
+        HeapDelete(m_deserializer);
+        m_deserializer = nullptr;
+    }
 }
 
 void ChakraHostDeserializerHandle::SetDeserializer(Js::SCACore::Deserializer *deserializer)
@@ -413,5 +499,10 @@ void ChakraHostDeserializerHandle::FreeSelf()
 Js::Var ChakraHostDeserializerHandle::ReadHostObject()
 {
     return (Js::Var)this->readHostObject(this->callbackState);
+}
+
+Js::Var ChakraHostDeserializerHandle::GetSharedArrayBufferFromId(uint32 id)
+{
+    return (Js::Var)this->getSharedArrayBufferFromId(this->callbackState, id);
 }
 

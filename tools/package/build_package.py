@@ -34,6 +34,8 @@ DEFAULT_SOURCE_DATE_EPOCH = 1767225600
 REQUIRED_CHAKRA_HEADERS = (
     "ChakraCore.h",
     "ChakraCommon.h",
+    "ChakraCommonWindows.h",
+    "ChakraCoreWindows.h",
     "ChakraDebug.h",
     "ChakraCoreVersion.h",
 )
@@ -42,7 +44,28 @@ REQUIRED_NODEAPI_HEADERS = (
     "js_native_api_types.h",
     "node_api.h",
     "node_api_types.h",
+    "chakra_nodeapi_host.h",
 )
+REQUIRED_SDK_METADATA = (
+    "lib/pkgconfig/chakracore.pc",
+    "lib/pkgconfig/chakracore-nodeapi.pc",
+    "lib/cmake/ChakraCore/ChakraCoreConfig.cmake",
+)
+
+
+def is_executable_package_path(rel_path):
+    norm = rel_path.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    if norm.startswith("bin/"):
+        return True
+    if norm.startswith("lib/"):
+        if norm.startswith(("lib/pkgconfig/", "lib/cmake/")):
+            return False
+        if norm.endswith((".pc", ".cmake", ".a")):
+            return False
+        return True
+    return False
 _MACHO_MAGICS = {
     b"\xfe\xed\xfa\xce",
     b"\xce\xfa\xed\xfe",
@@ -444,6 +467,14 @@ def stage_package(prefix, staging_dir, repo_root, version, target, profile=None,
                 if os.path.isfile(fpath):
                     nodeapi_headers.append((fname, fpath))
 
+    sdk_metadata_files = []
+    for rel_meta in REQUIRED_SDK_METADATA:
+        meta_src = os.path.join(prefix, *rel_meta.split("/"))
+        if not os.path.isfile(meta_src):
+            missing.append("{} (not found in prefix '{}')".format(rel_meta, prefix))
+        else:
+            sdk_metadata_files.append((rel_meta, meta_src))
+
     if missing:
         raise RuntimeError("Missing required artifact(s) in prefix '{}':\n  - {}".format(
             prefix, "\n  - ".join(missing)))
@@ -493,6 +524,8 @@ def stage_package(prefix, staging_dir, repo_root, version, target, profile=None,
         copy_with_mode(h_src, os.path.join(include_dir, hname), 0o644)
     for fname, nh_src in nodeapi_headers:
         copy_with_mode(nh_src, os.path.join(include_nodeapi_dir, fname), 0o644)
+    for rel_meta, meta_src in sdk_metadata_files:
+        copy_with_mode(meta_src, os.path.join(staging_dir, *rel_meta.split("/")), 0o644)
 
     # ICU bundling / mode handling (B-1)
     effective_icu_mode = "external"
@@ -661,7 +694,7 @@ def create_deterministic_tarball(staging_dir, tarball_path, mtime=None):
                     elif ti.issym():
                         tar.addfile(ti)
                     else:
-                        if rel_p.startswith("bin/") or rel_p.startswith("lib/"):
+                        if is_executable_package_path(rel_p):
                             ti.mode = 0o755
                         else:
                             ti.mode = 0o644

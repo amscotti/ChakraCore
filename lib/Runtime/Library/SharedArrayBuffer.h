@@ -306,9 +306,11 @@ namespace Js
         IndexToWaitersMap *indexToWaiterList;  // Map of agents waiting on a particular index.
         std::atomic<uint32> bufferLength;       // Current [[ArrayBufferByteLength]]; growable buffers update this atomically
         uint32 maxBufferLength = 0; // Maximum number of bytes: growable limit or WebAssembly maximum
+        uint32 allocatedByteLength = 0; // Physical backing allocation extent for HeapDeleteArray release
         CriticalSection csGrow;    // Serializes backing zeroing/commit and bufferLength publication on Grow/GrowMemory
         bool isWebAssembly = false;
         bool isGrowable = false;   // Growable (ES2024) JS SharedArrayBuffer; capacity is maxBufferLength
+        bool isVirtualAllocated = false; // Physical backing provenance: VirtualAlloc/FreeMemAlloc vs HeapDeleteArray
 
         // S6e: this content was (or may be) shared with another runtime -- a
         // host extracted a content handle (JsGetSharedArrayBufferContent) or
@@ -334,6 +336,11 @@ namespace Js
     public:
         long AddRef();
         long Release();
+        // Context-free atomic release for non-wrapper owners (JsReleaseSharedArrayBufferContentHandle,
+        // SCA serializer cleanup). If this drops refCount to 0, frees buffer using its recorded
+        // allocation provenance (isVirtualAllocated / allocatedByteLength), cleans up waiter lists,
+        // and HeapDeletes this SharedContents without touching any Recycler or ThreadContext.
+        long ReleaseAndDeleteIfZero();
         bool IsWebAssembly() const { return isWebAssembly; }
         void SetIsWebAssembly() { isWebAssembly = true; }
         static int GetBufferOffset() { return offsetof(SharedContents, buffer); }
@@ -452,6 +459,12 @@ namespace Js
         virtual void FreeBuffer(BYTE* buffer, uint32 length, uint32 maxLength, bool isGrowable);
 
         FieldNoBarrier(SharedContents *) sharedContents;
+        // Exact bytes charged by THIS wrapper to its own Recycler/AllocationPolicyManager
+        // via RequestExternalMemoryAllocation / DoExternalAllocation. Released back to the
+        // same Recycler in Finalize() regardless of SharedContents::refCount so cross-runtime
+        // disposal order or context-free JsReleaseSharedArrayBufferContentHandle never leaks
+        // or underflows AllocationPolicyManager accounting.
+        Field(uint32) chargedExternalBytes;
 
         static CriticalSection csSharedArrayBuffer;
     };
@@ -613,8 +626,9 @@ namespace Js
         pthread_mutex_t mutex;
         pthread_cond_t cond;
         bool notified;
+        bool interrupted;
 
-        SyncWaiterState() : notified(false)
+        SyncWaiterState() : notified(false), interrupted(false)
         {
             int rc = pthread_mutex_init(&mutex, nullptr);
             AssertOrFailFast(rc == 0);
@@ -679,7 +693,7 @@ namespace Js
         WaiterList();
         void Cleanup();
 
-        bool _Requires_lock_held_(csForAccess.cs) AddAndSuspendWaiter(DWORD_PTR waiter, double timeoutMs, bool infiniteTimeout);
+        bool _Requires_lock_held_(csForAccess.cs) AddAndSuspendWaiter(DWORD_PTR waiter, double timeoutMs, bool infiniteTimeout, ThreadContext* threadContext = nullptr);
         // Notify pops up to `count` entries in waiter-list (FIFO) order.
         // Same-ThreadContext async entries are linked into *asyncAwoken
         // through their nextAwoken field (no allocation while the critical

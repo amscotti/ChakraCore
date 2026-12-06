@@ -3760,7 +3760,17 @@ GlobOpt::CopyProp(IR::Opnd *opnd, IR::Instr *instr, Value *val, IR::IndirOpnd *p
     }
 
     // Don't copy-prop link operands of ExtendedArgs
-    if (instr->m_opcode == Js::OpCode::ExtendArg_A && opnd == instr->GetSrc2())
+    if ((instr->m_opcode == Js::OpCode::ExtendArg_A ||
+         instr->m_opcode == Js::OpCode::WasmMemoryCopy ||
+         instr->m_opcode == Js::OpCode::WasmMemoryFill ||
+         instr->m_opcode == Js::OpCode::WasmMemoryInit ||
+         instr->m_opcode == Js::OpCode::WasmTableInit ||
+         instr->m_opcode == Js::OpCode::WasmTableCopy ||
+         instr->m_opcode == Js::OpCode::WasmTableGet ||
+         instr->m_opcode == Js::OpCode::WasmTableSet ||
+         instr->m_opcode == Js::OpCode::WasmTableGrow ||
+         instr->m_opcode == Js::OpCode::WasmTableFill) &&
+        opnd == instr->GetSrc2())
     {
         return opnd;
     }

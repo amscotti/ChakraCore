@@ -492,11 +492,31 @@ void WorkCompleteTramp(void* arg) {
   DropWorkRef(w);
 }
 
+/* Drain aborted/teardown TSFN queue items OUTSIDE st->mutex on the env thread.
+ * Invokes call_js_cb(NULL, NULL, context, data) per Node-API TSFN contract so
+ * addons can free per-call native payloads (e.g. napi-rs / node-addon-api)
+ * before thread_finalize_cb runs and frees context. */
+void AbortTsfnItems(TsfnState* st, std::deque<TsfnItem*>& leftover,
+                    napi_threadsafe_function_call_js cb, void* context) {
+  for (TsfnItem* item : leftover) {
+    void* data = item->data;
+    delete item;
+    if (cb != nullptr) {
+      try {
+        cb(nullptr, nullptr, context, data);
+      } catch (...) {
+      }
+    }
+    DropTsfnRef(st);
+  }
+  leftover.clear();
+}
+
 /* TSFN drain trampoline (host post_task, env thread). Delivers queued
  * items in FIFO order until empty (including re-entrant enqueues).
- * Aborts (drops without JS) if the TSFN is closing/finalized-abort or
- * the env is not Alive. Each item holds a state ref from enqueue;
- * delivery drops it after invocation. */
+ * Aborts (invoking call_js_cb(NULL, NULL, context, data) without JS) if the
+ * TSFN is closing/finalized/aborted or the env is not Alive. Each item holds
+ * a state ref from enqueue; delivery drops it after invocation. */
 void TsfnDrainTramp(void* arg) {
   /* A8-2: generation-checked claim (see ClaimTsfnTaskArg). A stale task
    * whose state was finalized+freed -- including one whose address was
@@ -512,17 +532,20 @@ void TsfnDrainTramp(void* arg) {
     }
   }
   if (!alive) {
-    /* Env dead/closing/wrong-thread: abort remaining queue without JS. */
+    /* Env dead/closing/wrong-thread: abort remaining queue without JS,
+     * invoking call_js_cb(NULL, NULL, context, data) outside st->mutex. */
     std::deque<TsfnItem*> leftover;
+    napi_threadsafe_function_call_js cb = nullptr;
+    void* context = nullptr;
     {
       std::lock_guard<std::mutex> lk(st->mutex);
       leftover.swap(st->queue);
       st->drain_scheduled = false;
+      cb = st->call_js_cb;
+      context = st->context;
+      st->cv.notify_all();
     }
-    for (TsfnItem* item : leftover) {
-      delete item;
-      DropTsfnRef(st);
-    }
+    AbortTsfnItems(st, leftover, cb, context);
     DropTsfnRef(st);
     return;
   }
@@ -532,38 +555,42 @@ void TsfnDrainTramp(void* arg) {
     napi_threadsafe_function_call_js cb = nullptr;
     JsValueRef func = JS_INVALID_REFERENCE;
     void* context = nullptr;
+    std::deque<TsfnItem*> aborted_leftover;
+    bool aborted = false;
     {
       std::lock_guard<std::mutex> lk(st->mutex);
       if (st->queue.empty()) {
         st->drain_scheduled = false;
         break;
       }
-      if (st->closing || (st->finalized) ||
-          (st->finalizing && st->abort_on_finalize)) {
-        std::deque<TsfnItem*> leftover;
-        leftover.swap(st->queue);
+      if (st->closing || st->finalized || st->abort_on_finalize) {
+        aborted_leftover.swap(st->queue);
         st->drain_scheduled = false;
-        for (TsfnItem* it : leftover) {
-          delete it;
-          DropTsfnRef(st);
-        }
-        break;
+        cb = st->call_js_cb;
+        context = st->context;
+        st->cv.notify_all();
+        aborted = true;
+      } else {
+        item = st->queue.front();
+        st->queue.pop_front();
+        /* Load call data under st->mutex (lock-order proof: this
+         * mutex is a leaf; drain releases g_tsfns_mutex before taking
+         * it, and cross-thread callers take it only after
+         * LookupTsfn's map-mutex increment, never while holding
+         * another mutex; it is never held across user/host code
+         * (R-ENV-12) -- this is three pointer copies). Func is
+         * released only by ReleaseFuncRoot on this same env thread
+         * (finalize/teardown, serialized after drain via post_task),
+         * so no use-after-release across the unlock either. */
+        cb = st->call_js_cb;
+        func = st->func;
+        context = st->context;
+        st->cv.notify_all(); /* space freed for blocking callers */
       }
-      item = st->queue.front();
-      st->queue.pop_front();
-      /* Load call data under st->mutex (lock-order proof: this
-       * mutex is a leaf; drain releases g_tsfns_mutex before taking
-       * it, and cross-thread callers take it only after
-       * LookupTsfn's map-mutex increment, never while holding
-       * another mutex; it is never held across user/host code
-       * (R-ENV-12) -- this is three pointer copies). Func is
-       * released only by ReleaseFuncRoot on this same env thread
-       * (finalize/teardown, serialized after drain via post_task),
-       * so no use-after-release across the unlock either. */
-      cb = st->call_js_cb;
-      func = st->func;
-      context = st->context;
-      st->cv.notify_all(); /* space freed for blocking callers */
+    }
+    if (aborted) {
+      AbortTsfnItems(st, aborted_leftover, cb, context);
+      break;
     }
     /* Deliver outside the TSFN mutex (R-ENV-12). */
     void* data = item->data;
@@ -579,14 +606,15 @@ void TsfnDrainTramp(void* arg) {
           napi_value js_cb = (func == JS_INVALID_REFERENCE) ? nullptr : FromJs(func);
           cb(env, js_cb, context, data);
         } else if (func != JS_INVALID_REFERENCE) {
-          /* Direct form: func is called with one argument (the queued
-           * napi_value, borrowed). this = undefined. Result discarded
-           * (not scope-rooted; cf. promise pump). */
+          /* Direct form (Node-API spec): call_js_cb == NULL invokes the JS
+           * function with 0 arguments (this = undefined). Never cast void*
+           * data to JsValueRef. */
           JsValueRef undef = JS_INVALID_REFERENCE;
-          JsGetUndefinedValue(&undef);
-          JsValueRef args[2] = {undef, static_cast<JsValueRef>(data)};
-          JsValueRef result = JS_INVALID_REFERENCE;
-          (void)JsCallFunction(func, args, 2, &result);
+          if (JsGetUndefinedValue(&undef) == JsNoError) {
+            JsValueRef args[1] = {undef};
+            JsValueRef result = JS_INVALID_REFERENCE;
+            (void)JsCallFunction(func, args, 1, &result);
+          }
         }
       } catch (...) {
         nodeapi::SetLastError(env, napi_generic_failure,
@@ -636,10 +664,13 @@ void TsfnFinalizeTramp(void* arg) {
     return;
   }
   nodeapi::ContextGuard guard(env);
-  /* Claim exactly-once + capture finalize data. */
+  /* Claim exactly-once + capture finalize data & remaining queue items. */
   bool claim = false;
   napi_finalize finalize_cb = nullptr;
   void* finalize_data = nullptr;
+  void* context = nullptr;
+  napi_threadsafe_function_call_js call_js_cb = nullptr;
+  std::deque<TsfnItem*> leftover;
   {
     std::lock_guard<std::mutex> lk(st->mutex);
     if (!st->finalized) {
@@ -647,27 +678,21 @@ void TsfnFinalizeTramp(void* arg) {
       claim = true;
       finalize_cb = st->finalize_cb;
       finalize_data = st->finalize_data;
-      /* Abort remaining queue synchronously here (graceful items are
-       * expected to have drained already; if not, deliver-or-abort per
-       * mode: abort mode drops; graceful mode also drops here to avoid
-       * calling JS after finalize -- host FIFO guarantees drain-first
-       * in the normal graceful path, so this is a defensive abort that
-       * preserves exactly-once finalize over task order). */
-      std::deque<TsfnItem*> leftover;
+      context = st->context;
+      call_js_cb = st->call_js_cb;
       leftover.swap(st->queue);
       st->drain_scheduled = false;
-      for (TsfnItem* it : leftover) {
-        delete it;
-        DropTsfnRef(st);
-      }
       st->cv.notify_all();
     }
   }
   if (claim) {
+    /* Drain any remaining queued items via call_js_cb(NULL, NULL, context, data)
+     * BEFORE running thread_finalize_cb (which may free context). */
+    AbortTsfnItems(st, leftover, call_js_cb, context);
     ReleaseFuncRoot(st); /* env thread, before user finalize */
     if (finalize_cb != nullptr) {
       try {
-        finalize_cb(env, finalize_data, nullptr);
+        finalize_cb(env, finalize_data, context);
       } catch (...) {
         nodeapi::SetLastError(env, napi_generic_failure,
                               "tsfn finalize: user callback threw");
@@ -739,6 +764,9 @@ void FinalizeTsfnSync(TsfnState* st, napi_env env, bool abort_queue) {
   bool claim = false;
   napi_finalize finalize_cb = nullptr;
   void* finalize_data = nullptr;
+  void* context = nullptr;
+  napi_threadsafe_function_call_js call_js_cb = nullptr;
+  std::deque<TsfnItem*> leftover;
   {
     std::lock_guard<std::mutex> lk(st->mutex);
     if (st->finalized) return;
@@ -747,21 +775,21 @@ void FinalizeTsfnSync(TsfnState* st, napi_env env, bool abort_queue) {
     claim = true;
     finalize_cb = st->finalize_cb;
     finalize_data = st->finalize_data;
+    context = st->context;
+    call_js_cb = st->call_js_cb;
     (void)abort_queue; /* teardown always aborts (no JS delivery) */
-    std::deque<TsfnItem*> leftover;
     leftover.swap(st->queue);
     st->drain_scheduled = false;
-    for (TsfnItem* it : leftover) {
-      delete it;
-      DropTsfnRef(st);
-    }
     st->cv.notify_all();
   }
   if (!claim) return;
+  /* Drain queued items via call_js_cb(NULL, NULL, context, data) outside
+   * st->mutex and before thread_finalize_cb(env, finalize_data, context). */
+  AbortTsfnItems(st, leftover, call_js_cb, context);
   ReleaseFuncRoot(st);
   if (finalize_cb != nullptr) {
     try {
-      finalize_cb(env, finalize_data, nullptr);
+      finalize_cb(env, finalize_data, context);
     } catch (...) {
       nodeapi::SetLastError(env, napi_generic_failure,
                             "tsfn teardown finalize: user callback threw");
@@ -838,7 +866,7 @@ void AsyncCleanupHook(void* arg) {
     int s = LoadWorkState(w);
     if (s == kWorkQueued || s == kWorkExecuting) {
       w->cancel_requested.store(true, std::memory_order_release);
-      if (svc.cancel_work != nullptr && host_ctx != nullptr) {
+      if (svc.cancel_work != nullptr) {
         /* Best effort; the flag is authoritative (host may also drop
          * the work -- CompleteTramp still frees via worker ref if the
          * host posts it; if the host never posts, the record leaks
@@ -1635,19 +1663,13 @@ napi_status NAPI_CDECL napi_release_threadsafe_function(
       reached_zero = true;
       st->abort_on_finalize =
           (raw_mode == static_cast<decltype(raw_mode)>(napi_tsfn_abort));
-      /* Abort mode drops the queue immediately (synchronously on the
-       * releasing thread -- no JS, just native frees). Graceful mode
-       * leaves the queue for the drain task (delivered before the
-       * finalize task via host FIFO). */
-      if (st->abort_on_finalize) {
-        std::deque<TsfnItem*> leftover;
-        leftover.swap(st->queue);
-        for (TsfnItem* it : leftover) {
-          delete it;
-          DropTsfnRef(st);
-        }
-        st->cv.notify_all();
-      }
+      /* Always wake any blocked callers on thread_count == 0 (both graceful
+       * and abort release modes) so callers cannot hang if ScheduleFinalize
+       * fails during shutdown. On abort mode, leave queued items for the env
+       * thread (TsfnDrainTramp / TsfnFinalizeTramp / FinalizeTsfnSync) to
+       * drain via call_js_cb(NULL, NULL, context, data) without racing on
+       * context or calling user callbacks from a worker thread. */
+      st->cv.notify_all();
     }
   }
   if (reached_zero) {

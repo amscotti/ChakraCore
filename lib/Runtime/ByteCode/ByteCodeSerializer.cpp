@@ -2009,8 +2009,9 @@ public:
             case WAsmJs::FLOAT32: clue = _u("Float32TypedSlots"); break;
             case WAsmJs::FLOAT64: clue = _u("Float64TypedSlots"); break;
             case WAsmJs::SIMD:    clue = _u("SimdTypedSlots"); break;
+            case WAsmJs::REF:     clue = _u("RefTypedSlots"); break;
             default:
-                CompileAssert(WAsmJs::SIMD == WAsmJs::LastType);
+                CompileAssert(WAsmJs::REF == WAsmJs::LastType);
                 Assert(false);
                 break;
             }

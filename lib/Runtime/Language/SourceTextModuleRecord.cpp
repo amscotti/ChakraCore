@@ -49,7 +49,10 @@ namespace Js
         awaitedModules(0),
         dfsIndex(0),
         dfsAncestorIndex(0),
-        asyncEvaluationOrder(0)
+        asyncEvaluationOrder(0),
+        syntheticEvalTrampoline(nullptr),
+        syntheticEvalCallbackFn(nullptr),
+        syntheticCallbackState(nullptr)
     {
         namespaceRecord.module = this;
         namespaceRecord.bindingName = ModuleRecordBase::NamespaceBindingPropertyId;
@@ -68,6 +71,96 @@ namespace Js
         childModuleRecord->moduleId = scriptContext->GetLibrary()->EnsureModuleRecordList()->Add(childModuleRecord);
 
         return childModuleRecord;
+    }
+
+    // Ownership record (doc/memory-management.md section 3) for synthetic modules:
+    // - Resource: Recycler-allocated SourceTextModuleRecord rooted in
+    //   ScriptContext::GetLibrary()->EnsureModuleRecordList() (same lifetime as
+    //   parsed SourceTextModuleRecords) plus RecyclerNewArray Field(Var)
+    //   localExportSlots (write-barriered, traced by Recycler).
+    // - Arena metadata: localExportMapByExportName, localExportMapByLocalName,
+    //   localExportIndexList, resolvedExportMap live in scriptContext->GeneralAllocator()
+    //   (same ScriptContext lifetime).
+    // - Host pointers: syntheticEvalCallbackFn and syntheticCallbackState are
+    //   non-GC opaque host pointers (FieldNoBarrier); the host must keep them
+    //   valid while the module may evaluate.
+    SourceTextModuleRecord* SourceTextModuleRecord::CreateSynthetic(
+        ScriptContext* scriptContext,
+        Var specifier,
+        const PropertyId* exportNameIds,
+        uint exportNameCount,
+        SyntheticModuleEvalTrampoline evalTrampoline,
+        void* evalCallbackFn,
+        void* evalCallbackState)
+    {
+        SourceTextModuleRecord* mod = SourceTextModuleRecord::Create(scriptContext);
+        Recycler* recycler = scriptContext->GetRecycler();
+        ArenaAllocator* allocator = scriptContext->GeneralAllocator();
+
+        mod->SetSpecifier(specifier);
+        mod->isSynthetic = true;
+        mod->syntheticEvalTrampoline = evalTrampoline;
+        mod->syntheticEvalCallbackFn = evalCallbackFn;
+        mod->syntheticCallbackState = evalCallbackState;
+
+        mod->localExportMapByExportName = Anew(allocator, LocalExportMap, allocator);
+        mod->localExportMapByLocalName = Anew(allocator, LocalExportMap, allocator);
+        mod->localExportIndexList = Anew(allocator, LocalExportIndexList, allocator);
+        mod->resolvedExportMap = Anew(allocator, ResolvedExportMap, allocator);
+
+        for (uint i = 0; i < exportNameCount; ++i)
+        {
+            PropertyId pid = exportNameIds[i];
+            mod->localExportMapByExportName->Add(pid, i);
+            mod->localExportMapByLocalName->Add(pid, i);
+            mod->localExportIndexList->Add(pid);
+            mod->resolvedExportMap->AddNew(pid, { mod, pid });
+        }
+
+        Var undefValue = scriptContext->GetLibrary()->GetUndefined();
+        mod->localExportSlots = RecyclerNewArray(recycler, Field(Var), exportNameCount + 1);
+        for (uint i = 0; i < exportNameCount; ++i)
+        {
+            mod->localExportSlots[i] = undefValue;
+        }
+        mod->localExportSlots[exportNameCount] = nullptr;
+        mod->localExportCount = exportNameCount;
+        mod->localSlotCount = exportNameCount;
+
+#if ENABLE_NATIVE_CODEGEN
+        if (JITManager::GetJITManager()->IsOOPJITEnabled() && JITManager::GetJITManager()->IsConnected())
+        {
+            PSCRIPTCONTEXT_HANDLE remoteScriptContext = scriptContext->GetRemoteScriptAddr(false);
+            if (remoteScriptContext)
+            {
+                HRESULT hr = JITManager::GetJITManager()->AddModuleRecordInfo(
+                    remoteScriptContext,
+                    mod->GetModuleId(),
+                    (intptr_t)mod->GetLocalExportSlots());
+                JITManager::HandleServerCallResult(hr, RemoteCallType::StateUpdate);
+            }
+        }
+#endif
+
+        mod->SetWasParsed();
+        mod->SetParentsNotified();
+        return mod;
+    }
+
+    bool SourceTextModuleRecord::SetSyntheticExport(PropertyId exportNameId, Var exportValue)
+    {
+        if (!isSynthetic || localExportSlots == nullptr || localExportMapByExportName == nullptr)
+        {
+            return false;
+        }
+        uint slotIndex = InvalidSlotIndex;
+        if (!localExportMapByExportName->TryGetValue(exportNameId, &slotIndex))
+        {
+            return false;
+        }
+        Assert(slotIndex < localSlotCount);
+        localExportSlots[slotIndex] = exportValue;
+        return true;
     }
 
     void SourceTextModuleRecord::Finalize(bool isShutdown)
@@ -128,16 +221,23 @@ namespace Js
             OUTPUT_TRACE_DEBUGONLY(Js::ModulePhase, _u("Failed to load: %s\n"), this->GetSpecifierSz());
             hr = E_FAIL;
 
-            // We cannot just use the buffer in the specifier string - need to make a copy here.
-            const char16* moduleName = this->GetSpecifierSz();
-            size_t length = wcslen(moduleName);
-            char16* allocatedString = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, length + 1);
-            wmemcpy_s(allocatedString, length + 1, moduleName, length);
-            allocatedString[length] = _u('\0');
+            if (this->errorObject != nullptr)
+            {
+                *exceptionVar = this->errorObject;
+            }
+            else
+            {
+                // We cannot just use the buffer in the specifier string - need to make a copy here.
+                const char16* moduleName = this->GetSpecifierSz();
+                size_t length = wcslen(moduleName);
+                char16* allocatedString = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, length + 1);
+                wmemcpy_s(allocatedString, length + 1, moduleName, length);
+                allocatedString[length] = _u('\0');
 
-            JavascriptError *pError = scriptContext->GetLibrary()->CreateURIError();
-            JavascriptError::SetErrorMessageProperties(pError, hr, allocatedString, scriptContext);
-            *exceptionVar = pError;
+                JavascriptError *pError = scriptContext->GetLibrary()->CreateURIError();
+                JavascriptError::SetErrorMessageProperties(pError, hr, allocatedString, scriptContext);
+                *exceptionVar = pError;
+            }
         }
         else
         {
@@ -238,9 +338,12 @@ namespace Js
                 hadNotifyHostReady = true;
             }
 
-            // Notify parent if applicable
-            OUTPUT_TRACE_DEBUGONLY(Js::ModulePhase, _u("\t>NotifyParentAsNeeded\n"));
-            NotifyParentsAsNeeded();
+            // Notify parent if applicable (guard against duplicate notification if OnHostException already notified)
+            if (!ParentsNotified())
+            {
+                OUTPUT_TRACE_DEBUGONLY(Js::ModulePhase, _u("\t>NotifyParentAsNeeded\n"));
+                NotifyParentsAsNeeded();
+            }
         }
         return hr;
     }
@@ -343,19 +446,17 @@ namespace Js
                     this->ReleaseParserResourcesForHierarchy();
                     SourceTextModuleRecord::ResolveOrRejectDynamicImportPromise(false, this->errorObject, scriptContext, this, false);
                 }
-                else
-                {
-                    if (!hadNotifyHostReady && !WasEvaluated())
-                    {
-                        OUTPUT_TRACE_DEBUGONLY(Js::ModulePhase, _u("\t>NotifyHostAboutModuleReady %s (PostProcessDynamicModuleImport)\n"), this->GetSpecifierSz());
-                        LEAVE_SCRIPT_IF_ACTIVE(scriptContext,
-                        {
-                            hr = scriptContext->GetHostScriptContext()->NotifyHostAboutModuleReady(this, this->errorObject);
-                        });
+            }
 
-                        hadNotifyHostReady = true;
-                    }
-                }
+            if (this->errorObject == nullptr && !hadNotifyHostReady && !WasEvaluated())
+            {
+                OUTPUT_TRACE_DEBUGONLY(Js::ModulePhase, _u("\t>NotifyHostAboutModuleReady %s (PostProcessDynamicModuleImport)\n"), this->GetSpecifierSz());
+                LEAVE_SCRIPT_IF_ACTIVE(scriptContext,
+                {
+                    hr = scriptContext->GetHostScriptContext()->NotifyHostAboutModuleReady(this, this->errorObject);
+                });
+
+                hadNotifyHostReady = true;
             }
 
             if (FAILED(hr))
@@ -376,7 +477,7 @@ namespace Js
             }
         }
 
-        return JavascriptPromise::CreatePassThroughPromise(this->promise, scriptContext);
+        return JavascriptPromise::CreatePassThroughPromise(promise, scriptContext);
     }
 
     HRESULT SourceTextModuleRecord::PrepareForModuleDeclarationInitialization()
@@ -501,6 +602,22 @@ namespace Js
         exportStarSet->Prepend(this);
 
         ExportedNames* tempExportedNames = nullptr;
+        if (this->isSynthetic)
+        {
+            if (this->localExportIndexList != nullptr && this->localExportIndexList->Count() > 0)
+            {
+                tempExportedNames = Anew(allocator, ExportedNames, allocator);
+                for (int i = 0; i < this->localExportIndexList->Count(); ++i)
+                {
+                    tempExportedNames->Prepend(this->localExportIndexList->Item(i));
+                }
+            }
+            if (isRootGetExportedNames)
+            {
+                exportedNames = tempExportedNames;
+            }
+            return tempExportedNames;
+        }
         if (this->localExportRecordList != nullptr)
         {
             tempExportedNames = Anew(allocator, ExportedNames, allocator);
@@ -534,7 +651,8 @@ namespace Js
                 {
                     Assert(moduleRecord->WasParsed());
                     Assert(moduleRecord->WasDeclarationInitialized()); // we should be half way during initialization
-                    Assert(!moduleRecord->WasEvaluated());
+                    // Note: moduleRecord may already be evaluated when a dynamically imported module
+                    // executes `export * from './alreadyEvaluated.mjs'`.
                     ExportedNames* starExportedNames = moduleRecord->GetExportedNames(exportStarSet);
                     // We are not rejecting ambiguous resolution at this time.
                     if (starExportedNames != nullptr)
@@ -838,6 +956,7 @@ namespace Js
         ScriptContext* scriptContext = GetScriptContext();
 
         HRESULT hr = NOERROR;
+        Var hostErrorFromDependent = nullptr;
         if (requestedModuleList != nullptr)
         {
             EnsureChildModuleSet(scriptContext);
@@ -867,6 +986,15 @@ namespace Js
                     }
                     if (FAILED(hr))
                     {
+                        if (moduleRecordBase != nullptr && SourceTextModuleRecord::Is(moduleRecordBase))
+                        {
+                            hostErrorFromDependent = SourceTextModuleRecord::FromHost(moduleRecordBase)->GetErrorObject();
+                        }
+                        return true;
+                    }
+                    if (moduleRecordBase == nullptr || !SourceTextModuleRecord::Is(moduleRecordBase))
+                    {
+                        hr = E_INVALIDARG;
                         return true;
                     }
                     moduleRecord = SourceTextModuleRecord::FromHost(moduleRecordBase);
@@ -888,11 +1016,31 @@ namespace Js
 
             if (FAILED(hr))
             {
+                Var hostRecordedException = nullptr;
+                if (scriptContext->HasRecordedException())
+                {
+                    JavascriptExceptionObject* recordedException = scriptContext->GetAndClearRecordedException();
+                    if (recordedException != nullptr)
+                    {
+                        hostRecordedException = recordedException->GetThrownObject(scriptContext);
+                    }
+                }
                 if (this->errorObject == nullptr)
                 {
-                    JavascriptError *error = scriptContext->GetLibrary()->CreateError();
-                    JavascriptError::SetErrorMessageProperties(error, hr, _u("fetch import module failed"), scriptContext);
-                    this->errorObject = error;
+                    if (hostRecordedException != nullptr)
+                    {
+                        this->errorObject = hostRecordedException;
+                    }
+                    else if (hostErrorFromDependent != nullptr)
+                    {
+                        this->errorObject = hostErrorFromDependent;
+                    }
+                    else
+                    {
+                        JavascriptError *error = scriptContext->GetLibrary()->CreateError();
+                        JavascriptError::SetErrorMessageProperties(error, hr, _u("fetch import module failed"), scriptContext);
+                        this->errorObject = error;
+                    }
                 }
 
                 OUTPUT_TRACE_DEBUGONLY(Js::ModulePhase, _u("\tfetch import module failed\n"));
@@ -977,9 +1125,10 @@ namespace Js
 
     void SourceTextModuleRecord::GenerateRootFunction()
     {
+        // Synthetic modules have no parsed source or root function.
         // On cyclic dependency, we may end up generating the root function twice
-        // so make sure we don't
-        if (this->rootFunction != nullptr)
+        // so make sure we don't.
+        if (this->isSynthetic || this->rootFunction != nullptr)
         {
             return;
         }
@@ -1054,6 +1203,10 @@ namespace Js
             }
         }
         SetEvaluationPrepassed();
+        if (this->isSynthetic)
+        {
+            return true;
+        }
 
 #if DBG
         if (childrenModuleSet != nullptr)
@@ -1178,6 +1331,16 @@ namespace Js
     void SourceTextModuleRecord::ExecuteSyncModule()
     {
         CleanupBeforeExecution();
+        if (this->isSynthetic)
+        {
+            SetEvaluatingAsync(false);
+            this->asyncEvaluationOrder = 0;
+            if (this->syntheticEvalTrampoline != nullptr)
+            {
+                this->syntheticEvalTrampoline(this, this->syntheticEvalCallbackFn, this->syntheticCallbackState);
+            }
+            return;
+        }
         JavascriptGenerator* gen = static_cast<JavascriptGenerator*>(this->generator);
         SetEvaluatingAsync(false);
         this->asyncEvaluationOrder = 0;
@@ -1199,7 +1362,7 @@ namespace Js
             JavascriptPromise* prom = JavascriptAsyncFunction::BeginAsyncFunctionExecution(this->generator);
             auto* fulfilled = scriptContext->GetLibrary()->CreateAsyncModuleCallbackFunction(EntryAsyncModuleFulfilled, this);
             auto* rejected = scriptContext->GetLibrary()->CreateAsyncModuleCallbackFunction(EntryAsyncModuleRejected, this);
-            auto* unused = JavascriptPromise::UnusedPromiseCapability(scriptContext);
+            auto* unused = JavascriptPromise::UnusedPromiseCapability(scriptContext, prom);
             JavascriptPromise::PerformPromiseThen(prom, unused, fulfilled, rejected, scriptContext);
         }
         END_SAFE_REENTRANT_CALL
@@ -1212,6 +1375,18 @@ namespace Js
         if (WasEvaluated() || IsEvaluating() || IsEvaluatingAsync() || cycleRoot != nullptr || !scriptContext->GetConfig()->IsES6ModuleEnabled())
         {
             return nullptr;
+        }
+
+        if (this->isSynthetic)
+        {
+            if (this->parentModuleList == nullptr && this->promise == nullptr)
+            {
+                SetIsRootModule();
+            }
+            if (!WasDeclarationInitialized())
+            {
+                ModuleDeclarationInstantiation();
+            }
         }
 
         Recycler* recycler = scriptContext->GetRecycler();
@@ -1573,7 +1748,7 @@ namespace Js
 
     HRESULT SourceTextModuleRecord::OnHostException(void* errorVar)
     {
-        if (!VarIs<RecyclableObject>(errorVar))
+        if (errorVar == nullptr)
         {
             return E_INVALIDARG;
         }
@@ -1583,7 +1758,22 @@ namespace Js
         }
         this->errorObject = errorVar;
 
-        // a sub module failed to download. we need to notify that the parent that sub module failed and we need to report back.
+        if (this->promise != nullptr)
+        {
+            SourceTextModuleRecord::ResolveOrRejectDynamicImportPromise(false, this->errorObject, this->scriptContext, this, false);
+        }
+        if (isRootModule && !hadNotifyHostReady)
+        {
+            LEAVE_SCRIPT_IF_ACTIVE(scriptContext,
+            {
+                scriptContext->GetHostScriptContext()->NotifyHostAboutModuleReady(this, this->errorObject);
+            });
+            hadNotifyHostReady = true;
+        }
+        if (!ParentsNotified())
+        {
+            NotifyParentsAsNeeded();
+        }
         return NOERROR;
     }
 

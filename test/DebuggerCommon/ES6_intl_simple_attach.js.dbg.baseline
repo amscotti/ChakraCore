@@ -123,6 +123,7 @@
               "name": "string __lookupSetter__"
             }
           },
+          "Symbol.toStringTag": "string Intl.Collator",
           "constructor": {
             "#__proto__": {
               "#__proto__": "Object {...}",
@@ -139,9 +140,10 @@
             },
             "prototype": {
               "#__proto__": "Object {...}",
+              "Symbol.toStringTag": "string Intl.Collator",
               "constructor": "function <large string>",
-              "resolvedOptions": "function <large string>",
-              "compare": "Error <large string>"
+              "compare": "Error <large string>",
+              "resolvedOptions": "function <large string>"
             },
             "length": "number 0",
             "name": "string Collator",
@@ -150,6 +152,23 @@
               "length": "number 1",
               "name": "string <large string>"
             }
+          },
+          "compare": {
+            "#__proto__": {
+              "#__proto__": "Object {...}",
+              "constructor": "function <large string>",
+              "length": "number 0",
+              "name": "string ",
+              "apply": "function <large string>",
+              "bind": "function <large string>",
+              "call": "function <large string>",
+              "toString": "function <large string>",
+              "Symbol.hasInstance": "function <large string>",
+              "caller": "Error <large string>",
+              "arguments": "Error <large string>"
+            },
+            "length": "number 2",
+            "name": "string "
           },
           "resolvedOptions": {
             "#__proto__": {
@@ -167,22 +186,6 @@
             },
             "length": "number 0",
             "name": "string resolvedOptions"
-          },
-          "compare": {
-            "#__proto__": {
-              "#__proto__": "Object {...}",
-              "constructor": "function <large string>",
-              "length": "number 0",
-              "name": "string ",
-              "apply": "function <large string>",
-              "bind": "function <large string>",
-              "call": "function <large string>",
-              "toString": "function <large string>",
-              "Symbol.hasInstance": "function <large string>",
-              "caller": "Error <large string>",
-              "arguments": "Error <large string>"
-            },
-            "length": "number 2"
           }
         }
       }
@@ -274,6 +277,7 @@
               "name": "string __lookupSetter__"
             }
           },
+          "Symbol.toStringTag": "string <large string>",
           "constructor": {
             "#__proto__": {
               "#__proto__": "Object {...}",
@@ -290,10 +294,13 @@
             },
             "prototype": {
               "#__proto__": "Object {...}",
+              "Symbol.toStringTag": "string <large string>",
               "constructor": "function <large string>",
-              "resolvedOptions": "function <large string>",
               "format": "Error <large string>",
-              "formatToParts": "function <large string>"
+              "formatToParts": "function <large string>",
+              "formatRange": "function <large string>",
+              "formatRangeToParts": "function <large string>",
+              "resolvedOptions": "function <large string>"
             },
             "length": "number 0",
             "name": "string NumberFormat",
@@ -302,23 +309,6 @@
               "length": "number 1",
               "name": "string <large string>"
             }
-          },
-          "resolvedOptions": {
-            "#__proto__": {
-              "#__proto__": "Object {...}",
-              "constructor": "function <large string>",
-              "length": "number 0",
-              "name": "string ",
-              "apply": "function <large string>",
-              "bind": "function <large string>",
-              "call": "function <large string>",
-              "toString": "function <large string>",
-              "Symbol.hasInstance": "function <large string>",
-              "caller": "Error <large string>",
-              "arguments": "Error <large string>"
-            },
-            "length": "number 0",
-            "name": "string resolvedOptions"
           },
           "format": {
             "#__proto__": {
@@ -334,7 +324,8 @@
               "caller": "Error <large string>",
               "arguments": "Error <large string>"
             },
-            "length": "number 1"
+            "length": "number 1",
+            "name": "string "
           },
           "formatToParts": {
             "#__proto__": {
@@ -352,6 +343,57 @@
             },
             "length": "number 1",
             "name": "string formatToParts"
+          },
+          "formatRange": {
+            "#__proto__": {
+              "#__proto__": "Object {...}",
+              "constructor": "function <large string>",
+              "length": "number 0",
+              "name": "string ",
+              "apply": "function <large string>",
+              "bind": "function <large string>",
+              "call": "function <large string>",
+              "toString": "function <large string>",
+              "Symbol.hasInstance": "function <large string>",
+              "caller": "Error <large string>",
+              "arguments": "Error <large string>"
+            },
+            "length": "number 2",
+            "name": "string formatRange"
+          },
+          "formatRangeToParts": {
+            "#__proto__": {
+              "#__proto__": "Object {...}",
+              "constructor": "function <large string>",
+              "length": "number 0",
+              "name": "string ",
+              "apply": "function <large string>",
+              "bind": "function <large string>",
+              "call": "function <large string>",
+              "toString": "function <large string>",
+              "Symbol.hasInstance": "function <large string>",
+              "caller": "Error <large string>",
+              "arguments": "Error <large string>"
+            },
+            "length": "number 2",
+            "name": "string <large string>"
+          },
+          "resolvedOptions": {
+            "#__proto__": {
+              "#__proto__": "Object {...}",
+              "constructor": "function <large string>",
+              "length": "number 0",
+              "name": "string ",
+              "apply": "function <large string>",
+              "bind": "function <large string>",
+              "call": "function <large string>",
+              "toString": "function <large string>",
+              "Symbol.hasInstance": "function <large string>",
+              "caller": "Error <large string>",
+              "arguments": "Error <large string>"
+            },
+            "length": "number 0",
+            "name": "string resolvedOptions"
           }
         }
       }
@@ -443,6 +485,7 @@
               "name": "string __lookupSetter__"
             }
           },
+          "Symbol.toStringTag": "string <large string>",
           "constructor": {
             "#__proto__": {
               "#__proto__": "Object {...}",
@@ -459,9 +502,12 @@
             },
             "prototype": {
               "#__proto__": "Object {...}",
+              "Symbol.toStringTag": "string <large string>",
               "constructor": "function <large string>",
               "format": "Error <large string>",
               "formatToParts": "function <large string>",
+              "formatRange": "function <large string>",
+              "formatRangeToParts": "function <large string>",
               "resolvedOptions": "function <large string>"
             },
             "length": "number 0",
@@ -486,7 +532,8 @@
               "caller": "Error <large string>",
               "arguments": "Error <large string>"
             },
-            "length": "number 1"
+            "length": "number 1",
+            "name": "string "
           },
           "formatToParts": {
             "#__proto__": {
@@ -504,6 +551,40 @@
             },
             "length": "number 1",
             "name": "string formatToParts"
+          },
+          "formatRange": {
+            "#__proto__": {
+              "#__proto__": "Object {...}",
+              "constructor": "function <large string>",
+              "length": "number 0",
+              "name": "string ",
+              "apply": "function <large string>",
+              "bind": "function <large string>",
+              "call": "function <large string>",
+              "toString": "function <large string>",
+              "Symbol.hasInstance": "function <large string>",
+              "caller": "Error <large string>",
+              "arguments": "Error <large string>"
+            },
+            "length": "number 2",
+            "name": "string formatRange"
+          },
+          "formatRangeToParts": {
+            "#__proto__": {
+              "#__proto__": "Object {...}",
+              "constructor": "function <large string>",
+              "length": "number 0",
+              "name": "string ",
+              "apply": "function <large string>",
+              "bind": "function <large string>",
+              "call": "function <large string>",
+              "toString": "function <large string>",
+              "Symbol.hasInstance": "function <large string>",
+              "caller": "Error <large string>",
+              "arguments": "Error <large string>"
+            },
+            "length": "number 2",
+            "name": "string <large string>"
           },
           "resolvedOptions": {
             "#__proto__": {

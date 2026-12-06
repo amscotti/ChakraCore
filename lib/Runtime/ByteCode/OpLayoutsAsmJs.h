@@ -290,6 +290,7 @@ namespace Js
 #define LongLayoutType typename SizePolicy::RegSlotType
 #define FloatLayoutType typename SizePolicy::RegSlotType
 #define DoubleLayoutType typename SizePolicy::RegSlotType
+#define RefLayoutType typename SizePolicy::RegSlotType
 #define IntConstLayoutType int
 #define LongConstLayoutType int64
 #define FloatConstLayoutType float
@@ -475,6 +476,7 @@ namespace Js
 #undef LongLayoutType
 #undef FloatLayoutType
 #undef DoubleLayoutType
+#undef RefLayoutType
 #undef IntConstLayoutType
 #undef LongConstLayoutType
 #undef FloatConstLayoutType

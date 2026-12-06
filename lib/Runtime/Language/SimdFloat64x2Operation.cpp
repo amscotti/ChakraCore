@@ -5,6 +5,7 @@
 //-------------------------------------------------------------------------------------------------------
 
 #include "RuntimeLanguagePch.h"
+#include <cmath>
 
 #if defined(_M_ARM32_OR_ARM64)
 namespace Js
@@ -65,8 +66,9 @@ namespace Js
     {
         SIMDValue result;
 
-        result.f64[SIMD_X] = -1 * value.f64[SIMD_X];
-        result.f64[SIMD_Y] = -1 * value.f64[SIMD_Y];
+        // Flip IEEE-754 sign bit directly so NaN sign bits match hardware FNEG / Wasm spec.
+        result.i64[SIMD_X] = static_cast<int64>(static_cast<uint64>(value.i64[SIMD_X]) ^ 0x8000000000000000ULL);
+        result.i64[SIMD_Y] = static_cast<int64>(static_cast<uint64>(value.i64[SIMD_Y]) ^ 0x8000000000000000ULL);
 
         return result;
     }
@@ -181,20 +183,54 @@ namespace Js
     SIMDValue SIMDFloat64x2Operation::OpMin(const SIMDValue& aValue, const SIMDValue& bValue)
     {
         SIMDValue result;
-
-        result.f64[SIMD_X] = (aValue.f64[SIMD_X] < bValue.f64[SIMD_X]) ? aValue.f64[SIMD_X] : bValue.f64[SIMD_X];
-        result.f64[SIMD_Y] = (aValue.f64[SIMD_Y] < bValue.f64[SIMD_Y]) ? aValue.f64[SIMD_Y] : bValue.f64[SIMD_Y];
-
+        for (uint i = 0; i < 2; i++)
+        {
+            double a = aValue.f64[i];
+            double b = bValue.f64[i];
+            if (a != a)
+            {
+                result.f64[i] = a + a;
+            }
+            else if (b != b)
+            {
+                result.f64[i] = b + b;
+            }
+            else if (a == 0.0 && b == 0.0)
+            {
+                result.f64[i] = (std::signbit(a) || std::signbit(b)) ? -0.0 : 0.0;
+            }
+            else
+            {
+                result.f64[i] = (a < b) ? a : b;
+            }
+        }
         return result;
     }
 
     SIMDValue SIMDFloat64x2Operation::OpMax(const SIMDValue& aValue, const SIMDValue& bValue)
     {
         SIMDValue result;
-
-        result.f64[SIMD_X] = (aValue.f64[SIMD_X] > bValue.f64[SIMD_X]) ? aValue.f64[SIMD_X] : bValue.f64[SIMD_X];
-        result.f64[SIMD_Y] = (aValue.f64[SIMD_Y] > bValue.f64[SIMD_Y]) ? aValue.f64[SIMD_Y] : bValue.f64[SIMD_Y];
-
+        for (uint i = 0; i < 2; i++)
+        {
+            double a = aValue.f64[i];
+            double b = bValue.f64[i];
+            if (a != a)
+            {
+                result.f64[i] = a + a;
+            }
+            else if (b != b)
+            {
+                result.f64[i] = b + b;
+            }
+            else if (a == 0.0 && b == 0.0)
+            {
+                result.f64[i] = (std::signbit(a) && std::signbit(b)) ? -0.0 : 0.0;
+            }
+            else
+            {
+                result.f64[i] = (a > b) ? a : b;
+            }
+        }
         return result;
     }
 

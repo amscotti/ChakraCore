@@ -104,7 +104,8 @@ namespace WAsmJs
             return false;
         }
         bool hasSimd = info->GetReturnType().toVarType().isSIMD()
-            || info->GetReturnType().which() == Js::AsmJsRetType::Int64x2;
+            || info->GetReturnType().which() == Js::AsmJsRetType::Int64x2
+            || info->HasSimdCall();
         for (Js::ArgSlot i = 0; i < info->GetArgCount() && !hasSimd; ++i)
         {
             hasSimd = info->GetArgType(i).isSIMD();
@@ -153,15 +154,16 @@ namespace WAsmJs
             return false;
         }
 #ifdef ENABLE_WASM
-        // W7: the JIT single-return convention cannot carry N results
-        // (LowerRet/LowerAsmJsCallI still single-valued), so multi-value
-        // functions must never tier up (mirrors AsmJsUtils.cpp dispatch gate).
+        // W7 / W2.3a: the JIT single-return convention cannot carry N results
+        // (LowerRet/LowerAsmJsCallI still single-valued), so both multi-value
+        // callees AND callers that invoke a multi-value callee must never tier
+        // up (mirrors AsmJsUtils.cpp dispatch gate).
         {
             Js::AsmJsFunctionInfo* info = body->GetAsmJsFunctionInfo();
             if (info != nullptr)
             {
                 const Wasm::WasmSignature* wasmSig = info->GetWasmSignature();
-                if (wasmSig != nullptr && wasmSig->IsMultiValue())
+                if ((wasmSig != nullptr && wasmSig->IsMultiValue()) || info->CallsMultiValue() || info->HasTailCall())
                 {
                     return false;
                 }
@@ -211,7 +213,7 @@ namespace WAsmJs
     uint32 GetTypeByteSize(Types type)
     {
         // Since this needs to be done manually for each type, this assert will make sure to not forget to update this if a new type is added
-        CompileAssert(WAsmJs::LIMIT == 5);
+        CompileAssert(WAsmJs::LIMIT == 6);
         switch (type)
         {
         case INT32  : return sizeof(int32);
@@ -219,6 +221,7 @@ namespace WAsmJs
         case FLOAT32: return sizeof(float);
         case FLOAT64: return sizeof(double);
         case SIMD   : return sizeof(AsmJsSIMDValue);
+        case REF    : return sizeof(Js::Var);
         default     : break;
         }
         Js::Throw::InternalError();
@@ -255,6 +258,8 @@ namespace WAsmJs
         case TySimd128I2:
         case TySimd128D2:
             return WAsmJs::SIMD;
+        case TyVar:
+            return WAsmJs::REF;
         }
         return WAsmJs::LIMIT;
     }
@@ -264,12 +269,13 @@ namespace WAsmJs
     template<> Types FromPrimitiveType<float>() { return WAsmJs::FLOAT32; }
     template<> Types FromPrimitiveType<double>() { return WAsmJs::FLOAT64; }
     template<> Types FromPrimitiveType<AsmJsSIMDValue>() { return WAsmJs::SIMD; }
+    template<> Types FromPrimitiveType<Js::Var>() { return WAsmJs::REF; }
 
 #if DBG_DUMP
     void RegisterSpace::GetTypeDebugName(Types type, char16* buf, uint bufsize, bool shortName)
     {
         // Since this needs to be done manually for each type, this assert will make sure to not forget to update this if a new type is added
-        CompileAssert(LIMIT == 5);
+        CompileAssert(LIMIT == 6);
 
         switch (type)
         {
@@ -278,6 +284,7 @@ namespace WAsmJs
         case FLOAT32: wcscpy_s(buf, bufsize, shortName ? _u("F"): _u("FLOAT32")); break;
         case FLOAT64: wcscpy_s(buf, bufsize, shortName ? _u("D"): _u("FLOAT64")); break;
         case SIMD: wcscpy_s(buf, bufsize   , _u("SIMD")); break;
+        case REF: wcscpy_s(buf, bufsize    , shortName ? _u("RF"): _u("REF")); break;
         default: wcscpy_s(buf, bufsize     , _u("UNKNOWN")); break;
         }
     }

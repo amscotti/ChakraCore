@@ -91,6 +91,8 @@ namespace Js
             bool isGeneratorFrame;
         };
 
+        static const uint32 TailCallInlineArgSlots = 64;
+
         struct AsmJsReturnStruct
         {
 #ifdef ENABLE_ASMJS
@@ -98,6 +100,7 @@ namespace Js
             int64 l;
             float f;
             double d;
+            Var ref;
             AsmJsSIMDValue simd;
             // W7 multi-value: when non-null, InterpreterHelper also copies
             // return slots 0..multiRetCount-1 (raw 8B each, bits of the
@@ -105,11 +108,24 @@ namespace Js
             uint64* multiRet = nullptr;
             uint32 multiRetCount = 0;
 
+            // W2.7a tail-call trampoline state (stack-owned by
+            // RunAsmJsInterpreterTrampoline; never heap-retained).
+            ScriptFunction* tailCallTarget = nullptr;
+            Var* tailCallInlineBuf = nullptr;
+            Field(Var)* tailCallHeapBuf = nullptr;
+            uint32 tailCallHeapCapacitySlots = 0;
+            uint32 tailCallInlineUsedSlots = 0;
+            uint32 tailCallHeapUsedSlots = 0;
+            uint32 tailCallArgSlots = 0;
+            bool tailCallBufIsRecycler = false;
+            bool isTailCallHop = false;
+
             template<typename T> T GetRetVal();
             template<> int32 GetRetVal<int32>() { return i; }
             template<> int64 GetRetVal<int64>() { return l; }
             template<> float GetRetVal<float>() { return f; }
             template<> double GetRetVal<double>() { return d; }
+            template<> Var GetRetVal<Var>() { return ref; }
 #if defined(_M_IX86) || defined(_M_X64)
             template<> X86SIMDValue GetRetVal<X86SIMDValue>() { return X86SIMDValue::ToX86SIMDValue(simd); }
 #endif
@@ -198,6 +214,11 @@ namespace Js
         Wasm::WasmSignature* m_signatures;
 #endif
          _SIMDValue* m_localSimdSlots;
+         Var* m_localRefSlots;
+
+#ifdef ENABLE_ASMJS
+        AsmJsReturnStruct* m_asmJsReturn;
+#endif
 
         EHBailoutData * ehBailoutData;
 
@@ -210,17 +231,22 @@ namespace Js
         JavascriptArrayBuffer* GetAsmJsBuffer() const;
 #ifdef ENABLE_WASM
         WebAssemblyMemory* GetWebAssemblyMemory() const;
+        WebAssemblyInstanceState* GetWebAssemblyInstanceState() const;
 #endif
         void ProcessTryFinally(const byte* ip, Js::JumpOffset jumpOffset, Js::RegSlot regException = Js::Constants::NoRegister, Js::RegSlot regOffset = Js::Constants::NoRegister, bool hasYield = false);
     public:
         void OP_SetOutAsmInt(RegSlot outRegisterID, int val);
         void OP_SetOutAsmFlt(RegSlot outRegisterID, float val);
         void OP_SetOutAsmDb(RegSlot outRegisterID, double val);
+        void OP_SetOutAsmLong(RegSlot outRegisterID, int64 val);
+        void OP_SetOutAsmRef(RegSlot outRegisterID, Var val);
+        static int64 OP_Conv_VTL(Var val, ScriptContext* ctx);
         void OP_I_SetOutAsmInt(RegSlot outRegisterID, int val);
         void OP_I_SetOutAsmDb(RegSlot outRegisterID, double val);
         void OP_I_SetOutAsmFlt(RegSlot outRegisterID, float val);
         void OP_I_SetOutAsmLong(RegSlot outRegisterID, int64 val);
         void OP_I_SetOutAsmSimd(RegSlot outRegisterID, AsmJsSIMDValue val);
+        void OP_I_SetOutAsmRef(RegSlot outRegisterID, Var val);
         template<int type, bool toJs> //type is int to avoid including Wasm headers
         void OP_InvalidWasmTypeConversion(...);
         void OP_WasmPrintFunc(int index);
@@ -242,6 +268,88 @@ namespace Js
         void ValidateRegValue(Var value, bool allowStackVar = false, bool allowStackVarOnDisabledStackNestedFunc = true) const;
         int OP_GetMemorySize();
         int32 OP_GrowMemory(int32 delta);
+        void OP_WasmMemoryCopy(uint32 dst, uint32 src, uint32 len);
+        template <class T> void OP_WasmMemoryCopy(const unaligned T* playout)
+        {
+            OP_WasmMemoryCopy((uint32)GetRegRawInt(playout->I0), (uint32)GetRegRawInt(playout->I1), (uint32)GetRegRawInt(playout->I2));
+        }
+        void OP_WasmMemoryFill(uint32 dst, uint32 val, uint32 len);
+        template <class T> void OP_WasmMemoryFill(const unaligned T* playout)
+        {
+            OP_WasmMemoryFill((uint32)GetRegRawInt(playout->I0), (uint32)GetRegRawInt(playout->I1), (uint32)GetRegRawInt(playout->I2));
+        }
+        void OP_WasmMemoryInit(uint32 dst, uint32 src, uint32 len, uint32 dataIdx);
+        template <class T> void OP_WasmMemoryInit(const unaligned T* playout)
+        {
+            OP_WasmMemoryInit((uint32)GetRegRawInt(playout->I0), (uint32)GetRegRawInt(playout->I1), (uint32)GetRegRawInt(playout->I2), (uint32)GetRegRawInt(playout->I3));
+        }
+        void OP_WasmDataDrop(uint32 dataIdx);
+        template <class T> void OP_WasmDataDrop(const unaligned T* playout)
+        {
+            OP_WasmDataDrop((uint32)playout->C1);
+        }
+        void OP_WasmTableInit(uint32 dst, uint32 src, uint32 len, uint32 elemIdx, uint32 tableIdx);
+        template <class T> void OP_WasmTableInit(const unaligned T* playout)
+        {
+            OP_WasmTableInit((uint32)GetRegRawInt(playout->I0), (uint32)GetRegRawInt(playout->I1), (uint32)GetRegRawInt(playout->I2), (uint32)GetRegRawInt(playout->I3), (uint32)GetRegRawInt(playout->I4));
+        }
+        void OP_WasmElemDrop(uint32 elemIdx);
+        template <class T> void OP_WasmElemDrop(const unaligned T* playout)
+        {
+            OP_WasmElemDrop((uint32)playout->C1);
+        }
+        void OP_WasmTableCopy(uint32 dst, uint32 src, uint32 len, uint32 dstTableIdx, uint32 srcTableIdx);
+        template <class T> void OP_WasmTableCopy(const unaligned T* playout)
+        {
+            OP_WasmTableCopy((uint32)GetRegRawInt(playout->I0), (uint32)GetRegRawInt(playout->I1), (uint32)GetRegRawInt(playout->I2), (uint32)GetRegRawInt(playout->I3), (uint32)GetRegRawInt(playout->I4));
+        }
+        template <class T> void OP_LdRef(const unaligned T* playout)
+        {
+            SetRegRawRef(playout->RF0, GetRegRawRef(playout->RF1));
+        }
+        template <class T> void OP_LdRefNull(const unaligned T* playout)
+        {
+            SetRegRawRef(playout->R0, nullptr);
+        }
+        template <class T> void OP_RefIsNull(const unaligned T* playout)
+        {
+            SetRegRawInt(playout->I0, GetRegRawRef(playout->RF1) == nullptr ? 1 : 0);
+        }
+        template <class T> void OP_ArgOutRef(const unaligned T* playout)
+        {
+            OP_SetOutAsmRef(playout->R0, GetRegRawRef(playout->RF1));
+        }
+        template <class T> void OP_I_ArgOutRef(const unaligned T* playout)
+        {
+            OP_I_SetOutAsmRef(playout->R0, GetRegRawRef(playout->RF1));
+        }
+        template <class T> void OP_ConvVTFuncRef(const unaligned T* playout);
+        template <class T> void OP_ConvVTExternRef(const unaligned T* playout);
+        Var OP_WasmTableGet(uint32 tableIdx, uint32 index);
+        template <class T> void OP_WasmTableGet(const unaligned T* playout)
+        {
+            SetRegRawRef(playout->RF0, OP_WasmTableGet((uint32)GetRegRawInt(playout->I1), (uint32)GetRegRawInt(playout->I2)));
+        }
+        void OP_WasmTableSet(uint32 tableIdx, uint32 index, Var value);
+        template <class T> void OP_WasmTableSet(const unaligned T* playout)
+        {
+            OP_WasmTableSet((uint32)GetRegRawInt(playout->I0), (uint32)GetRegRawInt(playout->I1), GetRegRawRef(playout->RF2));
+        }
+        uint32 OP_WasmTableSize(uint32 tableIdx);
+        template <class T> void OP_WasmTableSize(const unaligned T* playout)
+        {
+            SetRegRawInt(playout->I0, (int32)OP_WasmTableSize((uint32)GetRegRawInt(playout->I1)));
+        }
+        int32 OP_WasmTableGrow(uint32 tableIdx, Var initVal, uint32 delta);
+        template <class T> void OP_WasmTableGrow(const unaligned T* playout)
+        {
+            SetRegRawInt(playout->I0, OP_WasmTableGrow((uint32)GetRegRawInt(playout->I1), GetRegRawRef(playout->RF2), (uint32)GetRegRawInt(playout->I3)));
+        }
+        void OP_WasmTableFill(uint32 tableIdx, uint32 dst, Var val, uint32 len);
+        template <class T> void OP_WasmTableFill(const unaligned T* playout)
+        {
+            OP_WasmTableFill((uint32)GetRegRawInt(playout->I0), (uint32)GetRegRawInt(playout->I1), GetRegRawRef(playout->RF2), (uint32)GetRegRawInt(playout->I3));
+        }
         void OP_Unreachable();
         template <typename T> using AsmJsMathPtr = T(*)(T a, T b);
         template <typename T, AsmJsMathPtr<T> func> static T OP_DivOverflow(T a, T b, ScriptContext* scriptContext);
@@ -267,6 +375,8 @@ namespace Js
 
         template <typename RegSlotType> AsmJsSIMDValue GetRegRawSimd(RegSlotType localRegisterID) const;
         template <typename RegSlotType> void           SetRegRawSimd(RegSlotType localRegisterID, AsmJsSIMDValue bValue);
+        template <typename RegSlotType> Var GetRegRawRef(RegSlotType localRegisterID) const;
+        template <typename RegSlotType> void SetRegRawRef(RegSlotType localRegisterID, Var bValue);
 
         template <class T> void OP_SimdLdArrGeneric(const unaligned T* playout);
         template <class T> void OP_SimdLdArrConstIndex(const unaligned T* playout);
@@ -391,7 +501,10 @@ namespace Js
 #else
         _NOINLINE static Var InterpreterThunk(RecyclableObject* function, CallInfo callInfo, ...);
 #endif
-        static Var InterpreterHelper(ScriptFunction* function, ArgumentReader args, void* returnAddress, void* addressOfReturnAddress, AsmJsReturnStruct* asmReturn = nullptr);
+        _NOINLINE static Var InterpreterHelper(ScriptFunction* function, ArgumentReader args, void* returnAddress, void* addressOfReturnAddress, AsmJsReturnStruct* asmReturn = nullptr);
+#ifdef ENABLE_ASMJS
+        static void RunAsmJsInterpreterTrampoline(ScriptFunction* function, ArgumentReader args, void* returnAddress, void* addressOfReturnAddress, AsmJsReturnStruct* asmJsReturn);
+#endif
         static bool ShouldDoProfile(FunctionBody* executeFunction);
         static InterpreterStackFrame* CreateInterpreterStackFrameForGenerator(ScriptFunction* function, FunctionBody* executeFunction, JavascriptGenerator* generator, bool doProfile);
 
@@ -545,6 +658,10 @@ namespace Js
         void OP_CallAsmInternalCommon(ScriptFunction* function, RegSlot returnReg);
         void OP_CallAsmInternal(RegSlot funcReg, RegSlot returnReg);
         template <class T> void OP_I_AsmCall(const unaligned T* playout) { OP_CallAsmInternal(playout->Function, playout->Return); }
+        void OP_CallAsmInternalMulti(RegSlot funcReg, uint32 callSiteIndex);
+        template <class T> void OP_I_AsmCallMulti(const unaligned T* playout) { OP_CallAsmInternalMulti(playout->Function, (uint32)playout->Return); }
+        template <class T> void OP_UnpackMultiRet(const unaligned T* playout);
+        template <class T> void OP_I_WasmTailCall(const unaligned T* playout);
         void OP_ProfiledCallAsmInternal(RegSlot funcReg, RegSlot returnReg, ProfileId profileId);
         template <class T> void OP_ProfiledI_AsmCall(const unaligned T* playout) { OP_ProfiledCallAsmInternal(playout->Function, playout->Return, playout->profileId); }
 
@@ -768,6 +885,12 @@ namespace Js
         template <class T> inline void OP_LdAsmJsSlot(const unaligned T* playout );
         template <class T, typename T2> inline void OP_StSlotPrimitive(const unaligned T* playout);
         template <class T, typename T2> inline void OP_LdSlotPrimitive( const unaligned T* playout );
+        template <class T, typename T2> inline void OP_StExtSlotPrimitive(const unaligned T* playout);
+        template <class T, typename T2> inline void OP_LdExtSlotPrimitive(const unaligned T* playout);
+        template <class T> inline void OP_StSlotRef(const unaligned T* playout);
+        template <class T> inline void OP_LdSlotRef(const unaligned T* playout);
+        template <class T> inline void OP_StExtSlotRef(const unaligned T* playout);
+        template <class T> inline void OP_LdExtSlotRef(const unaligned T* playout);
         template <class T> inline void OP_LdArrGeneric   ( const unaligned T* playout );
         template <class T> inline void OP_LdArrWasm      ( const unaligned T* playout );
         template <class T> inline void OP_LdArrConstIndex( const unaligned T* playout );

@@ -160,6 +160,7 @@ private:
     Js::RegSlot             GetRegSlotFromFloatReg(Js::RegSlot srcFloatReg) {return GetRegSlotFromTypedReg(srcFloatReg, WAsmJs::FLOAT32);}
     Js::RegSlot             GetRegSlotFromDoubleReg(Js::RegSlot srcDoubleReg) {return GetRegSlotFromTypedReg(srcDoubleReg, WAsmJs::FLOAT64);}
     Js::RegSlot             GetRegSlotFromSimd128Reg(Js::RegSlot srcSimd128Reg) {return GetRegSlotFromTypedReg(srcSimd128Reg, WAsmJs::SIMD);}
+    Js::RegSlot             GetRegSlotFromRefReg(Js::RegSlot srcRefReg) {return GetRegSlotFromTypedReg(srcRefReg, WAsmJs::REF);}
 
     Js::RegSlot             GetRegSlotFromVarReg(Js::RegSlot srcVarReg);
     Js::OpCode              GetSimdOpcode(Js::OpCodeAsmJs asmjsOpcode);
@@ -220,6 +221,8 @@ private:
     IR::RegOpnd*            BuildTrapIfMinIntOverNegOne(IR::RegOpnd* src1Opnd, IR::RegOpnd* src2Opnd, uint32 offset);
 
     IR::Instr*              CreateSignExtendInstr(IR::Opnd* dst, IR::Opnd* src, IRType fromType);
+    IR::RegOpnd *           BuildLoadWasmInstanceState(uint32 offset);
+    void                    BuildWasmBulkMemoryOp(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot dstRegSlot, Js::RegSlot srcOrValRegSlot, Js::RegSlot lenRegSlot);
 
     JitArenaAllocator *     m_tempAlloc;
     JitArenaAllocator *     m_funcAlloc;
@@ -266,6 +269,7 @@ private:
 #define Long_Type Js::RegSlot
 #define Float_Type Js::RegSlot
 #define Double_Type Js::RegSlot
+#define Ref_Type Js::RegSlot
 #define IntConst_Type int
 #define LongConst_Type int64
 #define FloatConst_Type float

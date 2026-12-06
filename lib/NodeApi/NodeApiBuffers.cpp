@@ -638,6 +638,99 @@ napi_status IsBufferMarker(napi_env env, BufferState* st, JsValueRef value,
   return napi_ok;
 }
 
+// Apply optional host Buffer.prototype (services.buffer_ops.get_buffer_prototype)
+// to a newly created Uint8Array Buffer view before publishing.
+napi_status ApplyHostBufferPrototype(napi_env env, JsValueRef ta) {
+  nodeapi::NodeEnv* nenv = nullptr;
+  if (!nodeapi::LookupLiveEnvForOwner(static_cast<void*>(env), &nenv) ||
+      nenv == nullptr) {
+    return napi_invalid_arg;
+  }
+  if (nenv->services.buffer_ops.get_buffer_prototype == nullptr) {
+    return napi_ok;
+  }
+  JsValueRef (*get_proto)(void*, JsContextRef) =
+      nenv->services.buffer_ops.get_buffer_prototype;
+  void* host_ctx = nenv->host_ctx;
+  JsContextRef ctx = nenv->context;
+  JsValueRef proto = JS_INVALID_REFERENCE;
+  try {
+    proto = get_proto(host_ctx, ctx);
+  } catch (...) {
+    nodeapi::SetLastError(env, napi_generic_failure,
+                          "buffer_ops: get_buffer_prototype threw");
+    return napi_generic_failure;
+  }
+  bool has_exc = false;
+  if (JsHasException(&has_exc) == JsNoError && has_exc) {
+    nodeapi::SetLastError(env, napi_pending_exception,
+                          "buffer_ops: get_buffer_prototype threw JS exception");
+    return napi_pending_exception;
+  }
+  if (proto == JS_INVALID_REFERENCE) {
+    return napi_ok;
+  }
+  ScratchRoot protoRoot(proto);
+  JsErrorCode ec = JsSetPrototype(ta, proto);
+  if (ec != JsNoError) {
+    return MapJsError(env, ec, "buffer_ops: JsSetPrototype");
+  }
+  return napi_ok;
+}
+
+// Recognize whether `value` is a Buffer per Node.js Buffer::HasInstance /
+// napi_is_buffer semantics plus optional host buffer_ops.is_buffer hook:
+//   - Primitives are never Buffers.
+//   - When host supplies buffer_ops.is_buffer, call it (and also accept
+//     provider-marked Buffers created by sibling envs on the same context).
+//   - Otherwise, accept any Uint8Array (covering host Buffer subclasses built
+//     on Uint8Array, standard JS Uint8Arrays, and provider-created Buffers)
+//     as well as provider-marked Buffers.
+napi_status IsBufferValue(napi_env env, BufferState* st, JsValueRef value,
+                          bool* out) {
+  *out = false;
+  JsValueType t = JsUndefined;
+  JsErrorCode ec = JsGetValueType(value, &t);
+  if (ec != JsNoError) return MapJsError(env, ec, "is_buffer: type");
+  bool object_like = (t == JsObject || t == JsFunction || t == JsArray ||
+                     t == JsArrayBuffer || t == JsTypedArray ||
+                     t == JsDataView || t == JsError);
+  if (!object_like) return napi_ok;
+
+  nodeapi::NodeEnv* nenv = nullptr;
+  if (nodeapi::LookupLiveEnvForOwner(static_cast<void*>(env), &nenv) &&
+      nenv != nullptr && nenv->services.buffer_ops.is_buffer != nullptr) {
+    bool (*host_is_buf)(void*, JsContextRef, JsValueRef) =
+        nenv->services.buffer_ops.is_buffer;
+    void* host_ctx = nenv->host_ctx;
+    JsContextRef ctx = nenv->context;
+    bool host_res = false;
+    try {
+      host_res = host_is_buf(host_ctx, ctx, value);
+    } catch (...) {
+      nodeapi::SetLastError(env, napi_generic_failure,
+                            "is_buffer: host buffer_ops.is_buffer threw");
+      return napi_generic_failure;
+    }
+    if (host_res) {
+      *out = true;
+      return napi_ok;
+    }
+    return IsBufferMarker(env, st, value, out);
+  }
+
+  if (t == JsTypedArray) {
+    JsTypedArrayType ta_type = JsArrayTypeInt8;
+    if (JsGetTypedArrayInfo(value, &ta_type, nullptr, nullptr, nullptr) ==
+            JsNoError &&
+        ta_type == JsArrayTypeUint8) {
+      *out = true;
+      return napi_ok;
+    }
+  }
+  return IsBufferMarker(env, st, value, out);
+}
+
 }  // namespace
 
 void nodeapi_buffers_teardown(napi_env env) {
@@ -692,6 +785,8 @@ napi_status NAPI_CDECL napi_create_buffer(napi_env env, size_t length,
   if (ss != napi_ok) return ss;
   napi_status ms = MarkBuffer(env, st, ta);
   if (ms != napi_ok) return ms;
+  napi_status ps = ApplyHostBufferPrototype(env, ta);
+  if (ps != napi_ok) return ps;
   if (data != nullptr) {
     BYTE* storBuf = nullptr;
     unsigned int storLen = 0;
@@ -778,6 +873,8 @@ napi_status NAPI_CDECL napi_create_buffer_copy(napi_env env, size_t length,
   if (ss != napi_ok) return ss;
   napi_status ms = MarkBuffer(env, st, ta);
   if (ms != napi_ok) return ms;
+  napi_status ps = ApplyHostBufferPrototype(env, ta);
+  if (ps != napi_ok) return ps;
   napi_status rs = RootAndPublish(env, ta, result);
   if (rs != napi_ok) return rs;
   nodeapi::ClearLastError(env);
@@ -841,6 +938,8 @@ napi_status NAPI_CDECL napi_create_external_buffer(
   if (ss != napi_ok) return ss;
   napi_status ms = MarkBuffer(env, st, ta);
   if (ms != napi_ok) return ms;
+  napi_status ps = ApplyHostBufferPrototype(env, ta);
+  if (ps != napi_ok) return ps;
   // Attach the user's finalizer to the backing ArrayBuffer via the section 3.7
   // WrapRecord path (N3.2). Attaching to `ab` keeps `data` alive if the view
   // is GC'd while `buf.buffer` remains reachable, and survives detach.
@@ -931,6 +1030,8 @@ NAPI_EXTERN napi_status NAPI_CDECL node_api_create_buffer_from_arraybuffer(
   if (ss != napi_ok) return ss;
   napi_status ms = MarkBuffer(env, st, ta);
   if (ms != napi_ok) return ms;
+  napi_status ps = ApplyHostBufferPrototype(env, ta);
+  if (ps != napi_ok) return ps;
   napi_status rs = RootAndPublish(env, ta, result);
   if (rs != napi_ok) return rs;
   nodeapi::ClearLastError(env);
@@ -956,7 +1057,7 @@ napi_status NAPI_CDECL napi_is_buffer(napi_env env, napi_value value,
   napi_status ss = GetOrCreateState(env, &st);
   if (ss != napi_ok) return ss;
   bool isBuf = false;
-  napi_status s = IsBufferMarker(env, st, ToJs(value), &isBuf);
+  napi_status s = IsBufferValue(env, st, ToJs(value), &isBuf);
   if (s != napi_ok) return s;
   *result = isBuf;
   nodeapi::ClearLastError(env);
@@ -982,7 +1083,7 @@ napi_status NAPI_CDECL napi_get_buffer_info(napi_env env, napi_value value,
   napi_status ss = GetOrCreateState(env, &st);
   if (ss != napi_ok) return ss;
   bool isBuf = false;
-  napi_status ms = IsBufferMarker(env, st, ToJs(value), &isBuf);
+  napi_status ms = IsBufferValue(env, st, ToJs(value), &isBuf);
   if (ms != napi_ok) return ms;
   if (!isBuf) {
     nodeapi::SetLastError(env, napi_invalid_arg,

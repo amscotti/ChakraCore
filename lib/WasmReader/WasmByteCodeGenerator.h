@@ -214,16 +214,31 @@ namespace Wasm
 
         template<WasmOp wasmOp>
         PolymorphicEmitInfo EmitCall();
+        template<WasmOp wasmOp>
+        void EmitReturnCall();
         PolymorphicEmitInfo EmitIfElseExpr();
         void EmitBrTable();
         EmitInfo EmitDrop();
         EmitInfo EmitGrowMemory();
+        void EmitMemoryBulkOp(Js::OpCodeAsmJs op);
+        void EmitMemoryInit();
+        void EmitTableInit();
+        void EmitSegmentDrop(Js::OpCodeAsmJs op);
+        void EmitTableCopy();
+        EmitInfo EmitTableGet();
+        EmitInfo EmitTableSet();
+        EmitInfo EmitTableSize();
+        EmitInfo EmitTableGrow();
+        EmitInfo EmitTableFill();
+        EmitInfo EmitRefNull();
+        EmitInfo EmitRefIsNull();
+        EmitInfo EmitRefFunc();
         EmitInfo EmitGetLocal();
         EmitInfo EmitGetGlobal();
         EmitInfo EmitSetGlobal();
         EmitInfo EmitSetLocal(bool tee);
         void EmitReturnExpr(PolymorphicEmitInfo* explicitRetInfo = nullptr);
-        EmitInfo EmitSelect();
+        EmitInfo EmitSelect(bool isTyped = false);
         template<typename WriteFn>
         void WriteTypeStack(WriteFn fn) const;
         uint32 WriteTypeStackToString(_Out_writes_(maxlen) char16* out, uint32 maxlen) const;
@@ -240,6 +255,11 @@ namespace Wasm
         template<bool isStore, bool isAtomic>
         EmitInfo EmitMemAccess(WasmOp wasmOp, const WasmTypes::WasmType* signature, Js::ArrayBufferView::ViewType viewType);
         EmitInfo EmitSimdMemAccess(Js::OpCodeAsmJs op, const WasmTypes::WasmType* signature, Js::ArrayBufferView::ViewType viewType, uint8 dataWidth, bool isStore);
+        EmitInfo EmitSimdMemExtend(Js::ArrayBufferView::ViewType viewType, Js::OpCodeAsmJs extendOp);
+        EmitInfo EmitSimdMemSplat(Js::ArrayBufferView::ViewType viewType, Js::OpCodeAsmJs splatOp);
+        EmitInfo EmitSimdMemZero(Js::ArrayBufferView::ViewType viewType, Js::OpCodeAsmJs replaceOp);
+        EmitInfo EmitSimdMemLoadLane(Js::ArrayBufferView::ViewType viewType, Js::OpCodeAsmJs replaceOp);
+        EmitInfo EmitSimdMemStoreLane(Js::ArrayBufferView::ViewType viewType, Js::OpCodeAsmJs extractOp);
         EmitInfo EmitBinExpr(Js::OpCodeAsmJs op, const WasmTypes::WasmType* signature);
         EmitInfo EmitUnaryExpr(Js::OpCodeAsmJs op, const WasmTypes::WasmType* signature);
         EmitInfo EmitV128BitSelect();
@@ -286,10 +306,16 @@ namespace Wasm
 
         Js::ProfileId GetNextProfileId();
         bool IsValidating() const { return m_originalWriter == m_emptyWriter; }
+        uint32 RecordMultiRetCallSite(WasmSignature* calleeSignature, const PolymorphicEmitInfo& retInfo);
 
         ArenaAllocator m_alloc;
 
         bool isUnreachable;
+        bool m_callsMultiValue;
+        bool m_hasTailCall;
+#ifdef ENABLE_WASM_SIMD
+        bool m_hasSimdCall;
+#endif
         WasmLocal* m_locals;
 
         WasmFunctionInfo* m_funcInfo;
@@ -308,5 +334,7 @@ namespace Wasm
         Js::ProfileId currentProfileId;
         JsUtil::Stack<BlockInfo*> m_blockInfos;
         JsUtil::Stack<EmitInfo> m_evalStack;
+        JsUtil::List<Js::AsmJsFunctionInfo::WasmMultiRetCallSite, ArenaAllocator> m_multiRetCallSites;
+        JsUtil::List<Js::RegSlot, ArenaAllocator> m_multiRetDstRegs;
     };
 }

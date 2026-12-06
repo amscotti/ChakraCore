@@ -37,6 +37,16 @@ public:
     static uint32 ToNonWrappingUint32(Var val, ScriptContext * ctx);
     static void CheckSignature(ScriptContext * scriptContext, Wasm::WasmSignature * sig1, Wasm::WasmSignature * sig2);
     static uint GetSignatureSize();
+    static Var Int64ToBigIntHelper(int64 value, ScriptContext* scriptContext);
+    static int64 BigIntToInt64Helper(Var value, ScriptContext* scriptContext);
+
+    static Var ToWebAssemblyRefValue(Var val, Wasm::WasmTypes::WasmType type, ScriptContext* scriptContext);
+    static Var FromWebAssemblyRefValue(Var val, ScriptContext* scriptContext);
+    static Var DefaultWebAssemblyRefValue(Wasm::WasmTypes::WasmType type, ScriptContext* scriptContext);
+
+    static Var FromVarFuncRefHelper(Var value, ScriptContext* scriptContext);
+    static Var FromVarExternRefHelper(Var value, ScriptContext* scriptContext);
+    static Var RefToVarHelper(Var value, ScriptContext* scriptContext);
 
 private:
     static bool IsResponseObject(Var responseObject, ScriptContext* scriptContext);

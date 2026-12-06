@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -43,6 +44,11 @@ namespace Js
 
         int32 GrowInternal(uint32 deltaPages);
         static int32 GrowHelper(Js::WebAssemblyMemory * memory, uint32 deltaPages);
+
+        void MemoryCopyInternal(uint32 dst, uint32 src, uint32 len);
+        void MemoryFillInternal(uint32 dst, uint32 val, uint32 len);
+        static void MemoryCopyHelper(Js::WebAssemblyMemory * memory, uint32 dst, uint32 src, uint32 len);
+        static void MemoryFillHelper(Js::WebAssemblyMemory * memory, uint32 dst, uint32 val, uint32 len);
 
         static int GetOffsetOfArrayBuffer() { return offsetof(WebAssemblyMemory, m_buffer); }
 #if DBG

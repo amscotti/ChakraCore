@@ -84,72 +84,13 @@
 // scheduling through the host event loop; the provider keeps no internal
 // thread pool in v1.
 
+// Public C11 host API definitions live in include/nodeapi/chakra_nodeapi_host.h.
+// This compatibility wrapper delegates directly to it so internal provider TUs,
+// ch-nodeapi, and probes continue to compile seamlessly.
+
 #ifndef CHAKRA_NODEAPI_HOST_API_H_
 #define CHAKRA_NODEAPI_HOST_API_H_
 
-#include "js_native_api.h" /* napi_env, napi_value (NAPI_VERSION=10) */
-#include "node_api_types.h" /* napi_addon_register_func (register ABI) */
-#include "ChakraCommon.h" /* JsRuntimeHandle, JsContextRef */
-
-/* The host's libuv loop, injected opaquely. Never include <uv.h> here. */
-struct uv_loop_s;
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-typedef struct chakra_nodeapi_host_services {
-  /* Async work / TSFN scheduling. post_task queues fn(arg) on the env
-   * thread; post_work runs execute(arg) off-thread then post_task(complete,
-   * arg). post_task tasks run in FIFO posting order (TSFN graceful
-   * drain-before-finalize relies on it; finalize is still correct in
-   * any order via its defensive abort). Return false = cannot accept.
-   * NULL = service absent. */
-  bool (*post_task)(void* host_ctx, void (*fn)(void*), void* arg);
-  bool (*post_work)(void* host_ctx, void (*execute)(void*),
-                    void (*complete)(void*), void* arg);
-  void (*cancel_work)(void* host_ctx, void* arg); /* best effort */
-  void (*ref_loop)(void* host_ctx); /* TSFN keep-alive */
-  void (*unref_loop)(void* host_ctx);
-  /* NULL = abort policy (napi_fatal_error / uncaught). */
-  void (*fatal_exception)(void* host_ctx, napi_value exc);
-  struct uv_loop_s* uv_loop; /* NULL = no uv */
-  /* When true, the host manages JsSetPromiseContinuationCallback (including
-   * pre-create installs) and the provider must not overwrite it during env
-   * creation or clear it on teardown. */
-  bool host_manages_promise_queue;
-} chakra_nodeapi_host_services;
-
-/* Create an env for (runtime, context) owned by the calling thread.
- * `module_filename` may be NULL (the provider keeps its own copy).
- * `services` may be NULL (equivalent to all-NULL fields).
- * The env defaults `module_api_version` to 8 (for direct C++ probes without
- * negotiation); the provider supports up to version 10 and the host
- * resolves the addon's node_api_module_get_api_version_v1 (absent => 8),
- * rejects requests < 1 or > 10 before calling this, and calls
- * chakra_nodeapi_set_module_api_version(env, version) after create.
- * Returns NULL on failure (host must treat as fatal, not pass onward).
- * The runtime/context must outlive the env; the env never disposes them. */
-napi_env chakra_nodeapi_create_env(JsRuntimeHandle runtime,
-                                   JsContextRef context,
-                                   const char* module_filename,
-                                   const chakra_nodeapi_host_services* services,
-                                   void* host_ctx);
-
-/* Record the negotiated Node-API module API version (1 <= version <= 10)
- * on a live Alive env on the owner thread. Returns napi_invalid_arg on
- * NULL/dead/wrong-thread/non-Alive env or out-of-range version (recording
- * SetLastError when live on the owner thread in Alive/Closing). */
-napi_status chakra_nodeapi_set_module_api_version(napi_env env,
-                                                   int32_t version);
-
-/* Destroy per the section 3.6 state machine. Must be called on the env thread,
- * before JsDisposeRuntime, with no provider call in flight. Runs cleanup
- * hooks, finalizers, refs/scopes teardown, then frees NodeEnv. */
-void chakra_nodeapi_destroy_env(napi_env env);
-
-#ifdef __cplusplus
-} /* extern "C" */
-#endif
+#include "chakra_nodeapi_host.h"
 
 #endif /* CHAKRA_NODEAPI_HOST_API_H_ */

@@ -25,7 +25,8 @@ enum SCATypeId
     SCA_StringValue = 8,
     SCA_Int64Value = 9,
     SCA_Uint64Value = 10,
-    SCA_LastPrimitive = SCA_Uint64Value,
+    SCA_BigIntValue = 11,
+    SCA_LastPrimitive = SCA_BigIntValue,
     SCA_BooleanTrueObject = 21,
     SCA_BooleanFalseObject = 22,
     SCA_DateObject = 23,
@@ -34,6 +35,7 @@ enum SCATypeId
     SCA_RegExpObject = 26,
     SCA_Object = 27,
     SCA_Transferable = 28,
+    SCA_BigIntObject = 29,
     SCA_DenseArray = 50,
     SCA_SparseArray = 51,
     SCA_CanvasPixelArray = 52,
@@ -49,6 +51,8 @@ enum SCATypeId
     SCA_DataView = 69,
     SCA_Uint8ClampedArray = 70,
     SCA_Float16Array = 71,
+    SCA_BigInt64Array = 72,
+    SCA_BigUint64Array = 73,
     SCA_TypedArrayMin = SCA_Int8Array,
     SCA_TypedArrayMax = SCA_Float64Array,
     SCA_Map = 80,
@@ -72,7 +76,7 @@ typedef unsigned int scaposition_t;
 #define SCA_PROPERTY_TERMINATOR 0xFFFFFFFF
 #define IsSCAPrimitive(scaTypeId) ((scaTypeId) <= SCA_LastPrimitive)
 #define IsSCAHostObject(scaTypeId) ((scaTypeId) >= SCA_FirstHostObject)
-#define IsSCATypedArray(scaTypeId) ((scaTypeId) == SCA_Uint8ClampedArray || (scaTypeId) == SCA_Float16Array || ((scaTypeId) >= SCA_TypedArrayMin && (scaTypeId) <= SCA_TypedArrayMax))
+#define IsSCATypedArray(scaTypeId) ((scaTypeId) == SCA_Uint8ClampedArray || (scaTypeId) == SCA_Float16Array || (scaTypeId) == SCA_BigInt64Array || (scaTypeId) == SCA_BigUint64Array || ((scaTypeId) >= SCA_TypedArrayMin && (scaTypeId) <= SCA_TypedArrayMax))
 #define FACILITY_SCA            FACILITY_ITF
 #define E_SCA_UNSUPPORTED       MAKE_HRESULT(SEVERITY_ERROR, FACILITY_SCA, 0x1000)
 #define E_SCA_NEWVERSION        MAKE_HRESULT(SEVERITY_ERROR, FACILITY_SCA, 0x1001)

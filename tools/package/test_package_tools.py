@@ -45,6 +45,61 @@ def make_dummy_file(path, content=b"dummy content", mode=0o644):
     os.chmod(path, mode)
 
 
+def populate_dummy_sdk_metadata(prefix, is_windows=False, is_darwin=False):
+    if is_windows:
+        core_libs = "Libs: -L${libdir} -lChakraCore\nLibs.private: -licuuc -licuin -lkernel32\n"
+        napi_libs = "Libs: -L${libdir} -lChakraNodeApi\nLibs.private: -lkernel32\n"
+    elif is_darwin:
+        core_libs = "Libs: -L${libdir} -Wl,-rpath,${libdir} -lChakraCore\nLibs.private: -framework CoreFoundation -licuuc -licui18n -licudata -lc++ -lpthread -lm\n"
+        napi_libs = "Libs: -L${libdir} -Wl,-rpath,${libdir} -lChakraNodeApi\nLibs.private: -lc++ -lpthread -lm\n"
+    else:
+        core_libs = "Libs: -L${libdir} -Wl,-rpath,${libdir} -lChakraCore\nLibs.private: -licuuc -licui18n -licudata -lpthread -ldl -lm\n"
+        napi_libs = "Libs: -L${libdir} -Wl,-rpath,${libdir} -lChakraNodeApi\nLibs.private: -lpthread -ldl -lm\n"
+    make_dummy_file(
+        os.path.join(prefix, "lib", "pkgconfig", "chakracore.pc"),
+        (
+            "prefix=${pcfiledir}/../..\n"
+            "exec_prefix=${prefix}\n"
+            "libdir=${exec_prefix}/lib\n"
+            "includedir=${prefix}/include\n\n"
+            "Name: ChakraCore\n"
+            "Description: ChakraCore JavaScript Engine\n"
+            "Version: 1.13.0\n"
+            "Cflags: -I${includedir}\n"
+            + core_libs
+        ).encode("ascii"),
+        0o644,
+    )
+    make_dummy_file(
+        os.path.join(prefix, "lib", "pkgconfig", "chakracore-nodeapi.pc"),
+        (
+            "prefix=${pcfiledir}/../..\n"
+            "exec_prefix=${prefix}\n"
+            "libdir=${exec_prefix}/lib\n"
+            "includedir=${prefix}/include\n\n"
+            "Name: ChakraCore Node-API\n"
+            "Description: ChakraCore Node-API v10 Provider\n"
+            "Version: 1.13.0\n"
+            "Requires: chakracore = 1.13.0\n"
+            "Cflags: -DNAPI_VERSION=10 -I${includedir} -I${includedir}/nodeapi\n"
+            + napi_libs
+        ).encode("ascii"),
+        0o644,
+    )
+    make_dummy_file(
+        os.path.join(prefix, "lib", "cmake", "ChakraCore", "ChakraCoreConfig.cmake"),
+        (
+            "get_filename_component(_CHAKRACORE_PREFIX \"${CMAKE_CURRENT_LIST_DIR}/../../..\" ABSOLUTE)\n"
+            "add_library(ChakraCore::ChakraCore SHARED IMPORTED)\n"
+            "add_library(ChakraCore::NodeApi SHARED IMPORTED)\n"
+            "set_target_properties(ChakraCore::NodeApi PROPERTIES INTERFACE_COMPILE_DEFINITIONS \"NAPI_VERSION=10\")\n"
+            "unset(_CHAKRACORE_PREFIX)\n"
+            "set(ChakraCore_FOUND TRUE)\n"
+        ).encode("ascii"),
+        0o644,
+    )
+
+
 class PackagingToolsTest(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.mkdtemp(prefix="chakra-pkg-test-")
@@ -68,20 +123,22 @@ class PackagingToolsTest(unittest.TestCase):
         # Fake repo-root headers (decoy: build_package must NEVER fall back here)
         make_dummy_file(os.path.join(self.repo_root, "lib", "Jsrt", "ChakraCore.h"), b"// repo ChakraCore.h\n")
         make_dummy_file(os.path.join(self.repo_root, "lib", "Jsrt", "ChakraCommon.h"), b"// repo ChakraCommon.h\n")
+        make_dummy_file(os.path.join(self.repo_root, "lib", "Jsrt", "ChakraCommonWindows.h"), b"// repo ChakraCommonWindows.h\n")
+        make_dummy_file(os.path.join(self.repo_root, "lib", "Jsrt", "ChakraCoreWindows.h"), b"// repo ChakraCoreWindows.h\n")
         make_dummy_file(os.path.join(self.repo_root, "lib", "Jsrt", "ChakraDebug.h"), b"// repo ChakraDebug.h\n")
         make_dummy_file(os.path.join(self.repo_root, "lib", "Common", "ChakraCoreVersion.h"),
                         b"#define CHAKRA_CORE_MAJOR_VERSION 1\n#define CHAKRA_CORE_MINOR_VERSION 13\n#define CHAKRA_CORE_PATCH_VERSION 0\n")
 
         # Fake repo-root Node-API headers (decoy: must come from prefix only)
-        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h"):
+        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h"):
             make_dummy_file(os.path.join(self.repo_root, "include", "nodeapi", nh),
                             "// repo {}\n".format(nh).encode("ascii"))
 
-        # Populate prefix headers (all 4 Chakra headers + all 4 Node-API headers)
-        for hname in ("ChakraCore.h", "ChakraCommon.h", "ChakraDebug.h", "ChakraCoreVersion.h"):
+        # Populate prefix headers (all 6 Chakra headers + all 5 Node-API headers)
+        for hname in ("ChakraCore.h", "ChakraCommon.h", "ChakraCommonWindows.h", "ChakraCoreWindows.h", "ChakraDebug.h", "ChakraCoreVersion.h"):
             make_dummy_file(os.path.join(self.prefix, "include", hname),
                             "// prefix {}\n".format(hname).encode("ascii"))
-        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h"):
+        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h"):
             make_dummy_file(os.path.join(self.prefix, "include", "nodeapi", nh),
                             "// prefix {}\n".format(nh).encode("ascii"))
 
@@ -102,6 +159,7 @@ class PackagingToolsTest(unittest.TestCase):
         make_dummy_file(os.path.join(self.prefix, "bin", "ch-nodeapi"), fake_ch_nodeapi_script, 0o755)
         make_dummy_file(os.path.join(self.prefix, "lib", self.core_lib), b"fake_core_lib", 0o755)
         make_dummy_file(os.path.join(self.prefix, "lib", self.nodeapi_lib), b"fake_nodeapi_lib", 0o755)
+        populate_dummy_sdk_metadata(self.prefix, is_darwin=is_darwin)
 
     def tearDown(self):
         shutil.rmtree(self.tmpdir)
@@ -268,12 +326,13 @@ class PackagingToolsTest(unittest.TestCase):
         make_dummy_file(os.path.join(win_prefix, "lib", "libChakraNodeApi.dll"), b"MZnodeapi", 0o755)
         make_dummy_file(os.path.join(win_prefix, "lib", "ChakraCore.lib"), b"!<arch>\ncore", 0o755)
         make_dummy_file(os.path.join(win_prefix, "lib", "libChakraNodeApi.lib"), b"!<arch>\nnodeapi", 0o755)
-        for hname in ("ChakraCore.h", "ChakraCommon.h", "ChakraDebug.h", "ChakraCoreVersion.h"):
+        for hname in ("ChakraCore.h", "ChakraCommon.h", "ChakraCommonWindows.h", "ChakraCoreWindows.h", "ChakraDebug.h", "ChakraCoreVersion.h"):
             make_dummy_file(os.path.join(win_prefix, "include", hname),
                             "// win {}\n".format(hname).encode("ascii"))
-        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h"):
+        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h"):
             make_dummy_file(os.path.join(win_prefix, "include", "nodeapi", nh),
                             "// win {}\n".format(nh).encode("ascii"))
+        populate_dummy_sdk_metadata(win_prefix, is_windows=True)
 
         out_pkg = os.path.join(self.out_dir, "win_pkg")
         rc = build_package.main([
@@ -299,12 +358,18 @@ class PackagingToolsTest(unittest.TestCase):
             "lib/libChakraNodeApi.lib",
             "include/ChakraCore.h",
             "include/ChakraCommon.h",
+            "include/ChakraCommonWindows.h",
+            "include/ChakraCoreWindows.h",
             "include/ChakraDebug.h",
             "include/ChakraCoreVersion.h",
             "include/nodeapi/js_native_api.h",
             "include/nodeapi/js_native_api_types.h",
             "include/nodeapi/node_api.h",
             "include/nodeapi/node_api_types.h",
+            "include/nodeapi/chakra_nodeapi_host.h",
+            "lib/pkgconfig/chakracore.pc",
+            "lib/pkgconfig/chakracore-nodeapi.pc",
+            "lib/cmake/ChakraCore/ChakraCoreConfig.cmake",
             "LICENSE.txt",
             "THIRD-PARTY-NOTICES.txt",
             "README.md",
@@ -341,12 +406,13 @@ class PackagingToolsTest(unittest.TestCase):
         make_dummy_file(os.path.join(win_prefix, "bin", "libChakraNodeApi.dll"), b"MZnodeapi", 0o755)
         make_dummy_file(os.path.join(win_prefix, "lib", "ChakraCore.lib"), b"!<arch>\ncore", 0o755)
         make_dummy_file(os.path.join(win_prefix, "lib", "libChakraNodeApi.lib"), b"!<arch>\nnodeapi", 0o755)
-        for hname in ("ChakraCore.h", "ChakraCommon.h", "ChakraDebug.h", "ChakraCoreVersion.h"):
+        for hname in ("ChakraCore.h", "ChakraCommon.h", "ChakraCommonWindows.h", "ChakraCoreWindows.h", "ChakraDebug.h", "ChakraCoreVersion.h"):
             make_dummy_file(os.path.join(win_prefix, "include", hname),
                             "// win {}\n".format(hname).encode("ascii"))
-        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h"):
+        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h"):
             make_dummy_file(os.path.join(win_prefix, "include", "nodeapi", nh),
                             "// win {}\n".format(nh).encode("ascii"))
+        populate_dummy_sdk_metadata(win_prefix, is_windows=True)
 
         staging_dir = os.path.join(self.out_dir, "chakracore-1.13.0-windows-x64-smoke")
         build_package.stage_package(win_prefix, staging_dir, self.repo_root, "1.13.0", "windows-x64")
@@ -435,11 +501,13 @@ class PackagingToolsTest(unittest.TestCase):
         # Missing both --prefix and --profile fails loudly.
         self.assertEqual(build_package.main(["--repo-root", self.repo_root]), 2)
 
-        # Remove Node-API lib + ChakraDebug.h + node_api_types.h from self.prefix;
-        # decoys in repo_root/out/release-shared, lib/Jsrt, include/nodeapi must NOT rescue it.
+        # Remove Node-API lib + ChakraDebug.h + ChakraCommonWindows.h + node_api_types.h + chakra_nodeapi_host.h
+        # from self.prefix; decoys in repo_root/out/release-shared, lib/Jsrt, include/nodeapi must NOT rescue it.
         os.remove(os.path.join(self.prefix, "lib", self.nodeapi_lib))
         os.remove(os.path.join(self.prefix, "include", "ChakraDebug.h"))
+        os.remove(os.path.join(self.prefix, "include", "ChakraCommonWindows.h"))
         os.remove(os.path.join(self.prefix, "include", "nodeapi", "node_api_types.h"))
+        os.remove(os.path.join(self.prefix, "include", "nodeapi", "chakra_nodeapi_host.h"))
 
         with self.assertRaises(RuntimeError) as ctx:
             build_package.stage_package(
@@ -449,7 +517,9 @@ class PackagingToolsTest(unittest.TestCase):
         msg = str(ctx.exception)
         self.assertIn(self.nodeapi_lib, msg)
         self.assertIn("include/ChakraDebug.h", msg)
+        self.assertIn("include/ChakraCommonWindows.h", msg)
         self.assertIn("include/nodeapi/node_api_types.h", msg)
+        self.assertIn("include/nodeapi/chakra_nodeapi_host.h", msg)
 
         self.assertEqual(build_package.main([
             "--prefix", self.prefix,
@@ -471,12 +541,13 @@ class PackagingToolsTest(unittest.TestCase):
         os.makedirs(os.path.join(macho_prefix, "include", "nodeapi"))
         os.makedirs(src_dir)
 
-        for hname in ("ChakraCore.h", "ChakraCommon.h", "ChakraDebug.h", "ChakraCoreVersion.h"):
+        for hname in ("ChakraCore.h", "ChakraCommon.h", "ChakraCommonWindows.h", "ChakraCoreWindows.h", "ChakraDebug.h", "ChakraCoreVersion.h"):
             make_dummy_file(os.path.join(macho_prefix, "include", hname),
                             "// macho {}\n".format(hname).encode("ascii"))
-        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h"):
+        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h"):
             make_dummy_file(os.path.join(macho_prefix, "include", "nodeapi", nh),
                             "// macho {}\n".format(nh).encode("ascii"))
+        populate_dummy_sdk_metadata(macho_prefix, is_darwin=True)
         make_dummy_file(os.path.join(macho_prefix, ".profile"), b"jit\n")
 
         core_c = os.path.join(src_dir, "core.c")
@@ -663,9 +734,9 @@ def _make_fake_pkg_tree(td, profile="jit", is_darwin=True, is_windows=False):
          b"#define CHAKRA_CORE_MAJOR_VERSION 1\n#define CHAKRA_CORE_MINOR_VERSION 13\n#define CHAKRA_CORE_PATCH_VERSION 0\n"),
     ):
         make_dummy_file(os.path.join(repo_root, fn), data)
-    for hname in ("ChakraCore.h", "ChakraCommon.h", "ChakraDebug.h", "ChakraCoreVersion.h"):
+    for hname in ("ChakraCore.h", "ChakraCommon.h", "ChakraCommonWindows.h", "ChakraCoreWindows.h", "ChakraDebug.h", "ChakraCoreVersion.h"):
         make_dummy_file(os.path.join(prefix, "include", hname), "// {}\n".format(hname).encode("ascii"))
-    for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h"):
+    for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h"):
         make_dummy_file(os.path.join(prefix, "include", "nodeapi", nh), "// {}\n".format(nh).encode("ascii"))
     make_dummy_file(os.path.join(prefix, ".profile"), (profile + "\n").encode("ascii"))
     if is_windows:
@@ -681,6 +752,7 @@ def _make_fake_pkg_tree(td, profile="jit", is_darwin=True, is_windows=False):
         make_dummy_file(os.path.join(prefix, "bin", "ch-nodeapi"), b"#!/bin/sh\necho 'hello: world'\n", 0o755)
         make_dummy_file(os.path.join(prefix, "lib", "libChakraCore." + ext), b"dummy-core", 0o755)
         make_dummy_file(os.path.join(prefix, "lib", "libChakraNodeApi." + ext), b"dummy-napi", 0o755)
+    populate_dummy_sdk_metadata(prefix, is_windows=is_windows, is_darwin=is_darwin)
     return repo_root, prefix
 
 
@@ -834,6 +906,83 @@ class TestWave2RpathAndIcu(unittest.TestCase):
             with self.assertRaises(RuntimeError) as cm:
                 test_package._run_subprocess(["ch", "--version"], timeout=0.5)
         self.assertIn("timed out", str(cm.exception))
+
+    def test_sdk_metadata_negative_controls_and_pkgconfig(self):
+        with tempfile.TemporaryDirectory(prefix="chakra-sdk-meta-") as td:
+            repo_root, prefix = _make_fake_pkg_tree(td, profile="test", is_darwin=(sys.platform == "darwin"))
+            # Removing a required .pc file fails staging loudly.
+            pc_path = os.path.join(prefix, "lib", "pkgconfig", "chakracore-nodeapi.pc")
+            with open(pc_path, "rb") as pf:
+                saved_pc = pf.read()
+            os.remove(pc_path)
+            with self.assertRaises(RuntimeError) as ctx:
+                build_package.stage_package(prefix, os.path.join(td, "fail_stage"), repo_root, "1.13.0", "darwin-arm64")
+            self.assertIn("lib/pkgconfig/chakracore-nodeapi.pc", str(ctx.exception))
+
+            # Restore and verify full roundtrip + relocatable pkg-config validation.
+            make_dummy_file(pc_path, saved_pc, 0o644)
+            staging = os.path.join(td, "ok_stage")
+            build_package.stage_package(prefix, staging, repo_root, "1.13.0", "darwin-arm64")
+            ok, errs = verify_package.verify_extracted_dir(staging)
+            self.assertTrue(ok, errs)
+
+            pkg_config = shutil.which("pkg-config")
+            if pkg_config and os.name != "nt":
+                pc_env = os.environ.copy()
+                pc_env["PKG_CONFIG_PATH"] = os.path.join(staging, "lib", "pkgconfig")
+                res = subprocess.run(
+                    [pkg_config, "--cflags", "--libs", "chakracore-nodeapi"],
+                    env=pc_env, capture_output=True, text=True, check=True,
+                )
+                self.assertIn("-DNAPI_VERSION=10", res.stdout)
+                self.assertIn("-lChakraNodeApi", res.stdout)
+                self.assertIn("-lChakraCore", res.stdout)
+                inc_dirs = [os.path.normpath(tok[2:]) for tok in res.stdout.split() if tok.startswith("-I")]
+                self.assertIn(os.path.normpath(os.path.join(staging, "include", "nodeapi")), inc_dirs)
+
+            # Negative control: hardcoded host path in .pc fails verify_package.
+            staged_pc = os.path.join(staging, "lib", "pkgconfig", "chakracore.pc")
+            with open(staged_pc, "ab") as f:
+                f.write(b"# /Users/leak/path\n")
+            # Update manifest sha/size so only the content check triggers.
+            mpath = os.path.join(staging, "MANIFEST.json")
+            with open(mpath, "r", encoding="utf-8") as mf:
+                mdata = json.load(mf)
+            for rec in mdata["files"]:
+                if rec["path"] == "lib/pkgconfig/chakracore.pc":
+                    rec["size"] = os.path.getsize(staged_pc)
+                    rec["sha256"] = build_package.compute_sha256(staged_pc)
+            with open(mpath, "w", encoding="utf-8") as mf:
+                json.dump(mdata, mf, indent=2, sort_keys=True)
+            ok_bad, errs_bad = verify_package.verify_extracted_dir(staging)
+            self.assertFalse(ok_bad)
+            self.assertTrue(any("non-relocatable host path" in e for e in errs_bad), errs_bad)
+
+    def test_consumer_c11_smoke_mocked_flow(self):
+        with tempfile.TemporaryDirectory(prefix="chakra-c11-mock-") as td:
+            repo_root, prefix = _make_fake_pkg_tree(td, profile="test", is_darwin=(sys.platform == "darwin"))
+            staging = os.path.join(td, "stage")
+            build_package.stage_package(prefix, staging, repo_root, "1.13.0", "darwin-arm64")
+
+            calls = []
+
+            def fake_run(cmd, **kwargs):
+                _ = kwargs
+                calls.append(cmd)
+                if os.path.basename(cmd[0]) == "pkg-config":
+                    return mock.Mock(
+                        returncode=0,
+                        stdout="-DNAPI_VERSION=10 -I{0}/include -I{0}/include/nodeapi -L{0}/lib -lChakraNodeApi -lChakraCore\n".format(staging),
+                        stderr="",
+                    )
+                if "-std=c11" in cmd:
+                    return mock.Mock(returncode=0, stdout="", stderr="")
+                return mock.Mock(returncode=0, stdout="consumer-smoke:PASS version=1.13.0 napi=10\n", stderr="")
+
+            with mock.patch.object(test_package.subprocess, "run", side_effect=fake_run), \
+                    mock.patch.object(test_package, "_find_c_compiler", return_value=["clang"]):
+                self.assertTrue(test_package.run_consumer_c11_smoke_test(staging, is_windows=False))
+            self.assertTrue(any("-std=c11" in c and "-Wstrict-prototypes" in c for c in calls), calls)
 
 
 if __name__ == "__main__":

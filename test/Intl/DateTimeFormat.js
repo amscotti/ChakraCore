@@ -346,12 +346,12 @@ const tests = [
             // ICU ~55 formats GMT-like time zones as GMT, but ICU ~60 formats them as UTC
             const UTCshort = WScript.Platform.ICU_VERSION >= 59 ? "UTC" : "GMT";
             const UTClong = WScript.Platform.ICU_VERSION >= 59 ? "Coordinated Universal Time" : "GMT";
-            test(newYears, "GMT", UTCshort, UTClong, "UTC");
-            test(newYears, "Etc/GMT", UTCshort, UTClong, "UTC");
-            test(newYears, "Etc/UTC", UTCshort, UTClong, "UTC");
-            test(newYears, "Etc/UCT", UTCshort, UTClong, "UTC");
+            test(newYears, "GMT", UTCshort, UTClong, "GMT");
+            test(newYears, "Etc/GMT", UTCshort, UTClong, "Etc/GMT");
+            test(newYears, "Etc/UTC", UTCshort, UTClong, "Etc/UTC");
+            test(newYears, "Etc/UCT", UTCshort, UTClong, "Etc/UCT");
 
-            test(newYears, "US/Pacific", "PST", "Pacific Standard Time", "America/Los_Angeles");
+            test(newYears, "US/Pacific", "PST", "Pacific Standard Time", "US/Pacific");
             test(newYears, "Etc/GMT-2", "GMT+2", "GMT+02:00", "Etc/GMT-2");
 
             test(newYears, "America/New_York", "EST", "Eastern Standard Time", "America/New_York");
@@ -386,18 +386,17 @@ const tests = [
                     latn: "2561",
                     thai: "๒๕๖๑",
                 },
-                // TODO(jahorto): investigate chinese and dangi calendars - Microsoft/ChakraCore#4885
                 chinese: {
-                    latn: "35",
-                    thai: "๓๕",
+                    latn: "2018",
+                    thai: "๒๐๑๘",
                 },
                 coptic: {
                     latn: "1734",
                     thai: "๑๗๓๔",
                 },
                 dangi: {
-                    latn: "35",
-                    thai: "๓๕",
+                    latn: "2018",
+                    thai: "๒๐๑๘",
                 },
                 ethioaa: {
                     latn: "7510",
@@ -474,7 +473,7 @@ const tests = [
                 assertFormat(fmt.format(d), fmt, d);
                 assert.areEqual(
                     expected,
-                    fmt.formatToParts(d).filter((part) => part.type === "year")[0].value,
+                    fmt.formatToParts(d).filter((part) => part.type === "year" || part.type === "relatedYear")[0].value,
                     `${langtag} did not produce the correct year`
                 );
             }
@@ -515,6 +514,109 @@ const tests = [
 
             assert.doesNotThrow(() => dtf.format(8.64e15), "Formatting the end of ES time");
             assert.throws(() => dtf.format(8.64e15 + 1), RangeError, "Formatting a time after the end of ES time");
+        }
+    },
+    {
+        name: "Modern ECMA-402 DateTimeFormat options and range formatting",
+        body() {
+            if (isWinGlob) {
+                return;
+            }
+
+            const d1 = new Date(Date.UTC(2024, 0, 15, 9, 5, 7, 123));
+            const d2 = new Date(Date.UTC(2024, 0, 17, 14, 30, 0, 0));
+
+            // dateStyle / timeStyle and conflict checks
+            for (const style of ["full", "long", "medium", "short"]) {
+                const ds = new Intl.DateTimeFormat("en-US", { dateStyle: style, timeZone: "UTC" });
+                assert.areEqual(style, ds.resolvedOptions().dateStyle);
+                assert.isUndefined(ds.resolvedOptions().timeStyle);
+                assert.isUndefined(ds.resolvedOptions().year);
+                assert.isTrue(ds.format(d1).length > 0);
+
+                const ts = new Intl.DateTimeFormat("en-US", { timeStyle: style, timeZone: "UTC" });
+                assert.areEqual(style, ts.resolvedOptions().timeStyle);
+                assert.isUndefined(ts.resolvedOptions().dateStyle);
+                assert.isUndefined(ts.resolvedOptions().hour);
+                assert.isTrue(ts.format(d1).length > 0);
+            }
+            assert.throws(() => new Intl.DateTimeFormat("en-US", { dateStyle: "short", year: "numeric" }), TypeError);
+            assert.throws(() => new Intl.DateTimeFormat("en-US", { timeStyle: "short", hour: "numeric" }), TypeError);
+            assert.throws(() => d1.toLocaleDateString("en-US", { timeStyle: "short" }), TypeError);
+            assert.throws(() => d1.toLocaleTimeString("en-US", { dateStyle: "short" }), TypeError);
+
+            // dayPeriod
+            for (const dp of ["narrow", "short", "long"]) {
+                const fmt = new Intl.DateTimeFormat("en", { hour: "numeric", dayPeriod: dp, timeZone: "UTC" });
+                assert.areEqual(dp, fmt.resolvedOptions().dayPeriod);
+                assert.isTrue(fmt.formatToParts(d1).some((p) => p.type === "dayPeriod" && p.value.length > 0));
+            }
+            const dpOnly = new Intl.DateTimeFormat("en", { dayPeriod: "long", timeZone: "UTC" });
+            assert.areEqual("in the morning", dpOnly.format(d1));
+
+            // fractionalSecondDigits
+            for (const fsd of [1, 2, 3]) {
+                const fmt = new Intl.DateTimeFormat("en-US", { second: "2-digit", fractionalSecondDigits: fsd, timeZone: "UTC" });
+                assert.areEqual(fsd, fmt.resolvedOptions().fractionalSecondDigits);
+                const frac = fmt.formatToParts(d1).find((p) => p.type === "fractionalSecond");
+                assert.isNotUndefined(frac);
+                assert.areEqual(fsd, frac.value.length);
+            }
+            assert.throws(() => new Intl.DateTimeFormat("en-US", { fractionalSecondDigits: 0 }), RangeError);
+            assert.throws(() => new Intl.DateTimeFormat("en-US", { fractionalSecondDigits: 4 }), RangeError);
+
+            // timeZoneName (all 6 values) and UTC offset timezones
+            for (const tzn of ["short", "long", "shortOffset", "longOffset", "shortGeneric", "longGeneric"]) {
+                const fmt = new Intl.DateTimeFormat("en-US", { hour: "numeric", timeZone: "America/New_York", timeZoneName: tzn });
+                assert.areEqual(tzn, fmt.resolvedOptions().timeZoneName);
+                assert.isTrue(fmt.formatToParts(d1).some((p) => p.type === "timeZoneName" && p.value.length > 0));
+            }
+            assert.areEqual("+05:30", new Intl.DateTimeFormat("en-US", { timeZone: "+05:30" }).resolvedOptions().timeZone);
+            assert.areEqual("-04:00", new Intl.DateTimeFormat("en-US", { timeZone: "-0400" }).resolvedOptions().timeZone);
+            assert.areEqual("+00:00", new Intl.DateTimeFormat("en-US", { timeZone: "-00:00" }).resolvedOptions().timeZone);
+            assert.throws(() => new Intl.DateTimeFormat("en-US", { timeZone: "+24:00" }), RangeError);
+            assert.throws(() => new Intl.DateTimeFormat("en-US", { timeZone: "+05:60" }), RangeError);
+            assert.throws(() => new Intl.DateTimeFormat("en-US", { timeZone: "+05:30:00" }), RangeError);
+
+            // formatRange / formatRangeToParts
+            const rf = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
+            const rangeStr = rf.formatRange(d1, d2);
+            const rangeParts = rf.formatRangeToParts(d1, d2);
+            assert.areEqual(rangeStr, rangeParts.map((p) => p.value).join(""));
+            assert.isTrue(rangeParts.some((p) => p.source === "startRange"));
+            assert.isTrue(rangeParts.some((p) => p.source === "endRange"));
+            const eqParts = rf.formatRangeToParts(d1, d1);
+            assert.isTrue(eqParts.every((p) => p.source === "shared"));
+            assert.areEqual(rf.format(d1), rf.formatRange(d1, d1));
+            assert.throws(() => rf.formatRange(undefined, d2), TypeError);
+            assert.throws(() => rf.formatRange(d1, undefined), TypeError);
+            assert.throws(() => rf.formatRange(NaN, d2), RangeError);
+            assert.throws(() => rf.formatRange(d1, NaN), RangeError);
+
+            // Date.prototype.toLocale{,Date,Time}String edge cases
+            assert.areEqual("Invalid Date", new Date(NaN).toLocaleString("en-US"));
+            assert.areEqual("Invalid Date", new Date(NaN).toLocaleDateString("en-US"));
+            assert.areEqual("Invalid Date", new Date(NaN).toLocaleTimeString("en-US"));
+            assert.throws(() => Date.prototype.toLocaleString.call({}), TypeError);
+            assert.throws(() => Date.prototype.toLocaleDateString.call({}), TypeError);
+            assert.throws(() => Date.prototype.toLocaleTimeString.call({}), TypeError);
+
+            // Reentrancy, throwing getters, and GC stress on retained formatters
+            const thrown = new Error("dtf-reentrant");
+            assert.throws(() => new Intl.DateTimeFormat("en-US", { get timeZone() { throw thrown; } }), Error);
+            const boundFormat = rf.format;
+            assert.areEqual(boundFormat, rf.format, "Bound format function must be cached per instance");
+            const reentrantDate = { valueOf() { if (typeof CollectGarbage === "function") { CollectGarbage(); } return d1.getTime(); } };
+            assert.areEqual(rf.format(d1), boundFormat(reentrantDate));
+            for (let i = 0; i < 64; ++i) {
+                const tmp = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
+                assert.isTrue(tmp.format(d1).length > 0);
+                assert.isTrue(tmp.formatRange(d1, d2).length > 0);
+            }
+            if (typeof CollectGarbage === "function") {
+                CollectGarbage();
+            }
+            assert.areEqual(rangeStr, rf.formatRange(d1, d2));
         }
     },
 ];

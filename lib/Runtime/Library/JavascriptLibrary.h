@@ -232,6 +232,15 @@ namespace Js
         typedef void (CALLBACK *TimerContinuationCallback)(Var task, unsigned int delayMilliseconds, void *callbackState);
         typedef void (CALLBACK *TimerContinuationCancelCallback)(Var task, void *callbackState);
 
+        enum PromiseHookType
+        {
+            PromiseHookInit = 0,
+            PromiseHookBefore = 1,
+            PromiseHookAfter = 2,
+            PromiseHookResolve = 3
+        };
+        typedef void (CALLBACK *PromiseHookCallback)(PromiseHookType type, Var promise, Var parentPromise, void *callbackState);
+
         Var GetUndeclBlockVar() const { return undeclBlockVarSentinel; }
         bool IsUndeclBlockVar(Var var) const { return var == undeclBlockVarSentinel; }
 
@@ -342,6 +351,7 @@ namespace Js
         Field(DynamicType *) webAssemblyInstanceType;
         Field(DynamicType *) webAssemblyMemoryType;
         Field(DynamicType *) webAssemblyTableType;
+        Field(DynamicType *) webAssemblyGlobalType;
 
         Field(DynamicType *) numberTypeDynamic;
         Field(DynamicType *) objectTypes[PreInitializedObjectTypeCount];
@@ -462,6 +472,11 @@ namespace Js
         Field(DynamicObject*) intlSegmentsPrototype;
         Field(DynamicObject*) intlSegmentIteratorPrototype;
         Field(DynamicObject*) intlDurationFormatPrototype;
+        Field(DynamicObject*) intlCollatorPrototype;
+        Field(DynamicObject*) intlPluralRulesPrototype;
+        Field(DynamicObject*) intlNumberFormatPrototype;
+        Field(DynamicObject*) intlDateTimeFormatPrototype;
+        Field(JavascriptSymbol*) intlFallbackSymbol;
 #endif
         Field(DynamicObject*) atomicsObject;
 
@@ -480,6 +495,8 @@ namespace Js
         Field(RuntimeFunction*) webAssemblyInstanceConstructor;
         Field(DynamicObject*) webAssemblyTablePrototype;
         Field(RuntimeFunction*) webAssemblyTableConstructor;
+        Field(DynamicObject*) webAssemblyGlobalPrototype;
+        Field(RuntimeFunction*) webAssemblyGlobalConstructor;
 
         Field(int) regexConstructorSlotIndex;
         Field(int) regexExecSlotIndex;
@@ -500,6 +517,46 @@ namespace Js
         Field(void *) nativeHostTimerContinuationFunctionState = nullptr;
         FieldNoBarrier(TimerContinuationCancelCallback) nativeHostTimerContinuationCancelFunction = nullptr;
         Field(void *) nativeHostTimerContinuationCancelFunctionState = nullptr;
+
+        /*
+         * Ownership record (doc/memory-management.md section 3) for per-context
+         * continuationPreservedEmbedderData, promiseHookParentPromise, and nativeHostPromiseHook:
+         * - Resource / creation: Fields on JavascriptLibrary (allocated via
+         *   RecyclerNewFinalized in GlobalObject::Initialize; 1:1 with ScriptContext).
+         * - Domain / allocator: Recycler GC heap (non-leaf scanned block; pinned by
+         *   GlobalObject for the lifetime of ScriptContext).
+         * - Physical descriptor: Field(Var) uses WriteBarrierPtr under
+         *   GLOBAL_ENABLE_WRITE_BARRIER so concurrent marking observes every store.
+         *   Callback pointers use FieldNoBarrier; callbackState is a host-borrowed
+         *   opaque pointer (host owns lifetime and must clear via JsSetPromiseHook(NULL, NULL)
+         *   before freeing callbackState or disposing the runtime).
+         * - Logical content: continuationPreservedEmbedderData holds nullptr (representing
+         *   JS undefined) or a validated/marshaled Var; promiseHookParentPromise holds a
+         *   transient parent Promise across NewPromiseCapability only when a promise hook
+         *   is registered; inNativeHostPromiseHook guards against direct hook reentrancy.
+         * - Owner / transfer / aliases: Owned by JavascriptLibrary/ScriptContext; copied by
+         *   value into Field(Var) slots on JavascriptPromiseReaction (at PerformPromiseThen)
+         *   and JavascriptPromiseResolveThenableTaskFunction (at ResolveHelper EnqueueTask),
+         *   and stack-pinned in RAII guards across reaction execution.
+         * - Invalidation: Context close (CleanupForClose/Uninitialize) clears all slots to
+         *   nullptr/false; runtime disposal destroys the Recycler heap.
+         * - Reentrancy: Promise hook callbacks execute under BEGIN_LEAVE_SCRIPT with
+         *   inNativeHostPromiseHook recursion guard and saved/restored recorded exception
+         *   state; callback/state are snapshotted before invocation.
+         * - Thread/context: Single bound ScriptContext execution thread; cross-context Vars
+         *   in the same runtime are marshaled via CrossSite::MarshalVar, and cross-runtime
+         *   Vars are rejected with JsErrorWrongRuntime at the JsRT boundary.
+         * - Failure / cleanup: RAII guards restore prior continuationPreservedEmbedderData,
+         *   promiseHookParentPromise, inNativeHostPromiseHook, and recorded exception state
+         *   on normal return and JS/OOM/stack-overflow exception unwind.
+         * - Accounting / bound: O(1) fixed slots per ScriptContext; no unbounded retention
+         *   once pending reactions settle and are released.
+         */
+        Field(Var) continuationPreservedEmbedderData = nullptr;
+        Field(Var) promiseHookParentPromise = nullptr;
+        FieldNoBarrier(PromiseHookCallback) nativeHostPromiseHook = nullptr;
+        Field(void *) nativeHostPromiseHookState = nullptr;
+        Field(bool) inNativeHostPromiseHook = false;
 
         typedef SList<Js::FunctionProxy*, Recycler> FunctionReferenceList;
 #ifdef _CHAKRACOREBUILD
@@ -651,6 +708,11 @@ namespace Js
             intlSegmentsPrototype(nullptr),
             intlSegmentIteratorPrototype(nullptr),
             intlDurationFormatPrototype(nullptr),
+            intlCollatorPrototype(nullptr),
+            intlPluralRulesPrototype(nullptr),
+            intlNumberFormatPrototype(nullptr),
+            intlDateTimeFormatPrototype(nullptr),
+            intlFallbackSymbol(nullptr),
 #endif
             typesWithOnlyWritablePropertyProtoChain(recycler),
             typesWithNoSpecialPropertyProtoChain(recycler)
@@ -817,6 +879,8 @@ namespace Js
         DynamicType * GetWebAssemblyInstanceType()  const { return webAssemblyInstanceType; }
         DynamicType * GetWebAssemblyMemoryType() const { return webAssemblyMemoryType; }
         DynamicType * GetWebAssemblyTableType() const { return webAssemblyTableType; }
+        DynamicType * GetWebAssemblyGlobalType() const { return webAssemblyGlobalType; }
+        DynamicObject * GetWebAssemblyGlobalPrototype() const { return webAssemblyGlobalPrototype; }
         DynamicType * GetGeneratorConstructorPrototypeObjectType() const { return generatorConstructorPrototypeObjectType; }
         DynamicType * GetAsyncGeneratorConstructorPrototypeObjectType() const { return asyncGeneratorConstructorPrototypeObjectType; }
         DynamicType * GetResumeYieldObjectType() const { return resumeYieldObjectType; }
@@ -923,6 +987,33 @@ namespace Js
         void SetNativeHostPromiseContinuationFunction(PromiseContinuationCallback function, void *state);
         void SetNativeHostTimerContinuationFunction(TimerContinuationCallback function, void *state);
         void SetNativeHostTimerContinuationCancelFunction(TimerContinuationCancelCallback function, void *state);
+        void SetNativeHostPromiseHook(PromiseHookCallback function, void *state);
+
+        bool HasNativeHostPromiseHook() const { return this->nativeHostPromiseHook != nullptr; }
+        bool CallNativeHostPromiseHook(PromiseHookType type, Var promise, Var parentPromise = nullptr)
+        {
+            if (this->nativeHostPromiseHook != nullptr)
+            {
+                return this->CallNativeHostPromiseHookSlow(type, promise, parentPromise);
+            }
+            return false;
+        }
+        bool CallNativeHostPromiseHookSlow(PromiseHookType type, Var promise, Var parentPromise);
+
+        Var GetPromiseHookParent() const { return this->promiseHookParentPromise; }
+        void SetPromiseHookParent(Var parent) { this->promiseHookParentPromise = parent; }
+        Var ConsumePromiseHookParent()
+        {
+            Var parent = this->promiseHookParentPromise;
+            if (parent != nullptr)
+            {
+                this->promiseHookParentPromise = nullptr;
+            }
+            return parent;
+        }
+
+        Var GetContinuationPreservedEmbedderData() const { return this->continuationPreservedEmbedderData; }
+        void SetContinuationPreservedEmbedderData(Var data) { this->continuationPreservedEmbedderData = data; }
 
         void CallNativeHostPromiseRejectionTracker(Var promise, Var reason, bool handled);
 
@@ -1067,6 +1158,15 @@ namespace Js
         void SetIntlSegmentIteratorPrototype(DynamicObject* proto) { intlSegmentIteratorPrototype = proto; }
         DynamicObject* GetIntlDurationFormatPrototype() const { return intlDurationFormatPrototype; }
         void SetIntlDurationFormatPrototype(DynamicObject* proto) { intlDurationFormatPrototype = proto; }
+        DynamicObject* GetIntlCollatorPrototype() const { return intlCollatorPrototype; }
+        void SetIntlCollatorPrototype(DynamicObject* proto) { intlCollatorPrototype = proto; }
+        DynamicObject* GetIntlPluralRulesPrototype() const { return intlPluralRulesPrototype; }
+        void SetIntlPluralRulesPrototype(DynamicObject* proto) { intlPluralRulesPrototype = proto; }
+        DynamicObject* GetIntlNumberFormatPrototype() const { return intlNumberFormatPrototype; }
+        void SetIntlNumberFormatPrototype(DynamicObject* proto) { intlNumberFormatPrototype = proto; }
+        DynamicObject* GetIntlDateTimeFormatPrototype() const { return intlDateTimeFormatPrototype; }
+        void SetIntlDateTimeFormatPrototype(DynamicObject* proto) { intlDateTimeFormatPrototype = proto; }
+        JavascriptSymbol* GetOrCreateIntlFallbackSymbol();
 #endif
         JavascriptRegExpStringIterator* CreateRegExpStringIterator(RecyclableObject* matchingRegExp, JavascriptString* iteratedString, bool global, bool fullUnicode);
         JavascriptFunction* CreateNonProfiledFunction(FunctionInfo * functionInfo);
@@ -1162,7 +1262,7 @@ namespace Js
         JavascriptPromiseCapabilitiesExecutorFunction* CreatePromiseCapabilitiesExecutorFunction(JavascriptMethod entryPoint, JavascriptPromiseCapability* capability);
         JavascriptPromiseResolveOrRejectFunction* CreatePromiseResolveOrRejectFunction(JavascriptMethod entryPoint, JavascriptPromise* promise, bool isReject, JavascriptPromiseResolveOrRejectFunctionAlreadyResolvedWrapper* alreadyResolvedRecord);
         JavascriptPromiseReactionTaskFunction* CreatePromiseReactionTaskFunction(JavascriptMethod entryPoint, JavascriptPromiseReaction* reaction, Var argument);
-        JavascriptPromiseResolveThenableTaskFunction* CreatePromiseResolveThenableTaskFunction(JavascriptMethod entryPoint, JavascriptPromise* promise, RecyclableObject* thenable, RecyclableObject* thenFunction);
+        JavascriptPromiseResolveThenableTaskFunction* CreatePromiseResolveThenableTaskFunction(JavascriptMethod entryPoint, JavascriptPromise* promise, RecyclableObject* thenable, RecyclableObject* thenFunction, Var continuationPreservedData = nullptr);
         JavascriptPromiseAllResolveElementFunction* CreatePromiseAllResolveElementFunction(JavascriptMethod entryPoint, uint32 index, JavascriptArray* values, JavascriptPromiseCapability* capabilities, JavascriptPromiseAllResolveElementFunctionRemainingElementsWrapper* remainingElements);
         JavascriptPromiseAnyRejectElementFunction* CreatePromiseAnyRejectElementFunction(JavascriptMethod entryPoint, uint32 index, JavascriptArray* errors, JavascriptPromiseCapability* capabilities, JavascriptPromiseAllResolveElementFunctionRemainingElementsWrapper* remainingElements, JavascriptPromiseResolveOrRejectFunctionAlreadyResolvedWrapper* alreadyCalledWrapper);
         JavascriptPromiseAllSettledResolveOrRejectElementFunction* CreatePromiseAllSettledResolveOrRejectElementFunction(JavascriptMethod entryPoint, uint32 index, JavascriptArray* values, JavascriptPromiseCapability* capabilities, JavascriptPromiseAllResolveElementFunctionRemainingElementsWrapper* remainingElements, JavascriptPromiseResolveOrRejectFunctionAlreadyResolvedWrapper* alreadyCalledWrapper, bool isRejecting);
@@ -1406,6 +1506,7 @@ namespace Js
         STANDARD_INIT(WebAssemblyModule);
         STANDARD_INIT(WebAssemblyInstance);
         STANDARD_INIT(WebAssemblyTable);
+        STANDARD_INIT(WebAssemblyGlobal);
 
 #undef STANDARD_INIT
 

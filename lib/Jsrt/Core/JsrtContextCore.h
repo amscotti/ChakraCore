@@ -94,6 +94,7 @@ public:
     void FreeSelf();
 
     virtual Js::Var ReadHostObject() override;
+    virtual Js::Var GetSharedArrayBufferFromId(uint32 id) override;
 
 };
 
@@ -225,12 +226,7 @@ public:
         return E_NOTIMPL;
     }
 
-    HRESULT ThrowIfFailed(HRESULT hr) override
-    {
-        hr;
-        // No support yet
-        return S_OK;
-    }
+    HRESULT ThrowIfFailed(HRESULT hr) override;
 
     HRESULT EnqueuePromiseTask(Js::Var taskVar) override
     {

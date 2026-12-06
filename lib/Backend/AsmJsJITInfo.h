@@ -24,6 +24,7 @@ public:
     TYPED_SLOT_INFO_GETTER(Int, INT32);
     TYPED_SLOT_INFO_GETTER(Int64, INT64);
     TYPED_SLOT_INFO_GETTER(Simd, SIMD);
+    TYPED_SLOT_INFO_GETTER(Ref, REF);
 
     int GetTotalSizeInBytes() const;
     Js::ArgSlot GetArgCount() const;

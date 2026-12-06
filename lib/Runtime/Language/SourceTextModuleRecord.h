@@ -122,6 +122,24 @@ namespace Js
 
         static SourceTextModuleRecord* Create(ScriptContext* scriptContext);
 
+        typedef void (*SyntheticModuleEvalTrampoline)(
+            SourceTextModuleRecord* moduleRecord,
+            void* callbackFn,
+            void* callbackState);
+
+        static SourceTextModuleRecord* CreateSynthetic(
+            ScriptContext* scriptContext,
+            Var specifier,
+            const PropertyId* exportNameIds,
+            uint exportNameCount,
+            SyntheticModuleEvalTrampoline evalTrampoline,
+            void* evalCallbackFn,
+            void* evalCallbackState);
+
+        bool IsSyntheticModule() const { return isSynthetic; }
+        bool SetSyntheticExport(PropertyId exportNameId, Var exportValue);
+        LocalExportIndexList* GetSyntheticExportIndexList() const { return localExportIndexList; }
+
         static Var EntryAsyncModuleFulfilled(
             RecyclableObject* function,
             CallInfo callInfo, ...);
@@ -175,6 +193,10 @@ namespace Js
         Field(bool) evaluating = false;
         Field(bool) evaluatingAsync = false;
         Field(bool) requestedModulesReversed = false;
+        Field(bool) isSynthetic = false;
+        FieldNoBarrier(SyntheticModuleEvalTrampoline) syntheticEvalTrampoline;
+        FieldNoBarrier(void*) syntheticEvalCallbackFn;
+        FieldNoBarrier(void*) syntheticCallbackState;
         Field(JavascriptGenerator*) generator;
         Field(ParseNodeProg *) parseTree; // This is the parsed tree resulted from compilation.
         Field(Utf8SourceInfo*) pSourceInfo;

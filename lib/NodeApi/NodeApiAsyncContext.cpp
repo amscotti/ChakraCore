@@ -61,6 +61,8 @@ struct napi_async_context__ {
   napi_env owner = nullptr;      // pointer VALUE only; never dereferenced
   std::uint64_t generation = 0;  // env generation at creation (ABA guard)
   std::uint64_t id = 0;          // per-env monotonic
+  void* host_token = nullptr;    // opaque host token from services.async_init
+  bool host_inited = false;      // true iff services.async_init was invoked
   bool destroyed = false;
 };
 
@@ -69,6 +71,8 @@ struct napi_callback_scope__ {
   std::uint64_t generation = 0;         // env generation at creation
   napi_async_context async_context = nullptr; // snapshot, never dereferenced
   std::uint64_t id = 0;                 // per-env monotonic
+  void* host_scope_token = nullptr;     // opaque host token from services.open_callback_scope
+  bool host_opened = false;             // true iff services.open_callback_scope was invoked
 };
 
 namespace {
@@ -114,13 +118,31 @@ bool IsFunctionValue(napi_value v) {
   return t == JsFunction;
 }
 
+class ScopedJsRoot {
+ public:
+  explicit ScopedJsRoot(Js v) : v_(v), owned_(false) {
+    if (v_ != JS_INVALID_REFERENCE && JsAddRef(v_, nullptr) == JsNoError) {
+      owned_ = true;
+    }
+  }
+  ~ScopedJsRoot() {
+    if (owned_ && v_ != JS_INVALID_REFERENCE) {
+      (void)JsRelease(v_, nullptr);
+    }
+  }
+  ScopedJsRoot(const ScopedJsRoot&) = delete;
+  ScopedJsRoot& operator=(const ScopedJsRoot&) = delete;
+
+ private:
+  Js v_;
+  bool owned_;
+};
+
 // ToObject pre-check (mirrors NodeApiObjects.cpp ToObject): JS
 // null/undefined => napi_object_expected WITHOUT calling
 // JsConvertValueToObject (which would throw and surface as pending
-// -- the wrong status). Every other type converts (boxes). The
-// converted value is borrowed for the call only (discarded after;
-// no root retained -- see header record (a)).
-napi_status CheckToObject(napi_env env, napi_value in) {
+// -- the wrong status). Every other type converts (boxes).
+napi_status CheckToObject(napi_env env, napi_value in, Js* out_val = nullptr) {
   JsValueType t = JsUndefined;
   JsErrorCode te = JsGetValueType(ToJs(in), &t);
   if (te != JsNoError) return MapJs(env, te, "ToObject: type query");
@@ -132,14 +154,15 @@ napi_status CheckToObject(napi_env env, napi_value in) {
   Js out = JS_INVALID_REFERENCE;
   JsErrorCode e = JsConvertValueToObject(ToJs(in), &out);
   if (e != JsNoError) return MapJs(env, e, "ToObject");
+  if (out_val != nullptr) *out_val = out;
   return napi_ok;
 }
 
 // ToString pre-check (mirrors the object pattern): JS null/undefined
 // => napi_string_expected without calling the convert. Otherwise
 // JsConvertValueToString; a throw (e.g. symbol, throwing toString)
-// maps via section 3.10 (pending). Converted value discarded (no root).
-napi_status CheckToString(napi_env env, napi_value in) {
+// maps via section 3.10 (pending).
+napi_status CheckToString(napi_env env, napi_value in, Js* out_val = nullptr) {
   JsValueType t = JsUndefined;
   JsErrorCode te = JsGetValueType(ToJs(in), &t);
   if (te != JsNoError) return MapJs(env, te, "ToString: type query");
@@ -151,6 +174,7 @@ napi_status CheckToString(napi_env env, napi_value in) {
   Js out = JS_INVALID_REFERENCE;
   JsErrorCode e = JsConvertValueToString(ToJs(in), &out);
   if (e != JsNoError) return MapJs(env, e, "ToString");
+  if (out_val != nullptr) *out_val = out;
   return napi_ok;
 }
 
@@ -282,6 +306,31 @@ void NodeApiAsyncContext_DestroyForEnv(napi_env env) {
     st = found;
     g_states.erase(key);
   }
+  // Notify host teardown callbacks outside g_state_mutex while env is still
+  // Closing on its owner thread (step 6). Close any leaked callback scopes
+  // in LIFO order before destroying any leaked async contexts.
+  chakra_nodeapi_host_services svc{};
+  void* host_ctx = nullptr;
+  if (nodeapi::FetchLiveEnvServices(env, &svc, &host_ctx)) {
+    if (svc.close_callback_scope != nullptr) {
+      for (size_t i = st->scopes.size(); i-- > 0;) {
+        napi_callback_scope sc = st->scopes[i];
+        if (sc != nullptr && sc->host_opened) {
+          sc->host_opened = false;
+          svc.close_callback_scope(host_ctx, env, sc->host_scope_token);
+        }
+      }
+    }
+    if (svc.async_destroy != nullptr) {
+      for (size_t i = st->contexts.size(); i-- > 0;) {
+        napi_async_context ctx = st->contexts[i];
+        if (ctx != nullptr && ctx->host_inited) {
+          ctx->host_inited = false;
+          svc.async_destroy(host_ctx, env, ctx->host_token);
+        }
+      }
+    }
+  }
   // Free outside the lock: native-only deletes, no user code, no
   // Js* calls. Safe to call during Closing with the env context
   // entered (NodeApiEnv destroy step 6); also safe after the env is
@@ -348,12 +397,14 @@ napi_status NAPI_CDECL napi_async_init(napi_env env,
     nodeapi::EntryGuard guard(env, /*allowClosing=*/false,
                               /*allowPending=*/true, /*needContext=*/true);
     if (!guard.ok()) return guard.status();
-    // Bookkeeping-only validation (loud no-op: coerced values are
-    // discarded; no async_hooks propagation, no JS roots retained).
-    napi_status s = CheckToObject(env, async_resource);
+    Js coerced_resource = JS_INVALID_REFERENCE;
+    napi_status s = CheckToObject(env, async_resource, &coerced_resource);
     if (s != napi_ok) return s;
-    s = CheckToString(env, async_resource_name);
+    ScopedJsRoot res_root(coerced_resource);
+    Js coerced_name = JS_INVALID_REFERENCE;
+    s = CheckToString(env, async_resource_name, &coerced_name);
     if (s != napi_ok) return s;
+    ScopedJsRoot name_root(coerced_name);
     AsyncState* st = GetState(env, /*create=*/true);
     if (st == nullptr) {
       nodeapi::SetLastError(env, napi_generic_failure,
@@ -370,9 +421,23 @@ napi_status NAPI_CDECL napi_async_init(napi_env env,
     rec->generation = st->generation;
     rec->id = st->next_context_id++;
     rec->destroyed = false;
+
+    chakra_nodeapi_host_services svc{};
+    void* host_ctx = nullptr;
+    if (nodeapi::FetchLiveEnvServices(env, &svc, &host_ctx) &&
+        svc.async_init != nullptr) {
+      rec->host_token = svc.async_init(host_ctx, env, FromJs(coerced_resource),
+                                       FromJs(coerced_name));
+      rec->host_inited = true;
+    }
+
     try {
       st->contexts.push_back(rec);
     } catch (...) {
+      if (rec->host_inited && svc.async_destroy != nullptr) {
+        rec->host_inited = false;
+        svc.async_destroy(host_ctx, env, rec->host_token);
+      }
       delete rec;
       nodeapi::SetLastError(env, napi_generic_failure,
                             "napi_async_init: list OOM");
@@ -421,8 +486,15 @@ napi_status NAPI_CDECL napi_async_destroy(napi_env env,
     napi_async_context rec = st->contexts[static_cast<size_t>(idx)];
     st->contexts.erase(st->contexts.begin() +
                        static_cast<std::ptrdiff_t>(idx));
+    bool call_host_destroy = false;
+    void* host_token = nullptr;
     if (rec != nullptr) {
       rec->destroyed = true;
+      if (rec->host_inited) {
+        call_host_destroy = true;
+        host_token = rec->host_token;
+        rec->host_inited = false;
+      }
       while (st->retired_contexts.size() >= nodeapi::kDeadEnvCap) {
         delete st->retired_contexts.front();
         st->retired_contexts.erase(st->retired_contexts.begin());
@@ -435,6 +507,15 @@ napi_status NAPI_CDECL napi_async_destroy(napi_env env,
         // aliasing in this OOM-only path is accepted and documented
         // in the header record (c)).
         delete rec;
+      }
+    }
+    if (call_host_destroy) {
+      chakra_nodeapi_host_services svc{};
+      void* host_ctx = nullptr;
+      if (nodeapi::FetchLiveEnvServices(env, &svc, &host_ctx) &&
+          svc.async_destroy != nullptr) {
+        nodeapi::ContextGuard ctx_guard(env);
+        svc.async_destroy(host_ctx, env, host_token);
       }
     }
     nodeapi::ClearLastError(env);
@@ -488,6 +569,7 @@ napi_status NAPI_CDECL napi_open_callback_scope(
         ValidateContextInState(env, st, context,
                                "napi_open_callback_scope: unknown context");
     if (vs != napi_ok) return vs;
+    void* async_token = (context != nullptr) ? context->host_token : nullptr;
     auto* rec = new (std::nothrow) napi_callback_scope__();
     if (rec == nullptr) {
       nodeapi::SetLastError(env, napi_generic_failure,
@@ -498,9 +580,25 @@ napi_status NAPI_CDECL napi_open_callback_scope(
     rec->generation = st->generation;
     rec->async_context = context; // snapshot value only
     rec->id = st->next_scope_id++;
+
+    chakra_nodeapi_host_services svc{};
+    void* host_ctx = nullptr;
+    if (nodeapi::FetchLiveEnvServices(env, &svc, &host_ctx) &&
+        svc.open_callback_scope != nullptr) {
+      nodeapi::ContextGuard ctx_guard(env);
+      rec->host_scope_token =
+          svc.open_callback_scope(host_ctx, env, resource_object, async_token);
+      rec->host_opened = true;
+    }
+
     try {
       st->scopes.push_back(rec);
     } catch (...) {
+      if (rec->host_opened && svc.close_callback_scope != nullptr) {
+        rec->host_opened = false;
+        nodeapi::ContextGuard ctx_guard(env);
+        svc.close_callback_scope(host_ctx, env, rec->host_scope_token);
+      }
       delete rec;
       nodeapi::SetLastError(env, napi_generic_failure,
                             "napi_open_callback_scope: stack OOM");
@@ -550,6 +648,13 @@ napi_status NAPI_CDECL napi_close_callback_scope(napi_env env,
     const bool is_top =
         (static_cast<size_t>(idx) == st->scopes.size() - 1);
     napi_callback_scope rec = st->scopes[static_cast<size_t>(idx)];
+    bool call_host_close = false;
+    void* host_scope_token = nullptr;
+    if (rec != nullptr && rec->host_opened) {
+      call_host_close = true;
+      host_scope_token = rec->host_scope_token;
+      rec->host_opened = false;
+    }
     // N1.2 discipline (R-SC-6 by analogy): remove ONLY the named
     // scope; the rest of the stack is intact. Release happens on
     // every path (retire = deferred-free until teardown).
@@ -563,6 +668,15 @@ napi_status NAPI_CDECL napi_close_callback_scope(napi_env env,
       st->retired_scopes.push_back(rec);
     } catch (...) {
       delete rec; // retire-cache OOM (see destroy path)
+    }
+    if (call_host_close) {
+      chakra_nodeapi_host_services svc{};
+      void* host_ctx = nullptr;
+      if (nodeapi::FetchLiveEnvServices(env, &svc, &host_ctx) &&
+          svc.close_callback_scope != nullptr) {
+        nodeapi::ContextGuard ctx_guard(env);
+        svc.close_callback_scope(host_ctx, env, host_scope_token);
+      }
     }
     if (!is_top) {
       nodeapi::SetLastError(
@@ -651,6 +765,34 @@ napi_status NAPI_CDECL napi_make_callback(napi_env env,
       nodeapi::SetLastError(env, os != napi_ok ? os : napi_generic_failure,
                             "napi_make_callback: handle scope");
       return os != napi_ok ? os : napi_generic_failure;
+    }
+    // Optional host callback-scope hook wrapping the call + microtask drain.
+    struct HostScopeGuard {
+      void (*close_fn)(void*, napi_env, void*) = nullptr;
+      void* host_ctx = nullptr;
+      napi_env env = nullptr;
+      void* token = nullptr;
+      bool active = false;
+      ~HostScopeGuard() {
+        if (active && close_fn != nullptr) {
+          close_fn(host_ctx, env, token);
+        }
+      }
+    } host_scope_guard;
+    {
+      chakra_nodeapi_host_services svc{};
+      void* host_ctx = nullptr;
+      if (nodeapi::FetchLiveEnvServices(env, &svc, &host_ctx) &&
+          svc.open_callback_scope != nullptr) {
+        void* async_token =
+            (async_context != nullptr) ? async_context->host_token : nullptr;
+        host_scope_guard.token =
+            svc.open_callback_scope(host_ctx, env, recv, async_token);
+        host_scope_guard.close_fn = svc.close_callback_scope;
+        host_scope_guard.host_ctx = host_ctx;
+        host_scope_guard.env = env;
+        host_scope_guard.active = true;
+      }
     }
     // Call equivalent to napi_call_function (JsCallFunction with
     // arguments[0]==this layout, oracle JsRTApiTest.cpp:734-866).

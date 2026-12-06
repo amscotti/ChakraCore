@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft Corporation and contributors. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -324,6 +325,9 @@ public:
     void                EmitInsertInt64(IR::Opnd* dst, uint index, IR::Instr *instr);
     void                EmitShiftByScalarI2(IR::Instr *instr, IR::JnHelperMethod helper);
     IR::Instr*          EmitSimdConversion(IR::Instr *instr, IR::JnHelperMethod helper);
+    IR::Instr*          EmitWasmSimdUnaryHelper(IR::Instr *instr);
+    IR::Instr*          EmitWasmSimdBinaryHelper(IR::Instr *instr);
+    IR::Instr*          EmitWasmSimdIntResultHelper(IR::Instr *instr);
     IR::Instr*          SIMD128LowerReplaceLane_4(IR::Instr *instr);
     IR::Instr*          SIMD128LowerReplaceLane_8(IR::Instr *instr);
     IR::Instr*          SIMD128LowerReplaceLane_16(IR::Instr *instr);

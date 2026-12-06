@@ -83,6 +83,7 @@ ThreadContext::RecyclableData::RecyclableData(Recycler *const recycler) :
     oldEntryPointInfo(nullptr),
 #ifdef ENABLE_SCRIPT_DEBUGGING
     returnedValueList(nullptr),
+    currentAsyncStackTrace(nullptr),
 #endif
     constructorCacheInvalidationCount(0)
 {
@@ -198,6 +199,8 @@ ThreadContext::ThreadContext(AllocationPolicyManager * allocationPolicyManager, 
     m_remoteThreadContextInfo(nullptr)
 #ifdef ENABLE_SCRIPT_DEBUGGING
     , debugManager(nullptr)
+    , cpuProfiler(nullptr)
+    , asyncStackTraceMaxDepth(0)
 #endif
 #if ENABLE_TTD
     , TTDContext(nullptr)
@@ -303,9 +306,19 @@ void ThreadContext::SetStackProber(StackProber * stackProber)
 {
     this->stackProber = stackProber;
 
-    if (stackProber != NULL && this->stackLimitForCurrentThread != Js::Constants::StackLimitForScriptInterrupt)
+    if (stackProber != NULL)
     {
-        this->stackLimitForCurrentThread = stackProber->GetScriptStackLimit();
+        size_t expected = this->stackLimitForCurrentThread.load(std::memory_order_acquire);
+        if (expected != Js::Constants::StackLimitForScriptInterrupt)
+        {
+            // CAS ensures a concurrent DisableExecution() storing
+            // StackLimitForScriptInterrupt is never overwritten by rebinding.
+            this->stackLimitForCurrentThread.compare_exchange_strong(
+                expected,
+                stackProber->GetScriptStackLimit(),
+                std::memory_order_acq_rel,
+                std::memory_order_acquire);
+        }
     }
 }
 
@@ -403,6 +416,9 @@ void ThreadContext::GlobalInitialize()
 
 ThreadContext::~ThreadContext()
 {
+#ifdef ENABLE_SCRIPT_DEBUGGING
+    this->StopAndDestroyCpuProfiler();
+#endif
     {
         AutoCriticalSection autocs(ThreadContext::GetCriticalSection());
         ThreadContext::Unlink(this, &ThreadContext::globalListFirst, &ThreadContext::globalListLast);
@@ -634,6 +650,9 @@ void ThreadContext::CloseForJSRT()
 {
     // This is used for JSRT APIs only.
     Assert(this->jsrtRuntime);
+#ifdef ENABLE_SCRIPT_DEBUGGING
+    this->StopAndDestroyCpuProfiler();
+#endif
 #ifdef ENABLE_BASIC_TELEMETRY
     // log any relevant telemetry before disposing the current thread for cases which are properly shutdown
     Telemetry::OnJSRTThreadContextClose();
@@ -1712,7 +1731,7 @@ ThreadContext::IsOnStack(void const *ptr)
  ThreadContext::GetStackLimitForCurrentThread() const
 {
     FAULTINJECT_SCRIPT_TERMINATION;
-    size_t limit = this->stackLimitForCurrentThread;
+    size_t limit = this->stackLimitForCurrentThread.load(std::memory_order_acquire);
     Assert(limit == Js::Constants::StackLimitForScriptInterrupt
         || !this->GetStackProber()
         || limit == this->GetStackProber()->GetScriptStackLimit());
@@ -1721,7 +1740,7 @@ ThreadContext::IsOnStack(void const *ptr)
 void
 ThreadContext::SetStackLimitForCurrentThread(size_t limit)
 {
-    this->stackLimitForCurrentThread = limit;
+    this->stackLimitForCurrentThread.store(limit, std::memory_order_release);
 }
 
 _NOINLINE //Win8 947081: might use wrong _AddressOfReturnAddress() if this and caller are inlined
@@ -1830,6 +1849,17 @@ void
 ThreadContext::ProbeStack(size_t size, Js::ScriptContext *scriptContext, PVOID returnAddress)
 {
     this->ProbeStackNoDispose(size, scriptContext, returnAddress);
+
+#ifdef ENABLE_SCRIPT_DEBUGGING
+    if (returnAddress == nullptr &&
+        this->IsCpuProfileSamplePending() &&
+        this->IsScriptActive() &&
+        !this->IsDisableImplicitCall() &&
+        (this->recycler == nullptr || !this->recycler->IsHeapEnumInProgress()))
+    {
+        this->CaptureCpuProfileSample(scriptContext);
+    }
+#endif
 
 #if PERFMAP_TRACE_ENABLED
     if (PlatformAgnostic::PerfTrace::mapsRequested)
@@ -4632,6 +4662,19 @@ UnifiedRegex::StandardChars<char16>* ThreadContext::GetStandardChars(__inout_opt
 
 void ThreadContext::CheckScriptInterrupt()
 {
+#ifdef ENABLE_SCRIPT_DEBUGGING
+    if (this->IsCpuProfileSamplePending() &&
+        this->IsScriptActive() &&
+        !this->IsDisableImplicitCall() &&
+        (this->recycler == nullptr || !this->recycler->IsHeapEnumInProgress()))
+    {
+        Js::ScriptEntryExitRecord *entryExit = this->GetScriptEntryExit();
+        if (entryExit != nullptr && entryExit->scriptContext != nullptr)
+        {
+            this->CaptureCpuProfileSample(entryExit->scriptContext);
+        }
+    }
+#endif
     if (TestThreadContextFlag(ThreadContextFlagCanDisableExecution))
     {
         if (this->IsExecutionDisabled())
@@ -4712,11 +4755,43 @@ void InterruptPoller::GetStatementCount(ULONG *pluHi, ULONG *pluLo)
     *pluHi = (ULONG)(statements >> 32);
 }
 
+bool ThreadContext::TryRegisterActiveSyncWait(SyncWaitWakeCallback wakeCallback, void* context)
+{
+    AutoCriticalSection autoCS(&csActiveSyncWait);
+    if (this->IsExecutionDisabled())
+    {
+        return false;
+    }
+    Assert(this->activeSyncWaitWakeCallback == nullptr && this->activeSyncWaitContext == nullptr);
+    this->activeSyncWaitWakeCallback = wakeCallback;
+    this->activeSyncWaitContext = context;
+    return true;
+}
+
+void ThreadContext::UnregisterActiveSyncWait(void* context)
+{
+    AutoCriticalSection autoCS(&csActiveSyncWait);
+    Assert(this->activeSyncWaitContext == context);
+    this->activeSyncWaitWakeCallback = nullptr;
+    this->activeSyncWaitContext = nullptr;
+}
+
 void ThreadContext::DisableExecution()
 {
     Assert(TestThreadContextFlag(ThreadContextFlagCanDisableExecution));
     // Hammer the stack limit with a value that will cause script abort on the next stack probe.
     this->SetStackLimitForCurrentThread(Js::Constants::StackLimitForScriptInterrupt);
+
+    // Wake any synchronous Atomics.wait blocked on this ThreadContext.
+    // Holding csActiveSyncWait guarantees the waiter cannot destroy its
+    // stack-allocated wait state before wakeCallback finishes signaling it.
+    {
+        AutoCriticalSection autoCS(&csActiveSyncWait);
+        if (this->activeSyncWaitWakeCallback != nullptr)
+        {
+            this->activeSyncWaitWakeCallback(this->activeSyncWaitContext);
+        }
+    }
 
     return;
 }

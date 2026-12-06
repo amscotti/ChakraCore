@@ -20,6 +20,8 @@ JsrtRuntime::JsrtRuntime(ThreadContext * threadContext, bool useIdle, bool dispa
     this->beforeSweepCallbackContext = NULL;
 #endif
     this->allocationPolicyManager = threadContext->GetAllocationPolicyManager();
+    this->externalMemoryBytes = 0;
+    this->reportedExternalMemoryBytes = 0;
     this->useIdle = useIdle;
     this->dispatchExceptions = dispatchExceptions;
     if (useIdle)
@@ -38,6 +40,11 @@ JsrtRuntime::JsrtRuntime(ThreadContext * threadContext, bool useIdle, bool dispa
 
 JsrtRuntime::~JsrtRuntime()
 {
+    if (this->allocationPolicyManager != nullptr && this->reportedExternalMemoryBytes > 0)
+    {
+        this->allocationPolicyManager->ReportFree(this->reportedExternalMemoryBytes);
+        this->reportedExternalMemoryBytes = 0;
+    }
     HeapDelete(allocationPolicyManager);
 #ifdef ENABLE_SCRIPT_DEBUGGING
     if (this->jsrtDebugManager != nullptr)
@@ -85,6 +92,92 @@ void JsrtRuntime::CloseContexts()
         this->contextList->Dispose(false);
         // This will remove it from the list
     }
+}
+
+// Ownership & accounting record (doc/memory-management.md section 3):
+// - externalMemoryBytes tracks the signed logical host balance with checked
+//   saturating int64 arithmetic (zero signed-overflow UB on INT64_MAX/MIN).
+// - reportedExternalMemoryBytes tracks the exact unsigned bytes currently
+//   accounted in AllocationPolicyManager (capped to prevent size_t wrap).
+// - Positive increases call RequestAlloc(delta, /*externalAlloc=*/true) and
+//   report *outIncreaseBytes so JsAdjustExternalMemory can notify Recycler
+//   GC pressure; decreases call ReportFree(delta); ~JsrtRuntime() releases
+//   any residual reportedExternalMemoryBytes so ~AllocationPolicyManager()
+//   always observes currentMemory == 0.
+int64_t JsrtRuntime::AdjustExternalMemory(int64_t changeInBytes, size_t* outIncreaseBytes)
+{
+    if (outIncreaseBytes != nullptr)
+    {
+        *outIncreaseBytes = 0;
+    }
+
+    if (changeInBytes > 0)
+    {
+        if (this->externalMemoryBytes > INT64_MAX - changeInBytes)
+        {
+            this->externalMemoryBytes = INT64_MAX;
+        }
+        else
+        {
+            this->externalMemoryBytes += changeInBytes;
+        }
+    }
+    else if (changeInBytes < 0)
+    {
+        if (this->externalMemoryBytes < INT64_MIN - changeInBytes)
+        {
+            this->externalMemoryBytes = INT64_MIN;
+        }
+        else
+        {
+            this->externalMemoryBytes += changeInBytes;
+        }
+    }
+
+    const size_t kMaxReportable = SIZE_MAX / 4;
+    size_t targetReported = 0;
+    if (this->externalMemoryBytes > 0)
+    {
+        uint64_t pos = static_cast<uint64_t>(this->externalMemoryBytes);
+        targetReported = (pos > static_cast<uint64_t>(kMaxReportable))
+            ? kMaxReportable
+            : static_cast<size_t>(pos);
+    }
+
+    if (this->allocationPolicyManager != nullptr)
+    {
+        if (targetReported > this->reportedExternalMemoryBytes)
+        {
+            size_t increase = targetReported - this->reportedExternalMemoryBytes;
+            const size_t curUsage = this->allocationPolicyManager->GetUsage();
+            const size_t safeCap = SIZE_MAX / 2;
+            size_t policyIncrease = 0;
+            if (curUsage < safeCap)
+            {
+                const size_t headroom = safeCap - curUsage;
+                policyIncrease = (increase <= headroom) ? increase : headroom;
+            }
+            if (policyIncrease > 0)
+            {
+                if (this->allocationPolicyManager->RequestAlloc(policyIncrease, /*externalAlloc=*/true))
+                {
+                    this->reportedExternalMemoryBytes += policyIncrease;
+                }
+            }
+            if (outIncreaseBytes != nullptr)
+            {
+                *outIncreaseBytes = increase;
+            }
+        }
+        else if (targetReported < this->reportedExternalMemoryBytes)
+        {
+            size_t decrease = this->reportedExternalMemoryBytes - targetReported;
+            this->reportedExternalMemoryBytes -= decrease;
+            this->allocationPolicyManager->ReportFree(decrease);
+        }
+    }
+
+    return this->externalMemoryBytes;
 }
 
 void JsrtRuntime::SetBeforeCollectCallback(JsBeforeCollectCallback beforeCollectCallback, void * callbackContext)

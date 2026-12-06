@@ -1,5 +1,6 @@
 ;-------------------------------------------------------------------------------------------------------
 ; Copyright (C) Microsoft. All rights reserved.
+; Copyright (c) ChakraCore Project Contributors. All rights reserved.
 ; Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 ;-------------------------------------------------------------------------------------------------------
 include ksamd64.inc
@@ -250,6 +251,14 @@ align 16
     .endprolog
     rex_jmp_reg ??$CallAsmJsFunction@H@JavascriptFunction@Js@@SAHPEAVRecyclableObject@1@P6APEAX0UCallInfo@1@ZZPEAPEAXIPEAE@Z
 ??$CallAsmJsFunction@T__m128@@@JavascriptFunction@Js@@SA?AT__m128@@PEAVRecyclableObject@1@P6APEAX0UCallInfo@1@ZZPEAPEAXIPEAE@Z ENDP
+
+; __m128 amd64_CallAsmJsFunctionSimd(RecyclableObject * function, JavascriptMethod entryPoint, Var * argv, uint argsSize, byte* reg)
+align 16
+amd64_CallAsmJsFunctionSimd PROC FRAME
+    .setframe rbp, 0
+    .endprolog
+    rex_jmp_reg ??$CallAsmJsFunction@H@JavascriptFunction@Js@@SAHPEAVRecyclableObject@1@P6APEAX0UCallInfo@1@ZZPEAPEAXIPEAE@Z
+amd64_CallAsmJsFunctionSimd ENDP
 
 ; int JavascriptFunction::CallAsmJsFunction<int>(RecyclableObject * function, JavascriptMethod entryPoint, Var * argv, uint argsSize, byte* reg)
 align 16

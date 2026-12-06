@@ -186,10 +186,8 @@ napi_status map_js(napi_env env, JsErrorCode err, const char* what) {
 /* V8 allowlist (plan 1.2): object/function/symbol/external only.
  * External reports as JsObject via JsGetValueType and is covered.
  * Object-like kinds (array/error/arraybuffer/typedarray/dataview)
- * are napi_object in Node's napi_typeof and are allowed. BigInt
- * currently reports as JsObject (JsValueType has no BigInt case,
- * ChakraCommon.h:595-649) -- the GAP-REF-BIGINT hole: a BigInt
- * referent would be allowed as an object. N2.6 closes it. */
+ * are napi_object in Node's napi_typeof and are allowed. Primitive
+ * BigInts report as JsBigInt and are rejected for v8/v9 (allowed at v10). */
 bool is_allowed_type(JsValueType t) {
   switch (t) {
     case JsObject:
@@ -206,6 +204,7 @@ bool is_allowed_type(JsValueType t) {
     case JsNumber:
     case JsString:
     case JsBoolean:
+    case JsBigInt:
     default:
       return false;
   }

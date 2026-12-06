@@ -23,7 +23,7 @@ for debug-static / release-shared):
        - No ChakraCore.dll in bin/ or lib/
        - bin/ch.exe and bin/GCStress.exe do NOT import ChakraCore.dll
        - lib/ChakraCore.lib present, non-empty, valid COFF archive magic
-  4. Staged public headers (4 files) present, non-empty, byte-identical
+  4. Staged public headers (6 files) present, non-empty, byte-identical
      to their lib/ sources.
   5. `.profile` marker matches `<profile>\\n` (tolerating CRLF).
 
@@ -62,6 +62,30 @@ REQUIRED_EXPORTS = (
     "JsGetCurrentContext",
     "JsIdle",
     "JsCollectGarbage",
+    "JsSetPromiseHook",
+    "JsGetContinuationPreservedEmbedderData",
+    "JsSetContinuationPreservedEmbedderData",
+    "JsDiagGetHeapStatistics",
+    "JsDiagTakeHeapSnapshot",
+    "JsDiagStartCpuProfiler",
+    "JsDiagStopCpuProfiler",
+    "JsDiagSetAsyncStackTraceDepth",
+    "JsDiagGetAsyncStackTrace",
+    "JsCreateBigIntFromInt64",
+    "JsCreateBigIntFromUint64",
+    "JsCreateBigIntFromWords",
+    "JsBigIntToInt64",
+    "JsBigIntToUint64",
+    "JsBigIntGetWordCount",
+    "JsBigIntToWords",
+    "JsCreateSyntheticModuleRecord",
+    "JsSetSyntheticModuleExport",
+    "JsGetVersion",
+    "JsGetRuntimeCapabilities",
+    "JsAdjustExternalMemory",
+    "JsObjectFreeze",
+    "JsObjectSeal",
+    "JsResetTimeZoneCache",
 )
 
 EXECUTABLES = ("bin/ch.exe", "bin/GCStress.exe")
@@ -71,6 +95,8 @@ IMPORT_OR_STATIC_LIB = "lib/ChakraCore.lib"
 HEADERS = (
     ("include/ChakraCore.h", "lib/Jsrt/ChakraCore.h"),
     ("include/ChakraCommon.h", "lib/Jsrt/ChakraCommon.h"),
+    ("include/ChakraCommonWindows.h", "lib/Jsrt/ChakraCommonWindows.h"),
+    ("include/ChakraCoreWindows.h", "lib/Jsrt/ChakraCoreWindows.h"),
     ("include/ChakraDebug.h", "lib/Jsrt/ChakraDebug.h"),
     ("include/ChakraCoreVersion.h", "lib/Common/ChakraCoreVersion.h"),
 )

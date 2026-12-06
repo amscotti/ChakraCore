@@ -207,7 +207,7 @@
   <default>
     <files>api.js</files>
     <baseline>baselines/api.baseline</baseline>
-    <compile-flags>-wasm</compile-flags>
+    <compile-flags>-wasm -WasmReferenceTypes-</compile-flags>
   </default>
 </test>
 <test>
@@ -371,13 +371,13 @@
 <test>
   <default>
     <files>binary.js</files>
-    <compile-flags>-wasm -args --no-verbose -endargs</compile-flags>
+    <compile-flags>-wasm -WasmReferenceTypes- -args --no-verbose -endargs</compile-flags>
   </default>
 </test>
 <test>
   <default>
     <files>binary.js</files>
-    <compile-flags>-wasm -args --no-verbose -endargs</compile-flags>
+    <compile-flags>-wasm -WasmReferenceTypes- -args --no-verbose -endargs</compile-flags>
   </default>
 </test>
 <test>
@@ -564,6 +564,58 @@
   <default>
     <files>arm64-jit-debug-smoke.js</files>
     <compile-flags>-wasm</compile-flags>
+    <tags>require_backend</tags>
+  </default>
+</test>
+<!-- Option B WASM 2.0 test suites (W2.1-W2.7a): default-on extended-const,
+     bulk-memory, multi-value, WebAssembly.Global + BigInt i64, tail calls,
+     and reference types. Keep require_backend so disable_jit counts stay exact. -->
+<test>
+  <default>
+    <files>extended_const.js</files>
+    <compile-flags>-wasm</compile-flags>
+    <tags>require_backend</tags>
+  </default>
+</test>
+<test>
+  <default>
+    <files>bulk_memory.js</files>
+    <compile-flags>-wasm</compile-flags>
+    <tags>require_backend</tags>
+  </default>
+</test>
+<test>
+  <default>
+    <files>bulk_memory_segments.js</files>
+    <compile-flags>-wasm -CollectGarbage</compile-flags>
+    <tags>require_backend</tags>
+  </default>
+</test>
+<test>
+  <default>
+    <files>multivalue_internal.js</files>
+    <compile-flags>-wasm</compile-flags>
+    <tags>require_backend</tags>
+  </default>
+</test>
+<test>
+  <default>
+    <files>webassembly_global_bigint.js</files>
+    <compile-flags>-wasm</compile-flags>
+    <tags>require_backend</tags>
+  </default>
+</test>
+<test>
+  <default>
+    <files>tail_call.js</files>
+    <compile-flags>-wasm</compile-flags>
+    <tags>require_backend</tags>
+  </default>
+</test>
+<test>
+  <default>
+    <files>reference_types.js</files>
+    <compile-flags>-wasm -CollectGarbage</compile-flags>
     <tags>require_backend</tags>
   </default>
 </test>

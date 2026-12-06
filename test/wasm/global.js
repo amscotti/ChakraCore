@@ -35,7 +35,8 @@ function printAllGlobals(type) {
   console.log(`Print all ${type}`);
   const getter = exports[`get-${type}`];
   // print exported global
-  console.log(`exported ${type}: ${exports[type]}`);
+  const exported = exports[type];
+  console.log(`exported ${type}: ${exported instanceof WebAssembly.Global ? exported.value : exported}`);
   for(let iCase = 0; iCase < cases.count; ++iCase) {
     const caseName = casesNames[iCase];
     try {
@@ -64,8 +65,8 @@ try {
   new WebAssembly.Instance(mod3, {test: {global: 5}});
   console.log("should have trap");
 } catch (e) {
-  if (e instanceof TypeError) {
-    console.log(`Should be invalid type conversion: ${e.message}`);
+  if (e instanceof WebAssembly.LinkError) {
+    console.log(`Should be link error for non-BigInt i64 global import: ${e.message}`);
   } else {
     console.log(`Invalid error ${e}`);
   }
@@ -73,14 +74,11 @@ try {
 
 const mod4 = new WebAssembly.Module(readbuffer("binaries/i64_invalid_global_export.wasm"));
 try {
-  new WebAssembly.Instance(mod4, {});
-  console.log("should have trap");
+  const inst4 = new WebAssembly.Instance(mod4, {});
+  const exportedI64 = inst4.exports.global;
+  console.log(`i64 global export: ${exportedI64 instanceof WebAssembly.Global} ${typeof exportedI64.value} ${exportedI64.value}`);
 } catch (e) {
-  if (e instanceof TypeError) {
-    console.log(`Should be invalid type conversion: ${e.message}`);
-  } else {
-    console.log(`Invalid error ${e}`);
-  }
+  console.log(`Invalid error ${e}`);
 }
 
 try {

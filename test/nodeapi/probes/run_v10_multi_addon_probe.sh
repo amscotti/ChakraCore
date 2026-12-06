@@ -676,9 +676,15 @@ view[3] = 77;
 assert.deepStrictEqual(a.readBuf(sliceB), [52, 77, 54]);
 
 const plain = new Uint8Array([1, 2, 3]);
-assert.strictEqual(a.isBuf(plain), false);
-assert.strictEqual(b.isBuf(plain), false);
-assert.strictEqual(c.isBuf(plain), false);
+assert.strictEqual(a.isBuf(plain), true);
+assert.strictEqual(b.isBuf(plain), true);
+assert.strictEqual(c.isBuf(plain), true);
+assert.deepStrictEqual(a.readBuf(plain), [1, 2, 3]);
+
+const nonBuf = new Int32Array([1, 2]);
+assert.strictEqual(a.isBuf(nonBuf), false);
+assert.strictEqual(b.isBuf(nonBuf), false);
+assert.strictEqual(c.isBuf(nonBuf), false);
 
 a.armCleanup('A1');
 a.armCleanup('A2');

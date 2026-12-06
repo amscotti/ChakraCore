@@ -153,8 +153,12 @@ Js::ArgSlot WasmSignature::GetParamSize(Js::ArgSlot index) const
         return sizeof(Simd::simdvec);
         break;
 #endif
+    case WasmTypes::FuncRef:
+    case WasmTypes::ExternRef:
+        return sizeof(Js::Var);
+        break;
     default:
-        WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE>();
+        WasmTypes::CompileAssertCasesNoFailFast<WasmTypes::I32, WasmTypes::I64, WasmTypes::F32, WasmTypes::F64, WASM_V128_CHECK_TYPE, WasmTypes::FuncRef, WasmTypes::ExternRef>();
         throw WasmCompilationException(_u("Invalid param type"));
     }
 }
@@ -180,14 +184,9 @@ void WasmSignature::FinalizeSignature()
     }
     Local resultType = GetResultCount() == 1 ? GetResult(0) : WasmTypes::Void;
 
-    // 3 bits for result type, 3 for each arg
-    const uint32 nBitsForResult = 3;
-#ifdef ENABLE_WASM_SIMD
-    const uint32 nBitsForArgs = 3;
-#else
-    // We can drop 1 bit by excluding void
-    const uint32 nBitsForArgs = 2;
-#endif
+    // 4 bits for result type, 4 bits for each arg (accommodates Void..ExternRef)
+    const uint32 nBitsForResult = 4;
+    const uint32 nBitsForArgs = 4;
     CompileAssert(Local::Void == 0);
     // Make sure we can encode all types (including void) with the number of bits reserved
     CompileAssert(Local::Limit <= (1 << nBitsForResult));
@@ -201,8 +200,8 @@ void WasmSignature::FinalizeSignature()
         return;
     }
 
-    // we don't need to reserve a sentinel bit because there is no result type with value of 7
-    CompileAssert(Local::Limit <= 0b111);
+    // we don't need to reserve a sentinel bit because there is no result type with value of 0b1111
+    CompileAssert(Local::Limit <= 0b1111);
     const uint32 nAvailableBits = sizeof(m_shortSig) * 8;
     if (bitsRequiredForSig <= nAvailableBits)
     {

@@ -523,6 +523,12 @@ CHAKRA_API JsDisposeRuntime(_In_ JsRuntimeHandle runtimeHandle)
             return JsErrorInThreadServiceCallback;
         }
 
+#ifdef ENABLE_SCRIPT_DEBUGGING
+        // Join and destroy any active CPU profiler sampler thread before tearing
+        // down contexts, debug managers, or the ThreadContext itself.
+        threadContext->StopAndDestroyCpuProfiler();
+#endif
+
         // Invoke and clear the callbacks while the contexts and runtime are still available
         {
             Recycler* recycler = threadContext->GetRecycler();
@@ -1089,6 +1095,9 @@ CHAKRA_API JsGetValueType(_In_ JsValueRef value, _Out_ JsValueType *type)
             break;
         case Js::TypeIds_DataView:
             *type = JsDataView;
+            break;
+        case Js::TypeIds_BigInt:
+            *type = JsBigInt;
             break;
         default:
             if (Js::TypedArrayBase::Is(typeId))
@@ -2404,8 +2413,18 @@ CHAKRA_API JsGetDataViewStorage(_In_ JsValueRef instance, _Outptr_result_bytebuf
         }
 
         Js::DataView* dataView = Js::VarTo<Js::DataView>(instance);
-        *buffer = dataView->GetArrayBuffer()->GetBuffer() + dataView->GetByteOffset();
-        *bufferLength = dataView->GetLength();
+        Js::ArrayBufferBase* arrayBuffer = dataView->GetArrayBuffer();
+        BYTE* arrayBufferStorage = arrayBuffer != nullptr ? arrayBuffer->GetBuffer() : nullptr;
+        if (arrayBuffer == nullptr || arrayBuffer->IsDetached() || arrayBufferStorage == nullptr)
+        {
+            *buffer = nullptr;
+            *bufferLength = 0;
+        }
+        else
+        {
+            *buffer = arrayBufferStorage + dataView->GetByteOffset();
+            *bufferLength = dataView->GetLength();
+        }
     }
     END_JSRT_NO_EXCEPTION
 }
@@ -2777,15 +2796,21 @@ CHAKRA_API JsHasExternalData(_In_ JsValueRef object, _Out_ bool *value)
 
     BEGIN_JSRT_NO_EXCEPTION
     {
-        while (Js::VarIs<Js::JavascriptProxy>(object))
+        while (object != nullptr && Js::VarIs<Js::JavascriptProxy>(object))
         {
-            object = Js::UnsafeVarTo<Js::JavascriptProxy>(object);
+            Js::JavascriptProxy* proxy = Js::UnsafeVarTo<Js::JavascriptProxy>(object);
+            if (proxy->IsRevoked())
+            {
+                object = nullptr;
+                break;
+            }
+            object = proxy->GetTarget();
         }
-        *value = (Js::VarIs<JsrtExternalObject>(object)
+        *value = (object != nullptr && (Js::VarIs<JsrtExternalObject>(object)
 #ifdef _CHAKRACOREBUILD
             || Js::VarIs<Js::CustomExternalWrapperObject>(object)
 #endif
-            );
+            ));
     }
     END_JSRT_NO_EXCEPTION
 }
@@ -2797,16 +2822,22 @@ CHAKRA_API JsGetExternalData(_In_ JsValueRef object, _Out_ void **data)
 
     BEGIN_JSRT_NO_EXCEPTION
     {
-        while (Js::VarIs<Js::JavascriptProxy>(object))
+        while (object != nullptr && Js::VarIs<Js::JavascriptProxy>(object))
         {
-            object = Js::UnsafeVarTo<Js::JavascriptProxy>(object)->GetTarget();
+            Js::JavascriptProxy* proxy = Js::UnsafeVarTo<Js::JavascriptProxy>(object);
+            if (proxy->IsRevoked())
+            {
+                object = nullptr;
+                break;
+            }
+            object = proxy->GetTarget();
         }
-        if (Js::VarIs<JsrtExternalObject>(object))
+        if (object != nullptr && Js::VarIs<JsrtExternalObject>(object))
         {
             *data = Js::UnsafeVarTo<JsrtExternalObject>(object)->GetSlotData();
         }
 #ifdef _CHAKRACOREBUILD
-        else if (Js::VarIs<Js::CustomExternalWrapperObject>(object))
+        else if (object != nullptr && Js::VarIs<Js::CustomExternalWrapperObject>(object))
         {
             *data = Js::UnsafeVarTo<Js::CustomExternalWrapperObject>(object)->GetSlotData();
         }
@@ -2826,16 +2857,22 @@ CHAKRA_API JsSetExternalData(_In_ JsValueRef object, _In_opt_ void *data)
 
     BEGIN_JSRT_NO_EXCEPTION
     {
-        while (Js::VarIs<Js::JavascriptProxy>(object))
+        while (object != nullptr && Js::VarIs<Js::JavascriptProxy>(object))
         {
-            object = Js::UnsafeVarTo<Js::JavascriptProxy>(object)->GetTarget();
+            Js::JavascriptProxy* proxy = Js::UnsafeVarTo<Js::JavascriptProxy>(object);
+            if (proxy->IsRevoked())
+            {
+                object = nullptr;
+                break;
+            }
+            object = proxy->GetTarget();
         }
-        if (Js::VarIs<JsrtExternalObject>(object))
+        if (object != nullptr && Js::VarIs<JsrtExternalObject>(object))
         {
             Js::UnsafeVarTo<JsrtExternalObject>(object)->SetSlotData(data);
         }
 #ifdef _CHAKRACOREBUILD
-        else if (Js::VarIs<Js::CustomExternalWrapperObject>(object))
+        else if (object != nullptr && Js::VarIs<Js::CustomExternalWrapperObject>(object))
         {
             Js::UnsafeVarTo<Js::CustomExternalWrapperObject>(object)->SetSlotData(data);
         }
@@ -3259,9 +3296,26 @@ CHAKRA_API JsGetAndClearException(_Out_ JsValueRef *exception)
         return JsErrorInThreadServiceCallback;
     }
 
-    if (scriptContext->GetThreadContext()->IsExecutionDisabled())
+    ThreadContext* threadContext = scriptContext->GetThreadContext();
+    bool isDisabled = threadContext->IsExecutionDisabled();
+    Js::JavascriptExceptionObject *pendingException = threadContext->GetRecordedException();
+
+    if (isDisabled && (pendingException == nullptr || pendingException == threadContext->GetPendingTerminatedErrorObject()))
     {
-        return JsErrorInDisabledState;
+        // Per ChakraCommon.h: while runtime execution is disabled, return an
+        // exception indicating script termination without clearing the disabled
+        // termination state (which is cleared by JsEnableRuntimeExecution).
+        HRESULT hr = S_OK;
+        BEGIN_TRANSLATE_OOM_TO_HRESULT
+            Js::JavascriptError* terminatedError = scriptContext->GetLibrary()->CreateError();
+            Js::JavascriptError::SetErrorMessageProperties(terminatedError, E_FAIL, _u("Script execution was terminated"), scriptContext);
+            *exception = terminatedError;
+        END_TRANSLATE_OOM_TO_HRESULT(hr)
+        if (hr == E_OUTOFMEMORY || *exception == nullptr)
+        {
+            return JsErrorOutOfMemory;
+        }
+        return JsNoError;
     }
 
     HRESULT hr = S_OK;
@@ -3276,7 +3330,7 @@ CHAKRA_API JsGetAndClearException(_Out_ JsValueRef *exception)
 
     if (hr == E_OUTOFMEMORY)
     {
-        recordedException = scriptContext->GetThreadContext()->GetRecordedException();
+        recordedException = threadContext->GetRecordedException();
     }
     if (recordedException == nullptr)
     {
@@ -3284,6 +3338,19 @@ CHAKRA_API JsGetAndClearException(_Out_ JsValueRef *exception)
     }
 
     *exception = recordedException->GetThrownObject(nullptr);
+
+    if (*exception == nullptr && recordedException == threadContext->GetPendingTerminatedErrorObject())
+    {
+        BEGIN_TRANSLATE_OOM_TO_HRESULT
+            Js::JavascriptError* terminatedError = scriptContext->GetLibrary()->CreateError();
+            Js::JavascriptError::SetErrorMessageProperties(terminatedError, E_FAIL, _u("Script execution was terminated"), scriptContext);
+            *exception = terminatedError;
+        END_TRANSLATE_OOM_TO_HRESULT(hr)
+        if (hr == E_OUTOFMEMORY || *exception == nullptr)
+        {
+            return JsErrorOutOfMemory;
+        }
+    }
 
 #if ENABLE_TTD
     if(hr != E_OUTOFMEMORY)
@@ -3578,11 +3645,11 @@ CHAKRA_API JsGetRuntime(_In_ JsContextRef context, _Out_ JsRuntimeHandle *runtim
 
 CHAKRA_API JsIdle(_Out_opt_ unsigned int *nextIdleTick)
 {
-    PARAM_NOT_NULL(nextIdleTick);
-
     return ContextAPINoScriptWrapper_NoRecord([&] (Js::ScriptContext * scriptContext) -> JsErrorCode {
-
-            *nextIdleTick = 0;
+            if (nextIdleTick != nullptr)
+            {
+                *nextIdleTick = 0;
+            }
 
             if (scriptContext->GetThreadContext()->GetRecycler() && scriptContext->GetThreadContext()->GetRecycler()->IsHeapEnumInProgress())
             {
@@ -3603,7 +3670,10 @@ CHAKRA_API JsIdle(_Out_opt_ unsigned int *nextIdleTick)
 
             unsigned int ticks = runtime->Idle();
 
-            *nextIdleTick = ticks;
+            if (nextIdleTick != nullptr)
+            {
+                *nextIdleTick = ticks;
+            }
 
             return JsNoError;
     });

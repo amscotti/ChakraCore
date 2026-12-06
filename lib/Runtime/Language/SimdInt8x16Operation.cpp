@@ -241,7 +241,7 @@ namespace Js
 
         for(uint idx = 0; idx < 16; ++idx)
         {
-            result.i8[idx] = value.i8[idx] << count;
+            result.u8[idx] = static_cast<uint8>(static_cast<uint32>(value.u8[idx]) << count);
         }
 
         return result;

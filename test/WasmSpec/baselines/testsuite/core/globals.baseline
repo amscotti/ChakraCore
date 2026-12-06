@@ -1,3 +1,1 @@
-(49) testsuite/core/globals.wast:248: generate module  failed. Unexpected Error: CompileError: Mutable globals cannot be exported
-(50) testsuite/core/globals.wast:249: generate module  failed. Unexpected Error: CompileError: Mutable globals cannot be exported
-64/66 tests passed.
+66/66 tests passed.

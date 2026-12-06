@@ -68,6 +68,21 @@ namespace Js
 
     template <> bool VarIsImpl<JavascriptPromiseCapabilitiesExecutorFunction>(RecyclableObject* obj);
 
+    /*
+     * Ownership record (doc/memory-management.md section 3) for
+     * JavascriptPromiseResolveThenableTaskFunction::continuationPreservedData:
+     * - Resource / creation: Field(Var) on Recycler-allocated RuntimeFunction
+     *   created in JavascriptLibrary::CreatePromiseResolveThenableTaskFunction
+     *   from JavascriptPromise::ResolveHelper when resolving a thenable.
+     * - Domain / allocator: ScriptContext Recycler GC heap (non-leaf scanned,
+     *   write-barriered via Field(Var)).
+     * - Owner / transfer / aliases: Captured by value from
+     *   ScriptContext::GetContinuationPreservedEmbedderData() at EnqueueTask time;
+     *   kept alive by the queued task function until EntryResolveThenableTaskFunction
+     *   completes and the host releases the task handle.
+     * - Invalidation / cleanup: Restored via RAII guard around thenable invocation
+     *   (including rejection on throw); swept by Recycler once task completes.
+     */
     class JavascriptPromiseResolveThenableTaskFunction : public RuntimeFunction
     {
     protected:
@@ -75,19 +90,21 @@ namespace Js
         DEFINE_MARSHAL_OBJECT_TO_SCRIPT_CONTEXT(JavascriptPromiseResolveThenableTaskFunction);
 
     public:
-        JavascriptPromiseResolveThenableTaskFunction(DynamicType* type, FunctionInfo* functionInfo, JavascriptPromise* promise, RecyclableObject* thenable, RecyclableObject* thenFunction)
-            : RuntimeFunction(type, functionInfo), promise(promise), thenable(thenable), thenFunction(thenFunction)
+        JavascriptPromiseResolveThenableTaskFunction(DynamicType* type, FunctionInfo* functionInfo, JavascriptPromise* promise, RecyclableObject* thenable, RecyclableObject* thenFunction, Var continuationPreservedData = nullptr)
+            : RuntimeFunction(type, functionInfo), promise(promise), thenable(thenable), thenFunction(thenFunction), continuationPreservedData(continuationPreservedData)
         { }
 
         JavascriptPromise* GetPromise();
         RecyclableObject* GetThenable();
         RecyclableObject* GetThenFunction();
+        Var GetContinuationPreservedData() const { return this->continuationPreservedData; }
 
 
     private:
         Field(JavascriptPromise*) promise;
         Field(RecyclableObject*) thenable;
         Field(RecyclableObject*) thenFunction;
+        Field(Var) continuationPreservedData;
 
 #if ENABLE_TTD
     public:
@@ -293,18 +310,43 @@ namespace Js
 #endif
     };
 
+    /*
+     * Ownership record (doc/memory-management.md section 3) for
+     * JavascriptPromiseReaction::continuationPreservedData:
+     * - Resource / creation: Field(Var) on Recycler-allocated JavascriptPromiseReaction
+     *   created in JavascriptPromise::PerformPromiseThen (covering Promise.then,
+     *   async/await, async generators/for-await, Array.fromAsync, AsyncDisposableStack,
+     *   and top-level await).
+     * - Domain / allocator: ScriptContext Recycler GC heap (non-leaf scanned,
+     *   write-barriered via Field(Var)).
+     * - Owner / transfer / aliases: Captured from
+     *   ScriptContext::GetContinuationPreservedEmbedderData() at reaction registration;
+     *   kept alive by pending JavascriptPromise::reactions and then by the enqueued
+     *   JavascriptPromiseReactionTaskFunction until reaction completion.
+     * - Invalidation / cleanup: JavascriptPromise::ResolveHelper clears promise->reactions
+     *   to nullptr on settlement; once the reaction task finishes and the host releases
+     *   the task handle, no engine root retains continuationPreservedData.
+     */
     class JavascriptPromiseReaction : FinalizableObject
     {
     private:
-        JavascriptPromiseReaction(JavascriptPromiseCapability* capabilities, RecyclableObject* handler)
-            : capabilities(capabilities), handler(handler)
+        JavascriptPromiseReaction(JavascriptPromiseCapability* capabilities, RecyclableObject* handler, Var continuationPreservedData)
+            : capabilities(capabilities), handler(handler), continuationPreservedData(continuationPreservedData)
+#ifdef ENABLE_SCRIPT_DEBUGGING
+            , asyncStackTrace(nullptr)
+#endif
         { }
 
     public:
-        static JavascriptPromiseReaction* New(JavascriptPromiseCapability* capabilities, RecyclableObject* handler, ScriptContext* scriptContext);
+        static JavascriptPromiseReaction* New(JavascriptPromiseCapability* capabilities, RecyclableObject* handler, ScriptContext* scriptContext, Var continuationPreservedData = nullptr);
 
         JavascriptPromiseCapability* GetCapabilities();
         RecyclableObject* GetHandler();
+        Var GetContinuationPreservedData() const;
+#ifdef ENABLE_SCRIPT_DEBUGGING
+        DiagAsyncStackTraceNode* GetAsyncStackTrace() const { return this->asyncStackTrace; }
+        void SetAsyncStackTrace(DiagAsyncStackTraceNode* trace) { this->asyncStackTrace = trace; }
+#endif
 
     public:
         // Finalizable support
@@ -324,6 +366,10 @@ namespace Js
     private:
         Field(JavascriptPromiseCapability*) capabilities;
         Field(RecyclableObject*) handler;
+        Field(Var) continuationPreservedData;
+#ifdef ENABLE_SCRIPT_DEBUGGING
+        Field(DiagAsyncStackTraceNode*) asyncStackTrace;
+#endif
 
 #if ENABLE_TTD
     public:
@@ -441,7 +487,7 @@ namespace Js
 
 
         static JavascriptPromiseCapability* NewPromiseCapability(Var constructor, ScriptContext* scriptContext);
-        static JavascriptPromiseCapability* UnusedPromiseCapability(ScriptContext* scriptContext);
+        static JavascriptPromiseCapability* UnusedPromiseCapability(ScriptContext* scriptContext, JavascriptPromise* parentPromise = nullptr);
         static JavascriptPromiseCapability* CreatePromiseCapabilityRecord(RecyclableObject* constructor, ScriptContext* scriptContext);
         static Var TriggerPromiseReactions(JavascriptPromiseReactionList* reactions, bool isReject, Var resolution, ScriptContext* scriptContext);
         static void EnqueuePromiseReactionTask(JavascriptPromiseReaction* reaction, Var resolution, ScriptContext* scriptContext);
@@ -633,4 +679,40 @@ namespace Js
     };
 
     template <> bool VarIsImpl<JavascriptPromiseAllKeyedElementFunction>(RecyclableObject* obj);
+
+#ifdef ENABLE_SCRIPT_DEBUGGING
+    void DiagOnPromiseReactionRegistered(
+        JavascriptPromiseReaction* resolveReaction,
+        JavascriptPromiseReaction* rejectReaction,
+        RecyclableObject* fulfillmentHandler,
+        ScriptContext* scriptContext);
+
+    class AutoAsyncStackTrace
+    {
+    public:
+        AutoAsyncStackTrace(ThreadContext* threadContext, DiagAsyncStackTraceNode* trace)
+            : threadContext(threadContext), previous(nullptr), active(false)
+        {
+            if (threadContext != nullptr && threadContext->GetAsyncStackTraceDepth() > 0 && trace != nullptr)
+            {
+                this->previous = threadContext->GetCurrentAsyncStackTrace();
+                threadContext->SetCurrentAsyncStackTrace(trace);
+                this->active = true;
+            }
+        }
+
+        ~AutoAsyncStackTrace()
+        {
+            if (this->active && this->threadContext != nullptr)
+            {
+                this->threadContext->SetCurrentAsyncStackTrace(this->previous);
+            }
+        }
+
+    private:
+        ThreadContext* threadContext;
+        DiagAsyncStackTraceNode* previous;
+        bool active;
+    };
+#endif
 }

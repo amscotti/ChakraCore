@@ -60,6 +60,7 @@ namespace Js
         case Uint32x4:    return _u("SIMD.Uint32x4");
         case Uint16x8:    return _u("SIMD.Uint16x8");
         case Uint8x16:    return _u("SIMD.Uint8x16");
+        case WasmRef:     return _u("wasmref");
         }
         Assert(false);
         return _u("none");
@@ -721,7 +722,7 @@ namespace Js
         , mTypedRegisterAllocator(
             allocator,
             AllocateRegisterSpace,
-            1 << WAsmJs::SIMD
+            (1 << WAsmJs::SIMD) | (1 << WAsmJs::REF)
 #if TARGET_32
             | 1 << WAsmJs::INT64
 #endif
@@ -874,7 +875,8 @@ namespace Js
             type.isInt64() ||
             type.isFloat() ||
             type.isDouble() ||
-            type.isSIMD()
+            type.isSIMD() ||
+            type.isRef()
         );
 
         mArgType[index] = type.which();

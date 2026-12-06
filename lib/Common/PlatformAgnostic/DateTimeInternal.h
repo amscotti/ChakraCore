@@ -52,6 +52,17 @@ namespace DateTime
             useFirstCache(true)
         {
         }
+
+        void Reset()
+        {
+            cache1.january1 = 1.0;
+            cache1.nextJanuary1 = 0.0;
+            cache1.lastUpdateTickCount = 0;
+            cache2.january1 = 1.0;
+            cache2.nextJanuary1 = 0.0;
+            cache2.lastUpdateTickCount = 0;
+            useFirstCache = true;
+        }
     };
 
     class UtilityPlatformData
@@ -61,6 +72,7 @@ namespace DateTime
         uint32 lastTimeZoneUpdateTickCount;
 
         void UpdateTimeZoneInfo();
+        void Reset() { lastTimeZoneUpdateTickCount = 0; }
         UtilityPlatformData() : lastTimeZoneUpdateTickCount(0) { GetTimeZoneInformation(&timeZoneInfo); }
     };
 
@@ -102,6 +114,7 @@ namespace DateTime
         // cache always the last date's zone
         WCHAR standardName[__CC_PA_TIMEZONE_ABVR_NAME_LENGTH];
         size_t standardNameLength;
+        void Reset() { standardNameLength = 0; standardName[0] = 0; }
     };
 
     class HiresTimerPlatformData

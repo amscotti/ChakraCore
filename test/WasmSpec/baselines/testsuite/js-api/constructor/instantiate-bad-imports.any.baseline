@@ -1,5 +1,5 @@
 Harness Status: OK
-Found 118 tests: Pass = 116 Fail = 2
+Found 118 tests: Pass = 118
 Pass WebAssembly.instantiate(module): Non-object imports argument: null  
 Pass WebAssembly.instantiate(module): Non-object imports argument: true  
 Pass WebAssembly.instantiate(module): Non-object imports argument: ""  
@@ -19,7 +19,7 @@ Pass WebAssembly.instantiate(module): Missing imports argument
 Pass WebAssembly.instantiate(module): Imports argument with missing property: undefined  
 Pass WebAssembly.instantiate(module): Imports argument with missing property: empty object  
 Pass WebAssembly.instantiate(module): Imports argument with missing property: wrong property  
-Fail WebAssembly.instantiate(module): Importing an i64 global  assert_throws: function "function() { throw e }" threw object "TypeError: Invalid WebAssembly type conversion Var to i64" ("TypeError") expected object "LinkError" ("LinkError")
+Pass WebAssembly.instantiate(module): Importing an i64 global  
 Pass WebAssembly.instantiate(module): Importing a function with an incorrectly-typed value: undefined  
 Pass WebAssembly.instantiate(module): Importing a function with an incorrectly-typed value: null  
 Pass WebAssembly.instantiate(module): Importing a function with an incorrectly-typed value: true  
@@ -78,7 +78,7 @@ Pass WebAssembly.instantiate(buffer): Missing imports argument
 Pass WebAssembly.instantiate(buffer): Imports argument with missing property: undefined  
 Pass WebAssembly.instantiate(buffer): Imports argument with missing property: empty object  
 Pass WebAssembly.instantiate(buffer): Imports argument with missing property: wrong property  
-Fail WebAssembly.instantiate(buffer): Importing an i64 global  assert_throws: function "function() { throw e }" threw object "TypeError: Invalid WebAssembly type conversion Var to i64" ("TypeError") expected object "LinkError" ("LinkError")
+Pass WebAssembly.instantiate(buffer): Importing an i64 global  
 Pass WebAssembly.instantiate(buffer): Importing a function with an incorrectly-typed value: undefined  
 Pass WebAssembly.instantiate(buffer): Importing a function with an incorrectly-typed value: null  
 Pass WebAssembly.instantiate(buffer): Importing a function with an incorrectly-typed value: true  

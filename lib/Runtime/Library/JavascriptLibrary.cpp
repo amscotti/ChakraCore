@@ -28,6 +28,10 @@
 #include "Library/IntlSegmenter.h"
 #include "Library/IntlEnumeration.h"
 #include "Library/IntlDurationFormat.h"
+#include "Library/IntlCollator.h"
+#include "Library/IntlPluralRules.h"
+#include "Library/IntlNumberFormat.h"
+#include "Library/IntlDateTimeFormat.h"
 #endif
 #ifdef ENABLE_JS_BUILTINS
 #include "Library/JsBuiltInEngineInterfaceExtensionObject.h"
@@ -172,6 +176,11 @@ namespace Js
             }
         }
 #endif
+        this->continuationPreservedEmbedderData = nullptr;
+        this->promiseHookParentPromise = nullptr;
+        this->nativeHostPromiseHook = nullptr;
+        this->nativeHostPromiseHookState = nullptr;
+        this->inNativeHostPromiseHook = false;
         this->globalObject = nullptr;
     }
 
@@ -476,6 +485,10 @@ namespace Js
                 DynamicType::New(scriptContext, TypeIds_Object, objectPrototype, nullptr,
                     DeferredTypeHandler<InitializeWebAssemblyTablePrototype, DefaultDeferredTypeFilter, true>::GetDefaultInstance()));
 
+            webAssemblyGlobalPrototype = DynamicObject::New(recycler,
+                DynamicType::New(scriptContext, TypeIds_Object, objectPrototype, nullptr,
+                    DeferredTypeHandler<InitializeWebAssemblyGlobalPrototype, DefaultDeferredTypeFilter, true>::GetDefaultInstance()));
+
         }
 #endif
 
@@ -728,6 +741,7 @@ namespace Js
             webAssemblyInstanceType = DynamicType::New(scriptContext, TypeIds_WebAssemblyInstance, webAssemblyInstancePrototype, nullptr, NullTypeHandler<false>::GetDefaultInstance(), true, true);
             webAssemblyMemoryType = DynamicType::New(scriptContext, TypeIds_WebAssemblyMemory, webAssemblyMemoryPrototype, nullptr, NullTypeHandler<false>::GetDefaultInstance(), true, true);
             webAssemblyTableType = DynamicType::New(scriptContext, TypeIds_WebAssemblyTable, webAssemblyTablePrototype, nullptr, NullTypeHandler<false>::GetDefaultInstance(), true, true);
+            webAssemblyGlobalType = DynamicType::New(scriptContext, TypeIds_WebAssemblyGlobal, webAssemblyGlobalPrototype, nullptr, NullTypeHandler<false>::GetDefaultInstance(), true, true);
         }
 #endif
         // Initialize Object types
@@ -2037,6 +2051,9 @@ namespace Js
 
             webAssemblyTableConstructor = CreateBuiltinConstructor(&WebAssemblyTable::EntryInfo::NewInstance,
                 DeferredTypeHandler<InitializeWebAssemblyTableConstructor>::GetDefaultInstance(), webAssemblyTableConstructor);
+
+            webAssemblyGlobalConstructor = CreateBuiltinConstructor(&WebAssemblyGlobal::EntryInfo::NewInstance,
+                DeferredTypeHandler<InitializeWebAssemblyGlobalConstructor>::GetDefaultInstance());
         }
 #endif
     }
@@ -3692,6 +3709,42 @@ namespace Js
         return true;
     }
 
+    bool JavascriptLibrary::InitializeWebAssemblyGlobalPrototype(DynamicObject* prototype, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode)
+    {
+        typeHandler->Convert(prototype, mode, 4);
+
+        JavascriptLibrary* library = prototype->GetLibrary();
+        ScriptContext* scriptContext = prototype->GetScriptContext();
+
+        library->AddMember(prototype, PropertyIds::constructor, library->webAssemblyGlobalConstructor);
+        if (scriptContext->GetConfig()->IsES6ToStringTagEnabled())
+        {
+            library->AddMember(prototype, PropertyIds::_symbolToStringTag, library->CreateStringFromCppLiteral(_u("WebAssembly.Global")), PropertyConfigurable);
+        }
+        scriptContext->SetBuiltInLibraryFunction(WebAssemblyGlobal::EntryInfo::ValueOf.GetOriginalEntryPoint(),
+            library->AddFunctionToLibraryObject(prototype, PropertyIds::valueOf, &WebAssemblyGlobal::EntryInfo::ValueOf, 0));
+        prototype->SetAttributes(PropertyIds::valueOf, PropertyEnumerable | PropertyConfigurable | PropertyWritable);
+
+        library->AddAccessorsToLibraryObject(prototype, PropertyIds::value, &WebAssemblyGlobal::EntryInfo::GetterValue, &WebAssemblyGlobal::EntryInfo::SetterValue);
+        prototype->SetAttributes(PropertyIds::value, PropertyEnumerable | PropertyConfigurable | PropertyWritable);
+
+        return true;
+    }
+
+    bool JavascriptLibrary::InitializeWebAssemblyGlobalConstructor(DynamicObject* constructor, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode)
+    {
+        typeHandler->Convert(constructor, mode, 3);
+        JavascriptLibrary* library = constructor->GetLibrary();
+
+        library->AddMember(constructor, PropertyIds::length, TaggedInt::ToVarUnchecked(1), PropertyConfigurable);
+        library->AddMember(constructor, PropertyIds::prototype, library->webAssemblyGlobalPrototype, PropertyNone);
+        library->AddMember(constructor, PropertyIds::name, library->CreateStringFromCppLiteral(_u("Global")), PropertyConfigurable);
+
+        constructor->SetHasNoEnumerableProperties(true);
+
+        return true;
+    }
+
     bool JavascriptLibrary::InitializeWebAssemblyMemoryPrototype(DynamicObject* prototype, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode)
     {
         typeHandler->Convert(prototype, mode, 4);
@@ -3798,7 +3851,8 @@ namespace Js
     bool JavascriptLibrary::InitializeWebAssemblyObject(DynamicObject* webAssemblyObject, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode)
     {
         JavascriptLibrary* library = webAssemblyObject->GetLibrary();
-        int slots = 9;
+        ScriptContext* scriptContext = webAssemblyObject->GetScriptContext();
+        int slots = 15;
 #ifdef ENABLE_WABT
         // Attaching wabt for testing
         ++slots;
@@ -3829,6 +3883,7 @@ namespace Js
         library->AddFunction(webAssemblyObject, PropertyIds::LinkError, library->webAssemblyLinkErrorConstructor);
         library->AddFunction(webAssemblyObject, PropertyIds::Memory, library->webAssemblyMemoryConstructor);
         library->AddFunction(webAssemblyObject, PropertyIds::Table, library->webAssemblyTableConstructor);
+        library->AddFunction(webAssemblyObject, scriptContext->GetOrAddPropertyIdTracked(_u("Global")), library->webAssemblyGlobalConstructor);
 
         library->AddMember(webAssemblyObject, PropertyIds::_symbolToStringTag, library->CreateStringFromCppLiteral(_u("WebAssembly")), PropertyConfigurable);
 
@@ -5824,6 +5879,78 @@ namespace Js
         this->nativeHostTimerContinuationCancelFunctionState = state;
     }
 
+    void JavascriptLibrary::SetNativeHostPromiseHook(PromiseHookCallback function, void *state)
+    {
+        this->nativeHostPromiseHook = function;
+        this->nativeHostPromiseHookState = state;
+    }
+
+    bool JavascriptLibrary::CallNativeHostPromiseHookSlow(PromiseHookType type, Var promise, Var parentPromise)
+    {
+        if (this->nativeHostPromiseHook == nullptr || this->inNativeHostPromiseHook)
+        {
+            return false;
+        }
+
+        Assert(promise != nullptr);
+        Assert(this->scriptContext != nullptr);
+
+        ThreadContext* threadContext = this->scriptContext->GetThreadContext();
+        if (threadContext->IsExecutionDisabled() || !this->scriptContext->IsRunningScript())
+        {
+            return false;
+        }
+
+        PromiseHookCallback hook = this->nativeHostPromiseHook;
+        void* state = this->nativeHostPromiseHookState;
+        JavascriptExceptionObject* savedException = threadContext->GetRecordedException();
+        bool savedPropagateException = threadContext->GetPropagateException();
+
+        struct AutoResetPromiseHookGuard
+        {
+            JavascriptLibrary* library;
+            ThreadContext* threadContext;
+            JavascriptExceptionObject* savedException;
+            bool savedPropagateException;
+
+            AutoResetPromiseHookGuard(
+                JavascriptLibrary* lib,
+                ThreadContext* tc,
+                JavascriptExceptionObject* ex,
+                bool prop)
+                : library(lib), threadContext(tc), savedException(ex), savedPropagateException(prop)
+            {
+                library->inNativeHostPromiseHook = true;
+            }
+
+            ~AutoResetPromiseHookGuard()
+            {
+                library->inNativeHostPromiseHook = false;
+                threadContext->SetRecordedException(savedException, savedPropagateException);
+            }
+        } guard(this, threadContext, savedException, savedPropagateException);
+
+        if (savedException != nullptr)
+        {
+            threadContext->SetRecordedException(nullptr, false);
+        }
+
+        BEGIN_LEAVE_SCRIPT(this->scriptContext);
+        try
+        {
+            hook(type, promise, parentPromise, state);
+        }
+        catch (...)
+        {
+            // Hosts are required not to pass exceptions back across the callback boundary. If
+            // this happens, it is a bug in the host, not something that we are expected to
+            // handle gracefully.
+            Js::Throw::FatalInternalError();
+        }
+        END_LEAVE_SCRIPT(this->scriptContext);
+        return true;
+    }
+
     void JavascriptLibrary::CallNativeHostPromiseRejectionTracker(Var promise, Var reason, bool handled)
     {
         if (this->nativeHostPromiseRejectionTracker != nullptr)
@@ -6046,6 +6173,11 @@ namespace Js
         intlSegmentsPrototype = nullptr;
         intlSegmentIteratorPrototype = nullptr;
         intlDurationFormatPrototype = nullptr;
+        intlCollatorPrototype = nullptr;
+        intlPluralRulesPrototype = nullptr;
+        intlNumberFormatPrototype = nullptr;
+        intlDateTimeFormatPrototype = nullptr;
+        intlFallbackSymbol = nullptr;
 #endif
         IntlObject = DynamicObject::New(
             recycler,
@@ -6053,6 +6185,17 @@ namespace Js
                              TypeIds_Object, objectPrototype, nullptr,
                              DeferredTypeHandler<InitializeIntlObject>::GetDefaultInstance()));
     }
+
+#ifdef INTL_ICU
+    JavascriptSymbol* JavascriptLibrary::GetOrCreateIntlFallbackSymbol()
+    {
+        if (intlFallbackSymbol == nullptr)
+        {
+            intlFallbackSymbol = CreateSymbol(CreateStringFromCppLiteral(_u("IntlLegacyConstructedSymbol")));
+        }
+        return intlFallbackSymbol;
+    }
+#endif
 
     void JavascriptLibrary::EnsureIntlObjectReady()
     {
@@ -6085,16 +6228,10 @@ namespace Js
     {
         typeHandler->Convert(IntlObject, mode,  /*initSlotCapacity*/ 16);
 
-        auto intlInitializer = [&](IntlEngineInterfaceExtensionObject* intlExtension, ScriptContext * scriptContext, DynamicObject* intlObject) ->void
-        {
-            intlExtension->InjectIntlLibraryCode(scriptContext, intlObject, IntlInitializationType::Intl);
-        };
-        IntlObject->GetLibrary()->InitializeIntlForPrototypes(intlInitializer);
-
 #ifdef INTL_ICU
         ScriptContext* scriptContext = IntlObject->GetScriptContext();
         JavascriptLibrary* library = IntlObject->GetLibrary();
-        if (scriptContext->IsIntlEnabled() && JavascriptOperators::HasProperty(IntlObject, PropertyIds::Collator))
+        if (scriptContext->IsIntlEnabled())
         {
             library->AddMember(
                 IntlObject,
@@ -6103,10 +6240,6 @@ namespace Js
                 PropertyConfigurable);
 
             PropertyId gclPid = scriptContext->GetOrAddPropertyIdTracked(_u("getCanonicalLocales"), 19);
-            if (JavascriptOperators::HasProperty(IntlObject, gclPid))
-            {
-                IntlObject->DeleteProperty(gclPid, PropertyOperation_None);
-            }
             library->AddFunctionToLibraryObject(
                 IntlObject,
                 gclPid,
@@ -6120,7 +6253,26 @@ namespace Js
             IntlSegmenter::Initialize(library, IntlObject);
             IntlEnumeration::Initialize(library, IntlObject);
             IntlDurationFormat::Initialize(library, IntlObject);
+            IntlCollator::Initialize(library, IntlObject);
+            IntlPluralRules::Initialize(library, IntlObject);
+            IntlNumberFormat::Initialize(library, IntlObject);
+            IntlDateTimeFormat::Initialize(library, IntlObject);
+
+            if (CONFIG_FLAG(IntlPlatform))
+            {
+                EngineInterfaceObject* ei = library->GetEngineInterfaceObject();
+                if (ei != nullptr)
+                {
+                    ei->GetTypeHandler()->EnsureObjectReady(ei);
+                }
+            }
         }
+#else
+        auto intlInitializer = [&](IntlEngineInterfaceExtensionObject* intlExtension, ScriptContext * scriptContext, DynamicObject* intlObject) ->void
+        {
+            intlExtension->InjectIntlLibraryCode(scriptContext, intlObject, IntlInitializationType::Intl);
+        };
+        IntlObject->GetLibrary()->InitializeIntlForPrototypes(intlInitializer);
 #endif
 
         return true;
@@ -7608,12 +7760,12 @@ namespace Js
         return RecyclerNewEnumClass(this->GetRecycler(), EnumFunctionClass, JavascriptPromiseReactionTaskFunction, type, functionInfo, reaction, argument);
     }
 
-    JavascriptPromiseResolveThenableTaskFunction* JavascriptLibrary::CreatePromiseResolveThenableTaskFunction(JavascriptMethod entryPoint, JavascriptPromise* promise, RecyclableObject* thenable, RecyclableObject* thenFunction)
+    JavascriptPromiseResolveThenableTaskFunction* JavascriptLibrary::CreatePromiseResolveThenableTaskFunction(JavascriptMethod entryPoint, JavascriptPromise* promise, RecyclableObject* thenable, RecyclableObject* thenFunction, Var continuationPreservedData)
     {
         FunctionInfo* functionInfo = RecyclerNew(this->GetRecycler(), FunctionInfo, entryPoint, FunctionInfo::Attributes::ErrorOnNew);
         DynamicType* type = CreateDeferredPrototypeFunctionType(entryPoint);
 
-        return RecyclerNewEnumClass(this->GetRecycler(), EnumFunctionClass, JavascriptPromiseResolveThenableTaskFunction, type, functionInfo, promise, thenable, thenFunction);
+        return RecyclerNewEnumClass(this->GetRecycler(), EnumFunctionClass, JavascriptPromiseResolveThenableTaskFunction, type, functionInfo, promise, thenable, thenFunction, continuationPreservedData);
     }
 
     JavascriptPromiseAllResolveElementFunction* JavascriptLibrary::CreatePromiseAllResolveElementFunction(JavascriptMethod entryPoint, uint32 index, JavascriptArray* values, JavascriptPromiseCapability* capabilities, JavascriptPromiseAllResolveElementFunctionRemainingElementsWrapper* remainingElements)
@@ -8342,6 +8494,11 @@ namespace Js
     {
         bindRefChunkCurrent = nullptr;
         bindRefChunkEnd = nullptr;
+        continuationPreservedEmbedderData = nullptr;
+        promiseHookParentPromise = nullptr;
+        nativeHostPromiseHook = nullptr;
+        nativeHostPromiseHookState = nullptr;
+        inNativeHostPromiseHook = false;
     }
 
     void JavascriptLibrary::BeginDynamicFunctionReferences()

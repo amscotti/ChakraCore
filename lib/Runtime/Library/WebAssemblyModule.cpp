@@ -9,6 +9,7 @@
 #ifdef ENABLE_WASM
 
 #include "../WasmReader/WasmReaderPch.h"
+#include "../WasmReader/WasmLimits.h"
 #include "Language/WebAssemblySource.h"
 
 namespace Js
@@ -16,19 +17,20 @@ namespace Js
 WebAssemblyModule::WebAssemblyModule(Js::ScriptContext* scriptContext, const byte* binaryBuffer, uint binaryBufferLength, DynamicType * type) :
     DynamicObject(type),
     m_hasMemory(false),
-    m_hasTable(false),
     m_memoryIsShared(false),
+    m_hasDataCount(false),
     m_memImport(nullptr),
-    m_tableImport(nullptr),
+    m_tables(nullptr),
+    m_importedTableCount(0),
+    m_declaredFuncs(nullptr),
     m_importedFunctionCount(0),
     m_memoryInitSize(0),
     m_memoryMaxSize(0),
-    m_tableInitSize(0),
-    m_tableMaxSize(0),
     m_indirectfuncs(nullptr),
     m_exports(nullptr),
     m_exportCount(0),
     m_datasegCount(0),
+    m_dataCount(0),
     m_elementsegCount(0),
     m_elementsegs(nullptr),
     m_signatures(nullptr),
@@ -36,13 +38,17 @@ WebAssemblyModule::WebAssemblyModule(Js::ScriptContext* scriptContext, const byt
     m_startFuncIndex(Js::Constants::UninitializedValue),
     m_binaryBuffer(binaryBuffer),
     m_binaryBufferLength(binaryBufferLength),
-    m_customSections(nullptr)
+    m_customSections(nullptr),
+    m_externalGlobalCount(0),
+    m_globalsFinalized(false)
 {
     m_alloc = HeapNew(ArenaAllocator, _u("WebAssemblyModule"), scriptContext->GetThreadContext()->GetPageAllocator(), Js::Throw::OutOfMemory);
     // the first elem is the number of Vars in front of I32; makes for a nicer offset computation
     memset(m_globalCounts, 0, sizeof(uint) * Wasm::WasmTypes::Limit);
     m_functionsInfo = RecyclerNew(scriptContext->GetRecycler(), WasmFunctionInfosList, scriptContext->GetRecycler());
     m_imports = Anew(m_alloc, WasmImportsList, m_alloc);
+    m_tables = Anew(m_alloc, WasmTablesList, m_alloc);
+    m_declaredFuncs = Anew(m_alloc, DeclaredFuncsSet, m_alloc);
     m_globals = Anew(m_alloc, WasmGlobalsList, m_alloc);
     m_reader = Anew(m_alloc, Wasm::WasmBinaryReader, m_alloc, this, binaryBuffer, binaryBufferLength);
 }
@@ -405,16 +411,20 @@ WebAssemblyModule::GetEquivalentSignatureId(uint32 sigId) const
 }
 
 void
-WebAssemblyModule::InitializeTable(_In_ Wasm::TableSectionLimits* tableLimits)
+WebAssemblyModule::AddTable(Wasm::WasmTypes::WasmType elementType, _In_ Wasm::TableSectionLimits* tableLimits, bool isImported)
 {
     if (!tableLimits)
     {
         Assert(UNREACHED);
         throw Wasm::WasmCompilationException(_u("Internal Error"));
     }
-    if (m_hasTable)
+    if (!Wasm::ReferenceTypes::IsEnabled() && GetTableCount() >= 1)
     {
         throw Wasm::WasmCompilationException(_u("Table already allocated"));
+    }
+    if (GetTableCount() >= Wasm::Limits::GetMaxTables())
+    {
+        throw Wasm::WasmCompilationException(_u("Too many tables"));
     }
 
     uint32 minEntries = tableLimits->initial;
@@ -423,15 +433,47 @@ WebAssemblyModule::InitializeTable(_In_ Wasm::TableSectionLimits* tableLimits)
     {
         throw Wasm::WasmCompilationException(_u("Table: max entries (%d) is less than min entries (%d)"), maxEntries, minEntries);
     }
-    m_hasTable = true;
-    m_tableInitSize = minEntries;
-    m_tableMaxSize = maxEntries;
+    WasmTableDesc desc = { elementType, minEntries, maxEntries, isImported };
+    m_tables->Add(desc);
+    if (isImported)
+    {
+        ++m_importedTableCount;
+    }
+}
+
+uint32
+WebAssemblyModule::GetTableCount() const
+{
+    return m_tables ? (uint32)m_tables->Count() : 0;
+}
+
+const WebAssemblyModule::WasmTableDesc&
+WebAssemblyModule::GetTableDesc(uint32 index) const
+{
+    if (index >= GetTableCount())
+    {
+        throw Wasm::WasmCompilationException(_u("Invalid table index %u"), index);
+    }
+    return m_tables->Item(index);
 }
 
 WebAssemblyTable *
-WebAssemblyModule::CreateTable() const
+WebAssemblyModule::CreateTable(uint32 index) const
 {
-    return WebAssemblyTable::Create(m_tableInitSize, m_tableMaxSize, GetScriptContext());
+    const WasmTableDesc& desc = GetTableDesc(index);
+    return WebAssemblyTable::Create(desc.initial, desc.maximum, GetScriptContext(), desc.elementType, nullptr);
+}
+
+void
+WebAssemblyModule::MarkFuncDeclared(uint32 funcIndex)
+{
+    m_declaredFuncs->AddNew(funcIndex);
+}
+
+bool
+WebAssemblyModule::IsFuncDeclared(uint32 funcIndex) const
+{
+    return m_declaredFuncs->Contains(funcIndex);
 }
 
 uint32
@@ -510,8 +552,11 @@ WebAssemblyModule::AttachCustomInOutTracingReader(Wasm::WasmFunctionInfo* func, 
         // todo:: Add support to print v128 argument values
         case Wasm::WasmTypes::V128: continue;
 #endif
+        case Wasm::WasmTypes::FuncRef:
+        case Wasm::WasmTypes::ExternRef:
+            continue;
         default:
-            Wasm::WasmTypes::CompileAssertCasesNoFailFast<Wasm::WasmTypes::I32, Wasm::WasmTypes::I64, Wasm::WasmTypes::F32, Wasm::WasmTypes::F64, WASM_V128_CHECK_TYPE>();
+            Wasm::WasmTypes::CompileAssertCasesNoFailFast<Wasm::WasmTypes::I32, Wasm::WasmTypes::I64, Wasm::WasmTypes::F32, Wasm::WasmTypes::F64, WASM_V128_CHECK_TYPE, Wasm::WasmTypes::FuncRef, Wasm::WasmTypes::ExternRef>();
             throw Wasm::WasmCompilationException(_u("Unknown param type"));
         }
         customReader->AddNode(node);
@@ -555,15 +600,16 @@ WebAssemblyModule::AttachCustomInOutTracingReader(Wasm::WasmFunctionInfo* func, 
         // todo:: Add support to print v128 return values
         case Wasm::WasmTypes::V128: goto SkipReturnPrint;
 #endif
+        case Wasm::WasmTypes::FuncRef:
+        case Wasm::WasmTypes::ExternRef:
+            goto SkipReturnPrint;
         default:
-            Wasm::WasmTypes::CompileAssertCasesNoFailFast<Wasm::WasmTypes::I32, Wasm::WasmTypes::I64, Wasm::WasmTypes::F32, Wasm::WasmTypes::F64, WASM_V128_CHECK_TYPE>();
+            Wasm::WasmTypes::CompileAssertCasesNoFailFast<Wasm::WasmTypes::I32, Wasm::WasmTypes::I64, Wasm::WasmTypes::F32, Wasm::WasmTypes::F64, WASM_V128_CHECK_TYPE, Wasm::WasmTypes::FuncRef, Wasm::WasmTypes::ExternRef>();
             throw Wasm::WasmCompilationException(_u("Unknown return type"));
         }
         customReader->AddNode(node);
     }
-#ifdef ENABLE_WASM_SIMD
 SkipReturnPrint:
-#endif
     endNode.op = Wasm::wbPrintNewLine;
     customReader->AddNode(endNode);
 
@@ -611,10 +657,8 @@ WebAssemblyModule::AddFunctionImport(uint32 sigId, const char16* modName, uint32
         throw Wasm::WasmCompilationException(_u("Function signature %u is out of bound"), sigId);
     }
     Wasm::WasmSignature* signature = GetSignature(sigId);
-    if (signature->GetResultCount() > 1)
-    {
-        throw Wasm::WasmCompilationException(_u("Multiple results for function imports is not supported"));
-    }
+    // Multi-value function imports unpack returned JS iterables at runtime via
+    // ImportThunk + UnpackMultiRet (W2.3a).
 
     // Store the information about the import
     Wasm::WasmImport* importInfo = Anew(m_alloc, Wasm::WasmImport);
@@ -708,11 +752,161 @@ WebAssemblyModule::AddTableImport(const char16* modName, uint32 modNameLen, cons
     wi->modName = modName;
     wi->modNameLen = modNameLen;
     m_imports->Add(wi);
-    m_tableImport = wi;
+}
+
+Wasm::WasmConstLitNode
+WebAssemblyModule::EvaluateConstExpr(const Wasm::WasmConstExpr& expr, const WebAssemblyEnvironment* env) const
+{
+    AssertOrFailFast(expr.IsValid());
+
+    struct ScopedEvalStack
+    {
+        enum : uint32 { InlineCap = 32 };
+        Wasm::WasmConstLitNode inlineBuf[InlineCap];
+        Wasm::WasmConstLitNode* data;
+        uint32 count;
+        uint32 cap;
+        ScopedEvalStack() : data(inlineBuf), count(0), cap(InlineCap) {}
+        ~ScopedEvalStack()
+        {
+            if (data != inlineBuf)
+            {
+                HeapDeleteArray(cap, data);
+            }
+        }
+        void Push(const Wasm::WasmConstLitNode& val)
+        {
+            if (count == cap)
+            {
+                uint32 newCap = UInt32Math::Mul(cap, 2u);
+                Wasm::WasmConstLitNode* next = HeapNewArray(Wasm::WasmConstLitNode, newCap);
+                memcpy(next, data, count * sizeof(Wasm::WasmConstLitNode));
+                if (data != inlineBuf)
+                {
+                    HeapDeleteArray(cap, data);
+                }
+                data = next;
+                cap = newCap;
+            }
+            data[count++] = val;
+        }
+        Wasm::WasmConstLitNode Pop()
+        {
+            AssertOrFailFast(count > 0);
+            return data[--count];
+        }
+    };
+
+    ScopedEvalStack stack;
+    for (uint32 i = 0; i < expr.count; ++i)
+    {
+        const Wasm::WasmConstExprInstr& inst = expr.instrs[i];
+        Wasm::WasmConstLitNode res = {};
+        switch (inst.op)
+        {
+        case Wasm::wbI32Const:
+        case Wasm::wbI64Const:
+        case Wasm::wbF32Const:
+        case Wasm::wbF64Const:
+#ifdef ENABLE_WASM_SIMD
+        case Wasm::wbV128Const:
+#endif
+            res = inst.cnst;
+            break;
+        case Wasm::wbGetGlobal:
+        {
+            Wasm::WasmGlobal* global = GetGlobal(inst.globalIndex);
+            AssertOrFailFast(global->GetReferenceType() == Wasm::GlobalReferenceTypes::ImportedReference);
+            res = env->GetGlobalValue(global);
+            break;
+        }
+        case Wasm::wbRefNull:
+        {
+            res.ref = nullptr;
+            break;
+        }
+        case Wasm::wbRefFunc:
+        {
+            res.ref = env->GetWasmFunction(inst.funcIndex);
+            break;
+        }
+        case Wasm::wbI32Add:
+        {
+            Wasm::WasmConstLitNode rhs = stack.Pop();
+            Wasm::WasmConstLitNode lhs = stack.Pop();
+            res.i32 = (int32)((uint32)lhs.i32 + (uint32)rhs.i32);
+            break;
+        }
+        case Wasm::wbI32Sub:
+        {
+            Wasm::WasmConstLitNode rhs = stack.Pop();
+            Wasm::WasmConstLitNode lhs = stack.Pop();
+            res.i32 = (int32)((uint32)lhs.i32 - (uint32)rhs.i32);
+            break;
+        }
+        case Wasm::wbI32Mul:
+        {
+            Wasm::WasmConstLitNode rhs = stack.Pop();
+            Wasm::WasmConstLitNode lhs = stack.Pop();
+            res.i32 = (int32)((uint32)lhs.i32 * (uint32)rhs.i32);
+            break;
+        }
+        case Wasm::wbI64Add:
+        {
+            Wasm::WasmConstLitNode rhs = stack.Pop();
+            Wasm::WasmConstLitNode lhs = stack.Pop();
+            res.i64 = (int64)((uint64)lhs.i64 + (uint64)rhs.i64);
+            break;
+        }
+        case Wasm::wbI64Sub:
+        {
+            Wasm::WasmConstLitNode rhs = stack.Pop();
+            Wasm::WasmConstLitNode lhs = stack.Pop();
+            res.i64 = (int64)((uint64)lhs.i64 - (uint64)rhs.i64);
+            break;
+        }
+        case Wasm::wbI64Mul:
+        {
+            Wasm::WasmConstLitNode rhs = stack.Pop();
+            Wasm::WasmConstLitNode lhs = stack.Pop();
+            res.i64 = (int64)((uint64)lhs.i64 * (uint64)rhs.i64);
+            break;
+        }
+        default:
+            AssertOrFailFastMsg(UNREACHED, "Unexpected opcode in validated WasmConstExpr");
+        }
+        stack.Push(res);
+    }
+
+    AssertOrFailFast(stack.count == 1);
+    return stack.data[0];
+}
+
+Js::Var
+WebAssemblyModule::EvaluateRefConstExpr(const Wasm::WasmConstExpr& expr, const Field(Js::Var)* envStart) const
+{
+    AssertOrFailFast(expr.IsValid() && expr.count == 1 && Wasm::WasmTypes::IsRefType(expr.resultType));
+    const Wasm::WasmConstExprInstr& inst = expr.instrs[0];
+    switch (inst.op)
+    {
+    case Wasm::wbRefNull:
+        return nullptr;
+    case Wasm::wbRefFunc:
+        return envStart[GetFuncOffset() + inst.funcIndex];
+    case Wasm::wbGetGlobal:
+    {
+        Wasm::WasmGlobal* global = GetGlobal(inst.globalIndex);
+        AssertOrFailFast(global->GetReferenceType() == Wasm::GlobalReferenceTypes::ImportedReference && global->IsExternal());
+        WebAssemblyGlobal* globalObj = VarTo<WebAssemblyGlobal>(envStart[GetExternalGlobalEnvSlot(global)]);
+        return globalObj->GetRefValue();
+    }
+    default:
+        AssertOrFailFastMsg(UNREACHED, "Unexpected opcode in ref WasmConstExpr");
+    }
 }
 
 uint
-WebAssemblyModule::GetOffsetFromInit(const Wasm::WasmNode& initExpr, const WebAssemblyEnvironment* env) const
+WebAssemblyModule::GetOffsetFromInit(const Wasm::WasmConstExpr& initExpr, const WebAssemblyEnvironment* env) const
 {
     try
     {
@@ -725,42 +919,58 @@ WebAssemblyModule::GetOffsetFromInit(const Wasm::WasmNode& initExpr, const WebAs
         throw;
     }
 
-    uint offset = 0;
-    if (initExpr.op == Wasm::wbI32Const)
-    {
-        offset = initExpr.cnst.i32;
-    }
-    else if (initExpr.op == Wasm::wbGetGlobal)
-    {
-        Wasm::WasmGlobal* global = GetGlobal(initExpr.var.num);
-        Assert(global->GetType() == Wasm::WasmTypes::I32);
-        offset = env->GetGlobalValue(global).i32;
-    }
-    return offset;
+    return (uint32)EvaluateConstExpr(initExpr, env).i32;
 }
 
 void
-WebAssemblyModule::ValidateInitExportForOffset(const Wasm::WasmNode& initExpr) const
+WebAssemblyModule::ValidateInitExportForOffset(const Wasm::WasmConstExpr& initExpr) const
 {
-    if (initExpr.op == Wasm::wbGetGlobal)
-    {
-        Wasm::WasmGlobal* global = GetGlobal(initExpr.var.num);
-        if (global->GetType() != Wasm::WasmTypes::I32)
-        {
-            throw Wasm::WasmCompilationException(_u("global %u must be i32 for init_expr"), initExpr.var.num);
-        }
-    }
-    else if (initExpr.op != Wasm::wbI32Const)
+    if (!initExpr.IsValid() || initExpr.resultType != Wasm::WasmTypes::I32)
     {
         throw Wasm::WasmCompilationException(_u("Invalid init_expr for offset"));
     }
 }
 
 void
-WebAssemblyModule::AddGlobal(Wasm::GlobalReferenceTypes::Type refType, Wasm::WasmTypes::WasmType type, bool isMutable, Wasm::WasmNode init)
+WebAssemblyModule::AddGlobal(Wasm::GlobalReferenceTypes::Type refType, Wasm::WasmTypes::WasmType type, bool isMutable, const Wasm::WasmConstExpr& init)
 {
-    Wasm::WasmGlobal* global = Anew(m_alloc, Wasm::WasmGlobal, refType, m_globalCounts[type]++, type, isMutable, init);
+    Assert(!m_globalsFinalized);
+    Wasm::WasmGlobal* global = Anew(m_alloc, Wasm::WasmGlobal, refType, 0, type, isMutable, init);
+    if (refType == Wasm::GlobalReferenceTypes::ImportedReference)
+    {
+        global->SetExternal(true);
+    }
     m_globals->Add(global);
+}
+
+void
+WebAssemblyModule::FinalizeGlobalsLayout()
+{
+    Assert(!m_globalsFinalized);
+    m_externalGlobalCount = 0;
+    memset(m_globalCounts, 0, sizeof(uint) * Wasm::WasmTypes::Limit);
+    uint32 count = GetGlobalCount();
+    for (uint32 i = 0; i < count; ++i)
+    {
+        Wasm::WasmGlobal* global = m_globals->Item(i);
+        if (global->IsExternal())
+        {
+            global->SetOffset(m_externalGlobalCount++);
+        }
+        else
+        {
+            global->SetOffset(m_globalCounts[global->GetType()]++);
+        }
+    }
+    m_globalsFinalized = true;
+}
+
+uint
+WebAssemblyModule::GetExternalGlobalEnvSlot(Wasm::WasmGlobal* global) const
+{
+    Assert(m_globalsFinalized);
+    AssertOrFailFast(global && global->IsExternal());
+    return UInt32Math::Add(GetExternalGlobalOffset(), global->GetOffset());
 }
 
 uint32
@@ -856,13 +1066,7 @@ WebAssemblyModule::SetSignatureCount(uint32 count)
 uint32
 WebAssemblyModule::GetModuleEnvironmentSize() const
 {
-    static const uint DOUBLE_SIZE_IN_INTS = sizeof(double) / sizeof(int);
-    // 1 each for memory, table, and signatures
-    uint32 size = 3;
-    size = UInt32Math::Add(size, GetWasmFunctionCount());
-    size = UInt32Math::Add(size, GetImportedFunctionCount());
-    size = UInt32Math::Add(size, WAsmJs::ConvertOffset<byte, Js::Var>(GetGlobalsByteSize()));
-    return size;
+    return UInt32Math::Add(GetGlobalOffset(), WAsmJs::ConvertOffset<byte, Js::Var>(GetGlobalsByteSize()));
 }
 
 char16* WebAssemblyModule::FormatExceptionMessage(Wasm::WasmCompilationException* ex, AutoFreeExceptionMessage* autoFree, WebAssemblyModule* wasmModule, FunctionBody* body)
@@ -916,6 +1120,8 @@ WebAssemblyModule::Mark(Recycler * recycler)
 uint
 WebAssemblyModule::GetOffsetForGlobal(Wasm::WasmGlobal* global) const
 {
+    Assert(m_globalsFinalized);
+    AssertOrFailFast(global && !global->IsExternal());
     Wasm::WasmTypes::WasmType type = global->GetType();
     if (!Wasm::WasmTypes::IsLocalType(type))
     {
@@ -930,6 +1136,7 @@ WebAssemblyModule::GetOffsetForGlobal(Wasm::WasmGlobal* global) const
     }
 
     uint32 typeSize = Wasm::WasmTypes::GetTypeByteSize(type);
+    offset = ::Math::AlignOverflowCheck(offset, typeSize);
     uint32 sizeUsed = WAsmJs::ConvertOffset<byte>(global->GetOffset(), typeSize);
     offset = UInt32Math::Add(offset, sizeUsed);
     return WAsmJs::ConvertOffset(offset, sizeof(byte), typeSize);
@@ -938,6 +1145,10 @@ WebAssemblyModule::GetOffsetForGlobal(Wasm::WasmGlobal* global) const
 uint
 WebAssemblyModule::AddGlobalByteSizeToOffset(Wasm::WasmTypes::WasmType type, uint32 offset) const
 {
+    if (!Wasm::WasmTypes::IsLocalType(type) || m_globalCounts[type] == 0)
+    {
+        return offset;
+    }
     uint32 typeSize = Wasm::WasmTypes::GetTypeByteSize(type);
     offset = ::Math::AlignOverflowCheck(offset, typeSize);
     uint32 sizeUsed = WAsmJs::ConvertOffset<byte>(m_globalCounts[type], typeSize);
@@ -967,16 +1178,13 @@ WebAssemblyModule::GetExternalKindString(ScriptContext * scriptContext, Wasm::Ex
 uint
 WebAssemblyModule::GetGlobalsByteSize() const
 {
-    uint32 size = 0;
+    uint32 baseOffset = WAsmJs::ConvertOffset<Js::Var, byte>(GetGlobalOffset());
+    uint32 offset = baseOffset;
     for (Wasm::WasmTypes::WasmType type = (Wasm::WasmTypes::WasmType)(Wasm::WasmTypes::Void + 1); type < Wasm::WasmTypes::Limit; type = (Wasm::WasmTypes::WasmType)(type + 1))
     {
-        if (!Wasm::WasmTypes::IsLocalType(type))
-        {
-            continue;
-        }
-        size = AddGlobalByteSizeToOffset(type, size);
+        offset = AddGlobalByteSizeToOffset(type, offset);
     }
-    return size;
+    return offset - baseOffset;
 }
 
 void

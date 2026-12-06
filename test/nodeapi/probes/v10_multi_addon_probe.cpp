@@ -17,6 +17,7 @@
 // or "V10_MULTI_ADDON_PROBE: FAIL (k/n)" exit 1.
 
 #include "NodeApiHostApi.h"
+#include "NodeApiBinary.h"
 #include "NodeApiEnv.h"
 #include "NodeApiWrap.h"
 #include "NodeApiScopes.h"
@@ -974,15 +975,24 @@ int main() {
               static_cast<uint8_t*>(got_ptrA)[3] == 105,
           "9: envA reads exact sliceB bytes");
 
-    /* Plain Uint8Array is NOT a Buffer in either env */
+    /* Plain Uint8Array IS recognized as a Buffer in both envs (Node.js
+     * Buffer::HasInstance / napi_is_buffer interop), while Int32Array is not. */
     napi_value plain_ta = nullptr;
     CheckStatus(napi_create_typedarray(envA, napi_uint8_array, 4, ab, 0, &plain_ta),
                 napi_ok, "9: create plain Uint8Array");
-    bool plain_is_a = true;
-    bool plain_is_b = true;
+    bool plain_is_a = false;
+    bool plain_is_b = false;
     CheckStatus(napi_is_buffer(envA, plain_ta, &plain_is_a), napi_ok, "9: is_buf plain A");
     CheckStatus(napi_is_buffer(envB, plain_ta, &plain_is_b), napi_ok, "9: is_buf plain B");
-    Check(!plain_is_a && !plain_is_b, "9: plain Uint8Array not a Buffer in either env");
+    Check(plain_is_a && plain_is_b, "9: plain Uint8Array recognized as Buffer in both envs");
+    napi_value i32_ta = nullptr;
+    CheckStatus(napi_create_typedarray(envA, napi_int32_array, 2, ab, 0, &i32_ta),
+                napi_ok, "9: create Int32Array");
+    bool i32_is_a = true;
+    bool i32_is_b = true;
+    CheckStatus(napi_is_buffer(envA, i32_ta, &i32_is_a), napi_ok, "9: is_buf i32 A");
+    CheckStatus(napi_is_buffer(envB, i32_ta, &i32_is_b), napi_ok, "9: is_buf i32 B");
+    Check(!i32_is_a && !i32_is_b, "9: Int32Array not a Buffer in either env");
 
     /* Destroy envA while envB stays alive! Shared marker Symbol must stay alive. */
     CheckStatus(napi_close_handle_scope(envA, scA), napi_ok, "9: close scA");
@@ -1038,6 +1048,151 @@ int main() {
     Check(is_c == true, "9: envC fresh Buffer symbol works after full release");
     CheckStatus(napi_close_handle_scope(envC, scC), napi_ok, "9: close scC");
     chakra_nodeapi_destroy_env(envC);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Phase 10: Shared-object 2-env + Host ObjectBeforeCollectCallback    */
+  /*           non-clobber & live external-AB teardown backstop (H1-A1) */
+  /* ------------------------------------------------------------------ */
+  {
+    struct SharedObjCounters {
+      int envA_fin = 0;
+      int envB_fin = 0;
+      int host_cb = 0;
+    };
+    auto finA = [](napi_env, void* data, void*) {
+      static_cast<SharedObjCounters*>(data)->envA_fin++;
+    };
+    auto finB = [](napi_env, void* data, void*) {
+      static_cast<SharedObjCounters*>(data)->envB_fin++;
+    };
+    auto hostCb = [](JsRef, void* state) {
+      if (state != nullptr) {
+        static_cast<SharedObjCounters*>(state)->host_cb++;
+      }
+    };
+
+    /* Case A: napi_remove_wrap(envA) must NOT clobber envB or host callback */
+    {
+      SharedObjCounters cnt{};
+      napi_env envA = chakra_nodeapi_create_env(rt, ctx, "/tmp/shA.node", nullptr, nullptr);
+      napi_env envB = chakra_nodeapi_create_env(rt, ctx, "/tmp/shB.node", nullptr, nullptr);
+      Check(envA != nullptr && envB != nullptr, "10A: create envA+envB");
+
+      auto create_and_remove_A = [&]() PROBE_NOINLINE_OPTNONE {
+        napi_handle_scope scA = nullptr, scB = nullptr;
+        CheckStatus(napi_open_handle_scope(envA, &scA), napi_ok, "10A: open scA");
+        CheckStatus(napi_open_handle_scope(envB, &scB), napi_ok, "10A: open scB");
+        napi_value obj = nullptr;
+        CheckStatus(napi_create_object(envA, &obj), napi_ok, "10A: create obj");
+        Check(JsSetObjectBeforeCollectCallback(
+                  reinterpret_cast<JsRef>(obj), &cnt, hostCb) == JsNoError,
+              "10A: register host callback");
+        CheckStatus(napi_wrap(envA, obj, &cnt, finA, nullptr, nullptr), napi_ok,
+                    "10A: wrap in envA");
+        CheckStatus(napi_wrap(envB, obj, &cnt, finB, nullptr, nullptr), napi_ok,
+                    "10A: wrap in envB");
+        void* removed = nullptr;
+        CheckStatus(napi_remove_wrap(envA, obj, &removed), napi_ok,
+                    "10A: remove_wrap envA");
+        Check(removed == &cnt, "10A: remove_wrap returned data");
+        CheckStatus(napi_close_handle_scope(envB, scB), napi_ok, "10A: close scB");
+        CheckStatus(napi_close_handle_scope(envA, scA), napi_ok, "10A: close scA");
+      };
+      create_and_remove_A();
+      ClearStack();
+      Collect10x(rt);
+      CheckStatus(chakra_nodeapi_drain_finalizers(envB), napi_ok,
+                  "10A: drain envB");
+      Check(cnt.envA_fin == 0, "10A: removed envA finalizer did NOT fire");
+      Check(cnt.envB_fin == 1, "10A: sibling envB finalizer fired once");
+      Check(cnt.host_cb == 1, "10A: host before-collect callback fired once");
+      chakra_nodeapi_destroy_env(envA);
+      chakra_nodeapi_destroy_env(envB);
+    }
+
+    /* Case B: destroy_env(envA) while obj lives must NOT clobber envB or host */
+    {
+      SharedObjCounters cnt{};
+      napi_env envA = chakra_nodeapi_create_env(rt, ctx, "/tmp/shA2.node", nullptr, nullptr);
+      napi_env envB = chakra_nodeapi_create_env(rt, ctx, "/tmp/shB2.node", nullptr, nullptr);
+      Check(envA != nullptr && envB != nullptr, "10B: create envA+envB");
+
+      napi_ref keep_in_B = nullptr;
+      auto setup_shared = [&]() PROBE_NOINLINE_OPTNONE {
+        napi_handle_scope scA = nullptr, scB = nullptr;
+        CheckStatus(napi_open_handle_scope(envA, &scA), napi_ok, "10B: open scA");
+        CheckStatus(napi_open_handle_scope(envB, &scB), napi_ok, "10B: open scB");
+        napi_value obj = nullptr;
+        CheckStatus(napi_create_object(envA, &obj), napi_ok, "10B: create obj");
+        Check(JsSetObjectBeforeCollectCallback(
+                  reinterpret_cast<JsRef>(obj), &cnt, hostCb) == JsNoError,
+              "10B: register host callback");
+        CheckStatus(napi_wrap(envA, obj, &cnt, finA, nullptr, nullptr), napi_ok,
+                    "10B: wrap in envA");
+        CheckStatus(napi_wrap(envB, obj, &cnt, finB, nullptr, nullptr), napi_ok,
+                    "10B: wrap in envB");
+        CheckStatus(napi_create_reference(envB, obj, 1, &keep_in_B), napi_ok,
+                    "10B: strong ref obj in envB");
+        CheckStatus(napi_close_handle_scope(envB, scB), napi_ok, "10B: close scB");
+        CheckStatus(napi_close_handle_scope(envA, scA), napi_ok, "10B: close scA");
+      };
+      setup_shared();
+
+      chakra_nodeapi_destroy_env(envA);
+      Check(cnt.envA_fin == 1, "10B: envA backstop fired once on destroy");
+      Check(cnt.envB_fin == 0 && cnt.host_cb == 0,
+            "10B: envB and host not fired while obj alive");
+      CheckStatus(napi_delete_reference(envB, keep_in_B), napi_ok,
+                  "10B: delete strong ref in envB");
+      ClearStack();
+      Collect10x(rt);
+      CheckStatus(chakra_nodeapi_drain_finalizers(envB), napi_ok,
+                  "10B: drain envB after GC");
+      Check(cnt.envB_fin == 1, "10B: sibling envB finalizer fired after envA destroy");
+      Check(cnt.host_cb == 1, "10B: host callback fired after envA destroy");
+      chakra_nodeapi_destroy_env(envB);
+    }
+
+    /* Case C: live external ArrayBuffer finalized once on destroy_env (no leak / no double-free) */
+    {
+      int ext_calls = 0;
+      auto ext_fin = [](napi_env, void* data, void* hint) {
+        (*static_cast<int*>(hint))++;
+        delete[] static_cast<char*>(data);
+      };
+      size_t live0 = NodeApiBinary_ExternalLiveCount();
+      napi_env envE = chakra_nodeapi_create_env(rt, ctx, "/tmp/extE.node", nullptr, nullptr);
+      Check(envE != nullptr, "10C: create envE");
+      napi_handle_scope scE = nullptr;
+      CheckStatus(napi_open_handle_scope(envE, &scE), napi_ok, "10C: open scE");
+      char* payload = new char[32];
+      std::memset(payload, 0x5A, 32);
+      napi_value ext_ab = nullptr;
+      CheckStatus(napi_create_external_arraybuffer(envE, payload, 32, ext_fin,
+                                                   &ext_calls, &ext_ab),
+                  napi_ok, "10C: create live external AB");
+      Check(NodeApiBinary_ExternalLiveCount() == live0 + 1, "10C: live +1");
+      /* Keep AB rooted across destroy_env via global property */
+      JsValueRef glob = JS_INVALID_REFERENCE;
+      JsPropertyIdRef pid = JS_INVALID_REFERENCE;
+      Check(JsGetGlobalObject(&glob) == JsNoError &&
+                JsCreatePropertyId("__v10_live_ext_ab", 17, &pid) == JsNoError &&
+                JsSetProperty(glob, pid, reinterpret_cast<JsValueRef>(ext_ab),
+                              false) == JsNoError,
+            "10C: pin live external AB on global");
+      CheckStatus(napi_close_handle_scope(envE, scE), napi_ok, "10C: close scE");
+      chakra_nodeapi_destroy_env(envE);
+      Check(ext_calls == 1, "10C: live external AB finalized once on destroy_env");
+      Check(NodeApiBinary_ExternalLiveCount() == live0, "10C: live count baseline");
+      /* Drop global pin and run GC -> no double-free */
+      JsValueRef undef = JS_INVALID_REFERENCE;
+      (void)JsGetUndefinedValue(&undef);
+      (void)JsSetProperty(glob, pid, undef, false);
+      ClearStack();
+      Collect10x(rt);
+      Check(ext_calls == 1, "10C: post-destroy GC does not double-finalize");
+    }
   }
 
   std::fprintf(stdout, "V10_MULTI_ADDON_PROBE: %s (%d/%d)\n",

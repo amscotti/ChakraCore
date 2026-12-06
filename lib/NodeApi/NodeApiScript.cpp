@@ -35,10 +35,17 @@
 #include "ChakraCommon.h"
 #include "ChakraCore.h"
 
+#include <climits>
 #include <cstdint>
 #include <new>
 
 namespace {
+
+int64_t SaturatingAddInt64(int64_t a, int64_t b) {
+  if (b > 0 && a > INT64_MAX - b) return INT64_MAX;
+  if (b < 0 && a < INT64_MIN - b) return INT64_MIN;
+  return a + b;
+}
 
 /* Per-env state (opaque to NodeApiEnv.h, stored as
  * NodeEnv::script_state). Completes the forward-declared global
@@ -81,10 +88,24 @@ NodeApiScriptState* NodeApiScript_CreateState(void) {
 }
 
 void NodeApiScript_DestroyForEnv(napi_env env) {
-  (void)env;
-  /* No roots to release (native total only). Teardown hook for
-   * symmetry/explicit destroy order; the struct is freed by
-   * NodeApiScript_FreeState immediately after. */
+  if (env == nullptr) return;
+  NodeApiScriptState* raw = NodeApiEnv_ScriptState(env);
+  if (raw == nullptr) return;
+  auto* st = reinterpret_cast<ScriptState*>(raw);
+  if (st->external_total == 0) return;
+  nodeapi::NodeEnv* node_env = nullptr;
+  if (nodeapi::LookupLiveEnv(static_cast<void*>(env), &node_env) &&
+      node_env != nullptr && node_env->runtime != JS_INVALID_RUNTIME_HANDLE) {
+    int64_t remaining = st->external_total;
+    if (remaining == INT64_MIN) {
+      int64_t half = remaining / 2;
+      (void)JsAdjustExternalMemory(node_env->runtime, -half, nullptr);
+      (void)JsAdjustExternalMemory(node_env->runtime, -(remaining - half), nullptr);
+    } else {
+      (void)JsAdjustExternalMemory(node_env->runtime, -remaining, nullptr);
+    }
+  }
+  st->external_total = 0;
 }
 
 void NodeApiScript_FreeState(NodeApiScriptState* state) {
@@ -186,8 +207,21 @@ napi_status NAPI_CDECL napi_adjust_external_memory(
     return napi_invalid_arg;
   }
   auto* st = reinterpret_cast<ScriptState*>(raw);
-  st->external_total += change_in_bytes;
-  *adjusted_value = st->external_total;
+  nodeapi::NodeEnv* node_env = nullptr;
+  if (!nodeapi::LookupLiveEnv(static_cast<void*>(env), &node_env) ||
+      node_env == nullptr || node_env->runtime == JS_INVALID_RUNTIME_HANDLE) {
+    nodeapi::SetLastError(env, napi_invalid_arg,
+                          "napi_adjust_external_memory: no runtime");
+    return napi_invalid_arg;
+  }
+  int64_t runtime_adjusted = 0;
+  JsErrorCode ec = JsAdjustExternalMemory(node_env->runtime, change_in_bytes,
+                                          &runtime_adjusted);
+  if (ec != JsNoError) {
+    return MapRun(env, ec, "napi_adjust_external_memory: JsAdjustExternalMemory");
+  }
+  st->external_total = SaturatingAddInt64(st->external_total, change_in_bytes);
+  *adjusted_value = runtime_adjusted;
   nodeapi::ClearLastError(env);
   return napi_ok;
 }

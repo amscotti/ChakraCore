@@ -46,6 +46,7 @@ const builtin = @import("builtin");
 const pal_config = @import("../pal-config-linux/check.zig");
 const tables = @import("tables_linux.zig");
 const mac_tables = @import("tables.zig");
+const sdk_metadata = @import("sdk_metadata.zig");
 
 pub const profile_target = "x86_64-linux-gnu";
 pub const default_glibc = "2.39";
@@ -565,7 +566,7 @@ pub const all_groups = [_]*const tables.Group{
 };
 
 pub fn expectedCompileCount(profile: Profile, jit: bool) u32 {
-    var count: u32 = 695;
+    var count: u32 = 700;
     if (!jit) count -= 91;
     if (isReleaseProfile(profile)) count -= 37;
     if (isStaticProfile(profile)) count = count - 3 + @as(u32, @intCast(mac_tables.ch_static_extra_cxx.len));
@@ -592,12 +593,12 @@ test "linux group, define, and compile-count filtering across profiles" {
     try std.testing.expect(isExcludedStaticObj("lib/wabt/src/ast.cc", .release_shared, true));
     try std.testing.expect(!isExcludedStaticObj("lib/wabt/src/ast.cc", .debug_static, true));
 
-    try std.testing.expectEqual(@as(u32, 695), expectedCompileCount(.@"test", true));
-    try std.testing.expectEqual(@as(u32, 604), expectedCompileCount(.@"test", false));
-    try std.testing.expectEqual(@as(u32, 658), expectedCompileCount(.release_shared, true));
-    try std.testing.expectEqual(@as(u32, 567), expectedCompileCount(.release_shared, false));
-    try std.testing.expectEqual(@as(u32, 693), expectedCompileCount(.debug_static, true));
-    try std.testing.expectEqual(@as(u32, 602), expectedCompileCount(.debug_static, false));
+    try std.testing.expectEqual(@as(u32, 700), expectedCompileCount(.@"test", true));
+    try std.testing.expectEqual(@as(u32, 609), expectedCompileCount(.@"test", false));
+    try std.testing.expectEqual(@as(u32, 663), expectedCompileCount(.release_shared, true));
+    try std.testing.expectEqual(@as(u32, 572), expectedCompileCount(.release_shared, false));
+    try std.testing.expectEqual(@as(u32, 698), expectedCompileCount(.debug_static, true));
+    try std.testing.expectEqual(@as(u32, 607), expectedCompileCount(.debug_static, false));
 
     var seen: std.StringHashMap(void) = .init(std.testing.allocator);
     defer seen.deinit();
@@ -1171,8 +1172,14 @@ pub fn build(b: *std.Build) void {
         if (ctx.wabt_h) |wh| install.dependOn(&b.addInstallFile(wh, "lib/wabt/config.h").step);
         install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCore.h"), "include/ChakraCore.h").step);
         install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCommon.h"), "include/ChakraCommon.h").step);
+        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCommonWindows.h"), "include/ChakraCommonWindows.h").step);
+        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCoreWindows.h"), "include/ChakraCoreWindows.h").step);
         install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraDebug.h"), "include/ChakraDebug.h").step);
         install.dependOn(&b.addInstallFile(b.path("lib/Common/ChakraCoreVersion.h"), "include/ChakraCoreVersion.h").step);
+        const sdk_files = sdk_metadata.addToWriteFiles(wf, .linux);
+        install.dependOn(&b.addInstallFile(sdk_files.chakracore_pc, "lib/pkgconfig/chakracore.pc").step);
+        install.dependOn(&b.addInstallFile(sdk_files.nodeapi_pc, "lib/pkgconfig/chakracore-nodeapi.pc").step);
+        install.dependOn(&b.addInstallFile(sdk_files.cmake_config, "lib/cmake/ChakraCore/ChakraCoreConfig.cmake").step);
         const marker = wf.add(".profile", arena.dupe(u8, "test\n") catch @panic("OOM"));
         install.dependOn(&b.addInstallFile(marker, ".profile").step);
     } else {
@@ -1199,8 +1206,14 @@ pub fn build(b: *std.Build) void {
         if (ctx.wabt_h) |wh| cp.addPrefixedFileArg("--map=lib/wabt/config.h=", wh);
         cp.addPrefixedFileArg("--map=include/ChakraCore.h=", b.path("lib/Jsrt/ChakraCore.h"));
         cp.addPrefixedFileArg("--map=include/ChakraCommon.h=", b.path("lib/Jsrt/ChakraCommon.h"));
+        cp.addPrefixedFileArg("--map=include/ChakraCommonWindows.h=", b.path("lib/Jsrt/ChakraCommonWindows.h"));
+        cp.addPrefixedFileArg("--map=include/ChakraCoreWindows.h=", b.path("lib/Jsrt/ChakraCoreWindows.h"));
         cp.addPrefixedFileArg("--map=include/ChakraDebug.h=", b.path("lib/Jsrt/ChakraDebug.h"));
         cp.addPrefixedFileArg("--map=include/ChakraCoreVersion.h=", b.path("lib/Common/ChakraCoreVersion.h"));
+        const sdk_files = sdk_metadata.addToWriteFiles(wf, .linux);
+        cp.addPrefixedFileArg("--map=lib/pkgconfig/chakracore.pc=", sdk_files.chakracore_pc);
+        cp.addPrefixedFileArg("--map=lib/pkgconfig/chakracore-nodeapi.pc=", sdk_files.nodeapi_pc);
+        cp.addPrefixedFileArg("--map=lib/cmake/ChakraCore/ChakraCoreConfig.cmake=", sdk_files.cmake_config);
         cp.has_side_effects = true;
         cp.stdio = .inherit;
         install.dependOn(&cp.step);
@@ -1307,15 +1320,17 @@ pub fn build(b: *std.Build) void {
         if (side_name == null) {
             install.dependOn(&b.addInstallFile(prov_so, "lib/libChakraNodeApi.so").step);
             prov_step.dependOn(&b.addInstallFile(prov_so, "lib/libChakraNodeApi.so").step);
-            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h" }) |hdr| {
-                prov_step.dependOn(&b.addInstallFile(
+            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h" }) |hdr| {
+                const inst_h = b.addInstallFile(
                     b.path(b.fmt("include/nodeapi/{s}", .{hdr})),
                     b.fmt("include/nodeapi/{s}", .{hdr}),
-                ).step);
+                );
+                install.dependOn(&inst_h.step);
+                prov_step.dependOn(&inst_h.step);
             }
         } else {
             prov_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/lib/libChakraNodeApi.so", .{prefix_dir}), prov_so, artifacts_ready).step);
-            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h" }) |hdr| {
+            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h" }) |hdr| {
                 prov_step.dependOn(&addSideCopy(
                     b,
                     python,
@@ -1338,7 +1353,7 @@ pub fn build(b: *std.Build) void {
         exports_check.step.dependOn(&prov_link.step);
         exports_check.step.dependOn(&exports_gen_check.step);
         exports_check.stdio = .inherit;
-        const check_nodeapi_top = b.step("check-nodeapi", "Verify libChakraNodeApi exports exactly tools/build/nodeapi_exports.txt (full 155 + 6 = 161; not part of the default build or check)");
+        const check_nodeapi_top = b.step("check-nodeapi", "Verify libChakraNodeApi exports exactly tools/build/nodeapi_exports.txt (full 155 + 7 = 162; not part of the default build or check)");
         check_nodeapi_top.dependOn(&exports_gen_check.step);
         check_nodeapi_top.dependOn(&exports_check.step);
 
@@ -1402,7 +1417,7 @@ pub fn build(b: *std.Build) void {
             nodeapi_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/bin/ch-nodeapi", .{prefix_dir}), nodeapi_host_bin, artifacts_ready).step);
             nodeapi_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/lib/libChakraNodeApi.so", .{prefix_dir}), prov_so, artifacts_ready).step);
             nodeapi_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/lib/libChakraNodeApiStub.so", .{prefix_dir}), nodeapi_stub_bin, artifacts_ready).step);
-            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h" }) |hdr| {
+            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h" }) |hdr| {
                 nodeapi_step.dependOn(&addSideCopy(
                     b,
                     python,

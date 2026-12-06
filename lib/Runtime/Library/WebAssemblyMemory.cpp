@@ -220,6 +220,58 @@ WebAssemblyMemory::GrowHelper(WebAssemblyMemory * mem, uint32 deltaPages)
     JIT_HELPER_END(Op_GrowWasmMemory);
 }
 
+void
+WebAssemblyMemory::MemoryCopyInternal(uint32 dst, uint32 src, uint32 len)
+{
+    Assert(m_buffer);
+    Assert(!m_buffer->IsDetached());
+    const uint64 byteLength = (uint64)m_buffer->GetByteLength();
+    if ((uint64)dst + (uint64)len > byteLength || (uint64)src + (uint64)len > byteLength)
+    {
+        JavascriptError::ThrowWebAssemblyRuntimeError(GetScriptContext(), WASMERR_ArrayIndexOutOfRange);
+    }
+    if (len > 0)
+    {
+        BYTE* raw = m_buffer->GetBuffer();
+        Assert(raw != nullptr);
+        memmove(raw + dst, raw + src, len);
+    }
+}
+
+void
+WebAssemblyMemory::MemoryFillInternal(uint32 dst, uint32 val, uint32 len)
+{
+    Assert(m_buffer);
+    Assert(!m_buffer->IsDetached());
+    const uint64 byteLength = (uint64)m_buffer->GetByteLength();
+    if ((uint64)dst + (uint64)len > byteLength)
+    {
+        JavascriptError::ThrowWebAssemblyRuntimeError(GetScriptContext(), WASMERR_ArrayIndexOutOfRange);
+    }
+    if (len > 0)
+    {
+        BYTE* raw = m_buffer->GetBuffer();
+        Assert(raw != nullptr);
+        memset(raw + dst, (int)(val & 0xFF), len);
+    }
+}
+
+void
+WebAssemblyMemory::MemoryCopyHelper(WebAssemblyMemory * mem, uint32 dst, uint32 src, uint32 len)
+{
+    JIT_HELPER_NOT_REENTRANT_NOLOCK_HEADER(Op_WasmMemoryCopy);
+    mem->MemoryCopyInternal(dst, src, len);
+    JIT_HELPER_END(Op_WasmMemoryCopy);
+}
+
+void
+WebAssemblyMemory::MemoryFillHelper(WebAssemblyMemory * mem, uint32 dst, uint32 val, uint32 len)
+{
+    JIT_HELPER_NOT_REENTRANT_NOLOCK_HEADER(Op_WasmMemoryFill);
+    mem->MemoryFillInternal(dst, val, len);
+    JIT_HELPER_END(Op_WasmMemoryFill);
+}
+
 #if DBG
 void WebAssemblyMemory::TraceMemWrite(WebAssemblyMemory* mem, uint32 index, uint32 offset, Js::ArrayBufferView::ViewType viewType, uint32 bytecodeOffset, ScriptContext* context)
 {

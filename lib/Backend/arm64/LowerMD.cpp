@@ -2768,14 +2768,188 @@ LowererMD::Simd128LowerUnMappedInstruction(IR::Instr *instr)
     // and any_true/all_true (canonicalize + reduce + move + shift).
     case Js::OpCode::Simd128_BitSelect_I4:
         return Simd128LowerBitSelect_NEON(instr);
+    case Js::OpCode::Simd128_AnyTrue_B2:
     case Js::OpCode::Simd128_AnyTrue_B4:
     case Js::OpCode::Simd128_AnyTrue_B8:
     case Js::OpCode::Simd128_AnyTrue_B16:
         return Simd128LowerAnyTrue_NEON(instr, false);
+    case Js::OpCode::Simd128_AllTrue_B2:
     case Js::OpCode::Simd128_AllTrue_B4:
     case Js::OpCode::Simd128_AllTrue_B8:
     case Js::OpCode::Simd128_AllTrue_B16:
         return Simd128LowerAnyTrue_NEON(instr, true);
+
+    // Wasm 2.0 Fixed-Width SIMD extended opcodes
+    case Js::OpCode::Simd128_BitMask_I16:
+    case Js::OpCode::Simd128_BitMask_I8:
+    case Js::OpCode::Simd128_BitMask_I4:
+    case Js::OpCode::Simd128_BitMask_I2:
+        return Simd128LowerBitMask_NEON(instr);
+
+    case Js::OpCode::Simd128_Abs_I16:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::ABSV, TySimd128I16, TySimd128I16);
+    case Js::OpCode::Simd128_Abs_I8:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::ABSV, TySimd128I8, TySimd128I8);
+    case Js::OpCode::Simd128_Abs_I4:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::ABSV, TySimd128I4, TySimd128I4);
+    case Js::OpCode::Simd128_Abs_I2:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::ABSV, TySimd128I2, TySimd128I2);
+    case Js::OpCode::Simd128_Popcnt_I16:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::CNTV, TySimd128I16, TySimd128I16);
+
+    case Js::OpCode::Simd128_ExtendLow_I16_I8:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::SXTLV, TySimd128I16, TySimd128I8);
+    case Js::OpCode::Simd128_ExtendHigh_I16_I8:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::SXTL2V, TySimd128I16, TySimd128I8);
+    case Js::OpCode::Simd128_ExtendLow_U16_I8:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::UXTLV, TySimd128I16, TySimd128I8);
+    case Js::OpCode::Simd128_ExtendHigh_U16_I8:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::UXTL2V, TySimd128I16, TySimd128I8);
+    case Js::OpCode::Simd128_ExtendLow_I8_I4:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::SXTLV, TySimd128I8, TySimd128I4);
+    case Js::OpCode::Simd128_ExtendHigh_I8_I4:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::SXTL2V, TySimd128I8, TySimd128I4);
+    case Js::OpCode::Simd128_ExtendLow_U8_I4:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::UXTLV, TySimd128I8, TySimd128I4);
+    case Js::OpCode::Simd128_ExtendHigh_U8_I4:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::UXTL2V, TySimd128I8, TySimd128I4);
+    case Js::OpCode::Simd128_ExtendLow_I4_I2:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::SXTLV, TySimd128I4, TySimd128I2);
+    case Js::OpCode::Simd128_ExtendHigh_I4_I2:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::SXTL2V, TySimd128I4, TySimd128I2);
+    case Js::OpCode::Simd128_ExtendLow_U4_I2:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::UXTLV, TySimd128I4, TySimd128I2);
+    case Js::OpCode::Simd128_ExtendHigh_U4_I2:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::UXTL2V, TySimd128I4, TySimd128I2);
+
+    case Js::OpCode::Simd128_ExtAddPairwise_I16_I8:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::SADDLPV, TySimd128I16, TySimd128I8);
+    case Js::OpCode::Simd128_ExtAddPairwise_U16_I8:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::UADDLPV, TySimd128I16, TySimd128I8);
+    case Js::OpCode::Simd128_ExtAddPairwise_I8_I4:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::SADDLPV, TySimd128I8, TySimd128I4);
+    case Js::OpCode::Simd128_ExtAddPairwise_U8_I4:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::UADDLPV, TySimd128I8, TySimd128I4);
+
+    case Js::OpCode::Simd128_Ceil_F4:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::FRINTPV, TySimd128F4, TySimd128F4);
+    case Js::OpCode::Simd128_Floor_F4:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::FRINTMV, TySimd128F4, TySimd128F4);
+    case Js::OpCode::Simd128_Trunc_F4:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::FRINTZV, TySimd128F4, TySimd128F4);
+    case Js::OpCode::Simd128_Nearest_F4:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::FRINTNV, TySimd128F4, TySimd128F4);
+    case Js::OpCode::Simd128_Ceil_D2:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::FRINTPV, TySimd128D2, TySimd128D2);
+    case Js::OpCode::Simd128_Floor_D2:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::FRINTMV, TySimd128D2, TySimd128D2);
+    case Js::OpCode::Simd128_Trunc_D2:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::FRINTZV, TySimd128D2, TySimd128D2);
+    case Js::OpCode::Simd128_Nearest_D2:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::FRINTNV, TySimd128D2, TySimd128D2);
+
+    case Js::OpCode::Simd128_DemoteZero_D2_F4:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::FCVTNV, TySimd128D2, TySimd128F4);
+    case Js::OpCode::Simd128_PromoteLow_F4_D2:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::FCVTLV, TySimd128F4, TySimd128D2);
+    case Js::OpCode::Simd128_TruncSat_F4_I4:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::FCVTZSV, TySimd128F4, TySimd128I4);
+    case Js::OpCode::Simd128_TruncSat_F4_U4:
+        return Simd128LowerUnaryTyped_NEON(instr, Js::OpCode::FCVTZUV, TySimd128F4, TySimd128U4);
+    case Js::OpCode::Simd128_TruncSatZero_D2_I4:
+        return Simd128LowerTruncSatZeroD2_NEON(instr, false);
+    case Js::OpCode::Simd128_TruncSatZero_D2_U4:
+        return Simd128LowerTruncSatZeroD2_NEON(instr, true);
+    case Js::OpCode::Simd128_ConvertLow_I4_D2:
+        return Simd128LowerConvertLowI4D2_NEON(instr, false);
+    case Js::OpCode::Simd128_ConvertLow_U4_D2:
+        return Simd128LowerConvertLowI4D2_NEON(instr, true);
+
+    case Js::OpCode::Simd128_Swizzle_V8X16:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::TBLV, TySimd128I16);
+    case Js::OpCode::Simd128_AndNot_I4:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::BICV, TySimd128I16);
+    case Js::OpCode::Simd128_Q15MulrSat_I8:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::SQRDMULHV, TySimd128I8);
+    case Js::OpCode::Simd128_Min_I16:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::SMINVV, TySimd128I16);
+    case Js::OpCode::Simd128_Min_U16:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::UMINVV, TySimd128I16);
+    case Js::OpCode::Simd128_Max_I16:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::SMAXVV, TySimd128I16);
+    case Js::OpCode::Simd128_Max_U16:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::UMAXVV, TySimd128I16);
+    case Js::OpCode::Simd128_Min_I8:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::SMINVV, TySimd128I8);
+    case Js::OpCode::Simd128_Min_U8:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::UMINVV, TySimd128I8);
+    case Js::OpCode::Simd128_Max_I8:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::SMAXVV, TySimd128I8);
+    case Js::OpCode::Simd128_Max_U8:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::UMAXVV, TySimd128I8);
+    case Js::OpCode::Simd128_Min_I4:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::SMINVV, TySimd128I4);
+    case Js::OpCode::Simd128_Min_U4:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::UMINVV, TySimd128I4);
+    case Js::OpCode::Simd128_Max_I4:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::SMAXVV, TySimd128I4);
+    case Js::OpCode::Simd128_Max_U4:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::UMAXVV, TySimd128I4);
+    case Js::OpCode::Simd128_Avgr_U16:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::URHADDV, TySimd128I16);
+    case Js::OpCode::Simd128_Avgr_U8:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::URHADDV, TySimd128I8);
+    case Js::OpCode::Simd128_Narrow_I8_I16:
+        return Simd128LowerNarrow_NEON(instr, Js::OpCode::SQXTNV, TySimd128I8);
+    case Js::OpCode::Simd128_Narrow_I8_U16:
+        return Simd128LowerNarrow_NEON(instr, Js::OpCode::SQXTUNV, TySimd128I8);
+    case Js::OpCode::Simd128_Narrow_I4_I8:
+        return Simd128LowerNarrow_NEON(instr, Js::OpCode::SQXTNV, TySimd128I4);
+    case Js::OpCode::Simd128_Narrow_I4_U8:
+        return Simd128LowerNarrow_NEON(instr, Js::OpCode::SQXTUNV, TySimd128I4);
+    case Js::OpCode::Simd128_Dot_I8_I4:
+        return Simd128LowerDotI8I4_NEON(instr);
+    case Js::OpCode::Simd128_ExtMulLow_I16_I8:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::SMULLV, TySimd128I16);
+    case Js::OpCode::Simd128_ExtMulHigh_I16_I8:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::SMULL2V, TySimd128I16);
+    case Js::OpCode::Simd128_ExtMulLow_U16_I8:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::UMULLV, TySimd128I16);
+    case Js::OpCode::Simd128_ExtMulHigh_U16_I8:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::UMULL2V, TySimd128I16);
+    case Js::OpCode::Simd128_ExtMulLow_I8_I4:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::SMULLV, TySimd128I8);
+    case Js::OpCode::Simd128_ExtMulHigh_I8_I4:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::SMULL2V, TySimd128I8);
+    case Js::OpCode::Simd128_ExtMulLow_U8_I4:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::UMULLV, TySimd128I8);
+    case Js::OpCode::Simd128_ExtMulHigh_U8_I4:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::UMULL2V, TySimd128I8);
+    case Js::OpCode::Simd128_ExtMulLow_I4_I2:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::SMULLV, TySimd128I4);
+    case Js::OpCode::Simd128_ExtMulHigh_I4_I2:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::SMULL2V, TySimd128I4);
+    case Js::OpCode::Simd128_ExtMulLow_U4_I2:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::UMULLV, TySimd128I4);
+    case Js::OpCode::Simd128_ExtMulHigh_U4_I2:
+        return Simd128LowerBinaryTyped_NEON(instr, Js::OpCode::UMULL2V, TySimd128I4);
+    case Js::OpCode::Simd128_Mul_I2:
+        return Simd128LowerMulI2_NEON(instr);
+    case Js::OpCode::Simd128_Eq_I2:
+    case Js::OpCode::Simd128_Neq_I2:
+    case Js::OpCode::Simd128_Lt_I2:
+    case Js::OpCode::Simd128_Gt_I2:
+    case Js::OpCode::Simd128_LtEq_I2:
+    case Js::OpCode::Simd128_GtEq_I2:
+        return Simd128LowerCmpI2_NEON(instr);
+    case Js::OpCode::Simd128_PMin_F4:
+        return Simd128LowerPMinMax_NEON(instr, TySimd128F4, false);
+    case Js::OpCode::Simd128_PMax_F4:
+        return Simd128LowerPMinMax_NEON(instr, TySimd128F4, true);
+    case Js::OpCode::Simd128_PMin_D2:
+        return Simd128LowerPMinMax_NEON(instr, TySimd128D2, false);
+    case Js::OpCode::Simd128_PMax_D2:
+        return Simd128LowerPMinMax_NEON(instr, TySimd128D2, true);
     default:
         break;
     }
@@ -2861,22 +3035,32 @@ LowererMD::Simd128LowerAnyTrue_NEON(IR::Instr *instr, bool isAll)
     IR::Opnd *src1 = instr->GetSrc1();
 
     IRType laneType;
+    IRType reduceType;
     uint32 shift;
     switch (instr->m_opcode)
     {
+    case Js::OpCode::Simd128_AnyTrue_B2:
+    case Js::OpCode::Simd128_AllTrue_B2:
+        laneType = TySimd128I2;
+        reduceType = TySimd128I4;
+        shift = 31;
+        break;
     case Js::OpCode::Simd128_AnyTrue_B4:
     case Js::OpCode::Simd128_AllTrue_B4:
         laneType = TySimd128I4;
+        reduceType = TySimd128I4;
         shift = 31;
         break;
     case Js::OpCode::Simd128_AnyTrue_B8:
     case Js::OpCode::Simd128_AllTrue_B8:
         laneType = TySimd128I8;
+        reduceType = TySimd128I8;
         shift = 15;
         break;
     case Js::OpCode::Simd128_AnyTrue_B16:
     case Js::OpCode::Simd128_AllTrue_B16:
         laneType = TySimd128I16;
+        reduceType = TySimd128I16;
         shift = 7;
         break;
     default:
@@ -2894,12 +3078,12 @@ LowererMD::Simd128LowerAnyTrue_NEON(IR::Instr *instr, bool isAll)
     instr->InsertBefore(cmpInstr);
     LegalizeMD::LegalizeInstr(cmpInstr);
 
-    IR::RegOpnd *canon = IR::RegOpnd::New(laneType, m_func);
+    IR::RegOpnd *canon = IR::RegOpnd::New(reduceType, m_func);
     IR::Instr *notInstr = IR::Instr::New(Js::OpCode::PMVN, canon, eqMask, m_func);
     instr->InsertBefore(notInstr);
     LegalizeMD::LegalizeInstr(notInstr);
 
-    IR::RegOpnd *reduced = IR::RegOpnd::New(laneType, m_func);
+    IR::RegOpnd *reduced = IR::RegOpnd::New(reduceType, m_func);
     IR::Instr *reduceInstr = IR::Instr::New(isAll ? Js::OpCode::UMINV : Js::OpCode::UMAXV, reduced, canon, m_func);
     instr->InsertBefore(reduceInstr);
     LegalizeMD::LegalizeInstr(reduceInstr);
@@ -2915,6 +3099,445 @@ LowererMD::Simd128LowerAnyTrue_NEON(IR::Instr *instr, bool isAll)
     LegalizeMD::LegalizeInstr(shiftInstr);
 
     IR::Instr *instrPrev = instr->m_prev;
+    instr->Remove();
+    return instrPrev;
+}
+
+IR::Instr *
+LowererMD::Simd128LowerBitMask_NEON(IR::Instr *instr)
+{
+    IR::Instr *instrPrev = instr->m_prev;
+    IR::Opnd *dst = instr->GetDst();
+    IR::Opnd *src1 = instr->GetSrc1();
+    Assert(dst && dst->IsRegOpnd() && !dst->IsSimd128());
+    Assert(src1 && src1->IsRegOpnd() && src1->IsSimd128());
+
+    AsmJsSIMDValue weights = {};
+    IRType laneType;
+    switch (instr->m_opcode)
+    {
+    case Js::OpCode::Simd128_BitMask_I16:
+        laneType = TySimd128I16;
+        for (uint i = 0; i < 8; ++i)
+        {
+            weights.u8[i] = static_cast<uint8>(1u << i);
+            weights.u8[i + 8] = static_cast<uint8>(1u << i);
+        }
+        break;
+    case Js::OpCode::Simd128_BitMask_I8:
+        laneType = TySimd128I8;
+        for (uint i = 0; i < 8; ++i)
+        {
+            weights.u16[i] = static_cast<uint16>(1u << i);
+        }
+        break;
+    case Js::OpCode::Simd128_BitMask_I4:
+        laneType = TySimd128I4;
+        for (uint i = 0; i < 4; ++i)
+        {
+            weights.u32[i] = 1u << i;
+        }
+        break;
+    case Js::OpCode::Simd128_BitMask_I2:
+        laneType = TySimd128I2;
+        weights.i64[0] = 1;
+        weights.i64[1] = 2;
+        break;
+    default:
+        AssertMsg(UNREACHED, "Simd128LowerBitMask_NEON: unexpected opcode");
+        return nullptr;
+    }
+
+    IR::Opnd *typedSrc = src1->UseWithNewType(laneType, m_func);
+    IR::RegOpnd *signMask = IR::RegOpnd::New(laneType, m_func);
+    IR::Instr *cmlt = IR::Instr::New(Js::OpCode::CMLT0V, signMask, typedSrc, m_func);
+    instr->InsertBefore(cmlt);
+    LegalizeMD::LegalizeInstr(cmlt);
+
+    IR::RegOpnd *weightVec = Simd128MaterializeConst(weights, laneType, instr);
+    IR::RegOpnd *masked = IR::RegOpnd::New(laneType, m_func);
+    IR::Instr *andInstr = IR::Instr::New(Js::OpCode::PAND, masked, signMask, weightVec, m_func);
+    instr->InsertBefore(andInstr);
+    LegalizeMD::LegalizeInstr(andInstr);
+
+    if (instr->m_opcode == Js::OpCode::Simd128_BitMask_I16)
+    {
+        IR::RegOpnd *p1 = IR::RegOpnd::New(TySimd128I16, m_func);
+        IR::Instr *a1 = IR::Instr::New(Js::OpCode::ADDPV, p1, masked, masked, m_func);
+        instr->InsertBefore(a1);
+        LegalizeMD::LegalizeInstr(a1);
+
+        IR::RegOpnd *p2 = IR::RegOpnd::New(TySimd128I16, m_func);
+        IR::Instr *a2 = IR::Instr::New(Js::OpCode::ADDPV, p2, p1, p1, m_func);
+        instr->InsertBefore(a2);
+        LegalizeMD::LegalizeInstr(a2);
+
+        IR::RegOpnd *p3 = IR::RegOpnd::New(TySimd128U8, m_func);
+        IR::Instr *a3 = IR::Instr::New(Js::OpCode::ADDPV, p3, p2, p2, m_func);
+        instr->InsertBefore(a3);
+        LegalizeMD::LegalizeInstr(a3);
+
+        IR::Instr *mov = IR::Instr::New(Js::OpCode::UMOVV, dst, p3,
+            IR::IntConstOpnd::New(0, TyUint8, m_func, true), m_func);
+        instr->InsertBefore(mov);
+        LegalizeMD::LegalizeInstr(mov);
+    }
+    else if (instr->m_opcode == Js::OpCode::Simd128_BitMask_I2)
+    {
+        IR::RegOpnd *sum = IR::RegOpnd::New(TySimd128I4, m_func);
+        IR::Instr *addp = IR::Instr::New(Js::OpCode::ADDPV, sum, masked, masked, m_func);
+        instr->InsertBefore(addp);
+        LegalizeMD::LegalizeInstr(addp);
+
+        IR::Instr *mov = IR::Instr::New(Js::OpCode::UMOVV, dst, sum,
+            IR::IntConstOpnd::New(0, TyUint8, m_func, true), m_func);
+        instr->InsertBefore(mov);
+        LegalizeMD::LegalizeInstr(mov);
+    }
+    else
+    {
+        IRType extractType = (instr->m_opcode == Js::OpCode::Simd128_BitMask_I8) ? TySimd128U8 : TySimd128I4;
+        IR::RegOpnd *sum = IR::RegOpnd::New(extractType, m_func);
+        IR::Instr *addv = IR::Instr::New(Js::OpCode::ADDVV, sum, masked, m_func);
+        instr->InsertBefore(addv);
+        LegalizeMD::LegalizeInstr(addv);
+
+        IR::Instr *mov = IR::Instr::New(Js::OpCode::UMOVV, dst, sum,
+            IR::IntConstOpnd::New(0, TyUint8, m_func, true), m_func);
+        instr->InsertBefore(mov);
+        LegalizeMD::LegalizeInstr(mov);
+    }
+
+    instr->Remove();
+    return instrPrev;
+}
+
+IR::Instr *
+LowererMD::Simd128LowerUnaryTyped_NEON(IR::Instr *instr, Js::OpCode mdOp, IRType srcType, IRType dstType)
+{
+    IR::Instr *instrPrev = instr->m_prev;
+    IR::Opnd *dst = instr->GetDst();
+    IR::Opnd *src1 = instr->GetSrc1();
+    Assert(dst && dst->IsRegOpnd() && dst->IsSimd128());
+    Assert(src1 && src1->IsRegOpnd() && src1->IsSimd128());
+
+    IR::Opnd *typedDst = dst->UseWithNewType(dstType, m_func);
+    IR::Opnd *typedSrc = src1->UseWithNewType(srcType, m_func);
+    IR::Instr *mdInstr = IR::Instr::New(mdOp, typedDst, typedSrc, m_func);
+    instr->InsertBefore(mdInstr);
+    LegalizeMD::LegalizeInstr(mdInstr);
+
+    instr->Remove();
+    return instrPrev;
+}
+
+IR::Instr *
+LowererMD::Simd128LowerBinaryTyped_NEON(IR::Instr *instr, Js::OpCode mdOp, IRType laneType)
+{
+    IR::Instr *instrPrev = instr->m_prev;
+    IR::Opnd *dst = instr->GetDst();
+    IR::Opnd *src1 = instr->GetSrc1();
+    IR::Opnd *src2 = instr->GetSrc2();
+    Assert(dst && dst->IsRegOpnd() && dst->IsSimd128());
+    Assert(src1 && src1->IsRegOpnd() && src1->IsSimd128());
+    Assert(src2 && src2->IsRegOpnd() && src2->IsSimd128());
+
+    IR::Opnd *typedDst = dst->UseWithNewType(laneType, m_func);
+    IR::Opnd *typedSrc1 = src1->UseWithNewType(laneType, m_func);
+    IR::Opnd *typedSrc2 = src2->UseWithNewType(laneType, m_func);
+    IR::Instr *mdInstr = IR::Instr::New(mdOp, typedDst, typedSrc1, typedSrc2, m_func);
+    instr->InsertBefore(mdInstr);
+    LegalizeMD::LegalizeInstr(mdInstr);
+
+    instr->Remove();
+    return instrPrev;
+}
+
+IR::Instr *
+LowererMD::Simd128LowerNarrow_NEON(IR::Instr *instr, Js::OpCode narrowOp, IRType srcType)
+{
+    IR::Instr *instrPrev = instr->m_prev;
+    IR::Opnd *dst = instr->GetDst();
+    IR::Opnd *src1 = instr->GetSrc1();
+    IR::Opnd *src2 = instr->GetSrc2();
+    Assert(dst && dst->IsRegOpnd() && dst->IsSimd128());
+    Assert(src1 && src1->IsRegOpnd() && src1->IsSimd128());
+    Assert(src2 && src2->IsRegOpnd() && src2->IsSimd128());
+
+    IR::RegOpnd *lo = IR::RegOpnd::New(TySimd128I2, m_func);
+    IR::Instr *n1 = IR::Instr::New(narrowOp, lo, src1->UseWithNewType(srcType, m_func), m_func);
+    instr->InsertBefore(n1);
+    LegalizeMD::LegalizeInstr(n1);
+
+    IR::RegOpnd *hi = IR::RegOpnd::New(TySimd128I2, m_func);
+    IR::Instr *n2 = IR::Instr::New(narrowOp, hi, src2->UseWithNewType(srcType, m_func), m_func);
+    instr->InsertBefore(n2);
+    LegalizeMD::LegalizeInstr(n2);
+
+    IR::Instr *zip = IR::Instr::New(Js::OpCode::ZIP1V, dst->UseWithNewType(TySimd128I2, m_func), lo, hi, m_func);
+    instr->InsertBefore(zip);
+    LegalizeMD::LegalizeInstr(zip);
+
+    instr->Remove();
+    return instrPrev;
+}
+
+IR::Instr *
+LowererMD::Simd128LowerDotI8I4_NEON(IR::Instr *instr)
+{
+    IR::Instr *instrPrev = instr->m_prev;
+    IR::Opnd *dst = instr->GetDst();
+    IR::Opnd *src1 = instr->GetSrc1();
+    IR::Opnd *src2 = instr->GetSrc2();
+    Assert(dst && dst->IsRegOpnd() && dst->IsSimd128());
+    Assert(src1 && src1->IsRegOpnd() && src1->IsSimd128());
+    Assert(src2 && src2->IsRegOpnd() && src2->IsSimd128());
+
+    IR::Opnd *a8 = src1->UseWithNewType(TySimd128I8, m_func);
+    IR::Opnd *b8 = src2->UseWithNewType(TySimd128I8, m_func);
+
+    IR::RegOpnd *lo = IR::RegOpnd::New(TySimd128I4, m_func);
+    IR::Instr *m1 = IR::Instr::New(Js::OpCode::SMULLV, lo, a8, b8, m_func);
+    instr->InsertBefore(m1);
+    LegalizeMD::LegalizeInstr(m1);
+
+    IR::RegOpnd *hi = IR::RegOpnd::New(TySimd128I4, m_func);
+    IR::Instr *m2 = IR::Instr::New(Js::OpCode::SMULL2V, hi,
+        src1->UseWithNewType(TySimd128I8, m_func),
+        src2->UseWithNewType(TySimd128I8, m_func), m_func);
+    instr->InsertBefore(m2);
+    LegalizeMD::LegalizeInstr(m2);
+
+    IR::Instr *addp = IR::Instr::New(Js::OpCode::ADDPV, dst->UseWithNewType(TySimd128I4, m_func), lo, hi, m_func);
+    instr->InsertBefore(addp);
+    LegalizeMD::LegalizeInstr(addp);
+
+    instr->Remove();
+    return instrPrev;
+}
+
+IR::Instr *
+LowererMD::Simd128LowerMulI2_NEON(IR::Instr *instr)
+{
+    IR::Instr *instrPrev = instr->m_prev;
+    IR::Opnd *dst = instr->GetDst();
+    IR::Opnd *src1 = instr->GetSrc1();
+    IR::Opnd *src2 = instr->GetSrc2();
+    Assert(dst && dst->IsRegOpnd() && dst->IsSimd128());
+    Assert(src1 && src1->IsRegOpnd() && src1->IsSimd128());
+    Assert(src2 && src2->IsRegOpnd() && src2->IsSimd128());
+
+    IR::RegOpnd *aLo = IR::RegOpnd::New(TySimd128I4, m_func);
+    IR::Instr *i1 = IR::Instr::New(Js::OpCode::UZP1V, aLo,
+        src1->UseWithNewType(TySimd128I4, m_func),
+        src1->UseWithNewType(TySimd128I4, m_func), m_func);
+    instr->InsertBefore(i1);
+    LegalizeMD::LegalizeInstr(i1);
+
+    IR::RegOpnd *aHi = IR::RegOpnd::New(TySimd128I4, m_func);
+    IR::Instr *i2 = IR::Instr::New(Js::OpCode::UZP2V, aHi,
+        src1->UseWithNewType(TySimd128I4, m_func),
+        src1->UseWithNewType(TySimd128I4, m_func), m_func);
+    instr->InsertBefore(i2);
+    LegalizeMD::LegalizeInstr(i2);
+
+    IR::RegOpnd *bLo = IR::RegOpnd::New(TySimd128I4, m_func);
+    IR::Instr *i3 = IR::Instr::New(Js::OpCode::UZP1V, bLo,
+        src2->UseWithNewType(TySimd128I4, m_func),
+        src2->UseWithNewType(TySimd128I4, m_func), m_func);
+    instr->InsertBefore(i3);
+    LegalizeMD::LegalizeInstr(i3);
+
+    IR::RegOpnd *bHi = IR::RegOpnd::New(TySimd128I4, m_func);
+    IR::Instr *i4 = IR::Instr::New(Js::OpCode::UZP2V, bHi,
+        src2->UseWithNewType(TySimd128I4, m_func),
+        src2->UseWithNewType(TySimd128I4, m_func), m_func);
+    instr->InsertBefore(i4);
+    LegalizeMD::LegalizeInstr(i4);
+
+    IR::RegOpnd *prodLo = IR::RegOpnd::New(TySimd128I2, m_func);
+    IR::Instr *i5 = IR::Instr::New(Js::OpCode::UMULLV, prodLo, aLo, bLo, m_func);
+    instr->InsertBefore(i5);
+    LegalizeMD::LegalizeInstr(i5);
+
+    IR::RegOpnd *cross1 = IR::RegOpnd::New(TySimd128I4, m_func);
+    IR::Instr *i6 = IR::Instr::New(Js::OpCode::PMULW, cross1, aLo, bHi, m_func);
+    instr->InsertBefore(i6);
+    LegalizeMD::LegalizeInstr(i6);
+
+    IR::RegOpnd *cross2 = IR::RegOpnd::New(TySimd128I4, m_func);
+    IR::Instr *i7 = IR::Instr::New(Js::OpCode::PMULW, cross2, aHi, bLo, m_func);
+    instr->InsertBefore(i7);
+    LegalizeMD::LegalizeInstr(i7);
+
+    IR::RegOpnd *cross = IR::RegOpnd::New(TySimd128I4, m_func);
+    IR::Instr *i8 = IR::Instr::New(Js::OpCode::PADDD, cross, cross1, cross2, m_func);
+    instr->InsertBefore(i8);
+    LegalizeMD::LegalizeInstr(i8);
+
+    IR::RegOpnd *crossHi = IR::RegOpnd::New(TySimd128I2, m_func);
+    IR::Instr *i9 = IR::Instr::New(Js::OpCode::SHLLV, crossHi, cross, m_func);
+    instr->InsertBefore(i9);
+    LegalizeMD::LegalizeInstr(i9);
+
+    IR::Instr *i10 = IR::Instr::New(Js::OpCode::PADDQ, dst->UseWithNewType(TySimd128I2, m_func), prodLo, crossHi, m_func);
+    instr->InsertBefore(i10);
+    LegalizeMD::LegalizeInstr(i10);
+
+    instr->Remove();
+    return instrPrev;
+}
+
+IR::Instr *
+LowererMD::Simd128LowerCmpI2_NEON(IR::Instr *instr)
+{
+    IR::Instr *instrPrev = instr->m_prev;
+    IR::Opnd *dst = instr->GetDst();
+    IR::Opnd *src1 = instr->GetSrc1();
+    IR::Opnd *src2 = instr->GetSrc2();
+    Assert(dst && dst->IsRegOpnd() && dst->IsSimd128());
+    Assert(src1 && src1->IsRegOpnd() && src1->IsSimd128());
+    Assert(src2 && src2->IsRegOpnd() && src2->IsSimd128());
+
+    Js::OpCode cmpOp;
+    bool swap = false;
+    bool invert = false;
+    switch (instr->m_opcode)
+    {
+    case Js::OpCode::Simd128_Eq_I2:
+        cmpOp = Js::OpCode::CMEQ;
+        break;
+    case Js::OpCode::Simd128_Neq_I2:
+        cmpOp = Js::OpCode::CMEQ;
+        invert = true;
+        break;
+    case Js::OpCode::Simd128_Gt_I2:
+        cmpOp = Js::OpCode::CMGT;
+        break;
+    case Js::OpCode::Simd128_Lt_I2:
+        cmpOp = Js::OpCode::CMGT;
+        swap = true;
+        break;
+    case Js::OpCode::Simd128_GtEq_I2:
+        cmpOp = Js::OpCode::CMGE;
+        break;
+    case Js::OpCode::Simd128_LtEq_I2:
+        cmpOp = Js::OpCode::CMGE;
+        swap = true;
+        break;
+    default:
+        AssertMsg(UNREACHED, "Simd128LowerCmpI2_NEON: unexpected opcode");
+        return nullptr;
+    }
+
+    IR::Opnd *lhs = (swap ? src2 : src1)->UseWithNewType(TySimd128I2, m_func);
+    IR::Opnd *rhs = (swap ? src1 : src2)->UseWithNewType(TySimd128I2, m_func);
+    if (invert)
+    {
+        IR::RegOpnd *eqMask = IR::RegOpnd::New(TySimd128I2, m_func);
+        IR::Instr *cmpInstr = IR::Instr::New(cmpOp, eqMask, lhs, rhs, m_func);
+        instr->InsertBefore(cmpInstr);
+        LegalizeMD::LegalizeInstr(cmpInstr);
+
+        IR::Instr *notInstr = IR::Instr::New(Js::OpCode::PMVN, dst->UseWithNewType(TySimd128I2, m_func), eqMask, m_func);
+        instr->InsertBefore(notInstr);
+        LegalizeMD::LegalizeInstr(notInstr);
+    }
+    else
+    {
+        IR::Instr *cmpInstr = IR::Instr::New(cmpOp, dst->UseWithNewType(TySimd128I2, m_func), lhs, rhs, m_func);
+        instr->InsertBefore(cmpInstr);
+        LegalizeMD::LegalizeInstr(cmpInstr);
+    }
+
+    instr->Remove();
+    return instrPrev;
+}
+
+IR::Instr *
+LowererMD::Simd128LowerPMinMax_NEON(IR::Instr *instr, IRType floatType, bool isMax)
+{
+    IR::Instr *instrPrev = instr->m_prev;
+    IR::Opnd *dst = instr->GetDst();
+    IR::Opnd *src1 = instr->GetSrc1();
+    IR::Opnd *src2 = instr->GetSrc2();
+    Assert(dst && dst->IsRegOpnd() && dst->IsSimd128());
+    Assert(src1 && src1->IsRegOpnd() && src1->IsSimd128());
+    Assert(src2 && src2->IsRegOpnd() && src2->IsSimd128());
+
+    // pmin(a,b) = (b < a) ? b : a  =>  mask = FCMGT(a, b)
+    // pmax(a,b) = (a < b) ? b : a  =>  mask = FCMGT(b, a)
+    IR::Opnd *cmpLhs = (isMax ? src2 : src1)->UseWithNewType(floatType, m_func);
+    IR::Opnd *cmpRhs = (isMax ? src1 : src2)->UseWithNewType(floatType, m_func);
+
+    IR::RegOpnd *mask = IR::RegOpnd::New(TySimd128I4, m_func);
+    IR::Instr *cmp = IR::Instr::New(Js::OpCode::FCMGTV, mask, cmpLhs, cmpRhs, m_func);
+    instr->InsertBefore(cmp);
+    LegalizeMD::LegalizeInstr(cmp);
+
+    IR::RegOpnd *selB = IR::RegOpnd::New(TySimd128I4, m_func);
+    IR::Instr *andB = IR::Instr::New(Js::OpCode::PAND, selB, src2->UseWithNewType(TySimd128I4, m_func), mask, m_func);
+    instr->InsertBefore(andB);
+    LegalizeMD::LegalizeInstr(andB);
+
+    IR::RegOpnd *selA = IR::RegOpnd::New(TySimd128I4, m_func);
+    IR::Instr *bicA = IR::Instr::New(Js::OpCode::BICV, selA, src1->UseWithNewType(TySimd128I4, m_func), mask, m_func);
+    instr->InsertBefore(bicA);
+    LegalizeMD::LegalizeInstr(bicA);
+
+    IR::Instr *blend = IR::Instr::New(Js::OpCode::POR, dst->UseWithNewType(TySimd128I4, m_func), selB, selA, m_func);
+    instr->InsertBefore(blend);
+    LegalizeMD::LegalizeInstr(blend);
+
+    instr->Remove();
+    return instrPrev;
+}
+
+IR::Instr *
+LowererMD::Simd128LowerTruncSatZeroD2_NEON(IR::Instr *instr, bool isUnsigned)
+{
+    IR::Instr *instrPrev = instr->m_prev;
+    IR::Opnd *dst = instr->GetDst();
+    IR::Opnd *src1 = instr->GetSrc1();
+    Assert(dst && dst->IsRegOpnd() && dst->IsSimd128());
+    Assert(src1 && src1->IsRegOpnd() && src1->IsSimd128());
+
+    IR::RegOpnd *wideInt = IR::RegOpnd::New(TySimd128I2, m_func);
+    IR::Instr *cvt = IR::Instr::New(isUnsigned ? Js::OpCode::FCVTZUV : Js::OpCode::FCVTZSV,
+        wideInt, src1->UseWithNewType(TySimd128D2, m_func), m_func);
+    instr->InsertBefore(cvt);
+    LegalizeMD::LegalizeInstr(cvt);
+
+    // SQXTN/UQXTN .2S, .2D saturates to [INT32_MIN,INT32_MAX] / [0,UINT32_MAX] and zeroes upper 64 bits.
+    IR::Instr *narrow = IR::Instr::New(isUnsigned ? Js::OpCode::UQXTNV : Js::OpCode::SQXTNV,
+        dst->UseWithNewType(TySimd128I4, m_func), wideInt, m_func);
+    instr->InsertBefore(narrow);
+    LegalizeMD::LegalizeInstr(narrow);
+
+    instr->Remove();
+    return instrPrev;
+}
+
+IR::Instr *
+LowererMD::Simd128LowerConvertLowI4D2_NEON(IR::Instr *instr, bool isUnsigned)
+{
+    IR::Instr *instrPrev = instr->m_prev;
+    IR::Opnd *dst = instr->GetDst();
+    IR::Opnd *src1 = instr->GetSrc1();
+    Assert(dst && dst->IsRegOpnd() && dst->IsSimd128());
+    Assert(src1 && src1->IsRegOpnd() && src1->IsSimd128());
+
+    IR::RegOpnd *wideInt = IR::RegOpnd::New(TySimd128I2, m_func);
+    IR::Instr *widen = IR::Instr::New(isUnsigned ? Js::OpCode::UXTLV : Js::OpCode::SXTLV,
+        wideInt, src1->UseWithNewType(TySimd128I4, m_func), m_func);
+    instr->InsertBefore(widen);
+    LegalizeMD::LegalizeInstr(widen);
+
+    IR::Instr *cvt = IR::Instr::New(isUnsigned ? Js::OpCode::UCVTFV : Js::OpCode::SCVTFV,
+        dst->UseWithNewType(TySimd128D2, m_func), wideInt, m_func);
+    instr->InsertBefore(cvt);
+    LegalizeMD::LegalizeInstr(cvt);
+
     instr->Remove();
     return instrPrev;
 }
@@ -3732,15 +4355,9 @@ LowererMD::Simd128LowerMinMax_F4(IR::Instr *instr)
     return instrPrev;
 }
 
-// Slice 2c: f64x2.min/max. The interpreter implements the C++ ternary
-// (a<b)?a:b / (a>b)?a:b per lane, so any NaN comparison is false and the
-// second operand wins bit-for-bit (payload preserved), and ties (-0/+0,
-// equal values) also take the second operand. The lowerer mirrors that
-// exactly: mask=(b>a) for min [(a>b) for max], result=(a&mask)|(b&~mask).
-// FCMGTV yields all-ones on true and all-zero on false-or-NaN (no trap),
-// so the blend selects original lane bits in every case, including NaN
-// payloads and sNaN. (x64 maps these to MINPD/MAXPD, whose
-// second-operand-wins NaN semantics coincide with the ternary.)
+// Wasm 2.0 f64x2.min/max: NEON FMIN/FMAX propagate NaN (quieting sNaN) and
+// order -0.0 < +0.0, matching SIMDFloat64x2Operation::OpMin/OpMax and the
+// Wasm 2.0 Fixed-Width SIMD specification in one instruction.
 IR::Instr *
 LowererMD::Simd128LowerMinMax_D2(IR::Instr *instr)
 {
@@ -3753,28 +4370,13 @@ LowererMD::Simd128LowerMinMax_D2(IR::Instr *instr)
     Assert(src2 && src2->IsRegOpnd() && src2->IsSimd128());
     Assert(instr->m_opcode == Js::OpCode::Simd128_Min_D2 || instr->m_opcode == Js::OpCode::Simd128_Max_D2);
 
-    IR::Opnd *cmpSrc1 = (instr->m_opcode == Js::OpCode::Simd128_Min_D2) ? src2 : src1;
-    IR::Opnd *cmpSrc2 = (instr->m_opcode == Js::OpCode::Simd128_Min_D2) ? src1 : src2;
-    IR::RegOpnd *mask = IR::RegOpnd::New(TySimd128I2, m_func);
-    IR::Instr *cmp = IR::Instr::New(Js::OpCode::FCMGTV, mask, cmpSrc1, cmpSrc2, m_func);
-    instr->InsertBefore(cmp);
-    LegalizeMD::LegalizeInstr(cmp);
-    IR::RegOpnd *nmask = IR::RegOpnd::New(TySimd128I2, m_func);
-    IR::Instr *notMask = IR::Instr::New(Js::OpCode::PMVN, nmask, mask, m_func);
-    instr->InsertBefore(notMask);
-    LegalizeMD::LegalizeInstr(notMask);
-
-    IR::RegOpnd *t1 = IR::RegOpnd::New(TySimd128I2, m_func);
-    IR::Instr *t1Instr = IR::Instr::New(Js::OpCode::PAND, t1, src1, mask, m_func);
-    instr->InsertBefore(t1Instr);
-    LegalizeMD::LegalizeInstr(t1Instr);
-    IR::RegOpnd *t2 = IR::RegOpnd::New(TySimd128I2, m_func);
-    IR::Instr *t2Instr = IR::Instr::New(Js::OpCode::PAND, t2, src2, nmask, m_func);
-    instr->InsertBefore(t2Instr);
-    LegalizeMD::LegalizeInstr(t2Instr);
-    IR::Instr *blend = IR::Instr::New(Js::OpCode::POR, dst, t1, t2, m_func);
-    instr->InsertBefore(blend);
-    LegalizeMD::LegalizeInstr(blend);
+    Js::OpCode mdOp = (instr->m_opcode == Js::OpCode::Simd128_Min_D2) ? Js::OpCode::FMINV : Js::OpCode::FMAXV;
+    IR::Instr *mm = IR::Instr::New(mdOp,
+        dst->UseWithNewType(TySimd128D2, m_func),
+        src1->UseWithNewType(TySimd128D2, m_func),
+        src2->UseWithNewType(TySimd128D2, m_func), m_func);
+    instr->InsertBefore(mm);
+    LegalizeMD::LegalizeInstr(mm);
 
     instr->Remove();
     return instrPrev;
@@ -4874,7 +5476,8 @@ LowererMD::LowerRet(IR::Instr * retInstr)
             break;
         case Js::AsmJsRetType::Signed:
         case Js::AsmJsRetType::Int64:
-            regType = TyMachReg;
+        case Js::AsmJsRetType::WasmRef:
+            regType = (asmType == Js::AsmJsRetType::WasmRef) ? TyVar : TyMachReg;
             regNum = RETURN_REG;
             break;
 #ifdef ENABLE_WASM_SIMD

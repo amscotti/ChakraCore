@@ -13,12 +13,17 @@
 //     allocate or invoke user callbacks catches (...) and maps to
 //     napi_generic_failure with a recorded last_error (plan D5 amendment).
 //     napi_module_register is void: OOM there drops the record silently.
-//   - The registry mutex is held only to copy strings / push / snapshot.
-//     It is never held across nm_register_func or the host fatal service.
-//   - deque (not vector) for stability: inspection returns c_str()
-//     pointers into the element's std::string; deque element addresses
-//     are stable across push_back, so those borrows stay valid for the
-//     process lifetime without an extra heap indirection.
+//   - Thread-local pending-module capture (Wave H1-A1 multi-worker race fix):
+//     napi_module_register appends to a thread_local std::deque<PendingModule>
+//     on the calling (dlopen/LoadLibrary) thread, so concurrent worker threads
+//     loading addons never interleave or cross-contaminate registrations.
+//   - Bounded consumption: chakra_nodeapi_run_pending_registrations atomically
+//     swaps out (drains) the calling thread's pending queue BEFORE invoking
+//     user register callbacks, so new envs never re-run stale historical
+//     modules and memory never grows unboundedly across addon loads.
+//   - deque (not vector) for address stability while unconsumed: inspection
+//     via chakra_nodeapi_get_pending_module returns c_str() pointers valid
+//     until the calling thread consumes registrations or exits.
 
 #include "NodeApiHost.h"
 
@@ -32,9 +37,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
-#include <mutex>
 #include <string>
-#include <vector>
 
 namespace {
 
@@ -47,9 +50,15 @@ struct PendingModule {
   void* nm_priv;           /* borrowed value, never dereferenced/freed */
 };
 
-/* Process-lifetime pending list. Never cleared (v1 has no unload). */
-std::mutex g_pending_mutex;
-std::deque<PendingModule> g_pending;
+/* Thread-local pending list (zero cross-thread contention/interleaving;
+ * drained on chakra_nodeapi_run_pending_registrations and freed on thread
+ * exit). Bounded to prevent unbounded growth from pathological callers. */
+constexpr size_t kMaxPendingPerThread = 65536;
+
+std::deque<PendingModule>& GetThreadPending() {
+  thread_local std::deque<PendingModule> tls_pending;
+  return tls_pending;
+}
 
 } /* namespace */
 
@@ -59,18 +68,19 @@ extern "C" {
  * C column: Yes (executes with pending, void). No env, no pending check,
  * no status to return: validation failures are silent drops.
  *   - mod == NULL or mod->nm_register_func == NULL => ignore (count
- *     unchanged). This matches the Node contract that adding a module
- *     with no register func has no observable effect; hosts never see a
- *     status, so a silent drop is the only option.
- *   - Strings are copied (see header string-copy rule). Allocation
- *     failure drops the record silently (no abort on a dlopen-thread
- *     static constructor).
- * Thread-safe; callable from any thread including static constructors. */
+ *     unchanged).
+ *   - Strings are copied into the calling thread's thread-local queue so
+ *     concurrent dlopen calls on separate worker threads never collide.
+ *   - Allocation failure drops the record silently. */
 NAPI_EXTERN void NAPI_CDECL napi_module_register(napi_module* mod) {
   if (mod == nullptr || mod->nm_register_func == nullptr) {
     return;
   }
   try {
+    auto& q = GetThreadPending();
+    if (q.size() >= kMaxPendingPerThread) {
+      return;
+    }
     PendingModule rec;
     rec.nm_version = mod->nm_version;
     rec.nm_flags = mod->nm_flags;
@@ -78,19 +88,17 @@ NAPI_EXTERN void NAPI_CDECL napi_module_register(napi_module* mod) {
     rec.nm_register_func = mod->nm_register_func;
     rec.nm_modname = (mod->nm_modname != nullptr) ? mod->nm_modname : "";
     rec.nm_priv = mod->nm_priv;
-    std::lock_guard<std::mutex> lk(g_pending_mutex);
-    g_pending.push_back(std::move(rec));
+    q.push_back(std::move(rec));
   } catch (...) {
     /* OOM (or allocator failure) while copying strings / pushing.
      * Void signature cannot report; drop silently rather than aborting
-     * a global constructor. The addon will be missing, not crashed. */
+     * a global constructor. */
   }
 }
 
 CHAKRA_NODEAPI_EXPORT
 size_t chakra_nodeapi_pending_module_count(void) {
-  std::lock_guard<std::mutex> lk(g_pending_mutex);
-  return g_pending.size();
+  return GetThreadPending().size();
 }
 
 CHAKRA_NODEAPI_EXPORT
@@ -99,11 +107,11 @@ napi_status chakra_nodeapi_get_pending_module(
   if (out == nullptr) {
     return napi_invalid_arg;
   }
-  std::lock_guard<std::mutex> lk(g_pending_mutex);
-  if (index >= g_pending.size()) {
+  const auto& q = GetThreadPending();
+  if (index >= q.size()) {
     return napi_invalid_arg;
   }
-  const PendingModule& rec = g_pending[index];
+  const PendingModule& rec = q[index];
   out->nm_version = rec.nm_version;
   out->nm_flags = rec.nm_flags;
   out->nm_filename = rec.nm_filename.c_str();
@@ -129,8 +137,8 @@ napi_status chakra_nodeapi_run_pending_registrations(napi_env env,
   }
   /* Strict Alive-only, gated on pending, with context (invocation runs
    * user JS). Closing => generic_failure; pending => pending_exception
-   * without invoking and without marking consumed; dead/wrong-thread =>
-   * invalid_arg without entering a context. */
+   * without invoking and without consuming the thread-local pending queue;
+   * dead/wrong-thread => invalid_arg without entering a context. */
   nodeapi::EntryGuard guard(env, /*allowClosing=*/false,
                             /*allowPending=*/false, /*needContext=*/true);
   if (!guard.ok()) {
@@ -150,22 +158,14 @@ napi_status chakra_nodeapi_run_pending_registrations(napi_env env,
                           "registrations (double registration)");
     return napi_invalid_arg;
   }
-  /* Snapshot under lock (copies records). No user code under lock. */
-  std::vector<PendingModule> snapshot;
-  try {
-    std::lock_guard<std::mutex> lk(g_pending_mutex);
-    snapshot.reserve(g_pending.size());
-    for (const PendingModule& rec : g_pending) {
-      snapshot.push_back(rec);
-    }
-  } catch (...) {
-    nodeapi::SetLastError(env, napi_generic_failure,
-                          "run_pending: snapshot allocation failed");
-    return napi_generic_failure;
-  }
+  /* Consume (swap out) the calling thread's pending queue BEFORE invoking user
+   * code: O(1) noexcept, bounds memory, prevents new envs from re-running
+   * stale historical modules, and isolates reentrant napi_module_register
+   * calls made during invocation. */
+  std::deque<PendingModule> snapshot;
+  snapshot.swap(GetThreadPending());
   /* Mark consumed BEFORE any invocation: reentrant calls from inside a
-   * register func (same env, same thread) see invalid_arg, and nested
-   * snapshot growth during invocation is not run for this env. */
+   * register func (same env, same thread) see invalid_arg. */
   e->pending_registrations_consumed = true;
 
   napi_value current = exports;

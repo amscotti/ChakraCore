@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft Corporation and contributors. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -94,10 +95,17 @@ bool LowererMD::Simd128TryLowerMappedInstruction(IR::Instr *instr)
     case Js::OpCode::Simd128_Lt_I4:
     case Js::OpCode::Simd128_Lt_I8:
     case Js::OpCode::Simd128_Lt_I16:
+    case Js::OpCode::Simd128_AndNot_I4:
+    case Js::OpCode::Simd128_PMin_F4:
+    case Js::OpCode::Simd128_PMax_F4:
+    case Js::OpCode::Simd128_PMin_D2:
+    case Js::OpCode::Simd128_PMax_D2:
     {
         Assert(opcode == Js::OpCode::CMPLTPS || opcode == Js::OpCode::CMPLTPD || opcode == Js::OpCode::CMPLEPS
             || opcode == Js::OpCode::CMPLEPD || opcode == Js::OpCode::PCMPGTD || opcode == Js::OpCode::PCMPGTB
-            || opcode == Js::OpCode::PCMPGTW );
+            || opcode == Js::OpCode::PCMPGTW || opcode == Js::OpCode::PANDN
+            || opcode == Js::OpCode::MINPS || opcode == Js::OpCode::MAXPS
+            || opcode == Js::OpCode::MINPD || opcode == Js::OpCode::MAXPD);
         // swap operands
         auto *src1 = instr->UnlinkSrc1();
         auto *src2 = instr->UnlinkSrc2();
@@ -188,6 +196,7 @@ IR::Instr* LowererMD::Simd128LowerUnMappedInstruction(IR::Instr *instr)
     case Js::OpCode::Simd128_ExtractLane_B8:
     case Js::OpCode::Simd128_ExtractLane_B16:
     case Js::OpCode::Simd128_ExtractLane_F4:
+    case Js::OpCode::Simd128_ExtractLane_D2:
         return Simd128LowerLdLane(instr);
 
     case Js::OpCode::Simd128_ReplaceLane_I2:
@@ -397,6 +406,96 @@ IR::Instr* LowererMD::Simd128LowerUnMappedInstruction(IR::Instr *instr)
         return Simd128LowerAllTrue(instr);
     case Js::OpCode::Simd128_BitSelect_I4:
         return LowerSimd128BitSelect(instr);
+
+    // Wasm 2.0 Fixed-Width SIMD extended opcodes
+    case Js::OpCode::Simd128_BitMask_I16:
+    case Js::OpCode::Simd128_BitMask_I8:
+    case Js::OpCode::Simd128_BitMask_I4:
+    case Js::OpCode::Simd128_BitMask_I2:
+        return EmitWasmSimdIntResultHelper(instr);
+
+    case Js::OpCode::Simd128_Abs_I16:
+    case Js::OpCode::Simd128_Abs_I8:
+    case Js::OpCode::Simd128_Abs_I4:
+    case Js::OpCode::Simd128_Abs_I2:
+    case Js::OpCode::Simd128_Popcnt_I16:
+    case Js::OpCode::Simd128_ExtendLow_I16_I8:
+    case Js::OpCode::Simd128_ExtendHigh_I16_I8:
+    case Js::OpCode::Simd128_ExtendLow_U16_I8:
+    case Js::OpCode::Simd128_ExtendHigh_U16_I8:
+    case Js::OpCode::Simd128_ExtendLow_I8_I4:
+    case Js::OpCode::Simd128_ExtendHigh_I8_I4:
+    case Js::OpCode::Simd128_ExtendLow_U8_I4:
+    case Js::OpCode::Simd128_ExtendHigh_U8_I4:
+    case Js::OpCode::Simd128_ExtendLow_I4_I2:
+    case Js::OpCode::Simd128_ExtendHigh_I4_I2:
+    case Js::OpCode::Simd128_ExtendLow_U4_I2:
+    case Js::OpCode::Simd128_ExtendHigh_U4_I2:
+    case Js::OpCode::Simd128_ExtAddPairwise_I16_I8:
+    case Js::OpCode::Simd128_ExtAddPairwise_U16_I8:
+    case Js::OpCode::Simd128_ExtAddPairwise_I8_I4:
+    case Js::OpCode::Simd128_ExtAddPairwise_U8_I4:
+    case Js::OpCode::Simd128_Ceil_F4:
+    case Js::OpCode::Simd128_Floor_F4:
+    case Js::OpCode::Simd128_Trunc_F4:
+    case Js::OpCode::Simd128_Nearest_F4:
+    case Js::OpCode::Simd128_Ceil_D2:
+    case Js::OpCode::Simd128_Floor_D2:
+    case Js::OpCode::Simd128_Trunc_D2:
+    case Js::OpCode::Simd128_Nearest_D2:
+    case Js::OpCode::Simd128_DemoteZero_D2_F4:
+    case Js::OpCode::Simd128_PromoteLow_F4_D2:
+    case Js::OpCode::Simd128_TruncSat_F4_I4:
+    case Js::OpCode::Simd128_TruncSat_F4_U4:
+    case Js::OpCode::Simd128_TruncSatZero_D2_I4:
+    case Js::OpCode::Simd128_TruncSatZero_D2_U4:
+    case Js::OpCode::Simd128_ConvertLow_I4_D2:
+    case Js::OpCode::Simd128_ConvertLow_U4_D2:
+        return EmitWasmSimdUnaryHelper(instr);
+
+    case Js::OpCode::Simd128_Swizzle_V8X16:
+    case Js::OpCode::Simd128_Q15MulrSat_I8:
+    case Js::OpCode::Simd128_Min_I16:
+    case Js::OpCode::Simd128_Min_U16:
+    case Js::OpCode::Simd128_Max_I16:
+    case Js::OpCode::Simd128_Max_U16:
+    case Js::OpCode::Simd128_Min_I8:
+    case Js::OpCode::Simd128_Min_U8:
+    case Js::OpCode::Simd128_Max_I8:
+    case Js::OpCode::Simd128_Max_U8:
+    case Js::OpCode::Simd128_Min_I4:
+    case Js::OpCode::Simd128_Min_U4:
+    case Js::OpCode::Simd128_Max_I4:
+    case Js::OpCode::Simd128_Max_U4:
+    case Js::OpCode::Simd128_Avgr_U16:
+    case Js::OpCode::Simd128_Avgr_U8:
+    case Js::OpCode::Simd128_Narrow_I8_I16:
+    case Js::OpCode::Simd128_Narrow_I8_U16:
+    case Js::OpCode::Simd128_Narrow_I4_I8:
+    case Js::OpCode::Simd128_Narrow_I4_U8:
+    case Js::OpCode::Simd128_Dot_I8_I4:
+    case Js::OpCode::Simd128_ExtMulLow_I16_I8:
+    case Js::OpCode::Simd128_ExtMulHigh_I16_I8:
+    case Js::OpCode::Simd128_ExtMulLow_U16_I8:
+    case Js::OpCode::Simd128_ExtMulHigh_U16_I8:
+    case Js::OpCode::Simd128_ExtMulLow_I8_I4:
+    case Js::OpCode::Simd128_ExtMulHigh_I8_I4:
+    case Js::OpCode::Simd128_ExtMulLow_U8_I4:
+    case Js::OpCode::Simd128_ExtMulHigh_U8_I4:
+    case Js::OpCode::Simd128_ExtMulLow_I4_I2:
+    case Js::OpCode::Simd128_ExtMulHigh_I4_I2:
+    case Js::OpCode::Simd128_ExtMulLow_U4_I2:
+    case Js::OpCode::Simd128_ExtMulHigh_U4_I2:
+    case Js::OpCode::Simd128_Mul_I2:
+    case Js::OpCode::Simd128_Eq_I2:
+    case Js::OpCode::Simd128_Neq_I2:
+    case Js::OpCode::Simd128_Lt_I2:
+    case Js::OpCode::Simd128_Gt_I2:
+    case Js::OpCode::Simd128_LtEq_I2:
+    case Js::OpCode::Simd128_GtEq_I2:
+    case Js::OpCode::Simd128_Min_D2:
+    case Js::OpCode::Simd128_Max_D2:
+        return EmitWasmSimdBinaryHelper(instr);
     default:
         AssertMsg(UNREACHED, "Unsupported Simd128 instruction");
     }
@@ -489,6 +588,59 @@ IR::Instr* LowererMD::EmitSimdConversion(IR::Instr *instr, IR::JnHelperMethod he
     this->ChangeToHelperCall(helperCall, helper);
 
     m_lowerer->InsertMove(instr->UnlinkDst(), dstMemRef, instr);
+    return removeInstr(instr);
+}
+
+IR::Instr* LowererMD::EmitWasmSimdUnaryHelper(IR::Instr *instr)
+{
+    IR::MemRefOpnd* srcSlot = IR::MemRefOpnd::New(m_func->GetThreadContextInfo()->GetSimdTempAreaAddr(0), TySimd128F4, m_func);
+    m_lowerer->InsertMove(srcSlot, instr->UnlinkSrc1(), instr);
+
+    LoadHelperArgument(instr, IR::IntConstOpnd::New(static_cast<IntConstType>(instr->m_opcode), TyInt32, m_func));
+    LoadSimdHelperArgument(instr, 0);
+    IR::MemRefOpnd* dstMemRef = LoadSimdHelperArgument(instr, 1);
+
+    IR::Instr * helperCall = IR::Instr::New(Js::OpCode::CALL, this->m_func);
+    instr->InsertBefore(helperCall);
+    this->ChangeToHelperCall(helperCall, IR::HelperWasmSimdUnary);
+
+    m_lowerer->InsertMove(instr->UnlinkDst(), dstMemRef, instr);
+    return removeInstr(instr);
+}
+
+IR::Instr* LowererMD::EmitWasmSimdBinaryHelper(IR::Instr *instr)
+{
+    IR::MemRefOpnd* src1Slot = IR::MemRefOpnd::New(m_func->GetThreadContextInfo()->GetSimdTempAreaAddr(0), TySimd128F4, m_func);
+    IR::MemRefOpnd* src2Slot = IR::MemRefOpnd::New(m_func->GetThreadContextInfo()->GetSimdTempAreaAddr(1), TySimd128F4, m_func);
+    m_lowerer->InsertMove(src1Slot, instr->UnlinkSrc1(), instr);
+    m_lowerer->InsertMove(src2Slot, instr->UnlinkSrc2(), instr);
+
+    LoadHelperArgument(instr, IR::IntConstOpnd::New(static_cast<IntConstType>(instr->m_opcode), TyInt32, m_func));
+    LoadSimdHelperArgument(instr, 1);
+    LoadSimdHelperArgument(instr, 0);
+    IR::MemRefOpnd* dstMemRef = LoadSimdHelperArgument(instr, 2);
+
+    IR::Instr * helperCall = IR::Instr::New(Js::OpCode::CALL, this->m_func);
+    instr->InsertBefore(helperCall);
+    this->ChangeToHelperCall(helperCall, IR::HelperWasmSimdBinary);
+
+    m_lowerer->InsertMove(instr->UnlinkDst(), dstMemRef, instr);
+    return removeInstr(instr);
+}
+
+IR::Instr* LowererMD::EmitWasmSimdIntResultHelper(IR::Instr *instr)
+{
+    IR::MemRefOpnd* srcSlot = IR::MemRefOpnd::New(m_func->GetThreadContextInfo()->GetSimdTempAreaAddr(0), TySimd128F4, m_func);
+    m_lowerer->InsertMove(srcSlot, instr->UnlinkSrc1(), instr);
+
+    LoadHelperArgument(instr, IR::IntConstOpnd::New(static_cast<IntConstType>(instr->m_opcode), TyInt32, m_func));
+    LoadSimdHelperArgument(instr, 0);
+
+    IR::Instr * helperCall = IR::Instr::New(Js::OpCode::CALL, this->m_func);
+    helperCall->SetDst(instr->UnlinkDst());
+    instr->InsertBefore(helperCall);
+    this->ChangeToHelperCall(helperCall, IR::HelperWasmSimdIntResult);
+
     return removeInstr(instr);
 }
 
@@ -648,6 +800,11 @@ IR::Instr* LowererMD::Simd128LowerLdLane(IR::Instr *instr)
     case Js::OpCode::Simd128_ExtractLane_I2:
         laneWidth = 8;
         break;
+    case Js::OpCode::Simd128_ExtractLane_D2:
+        laneWidth = 8;
+        movOpcode = Js::OpCode::MOVSD;
+        Assert(laneIndex < 2);
+        break;
     case Js::OpCode::Simd128_ExtractLane_F4:
         movOpcode = Js::OpCode::MOVSS;
         Assert(laneIndex < 4);
@@ -682,7 +839,7 @@ IR::Instr* LowererMD::Simd128LowerLdLane(IR::Instr *instr)
         Assert(UNREACHED);
     }
 
-    if (laneWidth == 8) //Simd128_ExtractLane_I2
+    if (instr->m_opcode == Js::OpCode::Simd128_ExtractLane_I2)
     {
         EmitExtractInt64(dst, instr->GetSrc1(), laneIndex, instr);
     }
@@ -3157,9 +3314,12 @@ void LowererMD::Simd128InitOpcodeMap()
     SET_SIMDOPCODE(Simd128_Sub_D2                , SUBPD);
     SET_SIMDOPCODE(Simd128_Mul_D2                , MULPD);
     SET_SIMDOPCODE(Simd128_Div_D2                , DIVPD);
-    SET_SIMDOPCODE(Simd128_Min_D2                , MINPD);
-    SET_SIMDOPCODE(Simd128_Max_D2                , MAXPD);
     SET_SIMDOPCODE(Simd128_Sqrt_D2               , SQRTPD);
+    SET_SIMDOPCODE(Simd128_AndNot_I4             , PANDN); // PANDN (swap srcs)
+    SET_SIMDOPCODE(Simd128_PMin_F4               , MINPS); // MINPS (swap srcs)
+    SET_SIMDOPCODE(Simd128_PMax_F4               , MAXPS); // MAXPS (swap srcs)
+    SET_SIMDOPCODE(Simd128_PMin_D2               , MINPD); // MINPD (swap srcs)
+    SET_SIMDOPCODE(Simd128_PMax_D2               , MAXPD); // MAXPD (swap srcs)
     SET_SIMDOPCODE(Simd128_Lt_D2                 , CMPLTPD); // CMPLTPD
     SET_SIMDOPCODE(Simd128_LtEq_D2               , CMPLEPD); // CMPLEPD
     SET_SIMDOPCODE(Simd128_Eq_D2                 , CMPEQPD); // CMPEQPD

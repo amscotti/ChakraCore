@@ -6421,6 +6421,7 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
             case TypeIds_FinalizationRegistry:
             case TypeIds_DisposableStack:
             case TypeIds_AsyncDisposableStack:
+            case TypeIds_WebAssemblyGlobal:
             case TypeIds_ArrayIterator:
             case TypeIds_MapIterator:
             case TypeIds_SetIterator:
@@ -11571,25 +11572,49 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
 
         if (FAILED(hr))
         {
-            Js::JavascriptError *error = nullptr;
+            Var error = nullptr;
             if (hr == E_NOTIMPL)
             {
                 // The request carries import attributes but the host
                 // registered no attributes-capable callback.
-                error = scriptContext->GetLibrary()->CreateTypeError();
-                JavascriptError::SetErrorMessageProperties(error, hr, _u("import attributes are not supported by the host"), scriptContext);
+                Js::JavascriptError* typeError = scriptContext->GetLibrary()->CreateTypeError();
+                JavascriptError::SetErrorMessageProperties(typeError, hr, _u("import attributes are not supported by the host"), scriptContext);
+                error = typeError;
             }
             else
             {
-                // We cannot just use the buffer in the specifier string - need to make a copy here.
-                size_t length = wcslen(moduleName);
-                char16* allocatedString = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, length + 1);
-                wmemcpy_s(allocatedString, length + 1, moduleName, length);
-                allocatedString[length] = _u('\0');
+                if (scriptContext->HasRecordedException())
+                {
+                    JavascriptExceptionObject* recordedException = scriptContext->GetAndClearRecordedException();
+                    if (recordedException != nullptr)
+                    {
+                        error = recordedException->GetThrownObject(scriptContext);
+                    }
+                }
+                if (error == nullptr && moduleRecordBase != nullptr && SourceTextModuleRecord::Is(moduleRecordBase))
+                {
+                    error = SourceTextModuleRecord::FromHost(moduleRecordBase)->GetErrorObject();
+                }
+                if (error == nullptr)
+                {
+                    // We cannot just use the buffer in the specifier string - need to make a copy here.
+                    size_t length = wcslen(moduleName);
+                    char16* allocatedString = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, length + 1);
+                    wmemcpy_s(allocatedString, length + 1, moduleName, length);
+                    allocatedString[length] = _u('\0');
 
-                error = scriptContext->GetLibrary()->CreateURIError();
-                JavascriptError::SetErrorMessageProperties(error, hr, allocatedString, scriptContext);
+                    Js::JavascriptError* uriError = scriptContext->GetLibrary()->CreateURIError();
+                    JavascriptError::SetErrorMessageProperties(uriError, hr, allocatedString, scriptContext);
+                    error = uriError;
+                }
             }
+            return SourceTextModuleRecord::ResolveOrRejectDynamicImportPromise(false, error, scriptContext);
+        }
+
+        if (moduleRecordBase == nullptr || !SourceTextModuleRecord::Is(moduleRecordBase))
+        {
+            Js::JavascriptError* error = scriptContext->GetLibrary()->CreateError();
+            JavascriptError::SetErrorMessageProperties(error, E_INVALIDARG, _u("fetch import module failed"), scriptContext);
             return SourceTextModuleRecord::ResolveOrRejectDynamicImportPromise(false, error, scriptContext);
         }
 

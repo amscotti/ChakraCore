@@ -19,6 +19,12 @@ JsDiagSetBreakpoint
 JsDiagSetStepType
 JsDiagStartDebugging
 JsDiagStopDebugging
+JsDiagGetHeapStatistics
+JsDiagTakeHeapSnapshot
+JsDiagStartCpuProfiler
+JsDiagStopCpuProfiler
+JsDiagSetAsyncStackTraceDepth
+JsDiagGetAsyncStackTrace
 
 JsTTDCreateRecordRuntime
 JsTTDCreateReplayRuntime
@@ -67,6 +73,9 @@ JsLessThanOrEqual
 
 JsCreateEnhancedFunction
 JsSetHostPromiseRejectionTracker
+JsSetPromiseHook
+JsGetContinuationPreservedEmbedderData
+JsSetContinuationPreservedEmbedderData
 JsGetProxyProperties
 JsSerializeParserState
 JsRunScriptWithParserState
@@ -77,3 +86,19 @@ JsGetPromiseResult
 JsQueueBackgroundParse_Experimental
 JsDiscardBackgroundParse_Experimental
 JsExecuteBackgroundParse_Experimental
+
+JsCreateBigIntFromInt64
+JsCreateBigIntFromUint64
+JsCreateBigIntFromWords
+JsBigIntToInt64
+JsBigIntToUint64
+JsBigIntGetWordCount
+JsBigIntToWords
+JsCreateSyntheticModuleRecord
+JsSetSyntheticModuleExport
+JsGetVersion
+JsGetRuntimeCapabilities
+JsAdjustExternalMemory
+JsObjectFreeze
+JsObjectSeal
+JsResetTimeZoneCache

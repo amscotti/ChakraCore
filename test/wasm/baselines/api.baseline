@@ -61,9 +61,9 @@ Testing instance
 f1: 5
 fn: 1
 fn2: 2.140000104904175
-g1: 45
-g2: -8
-g3: 45
+g1: [object WebAssembly.Global]
+g2: [object WebAssembly.Global]
+g3: [object WebAssembly.Global]
 Testing module
 exports
 [{"kind":"function", "name":"fn"}, {"kind":"global", "name":"g1"}, {"kind":"function", "name":"f1"}, {"kind":"global", "name":"g2"}, {"kind":"table", "name":"table"}, {"kind":"function", "name":"fn2"}, {"kind":"function", "name":"call_i32"}, {"kind":"memory", "name":"mem"}, {"kind":"function", "name":"call_f32"}, {"kind":"global", "name":"g3"}, {"kind":"function", "name":"load"}]
@@ -73,9 +73,9 @@ Testing instance
 f1: 5
 fn: 1
 fn2: 2.140000104904175
-g1: 45
-g2: -8
-g3: 45
+g1: [object WebAssembly.Global]
+g2: [object WebAssembly.Global]
+g3: [object WebAssembly.Global]
 
 new WebAssembly.Module tests
 Test 0 passed. Expected Error: TypeError: WebAssembly.Module: cannot be called without the new keyword
@@ -139,9 +139,9 @@ Testing instance
 f1: 5
 fn: 1
 fn2: 2.140000104904175
-g1: 45
-g2: -8
-g3: 45
+g1: [object WebAssembly.Global]
+g2: [object WebAssembly.Global]
+g3: [object WebAssembly.Global]
 
 WebAssembly.Memory tests
 Test 0 passed. Expected Error: TypeError: WebAssembly.Memory: cannot be called without the new keyword

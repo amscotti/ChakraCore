@@ -133,10 +133,15 @@ namespace Js
 
         Dst ClaimTransferable(size_t index, JavascriptLibrary* library)
         {
-            AssertMsg(index < this->m_cTransferableVars, "Index out of range.");
-            ArrayBuffer *ab = VarTo<ArrayBuffer>(m_transferableVars[index]);
-
-            return ab;
+            if (index >= this->m_cTransferableVars || this->m_transferableVars == nullptr)
+            {
+                return nullptr;
+            }
+            if (!VarIs<ArrayBuffer>(m_transferableVars[index]))
+            {
+                return nullptr;
+            }
+            return VarTo<ArrayBuffer>(m_transferableVars[index]);
         }
 
         static Dst Clone(Src root, Cloner* cloner, Var* transferableVars, size_t cTransferableVars)
@@ -171,26 +176,26 @@ namespace Js
 
         void __declspec(noreturn) ThrowSCAUnsupported() const
         {
-            // E_SCA_UNSUPPORTED
-            ThrowIfFailed(E_FAIL);
+            ThrowIfFailed(E_SCA_UNSUPPORTED);
+            Js::Throw::FatalInternalError();
         }
 
         void __declspec(noreturn) ThrowSCANewVersion() const
         {
-            // E_SCA_NEWVERSION
-            ThrowIfFailed(E_FAIL);
+            ThrowIfFailed(E_SCA_NEWVERSION);
+            Js::Throw::FatalInternalError();
         }
 
         void __declspec(noreturn) ThrowSCADataCorrupt() const
         {
-            // E_SCA_DATACORRUPT
-            ThrowIfFailed(E_FAIL);
+            ThrowIfFailed(E_SCA_DATACORRUPT);
+            Js::Throw::FatalInternalError();
         }
 
         void __declspec(noreturn) ThrowSCAObjectDetached() const
         {
-            // E_SCA_TRANSFERABLE_NEUTERED
-            ThrowIfFailed(E_FAIL);
+            ThrowIfFailed(E_SCA_TRANSFERABLE_NEUTERED);
+            Js::Throw::FatalInternalError();
         }
     };
 

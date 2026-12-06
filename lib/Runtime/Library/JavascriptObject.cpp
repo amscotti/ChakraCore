@@ -918,6 +918,44 @@ Var JavascriptObject::EntrySetPrototypeOf(RecyclableObject* function, CallInfo c
             JavascriptError::ThrowTypeError(scriptContext, JSERR_NeedArrayBufferObject, _u("Object"));
         }
     }
+void JavascriptObject::SealObject(RecyclableObject* object, ScriptContext* scriptContext)
+{
+    Assert(object != nullptr);
+    Assert(scriptContext != nullptr);
+
+    ThrowIfTypedArrayCannotSetIntegrityLevel(object, /*levelSealedOrFrozen*/true, scriptContext);
+
+    GlobalObject* globalObject = object->GetLibrary()->GetGlobalObject();
+    if (globalObject != object && globalObject && (globalObject->ToThis() == object))
+    {
+        globalObject->Seal();
+    }
+
+    if (!object->Seal())
+    {
+        JavascriptError::ThrowTypeError(scriptContext, JSERR_NonExtensibleObject);
+    }
+}
+
+void JavascriptObject::FreezeObject(RecyclableObject* object, ScriptContext* scriptContext)
+{
+    Assert(object != nullptr);
+    Assert(scriptContext != nullptr);
+
+    ThrowIfTypedArrayCannotSetIntegrityLevel(object, /*levelSealedOrFrozen*/true, scriptContext);
+
+    GlobalObject* globalObject = object->GetLibrary()->GetGlobalObject();
+    if (globalObject != object && globalObject && (globalObject->ToThis() == object))
+    {
+        globalObject->Freeze();
+    }
+
+    if (!object->Freeze())
+    {
+        JavascriptError::ThrowTypeError(scriptContext, JSERR_NonExtensibleObject);
+    }
+}
+
 Var JavascriptObject::EntrySeal(RecyclableObject* function, CallInfo callInfo, ...)
 {
     PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
@@ -939,21 +977,8 @@ Var JavascriptObject::EntrySeal(RecyclableObject* function, CallInfo callInfo, .
         return args[1];
     }
 
-
     RecyclableObject *object = VarTo<RecyclableObject>(args[1]);
-
-    ThrowIfTypedArrayCannotSetIntegrityLevel(object, /*levelSealedOrFrozen*/true, scriptContext);
-
-    GlobalObject* globalObject = object->GetLibrary()->GetGlobalObject();
-    if (globalObject != object && globalObject && (globalObject->ToThis() == object))
-    {
-        globalObject->Seal();
-    }
-
-    if (!object->Seal())
-    {
-        JavascriptError::ThrowTypeError(scriptContext, JSERR_NonExtensibleObject);
-    }
+    SealObject(object, scriptContext);
     return object;
 }
 
@@ -978,19 +1003,7 @@ Var JavascriptObject::EntryFreeze(RecyclableObject* function, CallInfo callInfo,
     }
 
     RecyclableObject *object = VarTo<RecyclableObject>(args[1]);
-
-    ThrowIfTypedArrayCannotSetIntegrityLevel(object, /*levelSealedOrFrozen*/true, scriptContext);
-
-    GlobalObject* globalObject = object->GetLibrary()->GetGlobalObject();
-    if (globalObject != object && globalObject && (globalObject->ToThis() == object))
-    {
-        globalObject->Freeze();
-    }
-
-    if (!object->Freeze())
-    {
-        JavascriptError::ThrowTypeError(scriptContext, JSERR_NonExtensibleObject);
-    }
+    FreezeObject(object, scriptContext);
     return object;
 }
 

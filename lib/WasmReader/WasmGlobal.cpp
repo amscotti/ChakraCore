@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft Corporation and contributors. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -10,22 +11,13 @@
 namespace Wasm
 {
 
-    Wasm::WasmConstLitNode WasmGlobal::GetConstInit() const
+    const WasmConstExpr& WasmGlobal::GetInitExpr() const
     {
-        if (GetReferenceType() != GlobalReferenceTypes::Const)
+        if (GetReferenceType() == GlobalReferenceTypes::ImportedReference || !m_init.IsValid())
         {
-            throw WasmCompilationException(_u("Global must be initialized from a const to retrieve the const value"));
+            throw WasmCompilationException(_u("Global does not have a constant initializer expression"));
         }
-        return m_init.cnst;
-    }
-
-    uint32 WasmGlobal::GetGlobalIndexInit() const
-    {
-        if (GetReferenceType() != GlobalReferenceTypes::LocalReference)
-        {
-            throw WasmCompilationException(_u("Global must be initialized from another global to retrieve its index"));
-        }
-        return m_init.var.num;
+        return m_init;
     }
 
 } // namespace Wasm

@@ -1345,6 +1345,10 @@ using namespace Js;
     {
         return CallAsmJsFunctionX86Thunk(function, entryPoint, argv, argsSize, reg).simd;
     }
+    template <> Var JavascriptFunction::CallAsmJsFunction<Var>(RecyclableObject * function, JavascriptMethod entryPoint, Var * argv, uint argsSize, byte* reg)
+    {
+        return (Var)(intptr_t)CallAsmJsFunctionX86Thunk(function, entryPoint, argv, argsSize, reg).i32;
+    }
 
     PossibleAsmJsReturnValues JavascriptFunction::CallAsmJsFunctionX86Thunk(RecyclableObject * function, JavascriptMethod entryPoint, Var * argv, uint argsSize, byte*)
     {
@@ -2103,6 +2107,27 @@ dbl_align:
         AsmJsCallStackLayout* layout = (AsmJsCallStackLayout*)argv;
         layout->functionObject = func;
         return InterpreterStackFrame::AsmJsInterpreter<int64>(layout);
+    }
+    template <> Var JavascriptFunction::CallAsmJsFunction<Var>(RecyclableObject * function, JavascriptMethod entryPoint, Var * argv, uint argsSize, byte* reg)
+    {
+        ScriptFunction* func = (ScriptFunction*)function;
+        if (func->GetFunctionBody()->IsWasmFunction())
+        {
+            JavascriptMethod next = WasmLibrary::EnsureWasmEntrypoint(func);
+            if (next == WasmLibrary::WasmLazyTrapCallback)
+            {
+                WasmLibrary::WasmLazyTrapCallback(function, CallInfo());
+                return nullptr;
+            }
+        }
+        byte outRet[16];
+        if (TryCallAsmJsJit(func, argv, argsSize, outRet))
+        {
+            return *(Var*)outRet;
+        }
+        AsmJsCallStackLayout* layout = (AsmJsCallStackLayout*)argv;
+        layout->functionObject = func;
+        return InterpreterStackFrame::AsmJsInterpreter<Var>(layout);
     }
     template <> float JavascriptFunction::CallAsmJsFunction<float>(RecyclableObject * function, JavascriptMethod entryPoint, Var * argv, uint argsSize, byte* reg)
     {

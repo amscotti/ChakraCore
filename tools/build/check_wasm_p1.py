@@ -20,7 +20,7 @@ entry emits a joinable block):
 
     python3 tools/build/check_wasm_p1.py test/runtests.py out/jit/bin/ch
 
-P2 FullJIT gate over the same 383-entry set (dynapogo variant):
+P2 FullJIT gate over the same 407-entry set (dynapogo variant):
 
     python3 tools/build/check_wasm_p1.py --jit test/runtests.py out/jit/bin/ch
 
@@ -45,9 +45,9 @@ flags mismatch, missing -nonative / -maxInterpretCount:1, unknown
 test-id, duplicate test-id, or missing P1 entry fails loudly.
 
 Exact counts (no silent defaults): the manifest P1 total must equal
-383, exactly one "Total: passed N, failed M" summary line must be
+407, exactly one "Total: passed N, failed M" summary line must be
 present, and per-test statuses must sum exactly to it. Exit 0 iff all
-383 P1 entries passed with a complete join; nonzero if any P1 entry
+407 P1 entries passed with a complete join; nonzero if any P1 entry
 failed or the join is incomplete. Without -v, passed blocks have no
 command line and the join fails loudly (rerun with -v).
 """
@@ -66,10 +66,10 @@ import common
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 
-EXPECTED_P1_TOTAL = 383
+EXPECTED_P1_TOTAL = 407
 SIMD_SUITES = ("wasm.simd",)
-EXPECTED_SIMD_TOTAL = 14
-P1_SUITES = ["WasmSpec", "wasm", "AsmJs", "ASMJSParser"]
+EXPECTED_SIMD_TOTAL = 16
+P1_SUITES = ["WasmSpec", "wasm", "AsmJs", "ASMJSParser", "wasm.simd"]
 
 TOTAL_RE = re.compile(r"^Total: passed (\d+), failed (\d+)\s*$")
 RESULT_RE = re.compile(
@@ -84,7 +84,7 @@ def load_manifest(path):
 
     Returns (entries, meta_dict). Validation covers shape, duplicate
     test-ids, and meta total/p1 consistency when meta is present. The
-    P1-total pin (383) is checked by the grader, not here, so unit
+    P1-total pin (407) is checked by the grader, not here, so unit
     fixtures can use smaller manifests with their own pin.
     """
     try:
@@ -535,7 +535,11 @@ def run_suite(runtests, ch, jit=False, include_simd=False):
     else:
         variant_args = ["--variants=interpreted",
                         "--extra-flags=-nonative"]
-    suites = list(P1_SUITES) + (list(SIMD_SUITES) if include_simd else [])
+    suites = list(P1_SUITES)
+    if include_simd:
+        for s in SIMD_SUITES:
+            if s not in suites:
+                suites.append(s)
     cmd = ([sys.executable, abs_runtests, "--test", runtests_arch_flag()]
            + variant_args
            + ["--include-slow", "-v", "-j", "3",
@@ -576,19 +580,20 @@ def grade_log(lines, test_root, manifest_path, expected_total=None,
     manifest_ids = {e["test-id"] for e in entries}
     p1_ids = [e["test-id"] for e in entries if e["phase"] == "P1"]
     if include_simd:
-        simd_ids = [e["test-id"] for e in entries if e["suite"] in SIMD_SUITES]
-        required_ids = p1_ids + simd_ids
-        if expected_total is None:
-            if len(p1_ids) != EXPECTED_P1_TOTAL or len(simd_ids) != EXPECTED_SIMD_TOTAL:
-                expected_total = EXPECTED_P1_TOTAL + EXPECTED_SIMD_TOTAL
-            else:
-                expected_total = len(required_ids)
+        p1_set = set(p1_ids)
+        simd_extra = [e["test-id"] for e in entries
+                      if e["suite"] in SIMD_SUITES and e["test-id"] not in p1_set]
+        required_ids = p1_ids + simd_extra
     else:
         required_ids = p1_ids
-        if expected_total is None:
-            expected_total = EXPECTED_P1_TOTAL
+    if expected_total is None:
+        expected_total = EXPECTED_P1_TOTAL
     if suites is None:
-        suites = (list(P1_SUITES) + list(SIMD_SUITES)) if include_simd else P1_SUITES
+        suites = list(P1_SUITES)
+        if include_simd:
+            for s in SIMD_SUITES:
+                if s not in suites:
+                    suites.append(s)
     id_to_ref, _t2r, _by = build_id_map(test_root, suites=suites)
     blocks = parse_blocks(lines)
     try:
@@ -919,7 +924,7 @@ def self_test():
         else:
             print("self-test %-24s -> FAIL (verdict=accept want reject)" % "include_simd missing")
             bad += 1
-        # Real-manifest pin: the checked-in manifest must hold 383 P1 and 14 wasm.simd.
+        # Real-manifest pin: the checked-in manifest must hold 407 P1 (incl. 16 wasm.simd + wasm[67..74]).
         real_path = os.path.join(ROOT, "test", "wasm-arm64-manifest.json")
         entries, _m = load_manifest(real_path)
         p1n = sum(1 for e in entries if e["phase"] == "P1")

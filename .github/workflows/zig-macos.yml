@@ -344,7 +344,7 @@ jobs:
           grep -F 'check_metadata: PASS' ci-evidence/check.log
           grep -F 'check_fulljit: PASS' ci-evidence/check.log
           # Match the two real P1 runs (interp + jit) and exclude check_wasm_p1.py --self-test (5/5).
-          test "$(grep -cE '^check_wasm_p1: PASS: P1 pass [0-9]+/383\b' ci-evidence/check.log)" = '2'
+          test "$(grep -cE '^check_wasm_p1: PASS: P1 pass [0-9]+/407\b' ci-evidence/check.log)" = '2'
           grep -F 'check_gcstress: PASS' ci-evidence/gcstress.log
           line="jit-wasm: smoke=PASS jit=PASS bytecode=PASS native=PASS metadata=PASS fulljit=PASS wasm=PASS wasm-jit=PASS gcstress=PASS"
           echo "$line" | tee ci-evidence/tally.txt

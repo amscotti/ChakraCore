@@ -182,87 +182,10 @@
 //     thread rejection per R-ENV-11). The registry mutex is not held
 //     across user code.
 
-#ifndef CHAKRA_NODEAPI_HOST_H_
-#define CHAKRA_NODEAPI_HOST_H_
+#ifndef CHAKRA_NODEAPI_HOST_COMPAT_H_
+#define CHAKRA_NODEAPI_HOST_COMPAT_H_
 
-#include "js_native_api.h" /* napi_env, napi_value, napi_status (NAPI_VERSION=8) */
-#include "node_api_types.h" /* napi_addon_register_func */
+/* Delegate public declarations to include/nodeapi/chakra_nodeapi_host.h. */
+#include "chakra_nodeapi_host.h"
 
-#include <stddef.h> /* size_t for the private host API */
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/* Snapshot of one pending-module record for host inspection.
- * nm_filename / nm_modname point into provider-owned string copies
- * (valid for process lifetime; host must NOT free them). All other
- * fields are value copies.
- *
- * Borrow rule: the returned pointers stay valid until process exit
- * even across further registrations (the registry uses deque storage,
- * whose element addresses are stable). The host must copy the strings
- * if it needs them beyond its current call sequence; no JsAddRef-style
- * rooting applies (these are native copies, not JS values). */
-typedef struct chakra_nodeapi_pending_module_info {
-  int nm_version;
-  unsigned int nm_flags;
-  const char* nm_filename;
-  napi_addon_register_func nm_register_func;
-  const char* nm_modname;
-  void* nm_priv;
-} chakra_nodeapi_pending_module_info;
-
-/* Total pending-module records registered process-wide (monotonic,
- * thread-safe). 0 until the first napi_module_register. */
-size_t chakra_nodeapi_pending_module_count(void);
-
-/* Inspect record `index` (0-based, registration order).
- * Returns napi_ok + fills *out, or napi_invalid_arg if out==NULL or
- * index out of range. Pure read: never marks consumption, never requires
- * an env, never touches last_error (no env to record into). Thread-safe.
- * out->nm_filename / out->nm_modname borrow provider copies (see above).
- * NULL caller strings at register time appear here as "" (non-NULL). */
-napi_status chakra_nodeapi_get_pending_module(
-    size_t index, chakra_nodeapi_pending_module_info* out);
-
-/* Invoke all snapshotted nm_register_func values for `env`.
- *
- * Preconditions (validate-first, plan section 3.10):
- *   - env must be a live Alive env on the owner thread (else
- *     napi_invalid_arg for NULL/dead/wrong-thread, or
- *     napi_generic_failure when Closing, via EntryGuard).
- *   - exports and result must be non-NULL (else napi_invalid_arg).
- *   - No JS exception may be pending (else napi_pending_exception
- *     WITHOUT invoking and WITHOUT marking consumed, so the host can
- *     clear and retry).
- *   - The env must not have consumed pending registrations before
- *     (else napi_invalid_arg; see double-registration rule).
- *
- * On success: marks the env consumed BEFORE the first invocation
- * (reentrant calls from inside a register func see the invalid_arg),
- * invokes each snapshotted func as func(env, exports) inside the env
- * context, chaining replacements (non-NULL return != input becomes the
- * next input and the final *result; NULL keeps input). The final
- * replacement (if any) is rooted into the innermost scope before
- * returning. *result is always set on the ok path. Returns napi_ok
- * (even when the snapshot is empty: *result == exports, nothing
- * invoked). If any func leaves a JS exception pending, invocation
- * stops, *result is set to the current exports, and returns
- * napi_pending_exception (the exception stays pending; the env stays
- * consumed). C++ exceptions from addon code are caught and reported as
- * napi_generic_failure (no throw crosses the extern "C" boundary).
- *
- * The host must have opened a registration handle scope and created
- * `exports` inside it (as ch-nodeapi does for the symbol path) so the
- * input and the chained result stay rooted across binding.
- */
-napi_status chakra_nodeapi_run_pending_registrations(napi_env env,
-                                                     napi_value exports,
-                                                     napi_value* result);
-
-#ifdef __cplusplus
-} /* extern "C" */
-#endif
-
-#endif /* CHAKRA_NODEAPI_HOST_H_ */
+#endif /* CHAKRA_NODEAPI_HOST_COMPAT_H_ */

@@ -155,7 +155,7 @@ class B1VerdictTests(unittest.TestCase):
                 [sys.executable, str(ROOT / "tools/build-contract/validate_contract.py"),
                  "--database", str(database)], capture_output=True, text=True,
                 timeout=30)
-            self.assertIn("MISSING from DB (551)", proc.stdout)
+            self.assertIn("MISSING from DB (555)", proc.stdout)
             self.assertEqual(proc.returncode, 1)
 
     @unittest.skipUnless(sys.platform == "darwin" and platform.machine() in ("arm64", "aarch64")
@@ -1448,21 +1448,21 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
         self.assertEqual(cml.want_icu_needed("76"),
                          ("libicuuc.so.76", "libicui18n.so.76"))
         self.assertEqual(cml.expected_archive_members("test", jit=True)[
-            "lib/libChakraCoreStatic.a"], 681)
+            "lib/libChakraCoreStatic.a"], 686)
         self.assertEqual(cml.expected_archive_members("test", jit=False)[
-            "lib/libChakraCoreStatic.a"], 590)
+            "lib/libChakraCoreStatic.a"], 595)
         self.assertEqual(
             cml.expected_archive_members("release-shared", jit=True)[
-                "lib/libChakraCoreStatic.a"], 644)
+                "lib/libChakraCoreStatic.a"], 649)
         self.assertEqual(
             cml.expected_archive_members("release-shared", jit=False)[
-                "lib/libChakraCoreStatic.a"], 553)
+                "lib/libChakraCoreStatic.a"], 558)
         self.assertEqual(
             cml.expected_archive_members("debug-static", jit=True),
-            {"lib/libChakraCoreStatic.a": 681})
+            {"lib/libChakraCoreStatic.a": 686})
         self.assertEqual(
             cml.expected_archive_members("debug-static", jit=False),
-            {"lib/libChakraCoreStatic.a": 590})
+            {"lib/libChakraCoreStatic.a": 595})
 
     def test_tables_linux_has_no_duplicate_sources_and_matches_compile_count(self):
         import re
@@ -1494,7 +1494,7 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
                                  f"duplicate source across groups: {src}")
                 seen.add(src)
                 total += 1
-        self.assertEqual(total, 695)
+        self.assertEqual(total, 700)
 
     def _render_wabt_config_bytes(self):
         tmpl = (ROOT / "lib/wabt/src/config.h.in").read_text(encoding="utf-8")
@@ -1957,10 +1957,11 @@ class Tier1GateAndSanitizerTests(unittest.TestCase):
 class WindowsToolsAndNodeApiPeTests(unittest.TestCase):
     """Cross-platform tests for Windows .def, PE32+ checkers, and installer paths."""
 
-    def test_gen_nodeapi_exports_def_writes_exact_161_order(self):
+    def test_gen_nodeapi_exports_def_writes_exact_162_order(self):
         exports_path = HERE / "nodeapi_exports.txt"
         expected_syms = gen_nodeapi_exports.parse_exports_file(exports_path)
-        self.assertEqual(len(expected_syms), 161)
+        self.assertEqual(len(expected_syms), 162)
+        self.assertIn("chakra_nodeapi_drain_finalizers", expected_syms)
         with tempfile.TemporaryDirectory(prefix="def-gen-test-") as tmp:
             def_out = Path(tmp) / "sub" / "libChakraNodeApi.def"
             proc = subprocess.run(
@@ -1972,6 +1973,63 @@ class WindowsToolsAndNodeApiPeTests(unittest.TestCase):
             self.assertEqual(lines[0], "LIBRARY libChakraNodeApi")
             self.assertEqual(lines[1], "EXPORTS")
             self.assertEqual(lines[2:], expected_syms)
+
+    def test_gen_nodeapi_exports_host_forward_def_writes_155_forwards(self):
+        exports_path = HERE / "nodeapi_exports.txt"
+        expected_syms = gen_nodeapi_exports.parse_exports_file(exports_path)
+        napi_syms = [s for s in expected_syms if s.startswith(("napi_", "node_api_"))]
+        self.assertEqual(len(napi_syms), 155)
+        with tempfile.TemporaryDirectory(prefix="host-fwd-def-test-") as tmp:
+            fwd_out = Path(tmp) / "sub" / "h1_nodeapi_forward.def"
+            proc = subprocess.run(
+                [sys.executable, str(HERE / "gen_nodeapi_exports.py"),
+                 "--host-forward-def", str(fwd_out)],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            lines = fwd_out.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(lines[0], "EXPORTS")
+            self.assertEqual(lines[1:], [f"{s} = libChakraNodeApi.{s}" for s in napi_syms])
+            self.assertFalse(any("chakra_nodeapi_" in ln for ln in lines))
+            self.assertIn(
+                "node_api_create_buffer_from_arraybuffer = libChakraNodeApi.node_api_create_buffer_from_arraybuffer",
+                lines)
+
+            custom_out = Path(tmp) / "custom_forward.def"
+            proc2 = subprocess.run(
+                [sys.executable, str(HERE / "gen_nodeapi_exports.py"),
+                 "--host-forward-def", str(custom_out),
+                 "--forward-dll", "ChakraNodeApiHost"],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(proc2.returncode, 0, proc2.stdout + proc2.stderr)
+            lines2 = custom_out.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(lines2[0], "EXPORTS")
+            self.assertEqual(lines2[1:], [f"{s} = ChakraNodeApiHost.{s}" for s in napi_syms])
+
+    def test_gen_nodeapi_exports_host_forward_def_rejects_stale_and_bad_dll(self):
+        with tempfile.TemporaryDirectory(prefix="fwd-stale-test-") as tmp:
+            fake_root = Path(tmp) / "repo"
+            (fake_root / "doc").mkdir(parents=True)
+            (fake_root / "tools/build").mkdir(parents=True)
+            shutil.copy2(ROOT / "doc/node-api-inventory.md",
+                         fake_root / "doc/node-api-inventory.md")
+            (fake_root / "tools/build/nodeapi_exports.txt").write_text(
+                "napi_get_version\n", encoding="utf-8")
+            fwd_out = Path(tmp) / "out.def"
+            proc = subprocess.run(
+                [sys.executable, str(HERE / "gen_nodeapi_exports.py"),
+                 "--root", str(fake_root), "--host-forward-def", str(fwd_out)],
+                capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertFalse(fwd_out.exists())
+
+            bad_out = Path(tmp) / "bad.def"
+            proc_bad = subprocess.run(
+                [sys.executable, str(HERE / "gen_nodeapi_exports.py"),
+                 "--host-forward-def", str(bad_out),
+                 "--forward-dll", "bad.dll"],
+                capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(proc_bad.returncode, 0)
+            self.assertFalse(bad_out.exists())
 
     def test_gen_nodeapi_exports_def_rejects_stale_exports_file(self):
         with tempfile.TemporaryDirectory(prefix="def-stale-test-") as tmp:
@@ -2790,6 +2848,67 @@ class WorkflowHardeningTests(unittest.TestCase):
                     text=True,
                 )
                 self.assertNotEqual(v_bad.returncode, 0)
+
+    def test_wave_h1b_exports_wasm_pins_and_sdk_metadata(self):
+        import check_wasm_p1
+
+        repo = Path(__file__).resolve().parents[2]
+
+        # 1. Option B WASM 2.0 P1 pins (398 -> 407, wasm.simd 14 -> 16)
+        self.assertEqual(check_wasm_p1.EXPECTED_P1_TOTAL, 407)
+        self.assertEqual(check_wasm_p1.EXPECTED_SIMD_TOTAL, 16)
+
+        # 2. All 24 Wave H1-B JsRT/Diag exports present in both ChakraCore.def and sorted linux_exports_so.txt
+        h1b_symbols = (
+            "JsSetPromiseHook",
+            "JsGetContinuationPreservedEmbedderData",
+            "JsSetContinuationPreservedEmbedderData",
+            "JsDiagGetHeapStatistics",
+            "JsDiagTakeHeapSnapshot",
+            "JsDiagStartCpuProfiler",
+            "JsDiagStopCpuProfiler",
+            "JsDiagSetAsyncStackTraceDepth",
+            "JsDiagGetAsyncStackTrace",
+            "JsCreateBigIntFromInt64",
+            "JsCreateBigIntFromUint64",
+            "JsCreateBigIntFromWords",
+            "JsBigIntToInt64",
+            "JsBigIntToUint64",
+            "JsBigIntGetWordCount",
+            "JsBigIntToWords",
+            "JsCreateSyntheticModuleRecord",
+            "JsSetSyntheticModuleExport",
+            "JsGetVersion",
+            "JsGetRuntimeCapabilities",
+            "JsAdjustExternalMemory",
+            "JsObjectFreeze",
+            "JsObjectSeal",
+            "JsResetTimeZoneCache",
+        )
+        def_lines = {
+            line.strip()
+            for line in (repo / "bin" / "ChakraCore" / "ChakraCore.def").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        }
+        lin_lines = [
+            line.strip()
+            for line in (repo / "tools" / "build" / "linux_exports_so.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        self.assertEqual(lin_lines, sorted(set(lin_lines)), "linux_exports_so.txt must be LC_ALL=C sorted and unique")
+        lin_set = set(lin_lines)
+        for sym in h1b_symbols:
+            self.assertIn(sym, def_lines, f"ChakraCore.def missing {sym}")
+            self.assertIn(sym, lin_set, f"linux_exports_so.txt missing {sym}")
+
+        # 3. build.zig.zon + named lazy paths in build.zig
+        zon_text = (repo / "build.zig.zon").read_text(encoding="utf-8")
+        self.assertIn(".name = .chakracore", zon_text)
+        self.assertIn('.version = "1.13.0"', zon_text)
+        self.assertIn('.minimum_zig_version = "0.17.0"', zon_text)
+        build_zig = (repo / "build.zig").read_text(encoding="utf-8")
+        self.assertIn('b.addNamedLazyPath("include", b.path("lib/Jsrt"))', build_zig)
+        self.assertIn('b.addNamedLazyPath("nodeapi_include", b.path("include/nodeapi"))', build_zig)
 
 
 if __name__ == "__main__":

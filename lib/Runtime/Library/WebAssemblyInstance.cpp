@@ -121,8 +121,8 @@ WebAssemblyInstance::CreateInstance(WebAssemblyModule * module, Var importObject
     {
         LoadImports(module, scriptContext, importObject, &environment);
         ValidateTableAndMemory(module, scriptContext, &environment);
-        InitialGlobals(module, scriptContext, &environment);
         CreateWasmFunctions(module, scriptContext, &environment);
+        InitialGlobals(module, scriptContext, &environment);
         try
         {
             InitializeDataSegs(module, scriptContext, &environment);
@@ -209,11 +209,17 @@ void WebAssemblyInstance::InitializeDataSegs(WebAssemblyModule * wasmModule, Scr
     WebAssemblyMemory* mem = env->GetMemory(0);
     Assert(mem);
     ArrayBufferBase* buffer = mem->GetBuffer();
+    WebAssemblyInstanceState* state = env->GetInstanceState();
+    Assert(state != nullptr);
 
     for (uint32 iSeg = 0; iSeg < wasmModule->GetDataSegCount(); ++iSeg)
     {
         Wasm::WasmDataSegment* segment = wasmModule->GetDataSeg(iSeg);
         Assert(segment != nullptr);
+        if (segment->IsPassive())
+        {
+            continue;
+        }
         const uint32 offset = env->GetDataSegmentOffset(iSeg);
         const uint32 size = segment->GetSourceSize();
 
@@ -221,6 +227,8 @@ void WebAssemblyInstance::InitializeDataSegs(WebAssemblyModule * wasmModule, Scr
         {
             js_memcpy_s(buffer->GetBuffer() + offset, (uint32)buffer->GetByteLength() - offset, segment->GetData(), size);
         }
+        // Per WebAssembly bulk-memory spec, active data segments are implicitly dropped after initialization.
+        state->DropData(iSeg);
     }
 }
 
@@ -249,32 +257,13 @@ Var WebAssemblyInstance::CreateExportObject(WebAssemblyModule * wasmModule, Scri
                 obj = env->GetWasmFunction(wasmExport->index);
                 break;
             case Wasm::ExternalKinds::Global:
+            {
                 Wasm::WasmGlobal* global = wasmModule->GetGlobal(wasmExport->index);
-                if (global->IsMutable())
-                {
-                    JavascriptError::ThrowTypeError(wasmModule->GetScriptContext(), WASMERR_MutableGlobal);
-                }
-                Wasm::WasmConstLitNode cnst = env->GetGlobalValue(global);
-                switch (global->GetType())
-                {
-                case Wasm::WasmTypes::I32:
-                    obj = JavascriptNumber::ToVar(cnst.i32, scriptContext);
-                    break;
-                case Wasm::WasmTypes::I64:
-                    JavascriptError::ThrowTypeErrorVar(wasmModule->GetScriptContext(), WASMERR_InvalidTypeConversion, _u("i64"), _u("Var"));
-                case Wasm::WasmTypes::F32:
-                    obj = JavascriptNumber::NewWithCheck(cnst.f32, scriptContext);
-                    break;
-                case Wasm::WasmTypes::F64:
-                    obj = JavascriptNumber::NewWithCheck(cnst.f64, scriptContext);
-                    break;
-#ifdef ENABLE_WASM_SIMD
-                case Wasm::WasmTypes::V128:
-                    JavascriptError::ThrowTypeErrorVar(wasmModule->GetScriptContext(), WASMERR_InvalidTypeConversion, _u("v128"), _u("Var"));
-#endif
-                default:
-                    Wasm::WasmTypes::CompileAssertCases<Wasm::WasmTypes::I32, Wasm::WasmTypes::I64, Wasm::WasmTypes::F32, Wasm::WasmTypes::F64, WASM_V128_CHECK_TYPE>();
-                }
+                AssertOrFailFast(global->IsExternal());
+                obj = env->GetExternalGlobal(global);
+                AssertOrFailFast(obj != nullptr);
+                break;
+            }
             }
             JavascriptOperators::OP_SetProperty(exportsNamespace, propertyRecord->GetPropertyId(), obj, scriptContext);
         }
@@ -367,50 +356,108 @@ void WebAssemblyInstance::LoadImports(
         }
         case Wasm::ExternalKinds::Table:
         {
-            Assert(wasmModule->HasTableImport());
-            if (wasmModule->HasTableImport())
+            Assert(counter < wasmModule->GetImportedTableCount());
+            const WebAssemblyModule::WasmTableDesc& desc = wasmModule->GetTableDesc(counter);
+            Assert(desc.isImported);
+            if (!VarIs<WebAssemblyTable>(prop))
             {
-                if (!VarIs<WebAssemblyTable>(prop))
-                {
-                    JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidImport, import->modName, import->importName, _u("WebAssembly.Table"));
-                }
-                WebAssemblyTable * table = VarTo<WebAssemblyTable>(prop);
-
-                if (table->GetInitialLength() < wasmModule->GetTableInitSize())
-                {
-                    JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidInitialSize, _u("WebAssembly.Table"), table->GetInitialLength(), wasmModule->GetTableInitSize());
-                }
-                if (table->GetMaximumLength() > wasmModule->GetTableMaxSize())
-                {
-                    JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidMaximumSize, _u("WebAssembly.Table"), table->GetMaximumLength(), wasmModule->GetTableMaxSize());
-                }
-                env->SetTable(counter, table);
+                JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidImport, import->modName, import->importName, _u("WebAssembly.Table"));
             }
+            WebAssemblyTable * table = VarTo<WebAssemblyTable>(prop);
+            if (table->GetElementType() != desc.elementType)
+            {
+                JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidImport, import->modName, import->importName, _u("WebAssembly.Table"));
+            }
+            if (table->GetCurrentLength() < desc.initial)
+            {
+                JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidInitialSize, _u("WebAssembly.Table"), table->GetCurrentLength(), desc.initial);
+            }
+            if (table->GetMaximumLength() > desc.maximum)
+            {
+                JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidMaximumSize, _u("WebAssembly.Table"), table->GetMaximumLength(), desc.maximum);
+            }
+            env->SetTable(counter, table);
             break;
         }
         case Wasm::ExternalKinds::Global:
         {
             Wasm::WasmGlobal* global = wasmModule->GetGlobal(counter);
-            if (global->IsMutable() || (!JavascriptNumber::Is(prop) && !TaggedInt::Is(prop)))
+            Assert(global->GetReferenceType() == Wasm::GlobalReferenceTypes::ImportedReference);
+            Assert(global->IsExternal());
+
+            if (VarIs<WebAssemblyGlobal>(prop))
             {
-                JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidImport, import->modName, import->importName, _u("Number"));
+                WebAssemblyGlobal* globalObj = VarTo<WebAssemblyGlobal>(prop);
+                if (globalObj->GetWasmType() != global->GetType() || globalObj->IsMutable() != global->IsMutable())
+                {
+                    JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidImport, import->modName, import->importName, _u("WebAssembly.Global"));
+                }
+                env->SetExternalGlobal(global, globalObj);
+                break;
             }
 
-            Assert(global->GetReferenceType() == Wasm::GlobalReferenceTypes::ImportedReference);
+            if (global->IsMutable())
+            {
+                JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidImport, import->modName, import->importName, _u("WebAssembly.Global"));
+            }
+
             Wasm::WasmConstLitNode cnst = {0};
             switch (global->GetType())
             {
-            case Wasm::WasmTypes::I32: cnst.i32 = JavascriptConversion::ToInt32(prop, ctx); break;
-            case Wasm::WasmTypes::F32: cnst.f32 = (float)JavascriptConversion::ToNumber(prop, ctx); break;
-            case Wasm::WasmTypes::F64: cnst.f64 = JavascriptConversion::ToNumber(prop, ctx); break;
-            case Wasm::WasmTypes::I64: Js::JavascriptError::ThrowTypeErrorVar(ctx, WASMERR_InvalidTypeConversion, _u("Var"), _u("i64"));
+            case Wasm::WasmTypes::I32:
+                if (!JavascriptNumber::Is(prop) && !TaggedInt::Is(prop))
+                {
+                    JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidImport, import->modName, import->importName, _u("Number"));
+                }
+                cnst.i32 = JavascriptConversion::ToInt32(prop, ctx);
+                break;
+            case Wasm::WasmTypes::F32:
+                if (!JavascriptNumber::Is(prop) && !TaggedInt::Is(prop))
+                {
+                    JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidImport, import->modName, import->importName, _u("Number"));
+                }
+                cnst.f32 = (float)JavascriptConversion::ToNumber(prop, ctx);
+                break;
+            case Wasm::WasmTypes::F64:
+                if (!JavascriptNumber::Is(prop) && !TaggedInt::Is(prop))
+                {
+                    JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidImport, import->modName, import->importName, _u("Number"));
+                }
+                cnst.f64 = JavascriptConversion::ToNumber(prop, ctx);
+                break;
+            case Wasm::WasmTypes::I64:
+                if (!VarIs<JavascriptBigInt>(prop))
+                {
+                    JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidImport, import->modName, import->importName, _u("BigInt"));
+                }
+                cnst.i64 = (int64)VarTo<JavascriptBigInt>(prop)->ToUInt64Low();
+                break;
 #ifdef ENABLE_WASM_SIMD
-            case Wasm::WasmTypes::V128: Js::JavascriptError::ThrowTypeErrorVar(ctx, WASMERR_InvalidTypeConversion, _u("Var"), _u("v128"));
+            case Wasm::WasmTypes::V128:
+                Js::JavascriptError::ThrowTypeErrorVar(ctx, WASMERR_InvalidTypeConversion, _u("Var"), _u("v128"));
 #endif
+            case Wasm::WasmTypes::FuncRef:
+                if (JavascriptOperators::IsNull(prop))
+                {
+                    cnst.ref = nullptr;
+                }
+                else if (VarIs<WasmScriptFunction>(prop))
+                {
+                    cnst.ref = CrossSite::MarshalVar(ctx, prop);
+                }
+                else
+                {
+                    JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidImport, import->modName, import->importName, _u("WasmFunction"));
+                }
+                break;
+            case Wasm::WasmTypes::ExternRef:
+                cnst.ref = WebAssembly::ToWebAssemblyRefValue(prop, Wasm::WasmTypes::ExternRef, ctx);
+                break;
             default:
-                Wasm::WasmTypes::CompileAssertCases<Wasm::WasmTypes::I32, Wasm::WasmTypes::I64, Wasm::WasmTypes::F32, Wasm::WasmTypes::F64, WASM_V128_CHECK_TYPE>();
+                Wasm::WasmTypes::CompileAssertCases<Wasm::WasmTypes::I32, Wasm::WasmTypes::I64, Wasm::WasmTypes::F32, Wasm::WasmTypes::F64, WASM_V128_CHECK_TYPE, Wasm::WasmTypes::FuncRef, Wasm::WasmTypes::ExternRef>();
             }
-            env->SetGlobalValue(global, cnst);
+            WebAssemblyGlobal* globalObj = WebAssemblyGlobal::Create(global->GetType(), false, cnst, ctx);
+            env->SetExternalGlobal(global, globalObj);
             break;
         }
         default:
@@ -426,7 +473,6 @@ void WebAssemblyInstance::InitialGlobals(WebAssemblyModule * wasmModule, ScriptC
     for (uint i = 0; i < count; i++)
     {
         Wasm::WasmGlobal* global = wasmModule->GetGlobal(i);
-        Wasm::WasmConstLitNode cnst = {};
 
         if (global->GetReferenceType() == Wasm::GlobalReferenceTypes::ImportedReference)
         {
@@ -434,67 +480,79 @@ void WebAssemblyInstance::InitialGlobals(WebAssemblyModule * wasmModule, ScriptC
             continue;
         }
 
-        if (global->GetReferenceType() == Wasm::GlobalReferenceTypes::LocalReference)
+        Wasm::WasmConstLitNode cnst = wasmModule->EvaluateConstExpr(global->GetInitExpr(), env);
+        if (global->IsExternal())
         {
-            Wasm::WasmGlobal* sourceGlobal = wasmModule->GetGlobal(global->GetGlobalIndexInit());
-            if (sourceGlobal->GetReferenceType() != Wasm::GlobalReferenceTypes::Const &&
-                sourceGlobal->GetReferenceType() != Wasm::GlobalReferenceTypes::ImportedReference)
-            {
-                JavascriptError::ThrowTypeError(ctx, WASMERR_InvalidGlobalRef);
-            }
-
-            if (sourceGlobal->GetType() != global->GetType())
-            {
-                JavascriptError::ThrowTypeError(ctx, WASMERR_InvalidTypeConversion);
-            }
-            cnst = env->GetGlobalValue(sourceGlobal);
+            WebAssemblyGlobal* globalObj = WebAssemblyGlobal::Create(global->GetType(), global->IsMutable(), cnst, ctx);
+            env->SetExternalGlobal(global, globalObj);
         }
         else
         {
-            cnst = global->GetConstInit();
+            env->SetGlobalValue(global, cnst);
         }
-
-        env->SetGlobalValue(global, cnst);
     }
 }
 
 void WebAssemblyInstance::InitializeFunctionTable(WebAssemblyModule * wasmModule, ScriptContext* ctx, WebAssemblyEnvironment* env)
 {
-    WebAssemblyTable* table = env->GetTable(0);
-    Assert(table != nullptr);
+    WebAssemblyInstanceState* state = env->GetInstanceState();
+    Assert(state != nullptr);
 
     for (uint elementsIndex = 0; elementsIndex < wasmModule->GetElementSegCount(); ++elementsIndex)
     {
         Wasm::WasmElementSegment* eSeg = wasmModule->GetElementSeg(elementsIndex);
-
-        if (eSeg->GetNumElements() > 0)
+        if (eSeg->IsPassive())
         {
+            continue;
+        }
+        if (eSeg->IsActive() && eSeg->GetNumElements() > 0)
+        {
+            WebAssemblyTable* table = env->GetTable(eSeg->GetTableIndex());
+            Assert(table != nullptr);
             uint offset = env->GetElementSegmentOffset(elementsIndex);
-            for (uint segIndex = 0; segIndex < eSeg->GetNumElements(); ++segIndex)
+            if (eSeg->IsExprs())
             {
-                uint funcIndex = eSeg->GetElement(segIndex);
-                Var funcObj = env->GetWasmFunction(funcIndex);
-                table->DirectSetValue(segIndex + offset, funcObj);
+                for (uint segIndex = 0; segIndex < eSeg->GetNumElements(); ++segIndex)
+                {
+                    Var val = wasmModule->EvaluateRefConstExpr(eSeg->GetElementExpr(segIndex), env->GetStartPtr());
+                    table->DirectSetValue(segIndex + offset, val);
+                }
+            }
+            else
+            {
+                for (uint segIndex = 0; segIndex < eSeg->GetNumElements(); ++segIndex)
+                {
+                    uint funcIndex = eSeg->GetElement(segIndex);
+                    Var funcObj = env->GetWasmFunction(funcIndex);
+                    table->DirectSetValue(segIndex + offset, funcObj);
+                }
             }
         }
+        // Per WebAssembly bulk-memory spec, active and declarative element segments
+        // are implicitly dropped during instantiation.
+        state->DropElem(elementsIndex);
     }
 }
 
 
 void WebAssemblyInstance::ValidateTableAndMemory(WebAssemblyModule * wasmModule, ScriptContext* ctx, WebAssemblyEnvironment* env)
 {
-    WebAssemblyTable* table = env->GetTable(0);
-    if (wasmModule->HasTableImport())
+    const uint32 tableCount = wasmModule->GetTableCount();
+    for (uint32 i = 0; i < tableCount; ++i)
     {
-        if (table == nullptr)
+        const WebAssemblyModule::WasmTableDesc& desc = wasmModule->GetTableDesc(i);
+        if (desc.isImported)
         {
-            JavascriptError::ThrowWebAssemblyLinkError(ctx, WASMERR_NeedTableObject);
+            if (env->GetTable(i) == nullptr)
+            {
+                JavascriptError::ThrowWebAssemblyLinkError(ctx, WASMERR_NeedTableObject);
+            }
         }
-    }
-    else
-    {
-        table = wasmModule->CreateTable();
-        env->SetTable(0, table);
+        else
+        {
+            WebAssemblyTable* table = wasmModule->CreateTable(i);
+            env->SetTable(i, table);
+        }
     }
 
     WebAssemblyMemory* mem = env->GetMemory(0);
@@ -520,7 +578,7 @@ void WebAssemblyInstance::ValidateTableAndMemory(WebAssemblyModule * wasmModule,
         JavascriptError::ThrowTypeError(wasmModule->GetScriptContext(), JSERR_DetachedTypedArray);
     }
 
-    env->CalculateOffsets(table, mem);
+    env->CalculateOffsets(mem);
 }
 
 } // namespace Js

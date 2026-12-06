@@ -105,6 +105,7 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)JavascriptArrayIndexEnumerator.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)JavascriptArrayIndexSnapshotEnumerator.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)WebAssembly.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)WebAssemblyGlobal.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)WebAssemblyInstance.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)WebAssemblyMemory.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)WebAssemblyModule.cpp" />
@@ -247,6 +248,7 @@
     <ClInclude Include="WebAssemblyModule.h" />
     <ClInclude Include="WebAssemblyInstance.h" />
     <ClInclude Include="WebAssembly.h" />
+    <ClInclude Include="WebAssemblyGlobal.h" />
     <ClInclude Include="WebAssemblyMemory.h" />
     <ClInclude Include="WebAssemblyTable.h" />
     <ClInclude Include="WebAssemblyEnvironment.h" />

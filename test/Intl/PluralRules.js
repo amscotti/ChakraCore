@@ -137,7 +137,7 @@ testRunner.runTests([
             test({}, 1.1, "other");
             test({}, 1.001, "other");
 
-            test({ minimumFractionDigits: 1 }, 1.0, "one");
+            test({ minimumFractionDigits: 1 }, 1.0, "other");
             test({ minimumFractionDigits: 1 }, 1.1, "other");
             test({ minimumFractionDigits: 1 }, 1.001, "other");
 
@@ -149,7 +149,7 @@ testRunner.runTests([
             test({ maximumFractionDigits: 1 }, 1.1, "other");
             test({ maximumFractionDigits: 1 }, 1.001, "one");
 
-            test({ minimumSignificantDigits: 2 }, 1.0, "one");
+            test({ minimumSignificantDigits: 2 }, 1.0, "other");
             test({ minimumSignificantDigits: 2 }, 1.1, "other");
             test({ minimumSignificantDigits: 2 }, 1.001, "other");
 
@@ -168,4 +168,55 @@ testRunner.runTests([
             test({ maximumSignificantDigits: 2, maximumFractionDigits: 0 }, 1.1, "other");
         }
     },
+    {
+        name: "ECMA-402 PluralRules notation, selectRange, pluralCategories order, rounding, and errors",
+        body() {
+            if (WScript.Platform.INTL_LIBRARY !== "icu") {
+                return;
+            }
+            assert.throws(() => Intl.PluralRules(), TypeError, "Calling Intl.PluralRules without new should throw");
+            assert.areEqual("Intl.PluralRules", Intl.PluralRules.prototype[Symbol.toStringTag]);
+            assert.areEqual("[object Intl.PluralRules]", Object.prototype.toString.call(new Intl.PluralRules()));
+
+            assert.areEqual("zero,one,two,few,many,other", new Intl.PluralRules("ar").resolvedOptions().pluralCategories.join(","));
+            assert.areEqual("one,other", new Intl.PluralRules("en").resolvedOptions().pluralCategories.join(","));
+            assert.areEqual("one,many,other", new Intl.PluralRules("fr").resolvedOptions().pluralCategories.join(","));
+
+            const prCompact = new Intl.PluralRules("fr", { notation: "compact", compactDisplay: "long" });
+            assert.areEqual("many", prCompact.select(1.5e6));
+            assert.areEqual("long", prCompact.resolvedOptions().compactDisplay);
+            assert.areEqual("scientific", new Intl.PluralRules("en", { notation: "scientific" }).resolvedOptions().notation);
+            assert.areEqual("engineering", new Intl.PluralRules("en", { notation: "engineering" }).resolvedOptions().notation);
+            assert.isFalse("compactDisplay" in new Intl.PluralRules("en", { compactDisplay: "long" }).resolvedOptions());
+
+            const prRange = new Intl.PluralRules("en-US");
+            assert.areEqual("other", prRange.selectRange(102, 201));
+            assert.areEqual("other", prRange.selectRange(201, 102));
+            assert.throws(() => prRange.selectRange(undefined, 1), TypeError);
+            assert.throws(() => prRange.selectRange(1, undefined), TypeError);
+            assert.throws(() => prRange.selectRange(NaN, 1), RangeError);
+            assert.throws(() => prRange.selectRange(Symbol(), 1), TypeError);
+            let order = 0;
+            prRange.selectRange(
+                { valueOf() { order = order * 10 + 1; return 1; } },
+                { valueOf() { order = order * 10 + 2; return 2; } }
+            );
+            assert.areEqual(12, order);
+
+            const prInc = new Intl.PluralRules("en", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+                roundingIncrement: 5,
+                roundingMode: "halfEven",
+                trailingZeroDisplay: "stripIfInteger"
+            });
+            const incOpts = prInc.resolvedOptions();
+            assert.areEqual(5, incOpts.roundingIncrement);
+            assert.areEqual("halfEven", incOpts.roundingMode);
+            assert.areEqual("auto", incOpts.roundingPriority);
+            assert.areEqual("stripIfInteger", incOpts.trailingZeroDisplay);
+            assert.areEqual("one", prInc.select(1.02));
+            assert.areEqual("other", prInc.select(1.03));
+        }
+    }
 ], { verbose: false });

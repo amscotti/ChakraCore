@@ -228,7 +228,8 @@ bool IsNameValue(napi_value key) {
 // on direct Names *key_root stays empty.
 bool IsPrimitiveType(JsValueType t) {
   return t == JsUndefined || t == JsNull || t == JsNumber ||
-         t == JsBoolean || t == JsString || t == JsSymbol;
+         t == JsBoolean || t == JsString || t == JsSymbol ||
+         t == JsBigInt;
 }
 
 void SetCannotConvertToPrimitiveTypeError() {
@@ -717,44 +718,6 @@ napi_status CollectPropertyNames(napi_env env, napi_value object,
 
 
 
-// Object.freeze / Object.seal via intrinsic calls (plan 4.3, D8):
-// fetch globalThis.Object.<name> fresh each call (no cached roots --
-// see header ownership note) and JsCallFunction it on the coerced
-// object. thisArg == Object (the intrinsics ignore this).
-napi_status CallIntrinsic(napi_env env, napi_value object, const char* prop,
-                          const char* what) {
-  JsValueRef global = JS_INVALID_REFERENCE;
-  JsErrorCode e = JsGetGlobalObject(&global);
-  if (e != JsNoError) return MapJsError(env, e, what);
-  ScratchRoot global_root(global);
-  JsPropertyIdRef id_obj = JS_INVALID_REFERENCE;
-  e = MakeId("Object", &id_obj);
-  if (e != JsNoError) return MapJsError(env, e, what);
-  JsValueRef obj_ctor = JS_INVALID_REFERENCE;
-  e = JsGetProperty(global, id_obj, &obj_ctor);
-  if (e != JsNoError) return MapJsError(env, e, what);
-  ScratchRoot ctor_root(obj_ctor);
-  JsPropertyIdRef id_fn = JS_INVALID_REFERENCE;
-  e = MakeId(prop, &id_fn);
-  if (e != JsNoError) return MapJsError(env, e, what);
-  JsValueRef fn = JS_INVALID_REFERENCE;
-  e = JsGetProperty(obj_ctor, id_fn, &fn);
-  if (e != JsNoError) return MapJsError(env, e, what);
-  ScratchRoot fn_root(fn);
-  JsValueType t = JsUndefined;
-  JsErrorCode te = JsGetValueType(fn, &t);
-  if (te != JsNoError) return MapJsError(env, te, what);
-  if (t != JsFunction) {
-    nodeapi::SetLastError(env, napi_generic_failure, what);
-    return napi_generic_failure;
-  }
-  JsValueRef args[2] = {obj_ctor, ToJs(object)};
-  JsValueRef res = JS_INVALID_REFERENCE;
-  e = JsCallFunction(fn, args, 2, &res);
-  if (e != JsNoError) return MapJsError(env, e, what);
-  return napi_ok;
-}
-
 napi_status FreezeOrSealImpl(napi_env env, napi_value object, bool is_freeze,
                              const char* null_what, const char* what) {
   if (object == nullptr) {
@@ -768,20 +731,9 @@ napi_status FreezeOrSealImpl(napi_env env, napi_value object, bool is_freeze,
   napi_status s = ToObject(env, object, &obj);
   if (s != napi_ok) return s;
   ScratchRoot obj_root(ToJs(obj));
-  JsValueRef cached = is_freeze ? nodeapi::GetCachedObjectFreeze(env)
-                                : nodeapi::GetCachedObjectSeal(env);
-  if (cached != JS_INVALID_REFERENCE) {
-    JsValueRef undef = JS_INVALID_REFERENCE;
-    JsErrorCode e = JsGetUndefinedValue(&undef);
-    if (e != JsNoError) return MapJsError(env, e, what);
-    JsValueRef args[2] = {undef, ToJs(obj)};
-    JsValueRef res = JS_INVALID_REFERENCE;
-    e = JsCallFunction(cached, args, 2, &res);
-    if (e != JsNoError) return MapJsError(env, e, what);
-  } else {
-    s = CallIntrinsic(env, obj, is_freeze ? "freeze" : "seal", what);
-    if (s != napi_ok) return s;
-  }
+  JsErrorCode e = is_freeze ? JsObjectFreeze(ToJs(obj))
+                            : JsObjectSeal(ToJs(obj));
+  if (e != JsNoError) return MapJsError(env, e, what);
   nodeapi::ClearLastError(env);
   return napi_ok;
 }

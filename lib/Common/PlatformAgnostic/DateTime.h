@@ -33,6 +33,7 @@ namespace DateTime
                                      const DateTime::YMD *ymd = NULL);
         const WCHAR *GetDaylightName(size_t *nameLength,
                                      const DateTime::YMD *ymd = NULL);
+        void Reset() { data.Reset(); }
     };
 
     // Decomposed date (Year-Month-Date).
@@ -71,6 +72,12 @@ namespace DateTime
     public:
         double UtcToLocal(double utcTime, int &bias, int &offset, bool &isDaylightSavings);
         double LocalToUtc(double time);
+        void Reset()
+        {
+#ifdef _WIN32
+            data.Reset();
+#endif
+        }
     };
 
 } // namespace DateTime

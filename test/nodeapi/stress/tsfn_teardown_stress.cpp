@@ -286,6 +286,7 @@ void WorkComplete(napi_env, napi_status status, void* data) {
 std::atomic<int> g_finalize_calls{0};
 std::thread::id g_finalize_thread;
 std::atomic<long> g_calljs_delivered{0};
+std::atomic<long> g_calljs_aborted{0};
 std::atomic<long> g_calljs_sum{0};
 std::atomic<int> g_calljs_errors{0};
 
@@ -298,6 +299,11 @@ void TsfnFinalize(napi_env env, void* finalize_data, void* hint) {
 }
 
 void TsfnCallJsCb(napi_env env, napi_value js_cb, void*, void* data) {
+  if (env == nullptr && js_cb == nullptr) {
+    g_calljs_aborted.fetch_add(1, std::memory_order_acq_rel);
+    delete static_cast<int*>(data);
+    return;
+  }
   if (js_cb == nullptr) {
     g_calljs_errors.fetch_add(1, std::memory_order_relaxed);
     delete static_cast<int*>(data);

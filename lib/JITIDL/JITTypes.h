@@ -477,7 +477,7 @@ typedef struct AsmJsDataIDL
     int totalSizeInBytes;
     unsigned int wasmSignatureCount;
     X64_PAD4(2)
-    TypedSlotInfo typedSlotInfos[5];
+    TypedSlotInfo typedSlotInfos[6];
     CHAKRA_PTR wasmSignaturesBaseAddr;
     IDL_DEF([size_is(wasmSignatureCount)]) WasmSignatureIDL *  wasmSignatures;
     IDL_DEF([size_is(argCount)]) byte * argTypeArray;

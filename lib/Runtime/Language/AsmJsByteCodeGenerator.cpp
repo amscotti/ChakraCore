@@ -159,6 +159,10 @@ namespace Js
                     byteTable = SetConstsToTable<AsmJsSIMDValue>(byteTable, zeroValue);
                     break;
                 }
+                case WAsmJs::REF:
+                    // Asm.js does not use WAsmJs::REF; excluded in AsmJsFunc constructor.
+                    Assert(false);
+                    break;
                 default:
                     Assert(false);
                     break;

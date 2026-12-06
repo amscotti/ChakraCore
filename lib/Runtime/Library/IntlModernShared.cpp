@@ -5,6 +5,9 @@
 //-------------------------------------------------------------------------------------------------------
 #include "RuntimeLibraryPch.h"
 #include "Library/IntlModernShared.h"
+#include "Library/IntlCollator.h"
+#include "Library/IntlNumberFormat.h"
+#include "Library/IntlDateTimeFormat.h"
 
 #ifdef INTL_ICU
 
@@ -1593,29 +1596,156 @@ namespace Js
                 return true;
             }
 
-            bool IsExactLocaleAvailable(IntlModernKind kind, const char* bcp47NoExt, size_t tagLen)
+            bool IsExactLocaleAvailable(
+                IntlModernKind kind,
+                const char* bcp47NoExt,
+                size_t tagLen,
+                ScriptContext* scriptContext)
             {
-                if (kind == IntlModernKind::Segmenter)
+                if (CONFIG_FLAG(IntlPlatform) && scriptContext != nullptr)
                 {
-                    int32_t total = ubrk_countAvailable();
+                    const char16* hookName = nullptr;
+                    if (kind == IntlModernKind::Collator)
+                    {
+                        hookName = _u("isCollatorLocaleAvailable");
+                    }
+                    else if (kind == IntlModernKind::PluralRules)
+                    {
+                        hookName = _u("isPRLocaleAvailable");
+                    }
+                    else if (kind == IntlModernKind::NumberFormat)
+                    {
+                        hookName = _u("isNFLocaleAvailable");
+                    }
+                    else if (kind == IntlModernKind::DateTimeFormat)
+                    {
+                        hookName = _u("isDTFLocaleAvailable");
+                    }
+
+                    if (hookName != nullptr)
+                    {
+                        JavascriptLibrary* library = scriptContext->GetLibrary();
+                        DynamicObject* intlObj = (library != nullptr) ? library->GetIntlObject() : nullptr;
+                        if (intlObj != nullptr)
+                        {
+                            Var platformVar = JavascriptOperators::GetPropertyNoCache(intlObj, PropertyIds::platform, scriptContext);
+                            if (VarIs<RecyclableObject>(platformVar))
+                            {
+                                RecyclableObject* platformObj = VarTo<RecyclableObject>(platformVar);
+                                PropertyId availPid = scriptContext->GetOrAddPropertyIdTracked(
+                                    hookName, static_cast<charcount_t>(wcslen(hookName)));
+                                Var fnVar = JavascriptOperators::GetPropertyNoCache(platformObj, availPid, scriptContext);
+                                if (VarIs<JavascriptFunction>(fnVar))
+                                {
+                                    JavascriptFunction* fn = VarTo<JavascriptFunction>(fnVar);
+                                    JavascriptString* tagStr = CreateAsciiString(bcp47NoExt, tagLen, scriptContext);
+                                    Var callArgs[] = { platformObj, tagStr };
+                                    Var res = JavascriptFunction::CallFunction<true>(
+                                        fn,
+                                        fn->GetEntryPoint(),
+                                        Arguments(CallInfo(CallFlags_Value, _countof(callArgs)), callArgs));
+                                    return JavascriptConversion::ToBoolean(res, scriptContext) != FALSE;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                auto matchesList = [&](const char* candidate, size_t candLen) -> bool
+                {
+                    if (kind == IntlModernKind::Collator)
+                    {
+                        int32_t total = ucol_countAvailable();
+                        for (int32_t i = 0; i < total; ++i)
+                        {
+                            if (IcuLocaleIdMatchesTag(ucol_getAvailable(i), candidate, candLen))
+                            {
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+
+                    if (kind == IntlModernKind::NumberFormat)
+                    {
+                        int32_t total = unum_countAvailable();
+                        for (int32_t i = 0; i < total; ++i)
+                        {
+                            if (IcuLocaleIdMatchesTag(unum_getAvailable(i), candidate, candLen))
+                            {
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+
+                    if (kind == IntlModernKind::DateTimeFormat)
+                    {
+                        int32_t total = udat_countAvailable();
+                        for (int32_t i = 0; i < total; ++i)
+                        {
+                            if (IcuLocaleIdMatchesTag(udat_getAvailable(i), candidate, candLen))
+                            {
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+
+                    if (kind == IntlModernKind::Segmenter)
+                    {
+                        int32_t total = ubrk_countAvailable();
+                        for (int32_t i = 0; i < total; ++i)
+                        {
+                            if (IcuLocaleIdMatchesTag(ubrk_getAvailable(i), candidate, candLen))
+                            {
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+
+                    int32_t total = uloc_countAvailable();
                     for (int32_t i = 0; i < total; ++i)
                     {
-                        if (IcuLocaleIdMatchesTag(ubrk_getAvailable(i), bcp47NoExt, tagLen))
+                        if (IcuLocaleIdMatchesTag(uloc_getAvailable(i), candidate, candLen))
                         {
                             return true;
                         }
                     }
                     return false;
+                };
+
+                if (matchesList(bcp47NoExt, tagLen))
+                {
+                    return true;
                 }
 
-                int32_t total = uloc_countAvailable();
-                for (int32_t i = 0; i < total; ++i)
+                if (tagLen > 0 && tagLen < ULOC_FULLNAME_CAPACITY)
                 {
-                    if (IcuLocaleIdMatchesTag(uloc_getAvailable(i), bcp47NoExt, tagLen))
+                    char icuId[ULOC_FULLNAME_CAPACITY] = { 0 };
+                    for (size_t i = 0; i < tagLen; ++i)
                     {
-                        return true;
+                        icuId[i] = (bcp47NoExt[i] == '-') ? '_' : bcp47NoExt[i];
+                    }
+                    icuId[tagLen] = '\0';
+
+                    UErrorCode err = U_ZERO_ERROR;
+                    char likelyBuf[ULOC_FULLNAME_CAPACITY] = { 0 };
+                    int32_t likelyLen = uloc_addLikelySubtags(icuId, likelyBuf, static_cast<int32_t>(sizeof(likelyBuf)), &err);
+                    if (U_SUCCESS(err) && likelyLen > 0 && static_cast<size_t>(likelyLen) < sizeof(likelyBuf))
+                    {
+                        for (int32_t i = 0; i < likelyLen; ++i)
+                        {
+                            if (likelyBuf[i] == '_')
+                            {
+                                likelyBuf[i] = '-';
+                            }
+                        }
+                        return matchesList(likelyBuf, static_cast<size_t>(likelyLen));
                     }
                 }
+
                 return false;
             }
 
@@ -1645,7 +1775,8 @@ namespace Js
                 size_t candidateLen,
                 char* outBuf,
                 size_t outCap,
-                size_t* outLen)
+                size_t* outLen,
+                ScriptContext* scriptContext = nullptr)
             {
                 if (candidateLen == 0 || candidateLen >= outCap)
                 {
@@ -1657,7 +1788,7 @@ namespace Js
 
                 while (curLen > 0)
                 {
-                    if (IsExactLocaleAvailable(kind, outBuf, curLen))
+                    if (IsExactLocaleAvailable(kind, outBuf, curLen, scriptContext))
                     {
                         *outLen = curLen;
                         return true;
@@ -1787,7 +1918,18 @@ namespace Js
 
         IntlModernState* TryGetRawState(Var val, IntlModernKind kind)
         {
-            DynamicObject* obj = DynamicObject::TryVarToBaseDynamicObject(val);
+            DynamicObject* obj = nullptr;
+            if (kind == IntlModernKind::BoundFunction)
+            {
+                if (VarIs<JavascriptFunction>(val))
+                {
+                    obj = UnsafeVarTo<DynamicObject>(val);
+                }
+            }
+            else
+            {
+                obj = DynamicObject::TryVarToBaseDynamicObject(val);
+            }
             if (obj == nullptr)
             {
                 return nullptr;
@@ -1821,6 +1963,65 @@ namespace Js
             }
 
             return state;
+        }
+
+        class IntlBoundState : public IntlModernState
+        {
+        private:
+            Field(IntlModernState*) target;
+
+        public:
+            explicit IntlBoundState(IntlModernState* target) :
+                IntlModernState(IntlModernKind::BoundFunction),
+                target(target)
+            {
+            }
+
+            static IntlBoundState* New(Recycler* recycler, IntlModernState* target)
+            {
+                return RecyclerNewWithBarrierFinalized(recycler, IntlBoundState, target);
+            }
+
+            IntlModernState* GetTarget() const { return target; }
+
+            virtual void Dispose(bool /* isShutdown */) override
+            {
+                target = nullptr;
+                InvalidateMagic();
+            }
+        };
+
+        RuntimeFunction* CreateBoundIntlFunction(
+            JavascriptLibrary* library,
+            FunctionInfo* functionInfo,
+            int length,
+            IntlModernState* target)
+        {
+            Assert(library != nullptr && functionInfo != nullptr && target != nullptr);
+            RuntimeFunction* fn = IntlModernBuiltIns::CreateBoundFunctionImpl(library, functionInfo, length);
+            IntlBoundState* boundState = IntlBoundState::New(library->GetRecycler(), target);
+            BOOL attached = fn->SetInternalProperty(
+                InternalPropertyIds::HiddenObject,
+                boundState,
+                PropertyOperationFlags::PropertyOperation_Force,
+                nullptr);
+            AssertOrFailFast(attached != FALSE);
+            return fn;
+        }
+
+        IntlModernState* TryGetBoundTargetRaw(Var fnVal, IntlModernKind expectedTargetKind)
+        {
+            IntlBoundState* boundState = TryGetState<IntlBoundState>(fnVal, IntlModernKind::BoundFunction);
+            if (boundState == nullptr || !boundState->IsValidState())
+            {
+                return nullptr;
+            }
+            IntlModernState* target = boundState->GetTarget();
+            if (target == nullptr || !target->IsValidState() || target->GetKind() != expectedTargetKind)
+            {
+                return nullptr;
+            }
+            return target;
         }
 
         void ThrowInvalidReceiverTypeError(ScriptContext* scriptContext, const char16* methodName)
@@ -2500,9 +2701,508 @@ namespace Js
             return GetBoolOption(options, propId, fallback, scriptContext);
         }
 
+        int32 DefaultNumberOption(
+            Var value,
+            int32 minimum,
+            int32 maximum,
+            int32 fallback,
+            bool hasFallback,
+            bool* outIsUndefined,
+            ScriptContext* scriptContext)
+        {
+            Assert(scriptContext != nullptr);
+            if (outIsUndefined != nullptr)
+            {
+                *outIsUndefined = false;
+            }
+            if (JavascriptOperators::IsUndefined(value))
+            {
+                if (outIsUndefined != nullptr)
+                {
+                    *outIsUndefined = true;
+                }
+                return hasFallback ? fallback : minimum;
+            }
+
+            double num = JavascriptConversion::ToNumber(value, scriptContext);
+            if (NumberUtilities::IsNan(num) || num < static_cast<double>(minimum) || num > static_cast<double>(maximum))
+            {
+                char16 msg[96] = { 0 };
+                swprintf_s(msg, _countof(msg), _u("Intl option value is out of range [%d - %d]"), minimum, maximum);
+                ThrowRangeErrorMessage(scriptContext, msg);
+            }
+            double floored = floor(num);
+            return static_cast<int32>(floored);
+        }
+
+        int32 GetNumberOption(
+            RecyclableObject* options,
+            PropertyId propId,
+            int32 minimum,
+            int32 maximum,
+            int32 fallback,
+            ScriptContext* scriptContext)
+        {
+            Assert(scriptContext != nullptr);
+            if (options == nullptr)
+            {
+                return fallback;
+            }
+            Var value = JavascriptOperators::GetProperty(options, propId, scriptContext);
+            return DefaultNumberOption(value, minimum, maximum, fallback, true, nullptr, scriptContext);
+        }
+
+        int32 GetNumberOption(
+            RecyclableObject* options,
+            const char16* propName,
+            int32 minimum,
+            int32 maximum,
+            int32 fallback,
+            ScriptContext* scriptContext)
+        {
+            Assert(propName != nullptr && scriptContext != nullptr);
+            if (options == nullptr)
+            {
+                return fallback;
+            }
+            PropertyId propId = scriptContext->GetOrAddPropertyIdTracked(propName, static_cast<charcount_t>(wcslen(propName)));
+            return GetNumberOption(options, propId, minimum, maximum, fallback, scriptContext);
+        }
+
+        namespace
+        {
+            bool IsValidRoundingIncrement(int32 increment)
+            {
+                static const int32 kAllowed[] = { 1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000 };
+                for (size_t i = 0; i < _countof(kAllowed); ++i)
+                {
+                    if (kAllowed[i] == increment)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            bool AppendSkeletonAscii(UChar* buf, size_t cap, size_t* inOutLen, const char* ascii, size_t asciiLen)
+            {
+                if (*inOutLen + asciiLen >= cap)
+                {
+                    return false;
+                }
+                for (size_t i = 0; i < asciiLen; ++i)
+                {
+                    buf[(*inOutLen)++] = static_cast<UChar>(static_cast<unsigned char>(ascii[i]));
+                }
+                buf[*inOutLen] = 0;
+                return true;
+            }
+
+            bool AppendSkeletonChar(UChar* buf, size_t cap, size_t* inOutLen, UChar ch, int32 count)
+            {
+                if (count < 0 || *inOutLen + static_cast<size_t>(count) >= cap)
+                {
+                    return false;
+                }
+                for (int32 i = 0; i < count; ++i)
+                {
+                    buf[(*inOutLen)++] = ch;
+                }
+                buf[*inOutLen] = 0;
+                return true;
+            }
+        } // namespace
+
+        void SetNumberFormatDigitOptions(
+            RecyclableObject* options,
+            int32 mnfdDefault,
+            int32 mxfdDefault,
+            bool isCompactNotation,
+            NumberDigitOptions* outOpts,
+            ScriptContext* scriptContext)
+        {
+            Assert(outOpts != nullptr && scriptContext != nullptr);
+            Var undef = scriptContext->GetLibrary()->GetUndefined();
+
+            // 1. minimumIntegerDigits
+            int32 mnid = GetNumberOption(options, PropertyIds::minimumIntegerDigits, 1, 21, 1, scriptContext);
+
+            // 2-5. Raw property reads for fraction and significant digit options.
+            Var mnfdVar = (options != nullptr) ? JavascriptOperators::GetProperty(options, PropertyIds::minimumFractionDigits, scriptContext) : undef;
+            Var mxfdVar = (options != nullptr) ? JavascriptOperators::GetProperty(options, PropertyIds::maximumFractionDigits, scriptContext) : undef;
+            Var mnsdVar = (options != nullptr) ? JavascriptOperators::GetProperty(options, PropertyIds::minimumSignificantDigits, scriptContext) : undef;
+            Var mxsdVar = (options != nullptr) ? JavascriptOperators::GetProperty(options, PropertyIds::maximumSignificantDigits, scriptContext) : undef;
+
+            // 6. roundingIncrement
+            PropertyId incPid = scriptContext->GetOrAddPropertyIdTracked(_u("roundingIncrement"), 17);
+            int32 roundingIncrement = GetNumberOption(options, incPid, 1, 5000, 1, scriptContext);
+            if (!IsValidRoundingIncrement(roundingIncrement))
+            {
+                ThrowRangeErrorMessage(scriptContext, _u("Intl option roundingIncrement is out of range"));
+            }
+
+            // 7. roundingMode
+            static const char16* const kRoundingModes[] = {
+                _u("ceil"), _u("floor"), _u("expand"), _u("trunc"),
+                _u("halfCeil"), _u("halfFloor"), _u("halfExpand"), _u("halfTrunc"), _u("halfEven")
+            };
+            PropertyId rmPid = scriptContext->GetOrAddPropertyIdTracked(_u("roundingMode"), 12);
+            JavascriptString* roundingModeStr = GetStringOption(
+                options, rmPid, _u("roundingMode"), kRoundingModes, _countof(kRoundingModes), _u("halfExpand"), scriptContext);
+            NumberRoundingMode roundingMode = NumberRoundingMode::HalfExpand;
+            for (size_t i = 0; i < _countof(kRoundingModes); ++i)
+            {
+                if (roundingModeStr->GetLength() == wcslen(kRoundingModes[i]) &&
+                    wmemcmp(roundingModeStr->GetSz(), kRoundingModes[i], roundingModeStr->GetLength()) == 0)
+                {
+                    roundingMode = static_cast<NumberRoundingMode>(i);
+                    break;
+                }
+            }
+
+            // 8. roundingPriority
+            static const char16* const kRoundingPriorities[] = {
+                _u("auto"), _u("morePrecision"), _u("lessPrecision")
+            };
+            PropertyId rpPid = scriptContext->GetOrAddPropertyIdTracked(_u("roundingPriority"), 16);
+            JavascriptString* roundingPriorityStr = GetStringOption(
+                options, rpPid, _u("roundingPriority"), kRoundingPriorities, _countof(kRoundingPriorities), _u("auto"), scriptContext);
+            int roundingPriorityKind = 0; // 0: auto, 1: morePrecision, 2: lessPrecision
+            if (roundingPriorityStr->GetLength() == 13 &&
+                wmemcmp(roundingPriorityStr->GetSz(), _u("morePrecision"), 13) == 0)
+            {
+                roundingPriorityKind = 1;
+            }
+            else if (roundingPriorityStr->GetLength() == 13 &&
+                wmemcmp(roundingPriorityStr->GetSz(), _u("lessPrecision"), 13) == 0)
+            {
+                roundingPriorityKind = 2;
+            }
+
+            // 9. trailingZeroDisplay
+            static const char16* const kTrailingZeroValues[] = { _u("auto"), _u("stripIfInteger") };
+            PropertyId tzdPid = scriptContext->GetOrAddPropertyIdTracked(_u("trailingZeroDisplay"), 19);
+            JavascriptString* trailingZeroStr = GetStringOption(
+                options, tzdPid, _u("trailingZeroDisplay"), kTrailingZeroValues, _countof(kTrailingZeroValues), _u("auto"), scriptContext);
+            bool stripTrailing = (trailingZeroStr->GetLength() == 14 &&
+                wmemcmp(trailingZeroStr->GetSz(), _u("stripIfInteger"), 14) == 0);
+
+            bool hasSd = !JavascriptOperators::IsUndefined(mnsdVar) || !JavascriptOperators::IsUndefined(mxsdVar);
+            bool hasFd = !JavascriptOperators::IsUndefined(mnfdVar) || !JavascriptOperators::IsUndefined(mxfdVar);
+
+            bool needSd = false;
+            bool needFd = false;
+            if (roundingPriorityKind == 0)
+            {
+                needSd = hasSd;
+                needFd = !(hasSd || (!hasFd && isCompactNotation));
+            }
+            else
+            {
+                needSd = true;
+                needFd = true;
+            }
+
+            int32 mnsd = 1;
+            int32 mxsd = 21;
+            if (needSd)
+            {
+                if (hasSd)
+                {
+                    mnsd = DefaultNumberOption(mnsdVar, 1, 21, 1, true, nullptr, scriptContext);
+                    mxsd = DefaultNumberOption(mxsdVar, mnsd, 21, 21, true, nullptr, scriptContext);
+                }
+            }
+
+            int32 mnfd = mnfdDefault;
+            int32 mxfd = mxfdDefault;
+            if (needFd)
+            {
+                if (hasFd)
+                {
+                    bool mnfdUndef = false;
+                    bool mxfdUndef = false;
+                    mnfd = DefaultNumberOption(mnfdVar, 0, 100, 0, false, &mnfdUndef, scriptContext);
+                    mxfd = DefaultNumberOption(mxfdVar, 0, 100, 0, false, &mxfdUndef, scriptContext);
+                    if (mnfdUndef)
+                    {
+                        mnfd = min(mnfdDefault, mxfd);
+                    }
+                    else if (mxfdUndef)
+                    {
+                        mxfd = max(mxfdDefault, mnfd);
+                    }
+                    else if (mnfd > mxfd)
+                    {
+                        char16 msg[112] = { 0 };
+                        swprintf_s(msg, _countof(msg), _u("Intl minimumFractionDigits exceeds maximumFractionDigits [%d - 100]"), mnfd);
+                        ThrowRangeErrorMessage(scriptContext, msg);
+                    }
+                }
+            }
+
+            NumberRoundingType roundingType = NumberRoundingType::FractionDigits;
+            bool outHasFd = false;
+            bool outHasSd = false;
+            if (!needSd && !needFd)
+            {
+                mnfd = 0;
+                mxfd = 0;
+                mnsd = 1;
+                mxsd = 2;
+                roundingType = NumberRoundingType::MorePrecision;
+                outHasFd = true;
+                outHasSd = true;
+            }
+            else if (roundingPriorityKind == 1)
+            {
+                roundingType = NumberRoundingType::MorePrecision;
+                outHasFd = true;
+                outHasSd = true;
+            }
+            else if (roundingPriorityKind == 2)
+            {
+                roundingType = NumberRoundingType::LessPrecision;
+                outHasFd = true;
+                outHasSd = true;
+            }
+            else if (hasSd)
+            {
+                roundingType = NumberRoundingType::SignificantDigits;
+                outHasFd = false;
+                outHasSd = true;
+            }
+            else
+            {
+                roundingType = NumberRoundingType::FractionDigits;
+                outHasFd = true;
+                outHasSd = false;
+            }
+
+            if (roundingIncrement != 1)
+            {
+                if (roundingType != NumberRoundingType::FractionDigits)
+                {
+                    JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_Invalid, _u("roundingIncrement"));
+                }
+                if (mxfd != mnfd)
+                {
+                    ThrowRangeErrorMessage(scriptContext, _u("Intl roundingIncrement requires equal minimum and maximum fraction digits"));
+                }
+            }
+
+            outOpts->minimumIntegerDigits = mnid;
+            outOpts->minimumFractionDigits = mnfd;
+            outOpts->maximumFractionDigits = mxfd;
+            outOpts->minimumSignificantDigits = mnsd;
+            outOpts->maximumSignificantDigits = mxsd;
+            outOpts->roundingIncrement = roundingIncrement;
+            outOpts->roundingType = roundingType;
+            outOpts->roundingMode = roundingMode;
+            outOpts->stripTrailingZerosIfInteger = stripTrailing;
+            outOpts->hasFractionDigits = outHasFd;
+            outOpts->hasSignificantDigits = outHasSd;
+        }
+
+        bool AppendDigitAndRoundingSkeleton(
+            const NumberDigitOptions& opts,
+            UChar* buf,
+            size_t cap,
+            size_t* inOutLen)
+        {
+            if (buf == nullptr || inOutLen == nullptr)
+            {
+                return false;
+            }
+
+            if (*inOutLen > 0)
+            {
+                if (!AppendSkeletonAscii(buf, cap, inOutLen, " ", 1))
+                {
+                    return false;
+                }
+            }
+
+            // Integer width: integer-width/+0...
+            if (!AppendSkeletonAscii(buf, cap, inOutLen, "integer-width/+", 15) ||
+                !AppendSkeletonChar(buf, cap, inOutLen, u'0', opts.minimumIntegerDigits))
+            {
+                return false;
+            }
+
+            auto appendFractionToken = [&]() -> bool
+            {
+                if (opts.roundingIncrement > 1)
+                {
+                    char incStr[16] = { 0 };
+                    int incLen = snprintf(incStr, sizeof(incStr), "%d", opts.roundingIncrement);
+                    if (incLen <= 0 || static_cast<size_t>(incLen) >= sizeof(incStr))
+                    {
+                        return false;
+                    }
+                    if (!AppendSkeletonAscii(buf, cap, inOutLen, "precision-increment/", 20))
+                    {
+                        return false;
+                    }
+                    int32 frac = opts.maximumFractionDigits;
+                    if (frac == 0)
+                    {
+                        return AppendSkeletonAscii(buf, cap, inOutLen, incStr, static_cast<size_t>(incLen));
+                    }
+                    if (incLen <= frac)
+                    {
+                        return AppendSkeletonAscii(buf, cap, inOutLen, "0.", 2) &&
+                            AppendSkeletonChar(buf, cap, inOutLen, u'0', frac - incLen) &&
+                            AppendSkeletonAscii(buf, cap, inOutLen, incStr, static_cast<size_t>(incLen));
+                    }
+                    int32 intDigits = incLen - frac;
+                    return AppendSkeletonAscii(buf, cap, inOutLen, incStr, static_cast<size_t>(intDigits)) &&
+                        AppendSkeletonAscii(buf, cap, inOutLen, ".", 1) &&
+                        AppendSkeletonAscii(buf, cap, inOutLen, incStr + intDigits, static_cast<size_t>(frac));
+                }
+                if (opts.minimumFractionDigits == 0 && opts.maximumFractionDigits == 0)
+                {
+                    return AppendSkeletonAscii(buf, cap, inOutLen, "precision-integer", 17);
+                }
+                return AppendSkeletonAscii(buf, cap, inOutLen, ".", 1) &&
+                    AppendSkeletonChar(buf, cap, inOutLen, u'0', opts.minimumFractionDigits) &&
+                    AppendSkeletonChar(buf, cap, inOutLen, u'#', opts.maximumFractionDigits - opts.minimumFractionDigits);
+            };
+
+            auto appendSigToken = [&]() -> bool
+            {
+                return AppendSkeletonChar(buf, cap, inOutLen, u'@', opts.minimumSignificantDigits) &&
+                    AppendSkeletonChar(buf, cap, inOutLen, u'#', opts.maximumSignificantDigits - opts.minimumSignificantDigits);
+            };
+
+            if (!AppendSkeletonAscii(buf, cap, inOutLen, " ", 1))
+            {
+                return false;
+            }
+            if (opts.roundingType == NumberRoundingType::FractionDigits)
+            {
+                if (!appendFractionToken())
+                {
+                    return false;
+                }
+            }
+            else if (opts.roundingType == NumberRoundingType::SignificantDigits)
+            {
+                if (!appendSigToken())
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                // In ICU skeletons, `.` + precision-integer doesn't combine cleanly with `/@@#r`:
+                // `.` itself represents 0 min / 0 max fraction digits! Wait: earlier we verified
+                // `./@@r` and `precision-integer/@@r` BOTH work in ICU; for Fraction+Sig,
+                // emit `.00##/@@#r` (or `.00##/@@#s` for lessPrecision).
+                if (opts.minimumFractionDigits == 0 && opts.maximumFractionDigits == 0)
+                {
+                    if (!AppendSkeletonAscii(buf, cap, inOutLen, ".", 1))
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    if (!appendFractionToken())
+                    {
+                        return false;
+                    }
+                }
+                if (!AppendSkeletonAscii(buf, cap, inOutLen, "/", 1) ||
+                    !appendSigToken() ||
+                    !AppendSkeletonAscii(buf, cap, inOutLen,
+                        opts.roundingType == NumberRoundingType::MorePrecision ? "r" : "s", 1))
+                {
+                    return false;
+                }
+            }
+
+            if (opts.stripTrailingZerosIfInteger)
+            {
+                if (!AppendSkeletonAscii(buf, cap, inOutLen, "/w", 2))
+                {
+                    return false;
+                }
+            }
+
+            static const char* const kSkeletonRoundingModes[] = {
+                " rounding-mode-ceiling",
+                " rounding-mode-floor",
+                " rounding-mode-up",
+                " rounding-mode-down",
+                " rounding-mode-half-ceiling",
+                " rounding-mode-half-floor",
+                " rounding-mode-half-up",
+                " rounding-mode-half-down",
+                " rounding-mode-half-even"
+            };
+            const char* rmTok = kSkeletonRoundingModes[static_cast<size_t>(opts.roundingMode)];
+            return AppendSkeletonAscii(buf, cap, inOutLen, rmTok, strlen(rmTok));
+        }
+
+        const char16* GetRoundingModeName(NumberRoundingMode mode)
+        {
+            static const char16* const kNames[] = {
+                _u("ceil"), _u("floor"), _u("expand"), _u("trunc"),
+                _u("halfCeil"), _u("halfFloor"), _u("halfExpand"), _u("halfTrunc"), _u("halfEven")
+            };
+            return kNames[static_cast<size_t>(mode)];
+        }
+
+        const char16* GetRoundingPriorityName(NumberRoundingType type)
+        {
+            if (type == NumberRoundingType::MorePrecision)
+            {
+                return _u("morePrecision");
+            }
+            if (type == NumberRoundingType::LessPrecision)
+            {
+                return _u("lessPrecision");
+            }
+            return _u("auto");
+        }
+
         JavascriptString* GetDefaultLocale(ScriptContext* scriptContext)
         {
             Assert(scriptContext != nullptr);
+            if (CONFIG_FLAG(IntlPlatform))
+            {
+                JavascriptLibrary* library = scriptContext->GetLibrary();
+                DynamicObject* intlObj = (library != nullptr) ? library->GetIntlObject() : nullptr;
+                if (intlObj != nullptr)
+                {
+                    Var platformVar = JavascriptOperators::GetPropertyNoCache(intlObj, PropertyIds::platform, scriptContext);
+                    if (VarIs<RecyclableObject>(platformVar))
+                    {
+                        RecyclableObject* platformObj = VarTo<RecyclableObject>(platformVar);
+                        PropertyId defPid = scriptContext->GetOrAddPropertyIdTracked(_u("getDefaultLocale"), 16);
+                        Var fnVar = JavascriptOperators::GetPropertyNoCache(platformObj, defPid, scriptContext);
+                        if (VarIs<JavascriptFunction>(fnVar))
+                        {
+                            JavascriptFunction* fn = VarTo<JavascriptFunction>(fnVar);
+                            Var callArgs[] = { platformObj };
+                            Var res = JavascriptFunction::CallFunction<true>(
+                                fn,
+                                fn->GetEntryPoint(),
+                                Arguments(CallInfo(CallFlags_Value, _countof(callArgs)), callArgs));
+                            if (VarIs<JavascriptString>(res))
+                            {
+                                JavascriptString* defStr = UnsafeVarTo<JavascriptString>(res);
+                                if (defStr->GetLength() > 0)
+                                {
+                                    return defStr;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             const char* icuDef = uloc_getDefault();
             if (icuDef != nullptr && icuDef[0] != '\0')
             {
@@ -2565,6 +3265,189 @@ namespace Js
             return false;
         }
 
+        bool StripUnicodeAndPrivateExtensionsTag(const char* tag, size_t len, size_t* outBaseLen)
+        {
+            Assert(outBaseLen != nullptr);
+            return StripUnicodeAndPrivateExtensions(tag, len, outBaseLen);
+        }
+
+        bool BestAvailableLocaleTag(
+            IntlModernKind kind,
+            const char* baseTag,
+            size_t baseLen,
+            char* outBuf,
+            size_t outCap,
+            size_t* outLen,
+            ScriptContext* scriptContext)
+        {
+            Assert(outBuf != nullptr && outLen != nullptr);
+            return BestAvailableLocale(kind, baseTag, baseLen, outBuf, outCap, outLen, scriptContext);
+        }
+
+        const char16* TryGetDebuggerDisplayName(const FunctionInfo* functionInfo)
+        {
+            if (functionInfo == nullptr)
+            {
+                return nullptr;
+            }
+            if (functionInfo == &IntlCollator::EntryInfo::NewInstance)
+            {
+                return _u("Intl.Collator");
+            }
+            if (functionInfo == &IntlCollator::EntryInfo::BoundCompare)
+            {
+                return _u("Intl.Collator.prototype.compare");
+            }
+            if (functionInfo == &IntlCollator::EntryInfo::SupportedLocalesOf)
+            {
+                return _u("Intl.Collator.supportedLocalesOf");
+            }
+            if (functionInfo == &IntlCollator::EntryInfo::ResolvedOptions)
+            {
+                return _u("Intl.Collator.prototype.resolvedOptions");
+            }
+            if (functionInfo == &IntlNumberFormat::EntryInfo::NewInstance)
+            {
+                return _u("Intl.NumberFormat");
+            }
+            if (functionInfo == &IntlNumberFormat::EntryInfo::BoundFormat)
+            {
+                return _u("Intl.NumberFormat.prototype.format");
+            }
+            if (functionInfo == &IntlNumberFormat::EntryInfo::SupportedLocalesOf)
+            {
+                return _u("Intl.NumberFormat.supportedLocalesOf");
+            }
+            if (functionInfo == &IntlNumberFormat::EntryInfo::ResolvedOptions)
+            {
+                return _u("Intl.NumberFormat.prototype.resolvedOptions");
+            }
+            if (functionInfo == &IntlDateTimeFormat::EntryInfo::NewInstance)
+            {
+                return _u("Intl.DateTimeFormat");
+            }
+            if (functionInfo == &IntlDateTimeFormat::EntryInfo::BoundFormat)
+            {
+                return _u("Intl.DateTimeFormat.prototype.format");
+            }
+            if (functionInfo == &IntlDateTimeFormat::EntryInfo::SupportedLocalesOf)
+            {
+                return _u("Intl.DateTimeFormat.supportedLocalesOf");
+            }
+            if (functionInfo == &IntlDateTimeFormat::EntryInfo::ResolvedOptions)
+            {
+                return _u("Intl.DateTimeFormat.prototype.resolvedOptions");
+            }
+            return nullptr;
+        }
+
+        bool OrdinaryHasInstanceWithoutSymbol(RecyclableObject* targetProto, Var objVal, ScriptContext* scriptContext)
+        {
+            Assert(scriptContext != nullptr);
+            if (targetProto == nullptr || !JavascriptOperators::IsObject(objVal))
+            {
+                return false;
+            }
+            Var protoVar = CrossSite::MarshalVar(scriptContext, targetProto);
+            return JavascriptFunction::HasInstance(protoVar, objVal, scriptContext, nullptr, nullptr) != FALSE;
+        }
+
+        bool ExtractUnicodeExtensionKeyword(
+            const char* canonicalTag,
+            size_t len,
+            const char key[2],
+            char* outVal,
+            size_t outCap,
+            bool* outPresent)
+        {
+            Assert(outVal != nullptr && outCap > 0 && outPresent != nullptr);
+            *outPresent = false;
+            outVal[0] = '\0';
+            if (canonicalTag == nullptr || len == 0 || key == nullptr)
+            {
+                return true;
+            }
+
+            SmallList<Subtag, 64> subtags;
+            if (!SplitSubtags(canonicalTag, len, subtags))
+            {
+                return false;
+            }
+
+            char want0 = ToAsciiLower(key[0]);
+            char want1 = ToAsciiLower(key[1]);
+            size_t count = subtags.Count();
+            for (size_t i = 1; i < count; ++i)
+            {
+                if (subtags[i].len == 1)
+                {
+                    char sig = ToAsciiLower(canonicalTag[subtags[i].start]);
+                    if (sig == 'x')
+                    {
+                        break;
+                    }
+                    if (sig == 'u')
+                    {
+                        size_t pos = i + 1;
+                        while (pos < count && subtags[pos].len >= 3)
+                        {
+                            ++pos;
+                        }
+                        while (pos < count && subtags[pos].len != 1)
+                        {
+                            const Subtag& k = subtags[pos++];
+                            char k0 = ToAsciiLower(canonicalTag[k.start]);
+                            char k1 = (k.len == 2) ? ToAsciiLower(canonicalTag[k.start + 1]) : '\0';
+                            size_t valStart = pos;
+                            size_t valCount = 0;
+                            while (pos < count && subtags[pos].len >= 3)
+                            {
+                                ++valCount;
+                                ++pos;
+                            }
+                            if (k.len == 2 && k0 == want0 && k1 == want1)
+                            {
+                                *outPresent = true;
+                                if (valCount == 0)
+                                {
+                                    if (outCap < 5)
+                                    {
+                                        return false;
+                                    }
+                                    js_memcpy_s(outVal, outCap, "true", 5);
+                                    return true;
+                                }
+                                size_t writePos = 0;
+                                for (size_t vi = 0; vi < valCount; ++vi)
+                                {
+                                    const Subtag& val = subtags[valStart + vi];
+                                    size_t need = (vi > 0 ? 1 : 0) + val.len;
+                                    if (writePos + need >= outCap)
+                                    {
+                                        outVal[0] = '\0';
+                                        *outPresent = false;
+                                        return false;
+                                    }
+                                    if (vi > 0)
+                                    {
+                                        outVal[writePos++] = '-';
+                                    }
+                                    for (size_t j = 0; j < val.len; ++j)
+                                    {
+                                        outVal[writePos++] = ToAsciiLower(canonicalTag[val.start + j]);
+                                    }
+                                }
+                                outVal[writePos] = '\0';
+                                return true;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+            return true;
+        }
+
         ResolvedLocale ResolveLocale(
             IntlModernKind kind,
             JavascriptArray* requestedLocales,
@@ -2619,7 +3502,7 @@ namespace Js
                 }
 
                 if (baseLen < sizeof(matchedBase) &&
-                    BestAvailableLocale(kind, ascii.Data(), baseLen, matchedBase, sizeof(matchedBase), &matchedLen))
+                    BestAvailableLocale(kind, ascii.Data(), baseLen, matchedBase, sizeof(matchedBase), &matchedLen, scriptContext))
                 {
                     if (wantNu)
                     {
@@ -2642,7 +3525,7 @@ namespace Js
                     size_t defBaseLen = 0;
                     if (StripUnicodeAndPrivateExtensions(defAscii.Data(), defAscii.Length(), &defBaseLen))
                     {
-                        if (!BestAvailableLocale(kind, defAscii.Data(), defBaseLen, matchedBase, sizeof(matchedBase), &matchedLen))
+                        if (!BestAvailableLocale(kind, defAscii.Data(), defBaseLen, matchedBase, sizeof(matchedBase), &matchedLen, scriptContext))
                         {
                             js_memcpy_s(matchedBase, sizeof(matchedBase), "en", 3);
                             matchedLen = 2;
@@ -2745,7 +3628,7 @@ namespace Js
             Assert(scriptContext != nullptr);
             JavascriptArray* requested = CanonicalizeLocaleList(locales, scriptContext);
             RecyclableObject* optObj = CoerceOptionsToObject(options, scriptContext);
-            static const char16* const matcherValues[] = { _u("lookup"), _u("best fit") };
+            static const char16* const matcherValues[] = { _u("best fit"), _u("lookup") };
             (void)GetStringOption(
                 optObj,
                 PropertyIds::localeMatcher,
@@ -2782,7 +3665,7 @@ namespace Js
                 char matched[ULOC_FULLNAME_CAPACITY] = { 0 };
                 size_t matchedLen = 0;
                 if (baseLen < sizeof(matched) &&
-                    BestAvailableLocale(kind, ascii.Data(), baseLen, matched, sizeof(matched), &matchedLen))
+                    BestAvailableLocale(kind, ascii.Data(), baseLen, matched, sizeof(matched), &matchedLen, scriptContext))
                 {
                     supported->DirectSetItemAt(outCount++, locStr);
                 }
@@ -2850,6 +3733,24 @@ namespace Js
         ScriptContext* scriptContext = library->GetScriptContext();
         PropertyId pid = scriptContext->GetOrAddPropertyIdTracked(propName, static_cast<charcount_t>(wcslen(propName)));
         return library->AddGetterToLibraryObject(obj, pid, functionInfo);
+    }
+
+    RuntimeFunction* IntlModernBuiltIns::CreateBoundFunctionImpl(
+        JavascriptLibrary* library,
+        FunctionInfo* functionInfo,
+        int length)
+    {
+        Assert(library != nullptr && functionInfo != nullptr);
+        DynamicType* type = library->CreateFunctionWithLengthAndNameType(functionInfo);
+        RuntimeFunction* fn = RecyclerNewEnumClass(
+            library->GetRecycler(),
+            JavascriptLibrary::EnumFunctionClass,
+            RuntimeFunction,
+            type,
+            functionInfo);
+        fn->SetPropertyWithAttributes(PropertyIds::length, TaggedInt::ToVarUnchecked(length), PropertyConfigurable, nullptr);
+        fn->SetPropertyWithAttributes(PropertyIds::name, library->GetEmptyString(), PropertyConfigurable, nullptr);
+        return fn;
     }
 
     Var IntlModernBuiltIns::EntryGetCanonicalLocales(RecyclableObject* function, CallInfo callInfo, ...)

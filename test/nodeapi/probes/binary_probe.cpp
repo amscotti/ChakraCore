@@ -1081,26 +1081,23 @@ int main() {
     std::memcpy(extData3, "post-destroy", 12);
     expect_status(CreateUnrootedExternal(env3, extData3, 16, nullptr), napi_ok,
                   "destroy-drain: create ext3");
+    // Wave H1-A1 backstop: destroy_env invokes finalize_cb for still-live
+    // external ArrayBuffers once during step 6 (preventing native buffer leak)
+    // and atomically claims the token so later GC / JsDisposeRuntime does not
+    // double-finalize.
     chakra_nodeapi_destroy_env(env3);
-    expect(g_ext_finalizer_calls == calls1,
-           "destroy-drain: no finalizer before collect");
-    bool dropped = false;
-    for (int i = 0; i < 30; i++) {
+    expect(g_ext_finalizer_calls == calls1 + 1,
+           "destroy-drain: live external AB finalized once on destroy_env");
+    expect(NodeApiBinary_ExternalLiveCount() == live0,
+           "destroy-drain: live count back to baseline on destroy_env");
+    for (int i = 0; i < 6; i++) {
       ChurnStack();
       force_gc(rt2);
-      if (NodeApiBinary_ExternalLiveCount() == live0) {
-        dropped = true;
-        break;
-      }
     }
-    expect(dropped, "destroy-drain: post-destroy collect ran");
-    expect(g_ext_finalizer_calls == calls1,
-           "destroy-drain: post-destroy collect not invoked");
+    expect(g_ext_finalizer_calls == calls1 + 1,
+           "destroy-drain: post-destroy collect does not double-finalize");
     expect(NodeApiBinary_ExternalQueuedCount() == queued0,
            "destroy-drain: post-destroy queue empty");
-    // extData3 is never freed by a finalizer (deleted without invocation
-    // by design); free it here to keep the harness leak-free.
-    delete[] extData3;
 
     // Variant 3: external AB detached via napi_detach_arraybuffer BEFORE GC.
     // Finalizer must fire ONCE on detach, live/queued counts must hit baseline

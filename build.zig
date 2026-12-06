@@ -59,6 +59,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const pal_config = @import("tools/pal-config/check.zig");
 const tables = @import("tools/build/tables.zig");
+const sdk_metadata = @import("tools/build/sdk_metadata.zig");
 
 const profile_target = "aarch64-macos.26.0";
 const host_clang_target = "arm64-apple-macos26.0";
@@ -922,6 +923,9 @@ pub fn build(b: *std.Build) void {
     // Gate order: cheap toolchain/host check first, profile second --
     // a -Dprofile typo fails in ~0.2s, before any slow gate.
     gateToolchain();
+    // Export public header directories as named LazyPaths for downstream Zig consumers.
+    b.addNamedLazyPath("include", b.path("lib/Jsrt"));
+    b.addNamedLazyPath("nodeapi_include", b.path("include/nodeapi"));
     // B4.3: Linux builds dispatch to the Linux graph (own gates inside).
     if (builtin.os.tag == .linux) {
         @import("tools/build/linux.zig").build(b);
@@ -1169,17 +1173,17 @@ pub fn build(b: *std.Build) void {
             std.debug.assert(backend_n == backend_expected);
         }
     }
-    // W0 wasm extras (jit+wasm only): WasmReader (11) + WasmLibrary (8,
-    // incl. WabtInterface.cpp) + WABT (37) join the static graph after the
-    // backend, numbered contiguously. Option-off adds nothing, so
-    // expect_total is the historical total.
+    // W0 wasm extras (jit+wasm only): WasmReader (11) + WasmLibrary (9,
+    // incl. WebAssemblyGlobal.cpp & WabtInterface.cpp) + WABT (37) join the
+    // static graph after the backend, numbered contiguously. Option-off adds
+    // nothing, so expect_total is the historical total.
     var wasm_expected: u32 = 0;
     if (ctx.wasm) {
         const wasm_groups = [_]*const tables.Group{ &tables.wasmreader_group, &tables.wasm_library_group, &tables.wabt_group };
         for (wasm_groups) |g| {
             wasm_expected += @intCast(g.cxx.len + g.c.len + g.asm_files.len);
         }
-        std.debug.assert(wasm_expected == 56);
+        std.debug.assert(wasm_expected == 57);
         for (wasm_groups) |g| {
             for (g.cxx) |src| {
                 static_objs.append(arena, compileTu(&ctx, g, src, .cxx, n)) catch @panic("OOM");
@@ -1195,17 +1199,17 @@ pub fn build(b: *std.Build) void {
             }
         }
     }
-    // Static: 551 - 3 dylib TUs + TestHooks in ch = 549.
-    // jit adds the 89 backend TUs on top of the shared 551 => 640.
-    // jit+wasm adds 56 more => 696.
-    const expect_base: u32 = if (is_static) 549 else 551;
+    // Static: 555 - 3 dylib TUs + TestHooks in ch = 553.
+    // jit adds the 89 backend TUs on top of the shared 555 => 644.
+    // jit+wasm adds 57 more => 701.
+    const expect_base: u32 = if (is_static) 553 else 555;
     const expect_total: u32 = expect_base + backend_expected + wasm_expected;
     std.debug.assert(n == expect_total);
     const expect_singular: usize = if (is_static) 0 else 3;
     std.debug.assert(singular_libs.items.len == expect_singular);
 
     // Z1 leaf Zig SIMD codec (doc/zig-strategy.md section 5.3). Built outside C/C++ TU count
-    // (`n`) so compile_commands / contract TU count remains 551.
+    // (`n`) so compile_commands / contract TU count remains 555.
     const u8a_codec_obj = b.addObject(.{
         .name = "u8a_codec",
         .root_module = b.createModule(.{
@@ -1561,8 +1565,14 @@ pub fn build(b: *std.Build) void {
         // Staged public headers, unchanged (contract section 5.9).
         b.getInstallStep().dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCore.h"), "include/ChakraCore.h").step);
         b.getInstallStep().dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCommon.h"), "include/ChakraCommon.h").step);
+        b.getInstallStep().dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCommonWindows.h"), "include/ChakraCommonWindows.h").step);
+        b.getInstallStep().dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCoreWindows.h"), "include/ChakraCoreWindows.h").step);
         b.getInstallStep().dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraDebug.h"), "include/ChakraDebug.h").step);
         b.getInstallStep().dependOn(&b.addInstallFile(b.path("lib/Common/ChakraCoreVersion.h"), "include/ChakraCoreVersion.h").step);
+        const sdk_files = sdk_metadata.addToWriteFiles(wf, .darwin);
+        b.getInstallStep().dependOn(&b.addInstallFile(sdk_files.chakracore_pc, "lib/pkgconfig/chakracore.pc").step);
+        b.getInstallStep().dependOn(&b.addInstallFile(sdk_files.nodeapi_pc, "lib/pkgconfig/chakracore-nodeapi.pc").step);
+        b.getInstallStep().dependOn(&b.addInstallFile(sdk_files.cmake_config, "lib/cmake/ChakraCore/ChakraCoreConfig.cmake").step);
         // .profile marker: names the profile whose artifacts this prefix
         // holds (asserted by check_metadata.py; non-test markers are
         // written by install_profile.py instead).
@@ -1593,12 +1603,12 @@ pub fn build(b: *std.Build) void {
             cp.addArg("--symlink=lib/libChakraCore.1.dylib=libChakraCore.1.0.0.dylib");
         }
         // Node-API provider (N1.1, N5.5): out/<side_name>/lib/libChakraNodeApi.dylib
-        // plus the vendored N-API headers at out/<side_name>/include/nodeapi/
-        // (consumer builds need both; the private host header
-        // lib/NodeApi/NodeApiHostApi.h is intentionally NOT staged).
+        // plus the vendored N-API headers and public host header at
+        // out/<side_name>/include/nodeapi/ (consumer builds need both; the
+        // private wrapper lib/NodeApi/NodeApiHostApi.h is NOT staged).
         if (prov_lib) |lib| {
             cp.addPrefixedFileArg("--map=lib/libChakraNodeApi.dylib=", lib.bin);
-            for ([_][]const u8{ "include/nodeapi/js_native_api.h", "include/nodeapi/js_native_api_types.h", "include/nodeapi/node_api.h", "include/nodeapi/node_api_types.h" }) |hdr| {
+            for ([_][]const u8{ "include/nodeapi/js_native_api.h", "include/nodeapi/js_native_api_types.h", "include/nodeapi/node_api.h", "include/nodeapi/node_api_types.h", "include/nodeapi/chakra_nodeapi_host.h" }) |hdr| {
                 cp.addPrefixedFileArg(b.fmt("--map={s}=", .{hdr}), b.path(b.fmt("include/nodeapi/{s}", .{std.fs.path.basename(hdr)})));
             }
         }
@@ -1611,8 +1621,14 @@ pub fn build(b: *std.Build) void {
         cp.addPrefixedFileArg("--map=pal/src/config.h=", config_h);
         cp.addPrefixedFileArg("--map=include/ChakraCore.h=", b.path("lib/Jsrt/ChakraCore.h"));
         cp.addPrefixedFileArg("--map=include/ChakraCommon.h=", b.path("lib/Jsrt/ChakraCommon.h"));
+        cp.addPrefixedFileArg("--map=include/ChakraCommonWindows.h=", b.path("lib/Jsrt/ChakraCommonWindows.h"));
+        cp.addPrefixedFileArg("--map=include/ChakraCoreWindows.h=", b.path("lib/Jsrt/ChakraCoreWindows.h"));
         cp.addPrefixedFileArg("--map=include/ChakraDebug.h=", b.path("lib/Jsrt/ChakraDebug.h"));
         cp.addPrefixedFileArg("--map=include/ChakraCoreVersion.h=", b.path("lib/Common/ChakraCoreVersion.h"));
+        const sdk_files = sdk_metadata.addToWriteFiles(wf, .darwin);
+        cp.addPrefixedFileArg("--map=lib/pkgconfig/chakracore.pc=", sdk_files.chakracore_pc);
+        cp.addPrefixedFileArg("--map=lib/pkgconfig/chakracore-nodeapi.pc=", sdk_files.nodeapi_pc);
+        cp.addPrefixedFileArg("--map=lib/cmake/ChakraCore/ChakraCoreConfig.cmake=", sdk_files.cmake_config);
         cp.stdio = .inherit;
         cp.has_side_effects = true;
         b.getInstallStep().dependOn(&cp.step);
@@ -1643,11 +1659,13 @@ pub fn build(b: *std.Build) void {
         prov_step_opt = prov_step;
         if (side_name == null) {
             prov_step.dependOn(&b.addInstallFile(lib.bin, "lib/libChakraNodeApi.dylib").step);
-            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h" }) |hdr| {
-                prov_step.dependOn(&b.addInstallFile(
+            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h" }) |hdr| {
+                const inst_h = b.addInstallFile(
                     b.path(b.fmt("include/nodeapi/{s}", .{hdr})),
                     b.fmt("include/nodeapi/{s}", .{hdr}),
-                ).step);
+                );
+                b.getInstallStep().dependOn(&inst_h.step);
+                prov_step.dependOn(&inst_h.step);
             }
         } else {
             prov_step.dependOn(&copy_out.?.step);
@@ -1656,7 +1674,7 @@ pub fn build(b: *std.Build) void {
 
     // Node-API exports gate (N1.6/N5.5, HIGH-5): `zig build check-nodeapi`
     // verifies libChakraNodeApi exports EXACTLY the allowlist in
-    // tools/build/nodeapi_exports.txt (full 155 napi_*/node_api_* + 6 host = 161)
+    // tools/build/nodeapi_exports.txt (full 155 napi_*/node_api_* + 7 host = 162)
     // and that the allowlist matches its generator.
     if (prov_lib) |lib| {
         const exports_gen_check = b.addSystemCommand(&.{python});
@@ -1671,7 +1689,7 @@ pub fn build(b: *std.Build) void {
         exports_check.step.dependOn(lib.step);
         exports_check.step.dependOn(&exports_gen_check.step);
         exports_check.stdio = .inherit;
-        const check_nodeapi_top = b.step("check-nodeapi", "Verify libChakraNodeApi exports exactly tools/build/nodeapi_exports.txt (full 155 + 6 = 161; not part of the default build or check)");
+        const check_nodeapi_top = b.step("check-nodeapi", "Verify libChakraNodeApi exports exactly tools/build/nodeapi_exports.txt (full 155 + 7 = 162; not part of the default build or check)");
         check_nodeapi_top.dependOn(&exports_gen_check.step);
         check_nodeapi_top.dependOn(&exports_check.step);
     }
@@ -1860,7 +1878,6 @@ pub fn build(b: *std.Build) void {
     if (profile.isJit() and profile.hasDebugFlags() and ctx.wasm) {
         const jit_wasm = b.addSystemCommand(&.{python});
         jit_wasm.addFileArg(b.path("tools/build/check_wasm_p1.py"));
-        if (!profile.isDebug()) jit_wasm.addArg("--include-simd");
         jit_wasm.addFileArg(b.path("test/runtests.py"));
         jit_wasm.addArg(b.fmt("out/{s}/bin/ch", .{side_name.?}));
         jit_wasm.addFileInput(ch.bin);
@@ -1873,7 +1890,6 @@ pub fn build(b: *std.Build) void {
         const jit_wasm_jit = b.addSystemCommand(&.{python});
         jit_wasm_jit.addFileArg(b.path("tools/build/check_wasm_p1.py"));
         jit_wasm_jit.addArg("--jit");
-        if (!profile.isDebug()) jit_wasm_jit.addArg("--include-simd");
         jit_wasm_jit.addFileArg(b.path("test/runtests.py"));
         jit_wasm_jit.addArg(b.fmt("out/{s}/bin/ch", .{side_name.?}));
         jit_wasm_jit.addFileInput(ch.bin);

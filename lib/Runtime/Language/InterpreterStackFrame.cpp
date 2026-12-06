@@ -633,6 +633,16 @@
 
 #define PROCESS_GET_ELEM_IMem_Strict(name, func) PROCESS_GET_ELEM_IMem_Strict_COMMON(name, func,)
 
+#ifdef ENABLE_SCRIPT_DEBUGGING
+#define CHECK_CPU_PROFILER_BACKEDGE(offset) \
+    if ((offset) < 0 && this->scriptContext->GetThreadContext()->IsCpuProfileSamplePending()) \
+    { \
+        this->scriptContext->GetThreadContext()->CaptureCpuProfileSample(this->scriptContext); \
+    }
+#else
+#define CHECK_CPU_PROFILER_BACKEDGE(offset)
+#endif
+
 #define PROCESS_BR(name, func) \
     case OpCode::name: \
     { \
@@ -658,6 +668,7 @@
         if (func(playout->val,GetScriptContext())) \
         { \
             ip = m_reader.SetCurrentRelativeOffset(ip, playout->RelativeJumpOffset); \
+            CHECK_CPU_PROFILER_BACKEDGE(playout->RelativeJumpOffset); \
         } \
         break; \
     }
@@ -669,6 +680,7 @@
         if (func(GetReg(playout->R1))) \
         { \
             ip = m_reader.SetCurrentRelativeOffset(ip, playout->RelativeJumpOffset); \
+            CHECK_CPU_PROFILER_BACKEDGE(playout->RelativeJumpOffset); \
         } \
         break; \
     }
@@ -682,6 +694,7 @@
         if (func(GetRegAllowStackVar(playout->R1))) \
         { \
             ip = m_reader.SetCurrentRelativeOffset(ip, playout->RelativeJumpOffset); \
+            CHECK_CPU_PROFILER_BACKEDGE(playout->RelativeJumpOffset); \
         } \
         break; \
     }
@@ -695,6 +708,7 @@
         if (func(GetReg(playout->R1), GetScriptContext())) \
         { \
             ip = m_reader.SetCurrentRelativeOffset(ip, playout->RelativeJumpOffset); \
+            CHECK_CPU_PROFILER_BACKEDGE(playout->RelativeJumpOffset); \
         } \
         break; \
     }
@@ -709,6 +723,7 @@
         if (!GetReg(playout->R1)) \
         { \
             ip = m_reader.SetCurrentRelativeOffset(ip, playout->RelativeJumpOffset); \
+            CHECK_CPU_PROFILER_BACKEDGE(playout->RelativeJumpOffset); \
         } \
         break; \
     }
@@ -722,6 +737,7 @@
         if (func(GetRegAllowStackVar(playout->R1),GetScriptContext())) \
         { \
             ip = m_reader.SetCurrentRelativeOffset(ip, playout->RelativeJumpOffset); \
+            CHECK_CPU_PROFILER_BACKEDGE(playout->RelativeJumpOffset); \
         } \
         break; \
     }
@@ -734,6 +750,7 @@
         if (func(GetReg(playout->R1), GetReg(playout->R2),GetScriptContext())) \
         { \
             ip = m_reader.SetCurrentRelativeOffset(ip, playout->RelativeJumpOffset); \
+            CHECK_CPU_PROFILER_BACKEDGE(playout->RelativeJumpOffset); \
         } \
         break; \
     }
@@ -1210,6 +1227,9 @@ namespace Js
         newInstance->paramClosure = nullptr;
         newInstance->innerScopeArray = nullptr;
         newInstance->m_asmJsBuffer = nullptr;
+#ifdef ENABLE_ASMJS
+        newInstance->m_asmJsReturn = nullptr;
+#endif
 #ifdef ENABLE_WASM
         newInstance->m_wasmMemory = nullptr;
 #endif
@@ -1225,7 +1245,11 @@ namespace Js
             !(this->executeFunction->GetHasTry() && (PHASE_OFF((Js::JITLoopBodyInTryCatchPhase), this->executeFunction))) &&
             !(this->executeFunction->GetHasFinally() && (PHASE_OFF((Js::JITLoopBodyInTryFinallyPhase), this->executeFunction))) &&
             (this->executeFunction->ForceJITLoopBody() || this->executeFunction->IsJitLoopBodyPhaseEnabled()) &&
-            !this->executeFunction->IsInDebugMode() && this->executeFunction->GetLoopHeaderArray() != nullptr;
+            !this->executeFunction->IsInDebugMode() && this->executeFunction->GetLoopHeaderArray() != nullptr
+#ifdef ENABLE_SCRIPT_DEBUGGING
+            && !newInstance->scriptContext->GetThreadContext()->IsCpuProfilerActive()
+#endif
+            ;
 #endif
 
         // Pick a version of the LoopBodyStart OpCode handlers that is hardcoded to do loop body JIT and
@@ -1762,16 +1786,18 @@ skipThunk:
         }
     }
 #elif defined(_M_ARM64) && defined(ENABLE_ASMJS)
-    Var InterpreterStackFrame::AsmJsDelayDynamicInterpreterThunk(RecyclableObject* function, CallInfo callInfo, ...)
+    // Helper holds _alloca and full ASan instrumentation so the thin outer
+    // thunk below can restore d0/s0 right before `ret` without an ASan
+    // epilogue call (`__asan_allocas_unpoison`) clobbering v0/d0/s0.
+    static _NOINLINE Var AsmJsDelayDynamicInterpreterHelper(
+        RecyclableObject* function,
+        va_list* ap,
+        uint64* outFpBits,
+        int* outFpKind)
     {
-        // ARM64 delay/interpreter entry: wasm-internal AAPCS64 call frame
-        // (ABI sections 2-3,6). Entered via the wasm->wasm I_Call jsMethod
-        // indirection (GeneratePreCallAsmJs): x0 = func object, slots 1-2 =
-        // gaps, already-unboxed args at slots 3+k (varargs after the two
-        // named params: x3..x7, then stack, every arg an 8-byte slot). No
-        // CallInfo and nothing to unbox: the wasm caller already placed
-        // the args in the unboxed layout. Same interpretation as
-        // AsmJsExternalEntryPoint's useJit==false branch.
+        *outFpBits = 0;
+        *outFpKind = 0;
+
         ScriptFunction* func = (ScriptFunction*)function;
         ScriptContext* scriptContext = func->GetScriptContext();
         AsmJsFunctionInfo* info = func->GetFunctionBody()->GetAsmJsFunctionInfo();
@@ -1796,16 +1822,13 @@ skipThunk:
         // argv image (ABI sections 2-3,6); the vararg stream on this build
         // reads that image contiguously (v0=[sp+0]=func), so wasm arg k is
         // vararg index 3+k.
-        va_list ap;
-        va_start(ap, callInfo);
-        (void)va_arg(ap, uint64); // slot 0 (func object image)
-        (void)va_arg(ap, uint64); // slot 1 (first gap)
-        (void)va_arg(ap, uint64); // slot 2 (second gap)
+        (void)va_arg(*ap, uint64); // slot 0 (func object image)
+        (void)va_arg(*ap, uint64); // slot 1 (first gap)
+        (void)va_arg(*ap, uint64); // slot 2 (second gap)
         for (uint32 k = 0; k < info->GetArgCount(); ++k)
         {
-            *(uint64*)((byte*)layout + sizeof(Js::JavascriptFunction*) + k * MachPtr) = va_arg(ap, uint64);
+            *(uint64*)((byte*)layout + sizeof(Js::JavascriptFunction*) + k * MachPtr) = va_arg(*ap, uint64);
         }
-        va_end(ap);
 
 #ifdef ENABLE_WASM
         // W7 multi-value: interpret, box N slots per WasmSignature into an
@@ -1849,6 +1872,10 @@ skipThunk:
             // caller would misread as the result (first-call garbage).
             return reinterpret_cast<Var>(ret);
         }
+        case AsmJsRetType::WasmRef:
+        {
+            return InterpreterStackFrame::AsmJsInterpreter<Var>(layout);
+        }
         case AsmJsRetType::Double:
         {
             double ret = InterpreterStackFrame::AsmJsInterpreter<double>(layout);
@@ -1856,41 +1883,25 @@ skipThunk:
             // wasm-internal callers: they read the raw f64 from d0 (ABI
             // section 3), so return it unboxed like Signed/Int64 above.
             // Box first (keeps a valid Var in x0 for any Var caller), then
-            // restore d0 explicitly: boxing does not leave the value in d0
-            // (first-call f64 NaN payloads arrived canonicalized). Mirrors
-            // the Float case restoring s0 below.
+            // restore d0 in the outer thunk epilogue.
             Var result = BoxAsmJsReturnValue(func, 0, ret, 0.0f, zeroSimd);
-#if defined(_MSC_VER)
-            // MSVC defines _M_ARM64 for ARM64 targets but supports no inline
-            // asm on ARM64, so the d0 restore below is not expressible here.
-            // Do NOT silently skip the restore (wasm-internal callers read the
-            // raw f64 from d0); this needs the B6 Windows port.
-#error "B6 port required: f64 d0 restore uses GNU inline asm, unsupported by MSVC ARM64"
-#else
-            uint64 retBits;
+            uint64 retBits = 0;
             __builtin_memcpy(&retBits, &ret, sizeof(double));
-            __asm__ volatile ("fmov d0, %x0" :: "r"(retBits));
-#endif
+            *outFpBits = retBits;
+            *outFpKind = 2;
             return result;
         }
         case AsmJsRetType::Float:
         {
             float ret = InterpreterStackFrame::AsmJsInterpreter<float>(layout);
             // The asm.js ABI returns f32 in s0: the wasm-internal caller
-            // reads s0 after this thunk returns. BoxAsmJsReturnValue leaves
-            // d0 = (double)ret and s0 = 0 in its exit state -- restore s0.
+            // reads s0 after this thunk returns. Box first, then restore s0
+            // in the outer thunk epilogue.
             Var result = BoxAsmJsReturnValue(func, 0, 0.0, ret, zeroSimd);
-#if defined(_MSC_VER)
-            // MSVC defines _M_ARM64 for ARM64 targets but supports no inline
-            // asm on ARM64, so the s0 restore below is not expressible here.
-            // Do NOT silently skip the restore (wasm-internal callers read the
-            // raw f32 from s0); this needs the B6 Windows port.
-#error "B6 port required: f32 s0 restore uses GNU inline asm, unsupported by MSVC ARM64"
-#else
-            uint32 retBits;
+            uint32 retBits = 0;
             __builtin_memcpy(&retBits, &ret, sizeof(float));
-            __asm__ volatile ("fmov s0, %w0" :: "r"(retBits));
-#endif
+            *outFpBits = (uint64)retBits;
+            *outFpKind = 1;
             return result;
         }
         default:
@@ -1898,6 +1909,47 @@ skipThunk:
             JavascriptError::ThrowTypeError(scriptContext, WASMERR_InvalidTypeConversion);
             return nullptr;
         }
+    }
+
+#if defined(__clang__) && defined(__has_feature)
+#if __has_feature(address_sanitizer)
+    __attribute__((no_sanitize("address")))
+#endif
+#endif
+    Var InterpreterStackFrame::AsmJsDelayDynamicInterpreterThunk(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        // ARM64 delay/interpreter entry: wasm-internal AAPCS64 call frame
+        // (ABI sections 2-3,6). Entered via the wasm->wasm I_Call jsMethod
+        // indirection (GeneratePreCallAsmJs): x0 = func object, slots 1-2 =
+        // gaps, already-unboxed args at slots 3+k. No CallInfo and nothing
+        // to unbox: the wasm caller already placed the args in the unboxed
+        // layout. Delegate _alloca + dispatch to the sanitized helper so
+        // no epilogue call runs between restoring d0/s0 and `ret`.
+        va_list ap;
+        va_start(ap, callInfo);
+        uint64 fpBits = 0;
+        int fpKind = 0;
+        Var result = AsmJsDelayDynamicInterpreterHelper(function, &ap, &fpBits, &fpKind);
+        va_end(ap);
+
+#if defined(_MSC_VER)
+        // MSVC defines _M_ARM64 for ARM64 targets but supports no inline
+        // asm on ARM64, so the d0/s0 restore below is not expressible here.
+        // Do NOT silently skip the restore (wasm-internal callers read the
+        // raw f64/f32 from d0/s0); this needs the B6 Windows port.
+#error "B6 port required: f64/f32 d0/s0 restore uses GNU inline asm, unsupported by MSVC ARM64"
+#else
+        if (fpKind == 2)
+        {
+            __asm__ volatile ("fmov d0, %x0" :: "r"(fpBits));
+        }
+        else if (fpKind == 1)
+        {
+            uint32 f32Bits = (uint32)fpBits;
+            __asm__ volatile ("fmov s0, %w0" :: "r"(f32Bits));
+        }
+#endif
+        return result;
     }
 #elif !defined(_M_AMD64)
     Var InterpreterStackFrame::AsmJsDelayDynamicInterpreterThunk(RecyclableObject* function, CallInfo callInfo, ...)
@@ -2326,6 +2378,9 @@ skipThunk:
 
             newInstance->m_reader.Create(executeFunction);
         }
+#ifdef ENABLE_ASMJS
+        newInstance->m_asmJsReturn = asmJsReturn;
+#endif
         //
         // Execute the function's byte-code, returning the return-value:
         // - Mark that the function is current executing and may not be modified.
@@ -2378,13 +2433,16 @@ skipThunk:
 #endif
 
 #ifdef ENABLE_ASMJS
-        if (isAsmJs)
+        if (isAsmJs && asmJsReturn->tailCallTarget == nullptr)
         {
             asmJsReturn->i = newInstance->GetRegRawInt(0);
             asmJsReturn->l = newInstance->GetRegRawInt64(0);
             asmJsReturn->d = newInstance->GetRegRawDouble(0);
             asmJsReturn->f = newInstance->GetRegRawFloat(0);
             asmJsReturn->simd = newInstance->GetRegRawSimd(0);
+            asmJsReturn->ref = (function->GetFunctionBody()->GetAsmJsFunctionInfo()->GetTypedSlotInfo(WAsmJs::REF)->constCount > 0)
+                ? newInstance->GetRegRawRef(0)
+                : nullptr;
             // W7 multi-value: copy return slots 0..N-1 (result k in slot k of
             // its per-type space) as raw 8B bits for per-slot boxing.
             if (asmJsReturn->multiRet != nullptr && asmJsReturn->multiRetCount > 0)
@@ -2420,6 +2478,10 @@ skipThunk:
                         __builtin_memcpy(&bits, &v, sizeof(double));
                         break;
                     }
+                    case Wasm::WasmTypes::FuncRef:
+                    case Wasm::WasmTypes::ExternRef:
+                        bits = (uint64)(uintptr_t)newInstance->GetRegRawRef((Js::RegSlot)k);
+                        break;
                     default:
                         bits = 0;
                         break;
@@ -2447,6 +2509,127 @@ skipThunk:
 
 #ifdef ENABLE_ASMJS
 
+    // Ownership & reentrancy record (doc/memory-management.md section 3):
+    // - Resource / creation call / source location:
+    //   1) `inlineArgs[TailCallInlineArgSlots]` (64 Vars = 512 B): stack-local
+    //      fast-path buffer on RunAsmJsInterpreterTrampoline's C++ stack frame.
+    //   2) `heapArgsRoot` (`Field(Var)*`): Recycler-allocated overflow buffer
+    //      created via `RecyclerNewArrayZ(scriptContext->GetRecycler(), Field(Var), argSlots)`
+    //      in `OP_I_WasmTailCall` when a tail call requires >64 Var slots.
+    // - Domain and allocator instance:
+    //   * `inlineArgs`: C++ stack (synchronous scratch, conservatively scanned
+    //     by `Recycler::ScanStack`). Never written through `WriteBarrierPtr`.
+    //   * `heapArgsRoot`: `ScriptContext->GetRecycler()` non-leaf `Field(Var)`
+    //     array (conservatively rooted via both `heapArgsRoot` and
+    //     `asmJsReturn->tailCallHeapBuf`, precisely traced by Recycler for
+    //     future W2.6 REF arguments, written via `Field(Var)` write barriers).
+    // - Physical allocation descriptor vs logical length:
+    //   * Explicit backing provenance: `tailCallInlineBuf` (fixed 64 slots) vs
+    //     `tailCallHeapBuf` (`tailCallHeapCapacitySlots` slots) + explicit
+    //     `tailCallBufIsRecycler` flag; logical count is `tailCallArgSlots`;
+    //     `tailCallInlineUsedSlots` / `tailCallHeapUsedSlots` track high-water
+    //     usage and zero all unused trailing slots across hops so no stale
+    //     values or refs remain pinned.
+    // - Owner / transfer / aliases:
+    //   * Owned exclusively by this `RunAsmJsInterpreterTrampoline` call frame;
+    //     never retained on the heap or published to async jobs. Each hop passes
+    //     a synchronous `ArgumentReader` view into the active buffer.
+    // - Borrow invalidation & `_alloca` invariant:
+    //   * `InterpreterHelper` is `_NOINLINE`, so its per-frame
+    //     `_alloca(varSizeInBytes)` is reclaimed completely on every return
+    //     before the next hop executes (strict O(1) stack).
+    //   * `asmJsReturn->multiRet` / `multiRetCount` persist unchanged across
+    //     all hops; only the terminal non-tail-calling frame writes returns.
+    // - Potential user-code or reentrancy points:
+    //   * `WasmLibrary::EnsureWasmEntrypoint` (lazy compile / GC),
+    //     `CheckScriptInterrupt` every 1024 hops, and tail-calling a JS import
+    //     (`ImportThunk`, which may re-enter WASM, grow memory, trigger GC, or
+    //     throw). All trampoline state is per-call stack-local, so nested and
+    //     reentrant calls use independent trampolines.
+    // - Thread / context: script thread only, within active `ThreadContext`.
+    // - Release on success, trap, exception, OOM, abort:
+    //   * Normal return or C++/JS exception unwinds `InterpreterHelper`
+    //     (`PushPopFrameHelper`, `AutoRestore`, `EndExecution`,
+    //     `ReleaseInterpreterArena`) and pops `inlineArgs` + `heapArgsRoot`
+    //     from the C++ stack; any overflow `Field(Var)` array becomes
+    //     unreachable and is reclaimed by Recycler with zero native leaks.
+    // - Capacity / exhaustion bound:
+    //   * `argSlots` is bounded by WASM parameter limits (`ArgByteSize / sizeof(Var) + 1`,
+    //     checked via `ArgSlotMath`); Recycler OOM throws controlled OOM.
+    void InterpreterStackFrame::RunAsmJsInterpreterTrampoline(
+        ScriptFunction* function,
+        ArgumentReader args,
+        void* returnAddress,
+        void* addressOfReturnAddress,
+        AsmJsReturnStruct* asmJsReturn)
+    {
+        Var inlineArgs[TailCallInlineArgSlots] = {};
+        Field(Var)* heapArgsRoot = nullptr;
+
+        asmJsReturn->tailCallTarget = nullptr;
+        asmJsReturn->tailCallInlineBuf = inlineArgs;
+        asmJsReturn->tailCallHeapBuf = nullptr;
+        asmJsReturn->tailCallHeapCapacitySlots = 0;
+        asmJsReturn->tailCallInlineUsedSlots = 0;
+        asmJsReturn->tailCallHeapUsedSlots = 0;
+        asmJsReturn->tailCallArgSlots = 0;
+        asmJsReturn->tailCallBufIsRecycler = false;
+        asmJsReturn->isTailCallHop = false;
+
+        ScriptFunction* curFunc = function;
+        CallInfo curCallInfo = args.Info;
+        Var* curArgValues = args.Values;
+        uint32 hopCount = 0;
+
+        for (;;)
+        {
+            ArgumentReader curArgs(&curCallInfo, curArgValues);
+            InterpreterHelper(curFunc, curArgs, returnAddress, addressOfReturnAddress, asmJsReturn);
+
+            ScriptFunction* nextFunc = asmJsReturn->tailCallTarget;
+            if (nextFunc == nullptr)
+            {
+                break;
+            }
+            asmJsReturn->tailCallTarget = nullptr;
+            heapArgsRoot = asmJsReturn->tailCallHeapBuf;
+
+            // Poll script/thread interrupt every 1024 hops so infinite tail
+            // recursion honors host interrupts without growing the native stack.
+            ++hopCount;
+            if ((hopCount & 0x3FF) == 0)
+            {
+                nextFunc->GetScriptContext()->GetThreadContext()->CheckScriptInterrupt();
+            }
+
+#if ENABLE_PROFILE_INFO
+            nextFunc->GetFunctionBody()->EnsureDynamicProfileInfo();
+#endif
+
+            AsmJsFunctionInfo* nextInfo = nextFunc->GetFunctionBody()->GetAsmJsFunctionInfo();
+            Assert(nextInfo != nullptr);
+            ArgSlot nextNbArgs = ArgSlotMath::Add(nextInfo->GetArgCount(), 1);
+            curCallInfo = CallInfo(CallFlags_Value, nextNbArgs);
+            Var* activeBuf = asmJsReturn->tailCallBufIsRecycler
+                ? reinterpret_cast<Var*>(heapArgsRoot)
+                : inlineArgs;
+            // AsmJsCallStackLayout::args starts at slot 1 (slot 0 is functionObject).
+            curArgValues = activeBuf + 1;
+            curFunc = nextFunc;
+            asmJsReturn->isTailCallHop = true;
+        }
+
+        Unused(heapArgsRoot);
+        asmJsReturn->tailCallInlineBuf = nullptr;
+        asmJsReturn->tailCallHeapBuf = nullptr;
+        asmJsReturn->tailCallHeapCapacitySlots = 0;
+        asmJsReturn->tailCallInlineUsedSlots = 0;
+        asmJsReturn->tailCallHeapUsedSlots = 0;
+        asmJsReturn->tailCallArgSlots = 0;
+        asmJsReturn->tailCallBufIsRecycler = false;
+        asmJsReturn->isTailCallHop = false;
+    }
+
 #if _M_IX86
     void InterpreterStackFrame::AsmJsInterpreter(AsmJsCallStackLayout* stack, byte* retDst)
     {
@@ -2461,8 +2644,8 @@ skipThunk:
 #if ENABLE_PROFILE_INFO
         function->GetFunctionBody()->EnsureDynamicProfileInfo();
 #endif
-        AsmJsReturnStruct asmJsReturn = { 0 };
-        InterpreterHelper(function, args, returnAddress, addressOfReturnAddress, &asmJsReturn);
+        AsmJsReturnStruct asmJsReturn = {};
+        RunAsmJsInterpreterTrampoline(function, args, returnAddress, addressOfReturnAddress, &asmJsReturn);
 
         //Handle return value
         AsmJsRetType::Which retType = (AsmJsRetType::Which) GetRetType(function);
@@ -2501,6 +2684,9 @@ skipThunk:
         case AsmJsRetType::Int64:
             *(int64*)retDst = asmJsReturn.l;
             break;
+        case AsmJsRetType::WasmRef:
+            *(Var*)retDst = asmJsReturn.ref;
+            break;
         default:
             Assume(false);
         }
@@ -2511,6 +2697,7 @@ skipThunk:
     typedef float(*AsmJsInterpreterFloatEP)(AsmJsCallStackLayout*, void *);
     typedef int(*AsmJsInterpreterIntEP)(AsmJsCallStackLayout*, void *);
     typedef int64(*AsmJsInterpreterInt64EP)(AsmJsCallStackLayout*, void *);
+    typedef Var(*AsmJsInterpreterVarEP)(AsmJsCallStackLayout*, void *);
 
     void * InterpreterStackFrame::GetAsmJsInterpreterEntryPoint(AsmJsCallStackLayout* stack)
     {
@@ -2539,8 +2726,14 @@ skipThunk:
             entryPoint = (void*)(AsmJsInterpreterInt64EP)Js::InterpreterStackFrame::AsmJsInterpreter < int64 >;
             break;
         }
+        case Js::AsmJsRetType::WasmRef:
+        {
+            entryPoint = (void*)(AsmJsInterpreterVarEP)Js::InterpreterStackFrame::AsmJsInterpreter < Var >;
+            break;
+        }
 #ifdef ENABLE_WASM_SIMD
         case Js::AsmJsRetType::Int32x4:
+        case Js::AsmJsRetType::Int64x2:
         case Js::AsmJsRetType::Bool32x4:
         case Js::AsmJsRetType::Bool16x8:
         case Js::AsmJsRetType::Bool8x16:
@@ -2582,8 +2775,8 @@ skipThunk:
         void* returnAddress = _ReturnAddress();
         void* addressOfReturnAddress = _AddressOfReturnAddress();
         function->GetFunctionBody()->EnsureDynamicProfileInfo();
-        AsmJsReturnStruct asmJsReturn = { 0 };
-        InterpreterHelper(function, args, returnAddress, addressOfReturnAddress, &asmJsReturn);
+        AsmJsReturnStruct asmJsReturn = {};
+        RunAsmJsInterpreterTrampoline(function, args, returnAddress, addressOfReturnAddress, &asmJsReturn);
 
         return asmJsReturn.GetRetVal<T>();
     }
@@ -2602,10 +2795,10 @@ skipThunk:
         void* returnAddress = _ReturnAddress();
         void* addressOfReturnAddress = _AddressOfReturnAddress();
         function->GetFunctionBody()->EnsureDynamicProfileInfo();
-        AsmJsReturnStruct asmJsReturn = { 0 };
+        AsmJsReturnStruct asmJsReturn = {};
         asmJsReturn.multiRet = outRet;
         asmJsReturn.multiRetCount = resultCount;
-        InterpreterHelper(function, args, returnAddress, addressOfReturnAddress, &asmJsReturn);
+        RunAsmJsInterpreterTrampoline(function, args, returnAddress, addressOfReturnAddress, &asmJsReturn);
     }
 
 #if defined(_M_X64)
@@ -2670,9 +2863,39 @@ skipThunk:
         OP_SetOutAsmDb(outRegisterID, (double)val);
     }
 
+    inline void InterpreterStackFrame::OP_SetOutAsmLong(RegSlot outRegisterID, int64 val)
+    {
+        Assert(m_outParams + outRegisterID < m_outSp);
+        m_outParams[outRegisterID] = JavascriptBigInt::CreateFromInt64(val, scriptContext);
+    }
+
+    inline void InterpreterStackFrame::OP_SetOutAsmRef(RegSlot outRegisterID, Var val)
+    {
+        Assert(m_outParams + outRegisterID < m_outSp);
+#ifdef ENABLE_WASM
+        m_outParams[outRegisterID] = WebAssembly::FromWebAssemblyRefValue(val, scriptContext);
+#else
+        Unused(val);
+        Assert(UNREACHED);
+#endif
+    }
+
+    int64 InterpreterStackFrame::OP_Conv_VTL(Var val, ScriptContext* ctx)
+    {
+        int64 result = 0;
+        BEGIN_SAFE_REENTRANT_REGION(ctx->GetThreadContext())
+        {
+            JavascriptBigInt* bigInt = JavascriptConversion::ToBigInt(val, ctx);
+            result = static_cast<int64>(bigInt->ToUInt64Low());
+        }
+        END_SAFE_REENTRANT_REGION
+        return result;
+    }
+
     inline void InterpreterStackFrame::OP_I_SetOutAsmFlt(RegSlot outRegisterID, float val)
     {
         Assert(m_outParams + outRegisterID < m_outSp);
+        m_outParams[outRegisterID] = nullptr;
         *(float*)(&(m_outParams[outRegisterID])) = val;
     }
 
@@ -2685,6 +2908,7 @@ skipThunk:
     inline void InterpreterStackFrame::OP_I_SetOutAsmInt(RegSlot outRegisterID, int val)
     {
         Assert(m_outParams + outRegisterID < m_outSp);
+        m_outParams[outRegisterID] = nullptr;
         *(int*)(&(m_outParams[outRegisterID])) = val;
     }
 
@@ -2698,6 +2922,12 @@ skipThunk:
     {
         Assert(m_outParams + outRegisterID < m_outSp);
         *(AsmJsSIMDValue*)(&(m_outParams[outRegisterID])) = val;
+    }
+
+    inline void InterpreterStackFrame::OP_I_SetOutAsmRef(RegSlot outRegisterID, Var val)
+    {
+        Assert(m_outParams + outRegisterID < m_outSp);
+        m_outParams[outRegisterID] = val;
     }
 
     template<int type, bool toJs>
@@ -3325,8 +3555,9 @@ skipThunk:
             case WAsmJs::FLOAT32: m_localFloatSlots = (float*)destination; break;
             case WAsmJs::FLOAT64: m_localDoubleSlots = (double*)destination; break;
             case WAsmJs::SIMD:    m_localSimdSlots = (AsmJsSIMDValue*)destination; break;
+            case WAsmJs::REF:     m_localRefSlots = (Var*)destination; break;
             default:
-                CompileAssert(WAsmJs::SIMD == WAsmJs::LastType);
+                CompileAssert(WAsmJs::REF == WAsmJs::LastType);
                 Assert(false);
                 break;
             }
@@ -3362,6 +3593,17 @@ skipThunk:
         m_localSlots[AsmJsFunctionMemory::ArraySizeRegister] = 0; // do not cache ArraySize in the interpreter
         m_localSlots[AsmJsFunctionMemory::ScriptContextBufferRegister] = functionBody->GetScriptContext();
 
+        // GC invariant (doc/memory-management.md): strictly zero-initialize all REF
+        // slots (return, param, local, temp) to nullptr before any GC safepoint.
+        {
+            const auto refTypeInfo = info->GetTypedSlotInfo(WAsmJs::REF);
+            const uint32 totalRefSlots = refTypeInfo->constCount + refTypeInfo->varCount + refTypeInfo->tmpCount;
+            if (totalRefSlots > 0)
+            {
+                memset(m_localRefSlots, 0, totalRefSlots * sizeof(Var));
+            }
+        }
+
         int* intArg = m_localIntSlots + info->GetTypedSlotInfo(WAsmJs::INT32)->constCount;
         int64* int64Arg = m_localInt64Slots + info->GetTypedSlotInfo(WAsmJs::INT64)->constCount;
         double* doubleArg = m_localDoubleSlots + info->GetTypedSlotInfo(WAsmJs::FLOAT64)->constCount;
@@ -3369,10 +3611,12 @@ skipThunk:
 #ifdef ENABLE_WASM_SIMD
         AsmJsSIMDValue* simdArg = m_localSimdSlots + info->GetTypedSlotInfo(WAsmJs::SIMD)->constCount;
 #endif
+        Var* refArg = m_localRefSlots + info->GetTypedSlotInfo(WAsmJs::REF)->constCount;
         // Move the arguments to the right location
         ArgSlot argCount = info->GetArgCount();
 
 #if _M_X64 && _WIN32
+        const bool useWin64FloatSpill = (m_asmJsReturn == nullptr || !m_asmJsReturn->isTailCallHop);
         uint homingAreaSize = 0;
 #endif
 
@@ -3393,8 +3637,8 @@ skipThunk:
         {
 #if _M_X64 && _WIN32
             // 3rd Argument should be at the end of the homing area.
-            Assert(i != 3 || argAddress == (uintptr_t)m_inParams + homingAreaSize);
-            if (i < 3)
+            Assert(!useWin64FloatSpill || i != 3 || argAddress == (uintptr_t)m_inParams + homingAreaSize);
+            if (useWin64FloatSpill && i < 3)
             {
                 // for x64 we spill the first 3 floating point args below the rest of the arguments on the stack
                 // m_inParams will be from DynamicInterpreterThunk's frame. Floats are in InterpreterAsmThunk's frame. Stack will be set up like so:
@@ -3462,6 +3706,12 @@ skipThunk:
                     }
 #endif
                     ++doubleArg;
+                    homingAreaSize += MachPtr;
+                }
+                else if (info->GetArgType(i).isRef())
+                {
+                    *refArg = *(Var*)argAddress;
+                    ++refArg;
                     homingAreaSize += MachPtr;
                 }
                 else
@@ -3547,6 +3797,12 @@ skipThunk:
                     argAddress += sizeof(AsmJsSIMDValue);
                 }
 #endif
+                else if (info->GetArgType(i).isRef())
+                {
+                    *refArg = *(Var*)argAddress;
+                    ++refArg;
+                    argAddress += sizeof(Var);
+                }
                 else
                 {
                     AssertMsg(UNREACHED, "Invalid function arg type.");
@@ -3755,6 +4011,9 @@ skipThunk:
                         break;
                     case AsmJsRetType::Double:
                         Output::Print(_u(" = %.4f"), m_localDoubleSlots[0]);
+                        break;
+                    case AsmJsRetType::WasmRef:
+                        Output::Print(_u(" = %p"), m_localRefSlots[0]);
                         break;
                     default:
                         break;
@@ -4133,6 +4392,9 @@ skipThunk:
         ScriptFunction* function = (ScriptFunction*)OP_CallGetFunc(target);
         return OP_CallAsmInternalCommon(function, returnReg);
     }
+#if defined(_M_X64) && defined(ENABLE_WASM_SIMD)
+    extern "C" __m128 amd64_CallAsmJsFunctionSimd(RecyclableObject *function, JavascriptMethod entryPoint, Var *argv, uint argsSize, byte *reg);
+#endif
     void InterpreterStackFrame::OP_CallAsmInternalCommon(ScriptFunction* function, RegSlot returnReg)
     {
         AsmJsScriptFunction* scriptFunc = VarTo<AsmJsScriptFunction>(function);
@@ -4181,9 +4443,17 @@ skipThunk:
         case AsmJsRetType::Float:
             m_localFloatSlots[returnReg] = JavascriptFunction::CallAsmJsFunction<float>(function, jsMethod, m_outParams, alignedArgsSize, reg);
             break;
+        case AsmJsRetType::WasmRef:
+#if defined(_M_X64)
+            m_localRefSlots[returnReg] = (Var)(intptr_t)JavascriptFunction::CallAsmJsFunction<int64>(function, jsMethod, m_outParams, alignedArgsSize, reg);
+#else
+            m_localRefSlots[returnReg] = JavascriptFunction::CallAsmJsFunction<Var>(function, jsMethod, m_outParams, alignedArgsSize, reg);
+#endif
+            break;
 #ifdef ENABLE_WASM_SIMD
         case AsmJsRetType::Float32x4:
         case AsmJsRetType::Int32x4:
+        case AsmJsRetType::Int64x2:
         case AsmJsRetType::Bool32x4:
         case AsmJsRetType::Bool16x8:
         case AsmJsRetType::Bool8x16:
@@ -4193,26 +4463,17 @@ skipThunk:
         case AsmJsRetType::Uint32x4:
         case AsmJsRetType::Uint16x8:
         case AsmJsRetType::Uint8x16:
-#if _WIN32 //WASM.SIMD ToDo: Enable thunk for Xplat
-#if _M_X64
-#if !defined(__clang__)
+#if defined(_M_X64)
+        {
             X86SIMDValue simdVal;
-            simdVal.m128_value = JavascriptFunction::CallAsmJsFunction<__m128>(function, jsMethod, m_outParams, alignedArgsSize, reg);
+            simdVal.m128_value = amd64_CallAsmJsFunctionSimd(function, jsMethod, m_outParams, alignedArgsSize, reg);
             m_localSimdSlots[returnReg] = X86SIMDValue::ToSIMDValue(simdVal);
-#else
-            AssertOrFailFastMsg(false, "This particular path causes linking issues in clang on windows; potential difference in name mangling?");
-#endif // !defined(__clang__)
-#else
-            m_localSimdSlots[returnReg] = JavascriptFunction::CallAsmJsFunction<AsmJsSIMDValue>(function, jsMethod, m_outParams, alignedArgsSize, reg);
-#endif // _M_X64
-#elif defined(_M_ARM64)
-            // W8 (interpreter-first): ARM64 SIMD internal calls store via
-            // the portable path (interpreter). Linux x64 intentionally
-            // untouched (D6: x64 identical; the latent drop stays a
-            // follow-up).
-            m_localSimdSlots[returnReg] = JavascriptFunction::CallAsmJsFunction<AsmJsSIMDValue>(function, jsMethod, m_outParams, alignedArgsSize, reg);
-#endif // _WIN32 / _M_ARM64
             break;
+        }
+#else
+            m_localSimdSlots[returnReg] = JavascriptFunction::CallAsmJsFunction<AsmJsSIMDValue>(function, jsMethod, m_outParams, alignedArgsSize, reg);
+            break;
+#endif
 #endif // ENABLE_WASM_SIMD
         default:
             Assume(UNREACHED);
@@ -4222,6 +4483,364 @@ skipThunk:
         PopOut(nVarToPop);
 
         Assert(function);
+    }
+
+    void InterpreterStackFrame::OP_CallAsmInternalMulti(RegSlot funcReg, uint32 callSiteIndex)
+    {
+#if defined(ENABLE_WASM) && (_M_X64 || _M_ARM64)
+        // Ownership / reentrancy record (doc/memory-management.md):
+        // - Allocation domain: retBuf is stack-allocated via _alloca in this
+        //   frame (after PROBE_STACK_CALL covers alignedArgsSize + retBufSize +
+        //   MinStackDefault), consumed before returning, and never heap-retained.
+        // - m_outParams belongs to this InterpreterStackFrame's C++ stack frame
+        //   (pushed by I_StartCall, popped by PopOut on normal return; exceptions
+        //   unwind the entire InterpreterHelper frame).
+        // - Nested and recursive multi-value calls each run in distinct C++
+        //   stack frames with independent m_outParams and retBuf buffers.
+        // - Callee may invoke reentrant JS imports (GC / memory.grow); linear
+        //   memory accesses dynamically reload GetWebAssemblyMemory()->GetBuffer(),
+        //   and m_local*Slots point into this stack frame (never moved by GC).
+        Var target = GetRegRawPtr(funcReg);
+        ScriptFunction* function = (ScriptFunction*)OP_CallGetFunc(target);
+        AsmJsScriptFunction* scriptFunc = VarTo<AsmJsScriptFunction>(function);
+        if (function->GetFunctionBody()->IsWasmFunction())
+        {
+            JavascriptMethod next = WasmLibrary::EnsureWasmEntrypoint(function);
+            if (next == WasmLibrary::WasmLazyTrapCallback)
+            {
+                WasmLibrary::WasmLazyTrapCallback(function, CallInfo());
+                Assert(UNREACHED);
+                return;
+            }
+        }
+
+        AsmJsFunctionInfo* callerAsmInfo = m_functionBody->GetAsmJsFunctionInfo();
+        const AsmJsFunctionInfo::WasmMultiRetCallSite& callSite = callerAsmInfo->GetMultiRetCallSite(callSiteIndex);
+        AsmJsFunctionInfo* calleeAsmInfo = scriptFunc->GetFunctionBody()->GetAsmJsFunctionInfo();
+        const Wasm::WasmSignature* calleeSig = calleeAsmInfo->GetWasmSignature();
+        AssertOrFailFast(calleeSig != nullptr && calleeSig->IsMultiValue());
+        AssertOrFailFast(calleeSig->GetResultCount() == callSite.resultCount);
+
+        const uint alignedArgsSize = ::Math::Align<uint32>(calleeAsmInfo->GetArgByteSize(), 16);
+        const size_t retBufSize = GetWasmMultiRetBufSize(calleeSig);
+        size_t probeSize = static_cast<size_t>(alignedArgsSize) + Js::Constants::MinStackDefault;
+        if (retBufSize > SIZE_MAX - probeSize)
+        {
+            probeSize = SIZE_MAX;
+        }
+        else
+        {
+            probeSize += retBufSize;
+        }
+        PROBE_STACK_CALL(function->GetScriptContext(), function, probeSize);
+
+        uint64* retBuf = (uint64*)_alloca(retBufSize);
+        AsmJsCallStackLayout* layout = (AsmJsCallStackLayout*)m_outParams;
+        layout->functionObject = function;
+        InterpreterStackFrame::AsmJsInterpreterMulti(layout, retBuf);
+
+        const RegSlot* dstRegs = callerAsmInfo->GetMultiRetDstRegs(callSite);
+        for (uint32 k = 0; k < callSite.resultCount; ++k)
+        {
+            const uint64 raw = retBuf[k];
+            const RegSlot dst = dstRegs[k];
+            switch (calleeSig->GetResult(k))
+            {
+            case Wasm::WasmTypes::I32:
+                m_localIntSlots[dst] = (int32)raw;
+                break;
+            case Wasm::WasmTypes::I64:
+                m_localInt64Slots[dst] = (int64)raw;
+                break;
+            case Wasm::WasmTypes::F32:
+            {
+                float f = 0.0f;
+                const uint32 bits32 = (uint32)raw;
+                __builtin_memcpy(&f, &bits32, sizeof(float));
+                m_localFloatSlots[dst] = f;
+                break;
+            }
+            case Wasm::WasmTypes::F64:
+            {
+                double d = 0.0;
+                __builtin_memcpy(&d, &raw, sizeof(double));
+                m_localDoubleSlots[dst] = d;
+                break;
+            }
+            case Wasm::WasmTypes::FuncRef:
+            case Wasm::WasmTypes::ExternRef:
+                m_localRefSlots[dst] = (Var)(uintptr_t)raw;
+                break;
+            default:
+                JavascriptError::ThrowWebAssemblyRuntimeError(scriptContext, WASMERR_ExecutionNotSupported);
+                break;
+            }
+        }
+
+        const ArgSlot nVarToPop = (calleeAsmInfo->GetArgByteSize() / sizeof(Var)) + 1;
+        PopOut(nVarToPop);
+
+        Assert(function);
+#else
+        Unused(funcReg);
+        Unused(callSiteIndex);
+        JavascriptError::ThrowWebAssemblyRuntimeError(scriptContext, WASMERR_ExecutionNotSupported);
+#endif
+    }
+
+    template <class T>
+    void InterpreterStackFrame::OP_UnpackMultiRet(const unaligned T* playout)
+    {
+#if defined(ENABLE_WASM) && (_M_X64 || _M_ARM64)
+        // Ownership & reentrancy record (doc/memory-management.md):
+        // - Allocation domain:
+        //   * `collected` is a Recycler-managed Field(Var) array allocated via
+        //     RecyclerNewArrayZ(recycler, Field(Var), resultCount), rooted on
+        //     the conservatively-scanned C++ stack so all yielded JS Vars stay
+        //     live across subsequent iterator steps, IteratorClose, coercions,
+        //     and GC cycles.
+        //   * `unboxed` is a stack-local uint64 buffer allocated via _alloca
+        //     after PROBE_STACK_CALL(retBufSize + MinStackDefault), never
+        //     retained on the heap.
+        // - Reentrancy boundary:
+        //   * GetIterator, DoIteratorStepAndValue (calling IteratorClose on
+        //     over-length or handler throw), and ToInt32/ToNumber coercions
+        //     all execute arbitrary JS inside BEGIN_SAFE_REENTRANT_REGION.
+        //   * Reentrant JS may trigger GC, throw, reenter WASM, or call
+        //     memory.grow (replacing WebAssemblyMemory::m_buffer). No raw
+        //     linear-memory pointer is cached across this call: interpreter
+        //     memory ops dynamically reload GetWebAssemblyMemory()->GetBuffer(),
+        //     and callers of multi-value functions stay interpreted.
+        //   * Unboxed results commit to m_local*Slots only after all iterator
+        //     steps and conversions succeed.
+        // - Thread / context: script thread only, within caller's ScriptContext.
+        Var retVal = GetRegRawPtr(playout->R0);
+        AsmJsFunctionInfo* callerAsmInfo = m_functionBody->GetAsmJsFunctionInfo();
+        const AsmJsFunctionInfo::WasmMultiRetCallSite& callSite = callerAsmInfo->GetMultiRetCallSite((uint32)playout->C1);
+        const Wasm::WasmSignature* sig = &m_signatures[callSite.signatureId];
+        AssertOrFailFast(sig != nullptr && sig->IsMultiValue());
+        AssertOrFailFast(sig->GetResultCount() == callSite.resultCount);
+
+        const uint32 resultCount = callSite.resultCount;
+        const size_t retBufSize = GetWasmMultiRetBufSize(sig);
+        size_t probeSize = Js::Constants::MinStackDefault;
+        if (retBufSize > SIZE_MAX - probeSize)
+        {
+            probeSize = SIZE_MAX;
+        }
+        else
+        {
+            probeSize += retBufSize;
+        }
+        PROBE_STACK_CALL(scriptContext, this->function, probeSize);
+        uint64* unboxed = (uint64*)_alloca(retBufSize);
+
+        Field(Var)* collected = RecyclerNewArrayZ(scriptContext->GetRecycler(), Field(Var), resultCount);
+        uint32 count = 0;
+
+        BEGIN_SAFE_REENTRANT_REGION(scriptContext->GetThreadContext())
+        {
+            RecyclableObject* iterator = JavascriptOperators::GetIterator(retVal, scriptContext);
+            JavascriptOperators::DoIteratorStepAndValue(iterator, scriptContext, [&](Var nextItem)
+            {
+                if (count >= resultCount)
+                {
+                    JavascriptError::ThrowTypeError(scriptContext, WASMERR_InvalidTypeConversion);
+                }
+                collected[count] = nextItem;
+                ++count;
+            });
+
+            if (count != resultCount)
+            {
+                JavascriptError::ThrowTypeError(scriptContext, WASMERR_InvalidTypeConversion);
+            }
+
+            for (uint32 k = 0; k < resultCount; ++k)
+            {
+                Var elem = collected[k];
+                const Wasm::WasmTypes::WasmType resType = sig->GetResult(k);
+                switch (resType)
+                {
+                case Wasm::WasmTypes::I32:
+                {
+                    int32 v = JavascriptMath::ToInt32(elem, scriptContext);
+                    unboxed[k] = (uint64)(int64)v;
+                    break;
+                }
+                case Wasm::WasmTypes::F32:
+                {
+                    float v = (float)JavascriptConversion::ToNumber(elem, scriptContext);
+                    uint32 bits32 = 0;
+                    __builtin_memcpy(&bits32, &v, sizeof(float));
+                    unboxed[k] = (uint64)bits32;
+                    break;
+                }
+                case Wasm::WasmTypes::F64:
+                {
+                    double v = JavascriptConversion::ToNumber(elem, scriptContext);
+                    uint64 bits64 = 0;
+                    __builtin_memcpy(&bits64, &v, sizeof(double));
+                    unboxed[k] = bits64;
+                    break;
+                }
+                case Wasm::WasmTypes::I64:
+                {
+                    JavascriptBigInt* bigInt = JavascriptConversion::ToBigInt(elem, scriptContext);
+                    unboxed[k] = bigInt->ToUInt64Low();
+                    break;
+                }
+                case Wasm::WasmTypes::FuncRef:
+                case Wasm::WasmTypes::ExternRef:
+                {
+                    Var refVal = WebAssembly::ToWebAssemblyRefValue(elem, resType, scriptContext);
+                    unboxed[k] = (uint64)(uintptr_t)refVal;
+                    break;
+                }
+                default:
+                    JavascriptError::ThrowTypeErrorVar(scriptContext, WASMERR_InvalidTypeConversion, _u("Javascript Variable"), Wasm::WasmTypes::GetTypeName(resType));
+                    break;
+                }
+            }
+        }
+        END_SAFE_REENTRANT_REGION
+
+        const RegSlot* dstRegs = callerAsmInfo->GetMultiRetDstRegs(callSite);
+        for (uint32 k = 0; k < resultCount; ++k)
+        {
+            const uint64 raw = unboxed[k];
+            const RegSlot dst = dstRegs[k];
+            switch (sig->GetResult(k))
+            {
+            case Wasm::WasmTypes::I32:
+                m_localIntSlots[dst] = (int32)raw;
+                break;
+            case Wasm::WasmTypes::I64:
+                m_localInt64Slots[dst] = (int64)raw;
+                break;
+            case Wasm::WasmTypes::F32:
+            {
+                float f = 0.0f;
+                const uint32 bits32 = (uint32)raw;
+                __builtin_memcpy(&f, &bits32, sizeof(float));
+                m_localFloatSlots[dst] = f;
+                break;
+            }
+            case Wasm::WasmTypes::F64:
+            {
+                double d = 0.0;
+                __builtin_memcpy(&d, &raw, sizeof(double));
+                m_localDoubleSlots[dst] = d;
+                break;
+            }
+            case Wasm::WasmTypes::FuncRef:
+            case Wasm::WasmTypes::ExternRef:
+                m_localRefSlots[dst] = (Var)(uintptr_t)raw;
+                break;
+            default:
+                Assert(UNREACHED);
+                break;
+            }
+        }
+#else
+        Unused(playout);
+        JavascriptError::ThrowWebAssemblyRuntimeError(scriptContext, WASMERR_ExecutionNotSupported);
+#endif
+    }
+
+    template <class T>
+    void InterpreterStackFrame::OP_I_WasmTailCall(const unaligned T* playout)
+    {
+#ifdef ENABLE_WASM
+        AssertOrFailFast(m_asmJsReturn != nullptr && m_asmJsReturn->tailCallInlineBuf != nullptr);
+        Var targetVar = GetRegRawPtr(playout->R0);
+        ScriptFunction* target = VarTo<ScriptFunction>(OP_CallGetFunc(targetVar));
+        if (target->GetFunctionBody()->IsWasmFunction())
+        {
+            JavascriptMethod next = WasmLibrary::EnsureWasmEntrypoint(target);
+            if (next == WasmLibrary::WasmLazyTrapCallback)
+            {
+                WasmLibrary::WasmLazyTrapCallback(target, CallInfo());
+                Assert(UNREACHED);
+                return;
+            }
+        }
+
+        AsmJsFunctionInfo* targetInfo = target->GetFunctionBody()->GetAsmJsFunctionInfo();
+        AssertOrFailFast(targetInfo != nullptr);
+
+        // Slot 0 = functionObject; slots 1..argSlots-1 = unboxed arguments.
+        const uint32 argByteSize = targetInfo->GetArgByteSize();
+        Assert(::Math::IsAligned<uint32>(argByteSize, sizeof(Var)));
+        const ArgSlot argSlots = ArgSlotMath::Add((ArgSlot)(argByteSize / sizeof(Var)), 1);
+
+        if (argSlots <= TailCallInlineArgSlots)
+        {
+            Var* dst = m_asmJsReturn->tailCallInlineBuf;
+            dst[0] = target;
+            for (uint32 i = 1; i < argSlots; ++i)
+            {
+                dst[i] = m_outParams[i];
+            }
+            for (uint32 i = argSlots; i < m_asmJsReturn->tailCallInlineUsedSlots; ++i)
+            {
+                dst[i] = nullptr;
+            }
+            m_asmJsReturn->tailCallInlineUsedSlots = argSlots;
+
+            // Zero any previously-used slots in the cached Recycler overflow buffer
+            // so earlier hops' values/refs are never pinned across subsequent hops.
+            if (m_asmJsReturn->tailCallHeapUsedSlots > 0)
+            {
+                Assert(m_asmJsReturn->tailCallHeapBuf != nullptr);
+                for (uint32 i = 0; i < m_asmJsReturn->tailCallHeapUsedSlots; ++i)
+                {
+                    m_asmJsReturn->tailCallHeapBuf[i] = nullptr;
+                }
+                m_asmJsReturn->tailCallHeapUsedSlots = 0;
+            }
+            m_asmJsReturn->tailCallBufIsRecycler = false;
+        }
+        else
+        {
+            if (argSlots > m_asmJsReturn->tailCallHeapCapacitySlots)
+            {
+                // Allocate GC-traced Field(Var) array on ScriptContext's Recycler
+                // (never native heap / ArenaAllocator, so future W2.6 REF arguments
+                // remain visible to Recycler tracing across GC between hops).
+                Field(Var)* newBuf = RecyclerNewArrayZ(scriptContext->GetRecycler(), Field(Var), argSlots);
+                m_asmJsReturn->tailCallHeapBuf = newBuf;
+                m_asmJsReturn->tailCallHeapCapacitySlots = argSlots;
+                m_asmJsReturn->tailCallHeapUsedSlots = 0;
+            }
+
+            Field(Var)* dst = m_asmJsReturn->tailCallHeapBuf;
+            dst[0] = target;
+            for (uint32 i = 1; i < argSlots; ++i)
+            {
+                dst[i] = m_outParams[i];
+            }
+            for (uint32 i = argSlots; i < m_asmJsReturn->tailCallHeapUsedSlots; ++i)
+            {
+                dst[i] = nullptr;
+            }
+            m_asmJsReturn->tailCallHeapUsedSlots = argSlots;
+
+            if (m_asmJsReturn->tailCallInlineUsedSlots > 0)
+            {
+                memset(m_asmJsReturn->tailCallInlineBuf, 0, m_asmJsReturn->tailCallInlineUsedSlots * sizeof(Var));
+                m_asmJsReturn->tailCallInlineUsedSlots = 0;
+            }
+            m_asmJsReturn->tailCallBufIsRecycler = true;
+        }
+
+        m_asmJsReturn->tailCallArgSlots = argSlots;
+        m_asmJsReturn->tailCallTarget = target;
+        PopOut(argSlots);
+#else
+        Unused(playout);
+        JavascriptError::ThrowWebAssemblyRuntimeError(scriptContext, WASMERR_ExecutionNotSupported);
+#endif
     }
 #endif
 
@@ -8367,7 +8986,16 @@ skipThunk:
     template <class T>
     const byte * InterpreterStackFrame::OP_Br(const unaligned T * playout)
     {
-        return m_reader.SetCurrentRelativeOffset((const byte *)(playout + 1), playout->RelativeJumpOffset);
+        const byte * target = m_reader.SetCurrentRelativeOffset((const byte *)(playout + 1), playout->RelativeJumpOffset);
+#ifdef ENABLE_SCRIPT_DEBUGGING
+        if (playout->RelativeJumpOffset < 0 &&
+            this->scriptContext->GetThreadContext()->IsCpuProfileSamplePending() &&
+            !this->m_functionBody->GetIsAsmjsMode())
+        {
+            this->scriptContext->GetThreadContext()->CaptureCpuProfileSample(this->scriptContext);
+        }
+#endif
+        return target;
     }
 
     Var InterpreterStackFrame::OP_InitBaseClass(FrameDisplay *environment, FunctionInfoPtrPtr infoRef, RegSlot protoReg)
@@ -8678,6 +9306,40 @@ skipThunk:
         m_localSimdSlots[localRegisterID] = bValue;
     }
 
+    template <typename RegSlotType>
+    Var InterpreterStackFrame::GetRegRawRef(RegSlotType localRegisterID) const
+    {
+        return m_localRefSlots[localRegisterID];
+    }
+
+    template <typename RegSlotType>
+    void InterpreterStackFrame::SetRegRawRef(RegSlotType localRegisterID, Var bValue)
+    {
+        m_localRefSlots[localRegisterID] = bValue;
+    }
+
+    template <class T>
+    void InterpreterStackFrame::OP_ConvVTFuncRef(const unaligned T* playout)
+    {
+#ifdef ENABLE_WASM
+        SetRegRawRef(playout->RF0, WebAssembly::ToWebAssemblyRefValue(GetRegRawPtr(playout->R1), Wasm::WasmTypes::FuncRef, scriptContext));
+#else
+        Unused(playout);
+        Assert(UNREACHED);
+#endif
+    }
+
+    template <class T>
+    void InterpreterStackFrame::OP_ConvVTExternRef(const unaligned T* playout)
+    {
+#ifdef ENABLE_WASM
+        SetRegRawRef(playout->RF0, WebAssembly::ToWebAssemblyRefValue(GetRegRawPtr(playout->R1), Wasm::WasmTypes::ExternRef, scriptContext));
+#else
+        Unused(playout);
+        Assert(UNREACHED);
+#endif
+    }
+
     int InterpreterStackFrame::OP_GetMemorySize()
     {
 #ifdef ENABLE_WASM
@@ -8695,6 +9357,117 @@ skipThunk:
 #else
         Assert(UNREACHED);
         return 0;
+#endif
+    }
+
+    void InterpreterStackFrame::OP_WasmMemoryCopy(uint32 dst, uint32 src, uint32 len)
+    {
+#ifdef ENABLE_WASM
+        GetWebAssemblyMemory()->MemoryCopyInternal(dst, src, len);
+#else
+        Assert(UNREACHED);
+#endif
+    }
+
+    void InterpreterStackFrame::OP_WasmMemoryFill(uint32 dst, uint32 val, uint32 len)
+    {
+#ifdef ENABLE_WASM
+        GetWebAssemblyMemory()->MemoryFillInternal(dst, val, len);
+#else
+        Assert(UNREACHED);
+#endif
+    }
+
+    void InterpreterStackFrame::OP_WasmMemoryInit(uint32 dst, uint32 src, uint32 len, uint32 dataIdx)
+    {
+#ifdef ENABLE_WASM
+        GetWebAssemblyInstanceState()->MemoryInitInternal(dataIdx, dst, src, len);
+#else
+        Assert(UNREACHED);
+#endif
+    }
+
+    void InterpreterStackFrame::OP_WasmDataDrop(uint32 dataIdx)
+    {
+#ifdef ENABLE_WASM
+        GetWebAssemblyInstanceState()->DataDropInternal(dataIdx);
+#else
+        Assert(UNREACHED);
+#endif
+    }
+
+    void InterpreterStackFrame::OP_WasmTableInit(uint32 dst, uint32 src, uint32 len, uint32 elemIdx, uint32 tableIdx)
+    {
+#ifdef ENABLE_WASM
+        GetWebAssemblyInstanceState()->TableInitInternal(tableIdx, elemIdx, dst, src, len);
+#else
+        Assert(UNREACHED);
+#endif
+    }
+
+    void InterpreterStackFrame::OP_WasmElemDrop(uint32 elemIdx)
+    {
+#ifdef ENABLE_WASM
+        GetWebAssemblyInstanceState()->ElemDropInternal(elemIdx);
+#else
+        Assert(UNREACHED);
+#endif
+    }
+
+    void InterpreterStackFrame::OP_WasmTableCopy(uint32 dst, uint32 src, uint32 len, uint32 dstTableIdx, uint32 srcTableIdx)
+    {
+#ifdef ENABLE_WASM
+        GetWebAssemblyInstanceState()->TableCopyInternal(dstTableIdx, srcTableIdx, dst, src, len);
+#else
+        Assert(UNREACHED);
+#endif
+    }
+
+    Var InterpreterStackFrame::OP_WasmTableGet(uint32 tableIdx, uint32 index)
+    {
+#ifdef ENABLE_WASM
+        return GetWebAssemblyInstanceState()->TableGetInternal(tableIdx, index);
+#else
+        Assert(UNREACHED);
+        return nullptr;
+#endif
+    }
+
+    void InterpreterStackFrame::OP_WasmTableSet(uint32 tableIdx, uint32 index, Var value)
+    {
+#ifdef ENABLE_WASM
+        GetWebAssemblyInstanceState()->TableSetInternal(tableIdx, index, value);
+#else
+        Assert(UNREACHED);
+#endif
+    }
+
+    uint32 InterpreterStackFrame::OP_WasmTableSize(uint32 tableIdx)
+    {
+#ifdef ENABLE_WASM
+        return GetWebAssemblyInstanceState()->TableSizeInternal(tableIdx);
+#else
+        Assert(UNREACHED);
+        return 0;
+#endif
+    }
+
+    int32 InterpreterStackFrame::OP_WasmTableGrow(uint32 tableIdx, Var initVal, uint32 delta)
+    {
+#ifdef ENABLE_WASM
+        return GetWebAssemblyInstanceState()->TableGrowInternal(tableIdx, initVal, delta);
+#else
+        Assert(UNREACHED);
+        return -1;
+#endif
+    }
+
+    void InterpreterStackFrame::OP_WasmTableFill(uint32 tableIdx, uint32 dst, Var val, uint32 len)
+    {
+#ifdef ENABLE_WASM
+        GetWebAssemblyInstanceState()->TableFillInternal(tableIdx, dst, val, len);
+#else
+        Assert(UNREACHED);
 #endif
     }
 
@@ -9492,6 +10265,79 @@ skipThunk:
         SetRegRaw<T2>(playout->Value, buffer[playout->SlotIndex]);
     }
 
+    template <class T, typename T2>
+    void InterpreterStackFrame::OP_StExtSlotPrimitive(const unaligned T* playout)
+    {
+#ifdef ENABLE_WASM
+        Var* env = (Var*)GetNonVarReg(playout->Instance);
+        WebAssemblyGlobal* globalObj = VarTo<WebAssemblyGlobal>(env[playout->SlotIndex]);
+        byte* valPtr = (byte*)globalObj + WebAssemblyGlobal::GetOffsetOfValue();
+        T2 val = GetRegRaw<T2>(playout->Value);
+        memcpy(valPtr, &val, sizeof(T2));
+#else
+        Unused(playout);
+        Assert(UNREACHED);
+#endif
+    }
+
+    template <class T, typename T2>
+    void InterpreterStackFrame::OP_LdExtSlotPrimitive(const unaligned T* playout)
+    {
+#ifdef ENABLE_WASM
+        Var* env = (Var*)GetNonVarReg(playout->Instance);
+        WebAssemblyGlobal* globalObj = VarTo<WebAssemblyGlobal>(env[playout->SlotIndex]);
+        const byte* valPtr = (const byte*)globalObj + WebAssemblyGlobal::GetOffsetOfValue();
+        T2 val;
+        memcpy(&val, valPtr, sizeof(T2));
+        SetRegRaw<T2>(playout->Value, val);
+#else
+        Unused(playout);
+        Assert(UNREACHED);
+#endif
+    }
+
+    template <class T>
+    void InterpreterStackFrame::OP_StSlotRef(const unaligned T* playout)
+    {
+        // Write-barriered store into Recycler-traced WebAssemblyEnvironment::start.
+        Field(Var)* slots = (Field(Var)*)GetNonVarReg(playout->Instance);
+        slots[playout->SlotIndex] = GetRegRawRef(playout->Value);
+    }
+
+    template <class T>
+    void InterpreterStackFrame::OP_LdSlotRef(const unaligned T* playout)
+    {
+        Field(Var)* slots = (Field(Var)*)GetNonVarReg(playout->Instance);
+        SetRegRawRef(playout->Value, slots[playout->SlotIndex]);
+    }
+
+    template <class T>
+    void InterpreterStackFrame::OP_StExtSlotRef(const unaligned T* playout)
+    {
+#ifdef ENABLE_WASM
+        Var* env = (Var*)GetNonVarReg(playout->Instance);
+        WebAssemblyGlobal* globalObj = VarTo<WebAssemblyGlobal>(env[playout->SlotIndex]);
+        // Write-barriered store into Field(Var) WebAssemblyGlobal::m_refVal.
+        globalObj->SetRefValue(GetRegRawRef(playout->Value));
+#else
+        Unused(playout);
+        Assert(UNREACHED);
+#endif
+    }
+
+    template <class T>
+    void InterpreterStackFrame::OP_LdExtSlotRef(const unaligned T* playout)
+    {
+#ifdef ENABLE_WASM
+        Var* env = (Var*)GetNonVarReg(playout->Instance);
+        WebAssemblyGlobal* globalObj = VarTo<WebAssemblyGlobal>(env[playout->SlotIndex]);
+        SetRegRawRef(playout->Value, globalObj->GetRefValue());
+#else
+        Unused(playout);
+        Assert(UNREACHED);
+#endif
+    }
+
 #ifndef TEMP_DISABLE_ASMJS
     template <class T>
     void InterpreterStackFrame::OP_LdArrGeneric(const unaligned T* playout)
@@ -10129,6 +10975,16 @@ skipThunk:
     {
         AssertMsg(m_functionBody->IsWasmFunction(), "Do not use GetWebAssemblyMemory for Asm.js, Use GetAsmJsBuffer instead");
         return m_wasmMemory;
+    }
+
+    WebAssemblyInstanceState* InterpreterStackFrame::GetWebAssemblyInstanceState() const
+    {
+        AssertMsg(m_functionBody->IsWasmFunction(), "Do not use GetWebAssemblyInstanceState for Asm.js");
+        Field(Var)* envStart = (Field(Var)*)m_localSlots[AsmJsFunctionMemory::ModuleEnvRegister];
+        Assert(envStart != nullptr);
+        WebAssemblyInstanceState* state = (WebAssemblyInstanceState*)(Var)(envStart[WebAssemblyModule::GetInstanceStateOffset()]);
+        Assert(state != nullptr);
+        return state;
     }
 #endif
 

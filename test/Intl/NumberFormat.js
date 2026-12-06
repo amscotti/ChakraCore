@@ -105,7 +105,7 @@ const tests = [
     {
         name: "Default style option combinations",
         body: function () {
-            assert.areEqual("123", format({ minimumSignificantDigits: 3, maximumSignificantDigits: 3, minimumIntegerDigits: 5, minimumFractionDigits: 5, maximumFractionDigits: 5 }, 123.1));
+            assert.areEqual(WScript.Platform.INTL_LIBRARY === "icu" ? "00,123" : "123", format({ minimumSignificantDigits: 3, maximumSignificantDigits: 3, minimumIntegerDigits: 5, minimumFractionDigits: 5, maximumFractionDigits: 5 }, 123.1));
             assert.areEqual("00,123.10000", format({ minimumIntegerDigits: 5, minimumFractionDigits: 5, maximumFractionDigits: 5 }, 123.1))
         }
     },
@@ -256,7 +256,7 @@ const tests = [
                 { type: "integer", value: "34" },
                 { type: "decimal", value: "." },
                 { type: "fraction", value: "23" },
-                { type: "percent", value: "%" }
+                { type: "percentSign", value: "%" }
             ]);
 
             assertParts("de-DE", { minimumFractionDigits: 5 }, 1000.3423, [
@@ -280,7 +280,7 @@ const tests = [
                 { type: "decimal", value: "," },
                 { type: "fraction", value: "23" },
                 { type: "literal", value: "\u00A0" }, // non-breaking space
-                { type: "percent", value: "%" }
+                { type: "percentSign", value: "%" }
             ]);
         }
     },
@@ -360,11 +360,9 @@ const tests = [
             assertBigInt("en-US", { useGrouping: false }, big, "123456789012345678901234567890");
 
             // Percent scales by 100 exactly.
-            // NOTE: this engine reports the percent-sign part as "percent" on both the
-            // Number and BigInt paths (Node/spec say "percentSign"); pinned as-is.
             assertBigInt("en-US", { style: "percent" }, 5n, "500%", [
                 { type: "integer", value: "500" },
-                { type: "percent", value: "%" }
+                { type: "percentSign", value: "%" }
             ]);
             assertBigInt("en-US", { style: "percent" }, big, "12,345,678,901,234,567,890,123,456,789,000%");
 
@@ -386,6 +384,76 @@ const tests = [
 
             // Non-Latin digits map through the formatter's zero digit.
             assertBigInt("ar-EG", undefined, big, "١٢٣٬٤٥٦٬٧٨٩٬٠١٢٬٣٤٥٬٦٧٨٬٩٠١٬٢٣٤٬٥٦٧٬٨٩٠");
+        }
+    },
+    {
+        name: "ECMA-402 NumberFormat unit, notation, signDisplay, formatRange, decimal strings, and FallbackSymbol",
+        body() {
+            if (WScript.Platform.INTL_LIBRARY !== "icu") {
+                return;
+            }
+            const unitNf = new Intl.NumberFormat("en-US", { style: "unit", unit: "kilometer-per-hour", unitDisplay: "long" });
+            assert.areEqual("5 kilometers per hour", unitNf.format(5));
+            assert.areEqual("unit", unitNf.resolvedOptions().style);
+            assert.areEqual("kilometer-per-hour", unitNf.resolvedOptions().unit);
+            assert.areEqual("long", unitNf.resolvedOptions().unitDisplay);
+
+            const compactNf = new Intl.NumberFormat("en-US", { notation: "compact", compactDisplay: "short" });
+            assert.areEqual("1.5K", compactNf.format(1500));
+            assert.areEqual("min2", compactNf.resolvedOptions().useGrouping);
+
+            const signNf = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1, signDisplay: "exceptZero" });
+            assert.areEqual("0", signNf.format(0.01));
+            assert.areEqual("+1", signNf.format(1));
+
+            const rangeNf = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+            assert.areEqual("$3 \u2013 $5", rangeNf.formatRange(3, 5));
+            assert.areEqual("~$3", rangeNf.formatRange(2.9, 3.1));
+            const rangeParts = rangeNf.formatRangeToParts(3, 5);
+            assert.areEqual("startRange", rangeParts[0].source);
+            assert.areEqual("shared", rangeParts[2].source);
+            assert.areEqual("endRange", rangeParts[3].source);
+
+            assert.areEqual("1.0000000000000001", new Intl.NumberFormat("en-US", { maximumFractionDigits: 20 }).format("1.0000000000000001"));
+            assert.areEqual("987,654,321,987,654,321", (987654321987654321n).toLocaleString("en-US"));
+
+            const wrapped = Intl.NumberFormat.call(Object.create(Intl.NumberFormat.prototype), "en-US");
+            const syms = Object.getOwnPropertySymbols(wrapped);
+            assert.areEqual(1, syms.length);
+            assert.areEqual("IntlLegacyConstructedSymbol", syms[0].description);
+            assert.areEqual("42", wrapped.format(42));
+            assert.areEqual("en-US", wrapped.resolvedOptions().locale);
+            assert.throws(() => wrapped.formatToParts(42), TypeError);
+            assert.throws(() => wrapped.formatRange(1, 2), TypeError);
+            assert.throws(() => wrapped.formatRangeToParts(1, 2), TypeError);
+
+            // Plain new Intl.NumberFormat() vs subclass Reflect.construct
+            const plainNew = new Intl.NumberFormat("en-US");
+            assert.areEqual(0, Object.getOwnPropertySymbols(plainNew).length);
+            assert.areEqual("1,234", plainNew.format(1234));
+            function SubNF() {}
+            const subNew = Reflect.construct(Intl.NumberFormat, ["en-US"], SubNF);
+            assert.areEqual(SubNF.prototype, Object.getPrototypeOf(subNew));
+            const formatGetter = Object.getOwnPropertyDescriptor(Intl.NumberFormat.prototype, "format").get;
+            assert.areEqual("56", formatGetter.call(subNew)(56));
+
+            // Long valid unicode_type_nonterminal numberingSystem falls back without throwing
+            const longNuNf = new Intl.NumberFormat("en-US", { numberingSystem: "aaaaaaaa-bbbbbbbb-cccccccc-dddddddd" });
+            assert.areEqual("latn", longNuNf.resolvedOptions().numberingSystem);
+
+            // Reentrancy and coercion ordering across ToIntlMathematicalValue
+            let order = 0;
+            const startObj = { valueOf() { order = order * 10 + 1; return 10; } };
+            const endObj = { valueOf() { order = order * 10 + 2; return 20; } };
+            assert.areEqual("10\u201320", plainNew.formatRange(startObj, endObj));
+            assert.areEqual(12, order);
+
+            // Invalid receiver checks happen before reading options
+            let optionsRead = false;
+            const badOpts = { get style() { optionsRead = true; return "decimal"; } };
+            assert.throws(() => Number.prototype.toLocaleString.call("123", "en-US", badOpts), TypeError);
+            assert.throws(() => BigInt.prototype.toLocaleString.call(123, "en-US", badOpts), TypeError);
+            assert.isFalse(optionsRead);
         }
     }
 ];

@@ -1,0 +1,23 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
+.{
+    .name = .chakracore,
+    .version = "1.13.0",
+    .fingerprint = 0x360e4e759144c73,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "bin",
+        "include",
+        "lib",
+        "pal",
+        "tools",
+        "LICENSE.txt",
+        "THIRD-PARTY-NOTICES.txt",
+        "README.md",
+    },
+}

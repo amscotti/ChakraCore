@@ -9,7 +9,14 @@ namespace Js
 {
     void StreamReader::Read(void* pv, size_t cb)
     {
-        Assert(cb < m_length);
+        if (cb == 0)
+        {
+            return;
+        }
+        if (cb > GetBytesInBuffer())
+        {
+            this->ThrowSCADataCorrupt();
+        }
         // Read from buffer
         js_memcpy_s(pv, cb, m_buffer + m_current, cb);
         m_current += cb;
@@ -24,7 +31,35 @@ namespace Js
             object = m_stream->ReadHostObject();
         }
         END_LEAVE_SCRIPT(scriptContext);
+        if (object == nullptr)
+        {
+            if (scriptContext->HasRecordedException())
+            {
+                scriptContext->RethrowRecordedException(nullptr);
+            }
+            this->ThrowSCADataCorrupt();
+        }
         return object;
+    }
+
+    Var StreamReader::GetSharedArrayBufferFromId(uint32 id)
+    {
+        Var sab = nullptr;
+        ScriptContext* scriptContext = GetScriptContext();
+        BEGIN_LEAVE_SCRIPT(scriptContext)
+        {
+            sab = m_stream->GetSharedArrayBufferFromId(id);
+        }
+        END_LEAVE_SCRIPT(scriptContext);
+        if (sab == nullptr)
+        {
+            if (scriptContext->HasRecordedException())
+            {
+                scriptContext->RethrowRecordedException(nullptr);
+            }
+            this->ThrowSCADataCorrupt();
+        }
+        return sab;
     }
 
     //

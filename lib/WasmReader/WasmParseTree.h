@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft Corporation and contributors. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -31,6 +32,26 @@ namespace Wasm
         bool IsEnabled();
     };
 
+    namespace ExtendedConst
+    {
+        bool IsEnabled();
+    };
+
+    namespace BulkMemory
+    {
+        bool IsEnabled();
+    };
+
+    namespace TailCall
+    {
+        bool IsEnabled();
+    };
+
+    namespace ReferenceTypes
+    {
+        bool IsEnabled();
+    };
+
     namespace WasmTypes
     {
         enum WasmType
@@ -44,6 +65,8 @@ namespace Wasm
 #ifdef ENABLE_WASM_SIMD
             V128 = 5,
 #endif
+            FuncRef,
+            ExternRef,
             Limit,
             Ptr,
             Any,
@@ -57,6 +80,8 @@ namespace Wasm
 #ifdef ENABLE_WASM_SIMD
                 | 1 << V128
 #endif
+                | 1 << FuncRef
+                | 1 << ExternRef
         };
 
         namespace SwitchCaseChecks
@@ -105,6 +130,7 @@ namespace Wasm
 
         extern const char16* const strIds[Limit];
 
+        inline bool IsRefType(WasmType type) { return type == FuncRef || type == ExternRef; }
         bool IsLocalType(WasmTypes::WasmType type);
         uint32 GetTypeByteSize(WasmType type);
         const char16* GetTypeName(WasmType type);
@@ -163,7 +189,40 @@ namespace Wasm
             int32 i32;
             int64 i64;
             Simd::simdvec v128;
+            Js::Var ref; // Stack-only evaluated ref value (nullptr == ref.null); never stored in Arena!
         };
+    };
+
+    struct WasmConstExprInstr
+    {
+        WasmOp op;
+        union
+        {
+            WasmConstLitNode cnst;
+            uint32 globalIndex;
+            uint32 funcIndex;
+            WasmTypes::WasmType refType;
+        };
+    };
+
+    // Ownership (doc/memory-management.md):
+    // - Allocation domain: ArenaAllocator (WebAssemblyModule::m_alloc).
+    // - Owner / release: owned exclusively by WebAssemblyModule and bulk-freed
+    //   when WebAssemblyModule::Finalize calls HeapDelete(m_alloc).
+    // - GC invariants: contains plain POD WasmConstExprInstr entries with no
+    //   Recycler/GC pointers; no write barriers or Mark() tracing required.
+    // - Lifetime / thread context: allocated during single-threaded module decode
+    //   in WasmBinaryReader::ReadInitExpr, read-only thereafter at instantiation.
+    struct WasmConstExpr
+    {
+        WasmConstExprInstr* instrs;
+        uint32 count;
+        WasmTypes::WasmType resultType;
+
+        WasmConstExpr() : instrs(nullptr), count(0), resultType(WasmTypes::Void) {}
+        WasmConstExpr(WasmConstExprInstr* instrs, uint32 count, WasmTypes::WasmType resultType) :
+            instrs(instrs), count(count), resultType(resultType) {}
+        bool IsValid() const { return instrs != nullptr && count > 0; }
     };
 
     struct WasmShuffleNode
@@ -184,7 +243,8 @@ namespace Wasm
     struct WasmMemOpNode
     {
         uint32 offset;
-        uint8 alignment;
+        uint32 alignment;
+        uint8 laneIndex;
     };
 
     struct WasmBrNode
@@ -201,8 +261,20 @@ namespace Wasm
 
     struct WasmCallNode
     {
-        uint32 num; // function id
+        uint32 num; // function id or signature id (for call_indirect)
+        uint32 tableIdx; // table index for call_indirect / return_call_indirect
         FunctionIndexTypes::Type funcType;
+    };
+
+    struct WasmBulkSegNode
+    {
+        uint32 segIdx;
+        uint32 targetIdx;
+    };
+
+    struct WasmRefTypeNode
+    {
+        WasmTypes::WasmType type;
     };
 
     struct WasmBlock
@@ -252,6 +324,8 @@ namespace Wasm
             WasmVarNode var;
             WasmLaneNode lane;
             WasmShuffleNode shuffle;
+            WasmBulkSegNode bulkSeg;
+            WasmRefTypeNode refType;
         };
     };
 

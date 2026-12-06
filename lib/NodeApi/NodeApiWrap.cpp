@@ -225,6 +225,8 @@ struct WrapRecord {
 
 struct WrapState {
   nodeapi::NodeEnv* env = nullptr;
+  napi_env env_handle = nullptr;
+  std::uint64_t env_generation = 0;
   /* MPSC queue: producers are GC trampolines (any GC thread),
    * consumer is the env thread drain. std::mutex + std::deque: the
    * brief's C++ choice (std::mutex; Zig 0.17 has no std.Thread.Mutex).
@@ -271,6 +273,8 @@ WrapState* LookupState(nodeapi::NodeEnv* env, bool create) {
   WrapState* st = new (std::nothrow) WrapState();
   if (!st) return nullptr;
   st->env = env;
+  st->env_handle = reinterpret_cast<napi_env>(env);
+  st->env_generation = env->generation;
   try {
     g_wrap_states.emplace(env, st);
   } catch (...) {
@@ -309,15 +313,25 @@ void GcEnqueue(WrapRecord* rec) {
   }
   WrapState* st = rec->st;
   if (!st) return; /* should not happen; record stays queued-without-home */
+  napi_env env_handle = nullptr;
+  std::uint64_t env_gen = 0;
+  bool pushed = false;
   try {
     std::lock_guard<std::mutex> lk(st->queue_mutex);
     st->queue.push_back(rec);
     st->queued_count.fetch_add(1, std::memory_order_relaxed);
+    env_handle = st->env_handle;
+    env_gen = st->env_generation;
+    pushed = true;
   } catch (...) {
     /* Provider-heap OOM on GC: log and leak (never crash GC). The
      * record stays kQueued but is never drained; live-count will show
      * the leak, which is the correct OOM signal. */
     std::fprintf(stderr, "nodeapi: finalizer queue OOM; record leaked\n");
+  }
+  /* Notify host event loop outside queue_mutex (deduped + lease-safe). */
+  if (pushed && env_handle != nullptr && env_gen != 0) {
+    nodeapi::NotifyFinalizerEnqueued(env_handle, env_gen);
   }
 }
 
@@ -369,6 +383,7 @@ bool is_wrapable_type(JsValueType t) {
     case JsTypedArray:
     case JsDataView:
       return true;
+    case JsBigInt:
     default:
       return false;
   }
@@ -478,9 +493,12 @@ napi_status RegisterBeforeCollect(napi_env env, JsValueRef obj,
   return napi_ok;
 }
 
-/* Clear the before-collect registration. Best-effort at teardown. */
-JsErrorCode ClearBeforeCollect(JsRef obj) {
-  return JsSetObjectBeforeCollectCallback(obj, nullptr, nullptr);
+/* Clear only THIS record's before-collect registration (passing rec as
+ * callbackState so Recycler::SetObjectBeforeCollectCallback removes only the
+ * matching (obj, rec) entry and preserves sibling addons' and host callbacks
+ * registered on the same JS object). */
+JsErrorCode ClearBeforeCollect(JsRef obj, WrapRecord* rec) {
+  return JsSetObjectBeforeCollectCallback(obj, static_cast<void*>(rec), nullptr);
 }
 
 /* Remove a record's container entries (env thread). Leaves the record
@@ -619,7 +637,7 @@ napi_status CreateOptionalRef(napi_env env, napi_value value,
  * this record can be pending (true on the env thread creation path). */
 void RollbackWrap(WrapState* st, JsValueRef obj, WrapRecord* rec) {
   UnbindRef(st, rec);
-  if (rec->before_collect) (void)ClearBeforeCollect(obj);
+  if (rec->before_collect) (void)ClearBeforeCollect(obj, rec);
   RemoveContainers(st, rec);
   ReleaseHandle(rec);
   delete rec;
@@ -864,7 +882,7 @@ napi_status NAPI_CDECL napi_wrap(napi_env env, napi_value js_object,
     try {
       st->wraps[obj] = rec;
     } catch (...) {
-      (void)ClearBeforeCollect(obj);
+      (void)ClearBeforeCollect(obj, rec);
       ReleaseHandle(rec);
       delete rec;
       nodeapi::SetLastError(env, napi_generic_failure, "wrap: OOM (containers)");
@@ -977,7 +995,7 @@ napi_status NAPI_CDECL napi_remove_wrap(napi_env env, napi_value js_object,
     nodeapi::SetLastError(env, napi_invalid_arg, "remove_wrap: already collected");
     return napi_invalid_arg;
   }
-  JsErrorCode cleared = ClearBeforeCollect(obj);
+  JsErrorCode cleared = ClearBeforeCollect(obj, rec);
   RemoveContainers(st, rec);
   ReleaseHandle(rec);
   if (result != nullptr) *result = data; /* result==NULL allowed */
@@ -1096,7 +1114,7 @@ napi_status NAPI_CDECL napi_add_finalizer(napi_env env, napi_value js_object,
     try {
       st->wraps[obj] = rec;
     } catch (...) {
-      (void)ClearBeforeCollect(obj);
+      (void)ClearBeforeCollect(obj, rec);
       ReleaseHandle(rec);
       delete rec;
       nodeapi::SetLastError(env, napi_generic_failure, "add_finalizer: OOM (containers)");
@@ -1182,7 +1200,7 @@ napi_status NAPI_CDECL napi_type_tag_object(napi_env env, napi_value value,
   try {
     st->wraps[obj] = rec;
   } catch (...) {
-    (void)ClearBeforeCollect(obj);
+    (void)ClearBeforeCollect(obj, rec);
     ReleaseHandle(rec);
     delete rec;
     nodeapi::SetLastError(env, napi_generic_failure, "type_tag_object: OOM (containers)");
@@ -1248,6 +1266,14 @@ void nodeapi_wrap_drain(napi_env env) {
   if (st) DrainState(env, st);
 }
 
+bool nodeapi_wrap_has_queued(napi_env env) {
+  nodeapi::NodeEnv* nenv = ToNodeEnv(env);
+  if (!nenv) return false;
+  WrapState* st = LookupState(nenv, false);
+  if (!st) return false;
+  return st->queued_count.load(std::memory_order_relaxed) != 0;
+}
+
 void nodeapi_wrap_teardown(napi_env env) {
   nodeapi::NodeEnv* nenv = ToNodeEnv(env);
   if (!nenv) return;
@@ -1285,7 +1311,7 @@ void nodeapi_wrap_teardown(napi_env env) {
     }
     JsErrorCode cleared = JsNoError;
     if (rec->before_collect && obj != JS_INVALID_REFERENCE) {
-      cleared = ClearBeforeCollect(obj);
+      cleared = ClearBeforeCollect(obj, rec);
     }
     RemoveContainers(st, rec);
     UnbindRef(st, rec);
@@ -1317,15 +1343,18 @@ void nodeapi_wrap_teardown(napi_env env) {
   };
 
   auto finalize_external_record = [&](WrapRecord* rec) {
+    /* Publish leak_to_gc BEFORE the kLive -> kDone CAS so a hypothetical
+     * concurrent late GC trampoline observing kDone always sees leak_to_gc. */
+    rec->leak_to_gc = true;
     int expected = kLive;
     if (!rec->state.compare_exchange_strong(expected, kDone,
                                             std::memory_order_acq_rel,
                                             std::memory_order_relaxed)) {
+      rec->leak_to_gc = false;
       return; /* enqueued by GC between step 2 and now; post-drain runs it */
     }
     RemoveContainers(st, rec);
     ReleaseHandle(rec);
-    rec->leak_to_gc = true; /* so its late GC finalize self-deletes */
     RunFinalizer(env, rec);
     /* DO NOT delete: the JS external object is still live and may
      * still fire its finalize later (at runtime disposal). The late
@@ -1422,7 +1451,7 @@ void nodeapi_wrap_cancel_by_ref(napi_env env, napi_ref ref) {
               std::memory_order_relaxed)) {
         JsErrorCode cleared = JsNoError;
         if (target->before_collect && head_obj != JS_INVALID_REFERENCE) {
-          cleared = ClearBeforeCollect(head_obj);
+          cleared = ClearBeforeCollect(head_obj, target);
         }
         RemoveContainers(st, target);
         ReleaseHandle(target);
@@ -1461,11 +1490,7 @@ void nodeapi_wrap_cancel_by_ref(napi_env env, napi_ref ref) {
 #ifdef CHAKRA_NODEAPI_TEST_HOOKS
 
 void chakra_nodeapi_test_drain_finalizers(napi_env env) {
-  nodeapi::NodeEnv* nenv = ToNodeEnv(env);
-  if (!nenv) return;
-  nodeapi::ContextGuard guard(env);
-  (void)guard.entered();
-  nodeapi_wrap_drain(env);
+  (void)chakra_nodeapi_drain_finalizers(env);
 }
 
 size_t chakra_nodeapi_test_wrap_live_count(napi_env env) {

@@ -75,6 +75,8 @@ namespace Js
         static Var EntryGetOwnPropertySymbols(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntrySeal(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryFreeze(RecyclableObject* function, CallInfo callInfo, ...);
+        static void SealObject(RecyclableObject* object, ScriptContext* scriptContext);
+        static void FreezeObject(RecyclableObject* object, ScriptContext* scriptContext);
         static Var EntryPreventExtensions(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryIsSealed(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryIsFrozen(RecyclableObject* function, CallInfo callInfo, ...);

@@ -7,6 +7,110 @@
 
 namespace Js
 {
+    namespace
+    {
+        class AutoRestoreContinuationPreservedEmbedderData
+        {
+        public:
+            AutoRestoreContinuationPreservedEmbedderData(ScriptContext* scriptContext, Var newData)
+                : scriptContext(scriptContext)
+                , previousData(scriptContext->GetContinuationPreservedEmbedderData())
+                , changed(false)
+            {
+                if (newData != previousData)
+                {
+                    Var marshaledData = newData;
+                    if (marshaledData != nullptr && VarIs<RecyclableObject>(marshaledData))
+                    {
+                        marshaledData = CrossSite::MarshalVar(scriptContext, marshaledData);
+                    }
+                    scriptContext->SetContinuationPreservedEmbedderData(marshaledData);
+                    changed = true;
+                }
+            }
+
+            ~AutoRestoreContinuationPreservedEmbedderData()
+            {
+                if (changed || scriptContext->GetContinuationPreservedEmbedderData() != previousData)
+                {
+                    scriptContext->SetContinuationPreservedEmbedderData(previousData);
+                }
+            }
+
+        private:
+            ScriptContext* scriptContext;
+            Var previousData;
+            bool changed;
+        };
+
+        class AutoPromiseHookParent
+        {
+        public:
+            AutoPromiseHookParent(JavascriptLibrary* library, Var parentPromise)
+                : library(library)
+                , previousParent(nullptr)
+                , active(false)
+            {
+                if (library != nullptr && library->HasNativeHostPromiseHook() && parentPromise != nullptr)
+                {
+                    previousParent = library->GetPromiseHookParent();
+                    library->SetPromiseHookParent(parentPromise);
+                    active = true;
+                }
+            }
+
+            ~AutoPromiseHookParent()
+            {
+                if (active)
+                {
+                    library->SetPromiseHookParent(previousParent);
+                }
+            }
+
+        private:
+            JavascriptLibrary* library;
+            Var previousParent;
+            bool active;
+        };
+
+        class AutoPromiseHookBeforeAfter
+        {
+        public:
+            AutoPromiseHookBeforeAfter(JavascriptLibrary* library, Var promise)
+                : library(library)
+                , promise(promise)
+                , active(false)
+            {
+                if (library->HasNativeHostPromiseHook() && promise != nullptr && VarIs<JavascriptPromise>(promise))
+                {
+                    active = library->CallNativeHostPromiseHook(JavascriptLibrary::PromiseHookBefore, promise, nullptr);
+                }
+            }
+
+            ~AutoPromiseHookBeforeAfter()
+            {
+                if (active && library->HasNativeHostPromiseHook())
+                {
+                    try
+                    {
+                        library->CallNativeHostPromiseHook(JavascriptLibrary::PromiseHookAfter, promise, nullptr);
+                    }
+                    catch (Js::StackOverflowException)
+                    {
+                    }
+                    catch (Js::OutOfMemoryException)
+                    {
+                    }
+                }
+            }
+
+        private:
+            JavascriptLibrary* library;
+            Var promise;
+            bool active;
+        };
+    }
+
     JavascriptPromise::JavascriptPromise(DynamicType * type)
         : DynamicObject(type),
         isHandled(false),
@@ -116,6 +220,16 @@ namespace Js
 
         *resolve = library->CreatePromiseResolveOrRejectFunction(EntryResolveOrRejectFunction, promise, false, alreadyResolvedRecord);
         *reject = library->CreatePromiseResolveOrRejectFunction(EntryResolveOrRejectFunction, promise, true, alreadyResolvedRecord);
+
+        if (library->HasNativeHostPromiseHook())
+        {
+            Var parentPromise = library->ConsumePromiseHookParent();
+            if (parentPromise != nullptr && VarIs<RecyclableObject>(parentPromise))
+            {
+                parentPromise = CrossSite::MarshalVar(scriptContext, parentPromise);
+            }
+            library->CallNativeHostPromiseHook(JavascriptLibrary::PromiseHookInit, promise, parentPromise);
+        }
     }
 
     BOOL JavascriptPromise::GetDiagValueString(StringBuilder<ArenaAllocator>* stringBuilder, ScriptContext* requestContext)
@@ -1263,7 +1377,13 @@ namespace Js
 
                     if (JavascriptConversion::IsCallable(then))
                     {
-                        JavascriptPromiseResolveThenableTaskFunction* resolveThenableTaskFunction = library->CreatePromiseResolveThenableTaskFunction(EntryResolveThenableTaskFunction, this, thenable, VarTo<RecyclableObject>(then));
+                        Var continuationPreservedData = scriptContext->GetContinuationPreservedEmbedderData();
+                        JavascriptPromiseResolveThenableTaskFunction* resolveThenableTaskFunction = library->CreatePromiseResolveThenableTaskFunction(
+                            EntryResolveThenableTaskFunction,
+                            this,
+                            thenable,
+                            VarTo<RecyclableObject>(then),
+                            continuationPreservedData);
 
                         library->EnqueueTask(resolveThenableTaskFunction);
 
@@ -1311,9 +1431,15 @@ namespace Js
             reactions->Reverse();
         }
 
+        bool wasUnresolved = (this->GetStatus() == PromiseStatusCode_Unresolved);
         this->result = resolution;
         this->reactions = nullptr;
         this->SetStatus(newStatus);
+
+        if (wasUnresolved)
+        {
+            library->CallNativeHostPromiseHook(JavascriptLibrary::PromiseHookResolve, this, nullptr);
+        }
 
         return TriggerPromiseReactions(reactions, isRejecting, resolution, scriptContext);
     }
@@ -1362,7 +1488,8 @@ namespace Js
         Assert(!(callInfo.Flags & CallFlags_New));
 
         ScriptContext* scriptContext = function->GetScriptContext();
-        Var undefinedVar = scriptContext->GetLibrary()->GetUndefined();
+        JavascriptLibrary* library = scriptContext->GetLibrary();
+        Var undefinedVar = library->GetUndefined();
 
         JavascriptPromiseReactionTaskFunction* reactionTaskFunction = VarTo<JavascriptPromiseReactionTaskFunction>(function);
         JavascriptPromiseReaction* reaction = reactionTaskFunction->GetReaction();
@@ -1371,6 +1498,12 @@ namespace Js
         RecyclableObject* handler = reaction->GetHandler();
         Var handlerResult = nullptr;
         JavascriptExceptionObject* exception = nullptr;
+
+        AutoRestoreContinuationPreservedEmbedderData autoRestoreContinuationData(
+            scriptContext,
+            reaction->GetContinuationPreservedData());
+
+        AutoPromiseHookBeforeAfter autoPromiseHook(library, promiseCapability->GetPromise());
 
         {
 
@@ -1389,6 +1522,9 @@ namespace Js
             }
 
             Js::JavascriptExceptionOperators::AutoCatchHandlerExists autoCatchHandlerExists(scriptContext, isPromiseRejectionHandled);
+#ifdef ENABLE_SCRIPT_DEBUGGING
+            AutoAsyncStackTrace autoAsyncStackTrace(scriptContext->GetThreadContext(), reaction->GetAsyncStackTrace());
+#endif
             try
             {
                 BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
@@ -1567,8 +1703,10 @@ namespace Js
         AssertOrFailFast(JavascriptOperators::IsConstructor(constructor));
 
         bool isDefaultConstructor = constructor == defaultConstructor;
+        JavascriptLibrary* targetLibrary = constructor->GetScriptContext()->GetLibrary();
         JavascriptPromiseCapability* promiseCapability = (JavascriptPromiseCapability*)JavascriptOperators::NewObjectCreationHelper_ReentrancySafe(constructor, isDefaultConstructor, scriptContext->GetThreadContext(), [=]()->JavascriptPromiseCapability*
         {
+            AutoPromiseHookParent autoParent(targetLibrary, sourcePromise);
             return NewPromiseCapability(constructor, scriptContext);
         });
 
@@ -1584,8 +1722,15 @@ namespace Js
         RecyclableObject* rejectionHandler,
         ScriptContext* scriptContext)
     {
-        auto* resolveReaction = JavascriptPromiseReaction::New(capability, fulfillmentHandler, scriptContext);
-        auto* rejectReaction = JavascriptPromiseReaction::New(capability, rejectionHandler, scriptContext);
+        Var continuationPreservedData = scriptContext->GetContinuationPreservedEmbedderData();
+        auto* resolveReaction = JavascriptPromiseReaction::New(capability, fulfillmentHandler, scriptContext, continuationPreservedData);
+        auto* rejectReaction = JavascriptPromiseReaction::New(capability, rejectionHandler, scriptContext, continuationPreservedData);
+#ifdef ENABLE_SCRIPT_DEBUGGING
+        if (scriptContext->GetThreadContext()->GetAsyncStackTraceDepth() > 0)
+        {
+            DiagOnPromiseReactionRegistered(resolveReaction, rejectReaction, fulfillmentHandler, scriptContext);
+        }
+#endif
 
         switch (sourcePromise->GetStatus())
         {
@@ -1641,6 +1786,10 @@ namespace Js
         JavascriptPromise* promise = resolveThenableTaskFunction->GetPromise();
         RecyclableObject* thenable = resolveThenableTaskFunction->GetThenable();
         RecyclableObject* thenFunction = resolveThenableTaskFunction->GetThenFunction();
+
+        AutoRestoreContinuationPreservedEmbedderData autoRestoreContinuationData(
+            scriptContext,
+            resolveThenableTaskFunction->GetContinuationPreservedData());
 
         JavascriptPromiseResolveOrRejectFunctionAlreadyResolvedWrapper* alreadyResolvedRecord = RecyclerNewStructZ(scriptContext->GetRecycler(), JavascriptPromiseResolveOrRejectFunctionAlreadyResolvedWrapper);
         alreadyResolvedRecord->alreadyResolved = false;
@@ -1984,13 +2133,15 @@ namespace Js
         END_SAFE_REENTRANT_CALL
     }
 
-    JavascriptPromiseCapability* JavascriptPromise::UnusedPromiseCapability(ScriptContext* scriptContext)
+    JavascriptPromiseCapability* JavascriptPromise::UnusedPromiseCapability(ScriptContext* scriptContext, JavascriptPromise* parentPromise)
     {
         // OPTIMIZE: In async functions and async generators, await resolves the operand
         // and then executes PerformPromiseThen, attaching handlers that resume the coroutine.
         // The promise capability provided is unused. For these operations we should be able
         // to eliminate the extra promise allocation.
-        return NewPromiseCapability(scriptContext->GetLibrary()->GetPromiseConstructor(), scriptContext);
+        JavascriptLibrary* library = scriptContext->GetLibrary();
+        AutoPromiseHookParent autoParent(library, parentPromise);
+        return NewPromiseCapability(library->GetPromiseConstructor(), scriptContext);
     }
 
     // CreatePromiseCapabilityRecord as described in ES6.0 (draft 29) Section 25.4.1.6.1
@@ -2237,9 +2388,9 @@ namespace Js
     }
 #endif
 
-    JavascriptPromiseReaction* JavascriptPromiseReaction::New(JavascriptPromiseCapability* capabilities, RecyclableObject* handler, ScriptContext* scriptContext)
+    JavascriptPromiseReaction* JavascriptPromiseReaction::New(JavascriptPromiseCapability* capabilities, RecyclableObject* handler, ScriptContext* scriptContext, Var continuationPreservedData)
     {
-        return RecyclerNew(scriptContext->GetRecycler(), JavascriptPromiseReaction, capabilities, handler);
+        return RecyclerNew(scriptContext->GetRecycler(), JavascriptPromiseReaction, capabilities, handler, continuationPreservedData);
     }
 
     JavascriptPromiseCapability* JavascriptPromiseReaction::GetCapabilities()
@@ -2252,12 +2403,22 @@ namespace Js
         return this->handler;
     }
 
+    Var JavascriptPromiseReaction::GetContinuationPreservedData() const
+    {
+        return this->continuationPreservedData;
+    }
+
 #if ENABLE_TTD
     void JavascriptPromiseReaction::MarkVisitPtrs(TTD::SnapshotExtractor* extractor)
     {
         TTDAssert(this->handler != nullptr && this->capabilities != nullptr, "Seems odd, I was not expecting this!!!");
 
         extractor->MarkVisitVar(this->handler);
+
+        if (this->continuationPreservedData != nullptr)
+        {
+            extractor->MarkVisitVar(this->continuationPreservedData);
+        }
 
         this->capabilities->MarkVisitPtrs(extractor);
     }

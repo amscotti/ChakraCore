@@ -114,6 +114,10 @@ RUN_SHARED_SINGLE_CPP () {
 RUN "test-shared-basic"
 RUN_SHARED_SINGLE_CPP "test-timer-cancel.cpp" "test-timer-cancel"
 RUN_SHARED_SINGLE_CPP "test-detach-arraybuffer.cpp" "test-detach-arraybuffer"
+RUN_SHARED_SINGLE_CPP "test-h1-jsrt-fixes.cpp" "test-h1-jsrt-fixes"
+RUN_SHARED_SINGLE_CPP "test-h1b-jsrt-apis.cpp" "test-h1b-jsrt-apis"
+RUN_SHARED_SINGLE_CPP "test-async-context.cpp" "test-async-context"
+RUN_SHARED_SINGLE_CPP "test-inspector-profiler.cpp" "test-inspector-profiler"
 
 # test python
 #RUN_CMD "test-python" "python helloWorld.py ${BUILD_TYPE} ${CH_DIR%/*}/libChakraCore.${EXTENSION}"

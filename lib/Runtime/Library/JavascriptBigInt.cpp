@@ -6,6 +6,9 @@
 #include "RuntimeLibraryPch.h"
 #include "Library/EngineInterfaceObject.h"
 #include "Library/IntlEngineInterfaceExtensionObject.h"
+#ifdef INTL_ICU
+#include "Library/IntlNumberFormat.h"
+#endif
 
 #include <cmath>
 #include <limits>
@@ -1110,7 +1113,15 @@ namespace Js
         // required by the Intl wrapper and platform.formatNumber.
         args.Values[0] = bigint;
 
-#ifdef ENABLE_INTL_OBJECT
+#if defined(ENABLE_INTL_OBJECT) && defined(INTL_ICU)
+        if (CONFIG_FLAG(IntlBuiltIns) && scriptContext->IsIntlEnabled())
+        {
+            Var undefined = scriptContext->GetLibrary()->GetUndefined();
+            Var locales = args.Info.Count > 1 ? args[1] : undefined;
+            Var options = args.Info.Count > 2 ? args[2] : undefined;
+            return IntlNumberFormat::FormatBigInt(bigint, locales, options, scriptContext);
+        }
+#elif defined(ENABLE_INTL_OBJECT)
         if (CONFIG_FLAG(IntlBuiltIns) && scriptContext->IsIntlEnabled())
         {
             EngineInterfaceObject* nativeEngineInterfaceObj = scriptContext->GetLibrary()->GetEngineInterfaceObject();
@@ -2233,9 +2244,51 @@ namespace Js
         return value;
     }
 
+    uint32 JavascriptBigInt::GetMagnitudeUint32UnitCount() const
+    {
+        if (IsZeroValue())
+        {
+            return 0;
+        }
+
+        const uint32 unitsPerLimb = BigIntUnitsPerLimb();
+        uint32 count = static_cast<uint32>(m_length * unitsPerLimb);
+        while (count > 0)
+        {
+            uint32 limbIdx = (count - 1) / unitsPerLimb;
+            uint32 shift = 32 * ((count - 1) % unitsPerLimb);
+            if (static_cast<uint32>(m_digits[limbIdx] >> shift) != 0)
+            {
+                break;
+            }
+            count--;
+        }
+        return count;
+    }
+
+    void JavascriptBigInt::CopyMagnitudeToUint32Units(uint32 * outUnits, uint32 unitCount) const
+    {
+        if (unitCount == 0)
+        {
+            return;
+        }
+        Assert(outUnits != nullptr);
+        const uint32 unitsPerLimb = BigIntUnitsPerLimb();
+        for (uint32 i = 0; i < unitCount; i++)
+        {
+            uint32 limbIdx = i / unitsPerLimb;
+            uint32 shift = 32 * (i % unitsPerLimb);
+            outUnits[i] = limbIdx < m_length ? static_cast<uint32>(m_digits[limbIdx] >> shift) : 0;
+        }
+    }
+
     JavascriptBigInt * JavascriptBigInt::CreateFromUnits(
         const uint32 * units, uint32 unitCount, bool isNegative, ScriptContext * scriptContext)
     {
+        if (unitCount == 0)
+        {
+            return JavascriptBigInt::CreateZero(scriptContext);
+        }
         Assert(units != nullptr);
         while (unitCount > 0 && units[unitCount - 1] == 0)
         {

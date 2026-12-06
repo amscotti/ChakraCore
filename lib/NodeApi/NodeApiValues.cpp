@@ -296,17 +296,11 @@ class TmpRoot {
   bool owned_;
 };
 
-/* Conversion cap for the words->decimal path (PR-9 string-mediated
- * BigInt): the base-1e9 division loop is O(words^2), so an uncapped
- * word_count (up to INT_MAX, e.g. the vendored TestWordsThrow case)
- * would try to materialize gigabytes of digits. 16384 words (128 KiB
- * of limbs, ~315 k digits) keeps the worst case bounded at well under
- * a second while covering every realistic use (the vendored corpus
- * tops out at 4 words). Beyond the cap: pending RangeError
- * "Maximum BigInt size exceeded" (V8's message; exact text is not
- * conformance per PR-12). V8 itself accepts larger values -- a
- * documented v1 limit of the JS-mediated path, not a semantic claim. */
-constexpr size_t kMaxBigIntWords = 16384;
+/* Conversion cap for napi_create_bigint_words: 1M 64-bit words
+ * (8 MiB = 64M bits, O(n) via JsCreateBigIntFromWords). Beyond the cap
+ * (e.g. INT_MAX in vendored TestWordsThrow): pending RangeError
+ * "Maximum BigInt size exceeded". */
+constexpr size_t kMaxBigIntWords = static_cast<size_t>(1u) << 20;
 
 napi_status MakePid(napi_env env, const char* name, JsPropertyIdRef* out,
                     const char* what) {
@@ -342,135 +336,15 @@ bool IsExternalValue(JsValueRef jsv) {
   return has;
 }
 
-/* Primitive-BigInt test (PR-9 + MED-1 + GR-NA6 fix):
- * Fast path first: JsConvertValueToObject returns any true ECMAScript
- * object unchanged (asObj == jsv) with NO user JS execution, so plain
- * objects, proxies, boxed BigInts, and objects with Symbol.toStringTag
- * getters never execute JS or leak exceptions. Only a primitive value
- * that JsGetValueType reports as JsObject (i.e. a primitive BigInt)
- * boxes to a distinct wrapper object; on that narrow path we confirm
- * the "[object BigInt]" tag and clear any newly-thrown exception so
- * C-Yes callers keep their napi_ok contract without leaking pending
- * exceptions. */
-napi_status TagIsBigInt(napi_env env, JsValueRef jsv, bool* out) {
-  *out = false;
-  JsValueRef asObj = JS_INVALID_REFERENCE;
-  JsErrorCode ec = JsConvertValueToObject(jsv, &asObj);
-  if (ec != JsNoError) {
-    if (ec == JsErrorInExceptionState || ec == JsErrorScriptException) {
-      return napi_ok; /* degraded: *out == false (object) */
-    }
-    return map_js(env, ec, "bigint-tag: ToObject");
-  }
-  if (asObj == jsv) {
-    return napi_ok; /* *out == false: already an ECMAScript object */
-  }
-  TmpRoot asObjRoot(asObj);
-  bool ident = false;
-  ec = JsStrictEquals(jsv, asObj, &ident);
-  if (ec != JsNoError) {
-    if (ec == JsErrorInExceptionState || ec == JsErrorScriptException) {
-      return napi_ok; /* degraded: *out == false (object) */
-    }
-    return map_js(env, ec, "bigint-tag: identity");
-  }
-  if (ident) {
-    return napi_ok; /* *out == false: boxed/object, not primitive BigInt */
-  }
-  JsValueRef objCtor = JS_INVALID_REFERENCE;
-  napi_status s = GetGlobalProp(env, "Object", &objCtor, "bigint-tag: global Object");
-  if (s != napi_ok) return s;
-  TmpRoot ctorRoot(objCtor);
-  JsPropertyIdRef protoPid = JS_INVALID_REFERENCE;
-  s = MakePid(env, "prototype", &protoPid, "bigint-tag: prototype id");
-  if (s != napi_ok) return s;
-  JsValueRef proto = JS_INVALID_REFERENCE;
-  ec = JsGetProperty(objCtor, protoPid, &proto);
-  if (ec != JsNoError) return map_js(env, ec, "bigint-tag: Object.prototype");
-  TmpRoot protoRoot(proto);
-  JsPropertyIdRef tsPid = JS_INVALID_REFERENCE;
-  s = MakePid(env, "toString", &tsPid, "bigint-tag: toString id");
-  if (s != napi_ok) return s;
-  JsValueRef fn = JS_INVALID_REFERENCE;
-  ec = JsGetProperty(proto, tsPid, &fn);
-  if (ec != JsNoError) return map_js(env, ec, "bigint-tag: toString fn");
-  TmpRoot fnRoot(fn);
-  JsValueType ft = JsUndefined;
-  ec = JsGetValueType(fn, &ft);
-  if (ec != JsNoError) return map_js(env, ec, "bigint-tag: toString type");
-  if (ft != JsFunction) {
-    nodeapi::SetLastError(env, napi_generic_failure,
-                          "bigint-tag: Object.prototype.toString tampered");
-    return napi_generic_failure;
-  }
-  bool had_pending = false;
-  (void)JsHasException(&had_pending);
-  JsValueRef args[1] = {jsv};
-  JsValueRef res = JS_INVALID_REFERENCE;
-  ec = JsCallFunction(fn, args, 1, &res);
-  if (ec != JsNoError) {
-    if (ec == JsErrorInExceptionState || ec == JsErrorScriptException) {
-      if (!had_pending) {
-        JsValueRef ignored = JS_INVALID_REFERENCE;
-        (void)JsGetAndClearException(&ignored);
-      }
-      return napi_ok; /* degraded: not bigint; no newly-leaked exception */
-    }
-    return map_js(env, ec, "bigint-tag: toString call");
-  }
-  TmpRoot resRoot(res);
-  JsValueType rt = JsUndefined;
-  ec = JsGetValueType(res, &rt);
-  if (ec != JsNoError) return map_js(env, ec, "bigint-tag: tag type");
-  if (rt != JsString) {
-    nodeapi::SetLastError(env, napi_generic_failure,
-                          "bigint-tag: toString tag not a string");
-    return napi_generic_failure;
-  }
-  size_t need = 0;
-  ec = JsCopyString(res, nullptr, 0, &need);
-  if (ec != JsNoError) return map_js(env, ec, "bigint-tag: tag size");
-  if (need == SIZE_MAX) {
-    nodeapi::SetLastError(env, napi_generic_failure,
-                          "bigint-tag: tag size overflow");
-    return napi_generic_failure;
-  }
-  std::vector<char> buf;
-  try {
-    buf.assign(need + 1, '\0');
-  } catch (...) {
-    nodeapi::SetLastError(env, napi_generic_failure,
-                          "bigint-tag: tag buffer OOM");
-    return napi_generic_failure;
-  }
-  size_t written = 0;
-  ec = JsCopyString(res, buf.data(), buf.size(), &written);
-  if (ec != JsNoError) return map_js(env, ec, "bigint-tag: tag copy");
-  *out = (written == 15 && std::memcmp(buf.data(), "[object BigInt]", 15) == 0);
-  return napi_ok;
-}
-
 /* Shared bigint pre-check for the get_value_bigint_* getters:
- * napi_bigint_expected unless the value classifies as a PRIMITIVE
- * BigInt via the toString tag + ToObject-identity discrimination
- * (MED-1 fix; boxed BigInt Object(1n) is napi_bigint_expected, as
- * Node returns). TagIsBigInt reports true only for primitives. */
+ * JsGetValueType directly distinguishes primitive BigInts (JsBigInt)
+ * from boxed BigInt objects (JsObject) without invoking JS or reading
+ * globalThis. */
 napi_status RequireBigInt(napi_env env, JsValueRef jsv, const char* what) {
   JsValueType t = JsUndefined;
   JsErrorCode ec = JsGetValueType(jsv, &t);
   if (ec != JsNoError) return map_js(env, ec, what);
-  if (t != JsObject) {
-    nodeapi::SetLastError(env, napi_bigint_expected, what);
-    return napi_bigint_expected;
-  }
-  if (IsExternalValue(jsv)) {
-    nodeapi::SetLastError(env, napi_bigint_expected, what);
-    return napi_bigint_expected;
-  }
-  bool big = false;
-  napi_status s = TagIsBigInt(env, jsv, &big);
-  if (s != napi_ok) return s;
-  if (!big) {
+  if (t != JsBigInt) {
     nodeapi::SetLastError(env, napi_bigint_expected, what);
     return napi_bigint_expected;
   }
@@ -493,6 +367,7 @@ napi_status IsDateImpl(napi_env env, JsValueRef v, bool* out) {
     case JsString:
     case JsBoolean:
     case JsSymbol:
+    case JsBigInt:
       nodeapi::ClearLastError(env);
       return napi_ok; /* primitives cannot be dates */
     case JsObject:
@@ -545,195 +420,6 @@ napi_status IsDateImpl(napi_env env, JsValueRef v, bool* out) {
     cur = next;
   }
   nodeapi::ClearLastError(env);
-  return napi_ok;
-}
-
-/* Decimal string of a BigInt value via ToString (primitive BigInt:
- * pure decimal; boxed: user toString, validated by the parser). */
-napi_status BigIntDecimal(napi_env env, JsValueRef jsv, std::string* out,
-                          const char* what) {
-  JsValueRef sv = JS_INVALID_REFERENCE;
-  JsErrorCode ec = JsConvertValueToString(jsv, &sv);
-  if (ec != JsNoError) return map_js(env, ec, what);
-  TmpRoot svRoot(sv);
-  size_t need = 0;
-  ec = JsCopyString(sv, nullptr, 0, &need);
-  if (ec != JsNoError) return map_js(env, ec, what);
-  if (need == SIZE_MAX) {
-    nodeapi::SetLastError(env, napi_generic_failure,
-                          "bigint-decimal: size overflow");
-    return napi_generic_failure;
-  }
-  std::vector<char> buf;
-  try {
-    buf.assign(need + 1, '\0');
-  } catch (...) {
-    nodeapi::SetLastError(env, napi_generic_failure,
-                          "bigint-decimal: buffer OOM");
-    return napi_generic_failure;
-  }
-  size_t written = 0;
-  ec = JsCopyString(sv, buf.data(), buf.size(), &written);
-  if (ec != JsNoError) return map_js(env, ec, what);
-  try {
-    out->assign(buf.data(), written);
-  } catch (...) {
-    nodeapi::SetLastError(env, napi_generic_failure,
-                          "bigint-decimal: string OOM");
-    return napi_generic_failure;
-  }
-  return napi_ok;
-}
-
-/* Parse "-?digits" into sign + minimal little-endian limbs (zero =>
- * empty limbs, *neg false). Returns false on non-decimal input (only
- * reachable via a tampered boxed-BigInt toString). OOM sets *oom_out
- * (when non-NULL) and also returns false; callers must check oom_out
- * first and map to napi_generic_failure (H1: bad_alloc/length_error
- * must not escape the extern "C" boundary). */
-bool ParseDecimal(const std::string& s, bool* neg,
-                  std::vector<uint64_t>* limbs, bool* oom_out = nullptr) {
-  *neg = false;
-  if (oom_out) *oom_out = false;
-  limbs->clear();
-  size_t i = 0;
-  if (!s.empty() && s[0] == '-') {
-    *neg = true;
-    i = 1;
-  }
-  if (i >= s.size()) return false;
-  try {
-    for (; i < s.size(); ++i) {
-      char c = s[i];
-      if (c < '0' || c > '9') return false;
-      unsigned __int128 carry = static_cast<unsigned>(c - '0');
-      for (size_t j = 0; j < limbs->size(); ++j) {
-        unsigned __int128 cur =
-            static_cast<unsigned __int128>((*limbs)[j]) * 10 + carry;
-        (*limbs)[j] = static_cast<uint64_t>(cur);
-        carry = cur >> 64;
-      }
-      while (carry != 0) {
-        limbs->push_back(static_cast<uint64_t>(carry));
-        carry >>= 64;
-      }
-    }
-  } catch (...) {
-    if (oom_out) *oom_out = true;
-    return false;
-  }
-  while (!limbs->empty() && limbs->back() == 0) limbs->pop_back();
-  if (limbs->empty()) *neg = false; /* normalize "-0" */
-  return true;
-}
-
-/* Little-endian limbs + sign -> decimal string (BigInt(str) input).
- * Input may carry leading zero limbs; zero magnitude => "0".
- * Returns true on success with *out set; false on OOM (bad_alloc /
- * length_error caught internally, H1: must not escape extern "C").
- * Callers map false to napi_generic_failure. */
-bool WordsToDecimal(bool neg, const uint64_t* words, size_t count,
-                    std::string* out) {
-  try {
-    std::vector<uint64_t> cur;
-    if (count > 0) cur.assign(words, words + count);
-    while (!cur.empty() && cur.back() == 0) cur.pop_back();
-    if (cur.empty()) {
-      out->assign("0");
-      return true;
-    }
-    const uint32_t kBase = 1000000000u;
-    std::vector<uint32_t> groups;
-    while (!cur.empty()) {
-      unsigned __int128 rem = 0;
-      for (size_t i = cur.size(); i-- > 0;) {
-        unsigned __int128 v = (rem << 64) + cur[i];
-        cur[i] = static_cast<uint64_t>(v / kBase);
-        rem = v % kBase;
-      }
-      groups.push_back(static_cast<uint32_t>(rem));
-      while (!cur.empty() && cur.back() == 0) cur.pop_back();
-    }
-    std::string s;
-    if (neg) s.push_back('-');
-    s += std::to_string(groups.back());
-    for (size_t i = groups.size() - 1; i-- > 0;) {
-      char g[16];
-      std::snprintf(g, sizeof(g), "%09u", groups[i]);
-      s += g;
-    }
-    *out = std::move(s);
-    return true;
-  } catch (...) {
-    return false;
-  }
-}
-
-/* Create a BigInt from a decimal string via the global BigInt function
- * (PR-9/D8) and publish rooted. */
-napi_status CreateBigIntFromDecimal(napi_env env, const std::string& decimal,
-                                    napi_value* result, const char* what) {
-  JsValueRef fn = JS_INVALID_REFERENCE;
-  napi_status s = GetGlobalProp(env, "BigInt", &fn, what);
-  if (s != napi_ok) return s;
-  TmpRoot fnRoot(fn);
-  JsValueType ft = JsUndefined;
-  JsErrorCode ec = JsGetValueType(fn, &ft);
-  if (ec != JsNoError) return map_js(env, ec, what);
-  if (ft != JsFunction) {
-    nodeapi::SetLastError(env, napi_generic_failure,
-                          "bigint: global BigInt not a function");
-    return napi_generic_failure;
-  }
-  JsValueRef str = JS_INVALID_REFERENCE;
-  ec = JsCreateString(decimal.data(), decimal.size(), &str);
-  if (ec != JsNoError) return map_js(env, ec, what);
-  TmpRoot strRoot(str);
-  JsValueRef args[2] = {fn, str}; /* this = fn (ignored by BigInt) */
-  JsValueRef v = JS_INVALID_REFERENCE;
-  ec = JsCallFunction(fn, args, 2, &v);
-  if (ec != JsNoError) return map_js(env, ec, what);
-  return root_publish(env, v, result, what);
-}
-
-/* Shared int64/uint64 get body. Result is the low 64 bits modulo 2^64;
- * lossless encodes the fit check (signed: -2^63 <= v < 2^63; unsigned:
- * 0 <= v < 2^64). Node-differential verified. */
-napi_status GetBigInt64Common(napi_env env, napi_value value, bool signed_goal,
-                              uint64_t* bits_out, bool* lossless_out,
-                              const char* what) {
-  JsValueRef jsv = reinterpret_cast<JsValueRef>(value);
-  napi_status s = RequireBigInt(env, jsv, what);
-  if (s != napi_ok) return s;
-  std::string decimal;
-  s = BigIntDecimal(env, jsv, &decimal, what);
-  if (s != napi_ok) return s;
-  bool neg = false;
-  std::vector<uint64_t> limbs;
-  bool parse_oom = false;
-  if (!ParseDecimal(decimal, &neg, &limbs, &parse_oom)) {
-    if (parse_oom) {
-      nodeapi::SetLastError(env, napi_generic_failure,
-                            "bigint: decimal-parse OOM");
-      return napi_generic_failure;
-    }
-    nodeapi::SetLastError(env, napi_bigint_expected,
-                          "bigint: ToString is not a decimal integer");
-    return napi_bigint_expected;
-  }
-  uint64_t low = limbs.empty() ? 0 : limbs[0];
-  *bits_out = neg ? static_cast<uint64_t>(0 - low) : low;
-  if (signed_goal) {
-    if (limbs.size() > 1) {
-      *lossless_out = false;
-    } else if (!neg) {
-      *lossless_out = (low <= 9223372036854775807ull);
-    } else {
-      *lossless_out = (low <= 9223372036854775808ull);
-    }
-  } else {
-    *lossless_out = (!neg && limbs.size() <= 1);
-  }
   return napi_ok;
 }
 
@@ -1415,21 +1101,13 @@ napi_status NAPI_CDECL napi_typeof(napi_env env, napi_value value,
     case JsBoolean: vt = napi_boolean; break;
     case JsSymbol: vt = napi_symbol; break;
     case JsFunction: vt = napi_function; break;
+    case JsBigInt: vt = napi_bigint; break;
     default:
       if (t != JsObject) {
         vt = napi_object; /* Error/Array/ArrayBuffer/TypedArray/DataView */
         break;
       }
-      if (IsExternalValue(jsv)) {
-        vt = napi_external;
-        break;
-      }
-      {
-        bool big = false;
-        napi_status s = TagIsBigInt(env, jsv, &big);
-        if (s != napi_ok) return s;
-        vt = big ? napi_bigint : napi_object;
-      }
+      vt = IsExternalValue(jsv) ? napi_external : napi_object;
       break;
   }
   *result = vt;
@@ -1857,7 +1535,7 @@ napi_status NAPI_CDECL napi_get_date_value(napi_env env, napi_value value,
   return napi_ok;
 }
 
-/* --- BigInt create (A1: int64/uint64 C Yes, words C No) --- */
+/* --- BigInt create (A1: int64/uint64 C Yes, words C No; direct JsRT) --- */
 
 napi_status NAPI_CDECL napi_create_bigint_int64(napi_env env, int64_t value,
                                                  napi_value* result) {
@@ -1869,16 +1547,10 @@ napi_status NAPI_CDECL napi_create_bigint_int64(napi_env env, int64_t value,
   }
   nodeapi::EntryGuard guard(env, false, true, true);
   if (!guard.ok()) return guard.status();
-  std::string decimal;
-  try {
-    decimal = std::to_string(value);
-  } catch (...) {
-    nodeapi::SetLastError(env, napi_generic_failure,
-                          "napi_create_bigint_int64: decimal OOM");
-    return napi_generic_failure;
-  }
-  return CreateBigIntFromDecimal(env, decimal, result,
-                                 "napi_create_bigint_int64");
+  JsValueRef v = JS_INVALID_REFERENCE;
+  JsErrorCode ec = JsCreateBigIntFromInt64(value, &v);
+  if (ec != JsNoError) return map_js(env, ec, "napi_create_bigint_int64");
+  return root_publish(env, v, result, "napi_create_bigint_int64");
 }
 
 napi_status NAPI_CDECL napi_create_bigint_uint64(napi_env env, uint64_t value,
@@ -1891,16 +1563,10 @@ napi_status NAPI_CDECL napi_create_bigint_uint64(napi_env env, uint64_t value,
   }
   nodeapi::EntryGuard guard(env, false, true, true);
   if (!guard.ok()) return guard.status();
-  std::string decimal;
-  try {
-    decimal = std::to_string(value);
-  } catch (...) {
-    nodeapi::SetLastError(env, napi_generic_failure,
-                          "napi_create_bigint_uint64: decimal OOM");
-    return napi_generic_failure;
-  }
-  return CreateBigIntFromDecimal(env, decimal, result,
-                                 "napi_create_bigint_uint64");
+  JsValueRef v = JS_INVALID_REFERENCE;
+  JsErrorCode ec = JsCreateBigIntFromUint64(value, &v);
+  if (ec != JsNoError) return map_js(env, ec, "napi_create_bigint_uint64");
+  return root_publish(env, v, result, "napi_create_bigint_uint64");
 }
 
 napi_status NAPI_CDECL napi_create_bigint_words(napi_env env, int sign_bit,
@@ -1944,17 +1610,13 @@ napi_status NAPI_CDECL napi_create_bigint_words(napi_env env, int sign_bit,
                           "create_bigint_words: Maximum BigInt size exceeded");
     return napi_pending_exception;
   }
-  std::string decimal;
-  if (!WordsToDecimal(sign_bit != 0, words, word_count, &decimal)) {
-    nodeapi::SetLastError(env, napi_generic_failure,
-                          "napi_create_bigint_words: decimal OOM");
-    return napi_generic_failure;
-  }
-  return CreateBigIntFromDecimal(env, decimal, result,
-                                 "napi_create_bigint_words");
+  JsValueRef v = JS_INVALID_REFERENCE;
+  JsErrorCode ec = JsCreateBigIntFromWords(sign_bit, word_count, words, &v);
+  if (ec != JsNoError) return map_js(env, ec, "napi_create_bigint_words");
+  return root_publish(env, v, result, "napi_create_bigint_words");
 }
 
-/* --- BigInt get (A1, C Yes) --- */
+/* --- BigInt get (A1, C Yes; direct JsRT) --- */
 
 napi_status NAPI_CDECL napi_get_value_bigint_int64(napi_env env, napi_value value,
                                                     int64_t* result,
@@ -1968,13 +1630,11 @@ napi_status NAPI_CDECL napi_get_value_bigint_int64(napi_env env, napi_value valu
   }
   nodeapi::EntryGuard guard(env, false, true, true);
   if (!guard.ok()) return guard.status();
-  uint64_t bits = 0;
-  bool loss = false;
-  napi_status s = GetBigInt64Common(env, value, /*signed_goal=*/true, &bits, &loss,
-                                    "napi_get_value_bigint_int64: not a bigint");
+  JsValueRef jsv = reinterpret_cast<JsValueRef>(value);
+  napi_status s = RequireBigInt(env, jsv, "napi_get_value_bigint_int64: not a bigint");
   if (s != napi_ok) return s;
-  *result = static_cast<int64_t>(bits);
-  *lossless = loss;
+  JsErrorCode ec = JsBigIntToInt64(jsv, result, lossless);
+  if (ec != JsNoError) return map_js(env, ec, "napi_get_value_bigint_int64");
   nodeapi::ClearLastError(env);
   return napi_ok;
 }
@@ -1991,13 +1651,11 @@ napi_status NAPI_CDECL napi_get_value_bigint_uint64(napi_env env, napi_value val
   }
   nodeapi::EntryGuard guard(env, false, true, true);
   if (!guard.ok()) return guard.status();
-  uint64_t bits = 0;
-  bool loss = false;
-  napi_status s = GetBigInt64Common(env, value, /*signed_goal=*/false, &bits, &loss,
-                                    "napi_get_value_bigint_uint64: not a bigint");
+  JsValueRef jsv = reinterpret_cast<JsValueRef>(value);
+  napi_status s = RequireBigInt(env, jsv, "napi_get_value_bigint_uint64: not a bigint");
   if (s != napi_ok) return s;
-  *result = bits;
-  *lossless = loss;
+  JsErrorCode ec = JsBigIntToUint64(jsv, result, lossless);
+  if (ec != JsNoError) return map_js(env, ec, "napi_get_value_bigint_uint64");
   nodeapi::ClearLastError(env);
   return napi_ok;
 }
@@ -2018,30 +1676,8 @@ napi_status NAPI_CDECL napi_get_value_bigint_words(napi_env env, napi_value valu
   JsValueRef jsv = reinterpret_cast<JsValueRef>(value);
   napi_status s = RequireBigInt(env, jsv, "napi_get_value_bigint_words: not a bigint");
   if (s != napi_ok) return s;
-  std::string decimal;
-  s = BigIntDecimal(env, jsv, &decimal, "napi_get_value_bigint_words: ToString");
-  if (s != napi_ok) return s;
-  bool neg = false;
-  std::vector<uint64_t> limbs;
-  bool parse_oom = false;
-  if (!ParseDecimal(decimal, &neg, &limbs, &parse_oom)) {
-    if (parse_oom) {
-      nodeapi::SetLastError(env, napi_generic_failure,
-                            "napi_get_value_bigint_words: decimal-parse OOM");
-      return napi_generic_failure;
-    }
-    nodeapi::SetLastError(env, napi_bigint_expected,
-                          "napi_get_value_bigint_words: ToString is not a decimal integer");
-    return napi_bigint_expected;
-  }
-  size_t provided = *word_count;
-  size_t required = limbs.size(); /* 0 for 0n */
-  if (sign_bit != nullptr) *sign_bit = neg ? 1 : 0;
-  *word_count = required;
-  if (words != nullptr) {
-    size_t copy = (required < provided) ? required : provided;
-    for (size_t i = 0; i < copy; ++i) words[i] = limbs[i];
-  }
+  JsErrorCode ec = JsBigIntToWords(jsv, sign_bit, word_count, words);
+  if (ec != JsNoError) return map_js(env, ec, "napi_get_value_bigint_words");
   nodeapi::ClearLastError(env);
   return napi_ok;
 }

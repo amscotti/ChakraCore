@@ -61,10 +61,10 @@ test "linux parameterized profile, glibc, ICU, and no-jit contracts" {
     try std.testing.expect(linux.uvernumMatchesMajor("#define U_ICU_VERSION_SHORT \"72\"\n", "72"));
     try std.testing.expect(!linux.uvernumMatchesMajor("#define U_ICU_VERSION_SHORT \"72\"\n", "74"));
 
-    try std.testing.expectEqual(@as(u32, 695), linux.expectedCompileCount(.@"test", true));
-    try std.testing.expectEqual(@as(u32, 604), linux.expectedCompileCount(.@"test", false));
-    try std.testing.expectEqual(@as(u32, 693), linux.expectedCompileCount(.debug_static, true));
-    try std.testing.expectEqual(@as(u32, 658), linux.expectedCompileCount(.release_shared, true));
+    try std.testing.expectEqual(@as(u32, 700), linux.expectedCompileCount(.@"test", true));
+    try std.testing.expectEqual(@as(u32, 609), linux.expectedCompileCount(.@"test", false));
+    try std.testing.expectEqual(@as(u32, 698), linux.expectedCompileCount(.debug_static, true));
+    try std.testing.expectEqual(@as(u32, 663), linux.expectedCompileCount(.release_shared, true));
 }
 
 test "linux sanitizer options, install prefixes, and gate applicability" {
@@ -143,6 +143,10 @@ test "Phase-4 TUs present in tables_linux.zig / linux.zig with zero duplicates a
     // Note: SuppressedError is implemented inside JavascriptError.cpp and
     // JavascriptDisposableStack.cpp (no separate JavascriptSuppressedError.cpp TU exists).
     const phase4_library_tus = [_][]const u8{
+        "lib/Runtime/Library/IntlCollator.cpp",
+        "lib/Runtime/Library/IntlPluralRules.cpp",
+        "lib/Runtime/Library/IntlNumberFormat.cpp",
+        "lib/Runtime/Library/IntlDateTimeFormat.cpp",
         "lib/Runtime/Library/IntlDisplayNames.cpp",
         "lib/Runtime/Library/IntlDurationFormat.cpp",
         "lib/Runtime/Library/IntlEngineInterfaceExtensionObject.cpp",
@@ -240,5 +244,17 @@ test "Phase-4 TUs present in tables_linux.zig / linux.zig with zero duplicates a
     try std.testing.expect(std.mem.indexOf(u8, linux_src, "addDepFileOutputArg(dep_name)") != null);
     for ([_][]const u8{ "nodeapi-prov-", "\"nodeapi-host.d\"", "\"nodeapi-stub.d\"", "nodeapi-addon-" }) |needle| {
         try std.testing.expect(std.mem.indexOf(u8, linux_src, needle) != null);
+    }
+
+    // Wave H1-A/B SDK header & pkg-config/CMake metadata staging.
+    for ([_][]const u8{
+        "ChakraCommonWindows.h",
+        "ChakraCoreWindows.h",
+        "chakra_nodeapi_host.h",
+        "lib/pkgconfig/chakracore.pc",
+        "lib/pkgconfig/chakracore-nodeapi.pc",
+        "lib/cmake/ChakraCore/ChakraCoreConfig.cmake",
+    }) |item| {
+        try std.testing.expect(std.mem.indexOf(u8, linux_src, item) != null);
     }
 }

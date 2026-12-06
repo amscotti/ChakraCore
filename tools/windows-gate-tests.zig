@@ -100,6 +100,10 @@ test "all Phase-4 TUs, u8a_codec, 7 MASM files, 16 NodeApi TUs, and bin targets 
 
     const required = [_][]const u8{
         // Phase-4 Intl + ES2025/2026 TUs (SuppressedError lives in JavascriptError.cpp)
+        "lib/Runtime/Library/IntlCollator.cpp",
+        "lib/Runtime/Library/IntlPluralRules.cpp",
+        "lib/Runtime/Library/IntlNumberFormat.cpp",
+        "lib/Runtime/Library/IntlDateTimeFormat.cpp",
         "lib/Runtime/Library/IntlDisplayNames.cpp",
         "lib/Runtime/Library/IntlDurationFormat.cpp",
         "lib/Runtime/Library/IntlEngineInterfaceExtensionObject.cpp",
@@ -350,6 +354,18 @@ test "Windows B6 first-contact compile fixes: unused-command-line-argument and N
     try expectBlockContains(win_src, "const addon_obj =", "const addon_bin =", "\"-DBUILDING_NODE_EXTENSION\"");
     try expectBlockContains(win_src, "const pkg_out =", "check_pkg_top.dependOn", "\"--profile\"");
     try expectBlockContains(win_src, "const pkg_out =", "check_pkg_top.dependOn", "out/package/{s}");
+    try expectBlockContains(win_src, "const test_cmd =", "const check_pkg_top =", "\"--profile\"");
+    try expectBlockContains(win_src, "const test_cmd =", "const check_pkg_top =", "profile.name()");
+    for ([_][]const u8{
+        "ChakraCommonWindows.h",
+        "ChakraCoreWindows.h",
+        "chakra_nodeapi_host.h",
+        "lib/pkgconfig/chakracore.pc",
+        "lib/pkgconfig/chakracore-nodeapi.pc",
+        "lib/cmake/ChakraCore/ChakraCoreConfig.cmake",
+    }) |item| {
+        try std.testing.expect(std.mem.indexOf(u8, win_src, item) != null);
+    }
     const pkg_block_start = std.mem.indexOf(u8, win_src, "const pkg_out =") orelse return error.MissingPkgBlock;
     const pkg_block_end = std.mem.indexOfPos(u8, win_src, pkg_block_start, "const check_pkg_top =") orelse return error.MissingPkgEnd;
     try std.testing.expect(std.mem.indexOf(u8, win_src[pkg_block_start..pkg_block_end], "addIcuRuntimePath") == null);
@@ -415,7 +431,7 @@ test "strict extensions, no jserr.gen in groups, and exact non-overlapping TU co
     try std.testing.expectEqual(@as(usize, 0), tables.ch_group.c.len + tables.ch_group.asm_files.len);
     try std.testing.expectEqual(@as(usize, 0), tables.gcstress_group.c.len + tables.gcstress_group.asm_files.len);
 
-    try std.testing.expectEqual(@as(usize, 582), engine_cxx);
+    try std.testing.expectEqual(@as(usize, 587), engine_cxx);
     try std.testing.expectEqual(@as(usize, 1), engine_c);
     try std.testing.expectEqual(@as(usize, 7), engine_asm);
     try std.testing.expectEqual(@as(usize, 3), tables.dll_group.cxx.len);
@@ -425,8 +441,8 @@ test "strict extensions, no jserr.gen in groups, and exact non-overlapping TU co
 
     const engine_bin_total = engine_cxx + engine_c + engine_asm +
         tables.dll_group.cxx.len + tables.ch_group.cxx.len + tables.gcstress_group.cxx.len;
-    try std.testing.expectEqual(@as(usize, 606), engine_bin_total);
-    try std.testing.expectEqual(@as(usize, 606 + 1 + 16), files.len);
+    try std.testing.expectEqual(@as(usize, 611), engine_bin_total);
+    try std.testing.expectEqual(@as(usize, 611 + 1 + 16), files.len);
 
     const win_src = @embedFile("build/windows.zig");
     try std.testing.expect(std.mem.indexOf(u8, win_src, "ch_link.addFileArg(common_codex_lib);") != null);

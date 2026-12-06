@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft Corporation and contributors. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -64,7 +65,7 @@
 #define WASM_PREFIX_NUMERIC 0xfc
 #define WASM_PREFIX_THREADS 0xfe
 
-WASM_PREFIX(Numeric, WASM_PREFIX_NUMERIC, Wasm::WasmNontrapping::IsEnabled(), "WebAssembly nontrapping float-to-int conversion support is not enabled")
+WASM_PREFIX(Numeric, WASM_PREFIX_NUMERIC, Wasm::WasmNontrapping::IsEnabled() || Wasm::BulkMemory::IsEnabled() || Wasm::ReferenceTypes::IsEnabled(), "WebAssembly 0xfc prefix opcodes are not enabled")
 WASM_PREFIX(Threads, WASM_PREFIX_THREADS, Wasm::Threads::IsEnabled(), "WebAssembly Threads support is not enabled")
 #if ENABLE_DEBUG_CONFIG_OPTIONS
 // We won't even look at that prefix in release builds
@@ -129,10 +130,13 @@ WASM_CTRL_OPCODE(Return,      0x0f, Limit, true, "return")
 // Call operators
 WASM_MISC_OPCODE(Call,        0x10, Limit, true, "call")
 WASM_MISC_OPCODE(CallIndirect,0x11, Limit, true, "call_indirect")
+WASM_MISC_OPCODE(ReturnCall,        0x12, Limit, Wasm::TailCall::IsEnabled(), "return_call")
+WASM_MISC_OPCODE(ReturnCallIndirect,0x13, Limit, Wasm::TailCall::IsEnabled(), "return_call_indirect")
 
 // Parametric operators
 WASM_CTRL_OPCODE(Drop,        0x1a, Limit, true, "drop")
 WASM_CTRL_OPCODE(Select,      0x1b, Limit, true, "select")
+WASM_CTRL_OPCODE(TypedSelect, 0x1c, Limit, Wasm::ReferenceTypes::IsEnabled(), "select")
 
 // Variable access
 WASM_MISC_OPCODE(GetLocal,     0x20, Limit, true, "get_local")
@@ -140,6 +144,10 @@ WASM_MISC_OPCODE(SetLocal,     0x21, Limit, true, "set_local")
 WASM_MISC_OPCODE(TeeLocal,     0x22, Limit, true, "tee_local")
 WASM_MISC_OPCODE(GetGlobal,    0x23, Limit, true, "get_global")
 WASM_MISC_OPCODE(SetGlobal,    0x24, Limit, true, "set_global")
+
+// Table access
+WASM_MISC_OPCODE(TableGet,     0x25, Limit, Wasm::ReferenceTypes::IsEnabled(), "table.get")
+WASM_MISC_OPCODE(TableSet,     0x26, Limit, Wasm::ReferenceTypes::IsEnabled(), "table.set")
 
 // Memory-related operators
 // Load memory expressions.
@@ -317,6 +325,20 @@ WASM_UNARY__OPCODE(I64SatTruncU_F32, __prefix | 0x05, L_F, Conv_Sat_FTUL, __has_
 WASM_UNARY__OPCODE(I64SatTruncS_F64, __prefix | 0x06, L_D, Conv_Sat_DTL, __has_nontrapping, "i64.trunc_s:sat/f64")
 WASM_UNARY__OPCODE(I64SatTruncU_F64, __prefix | 0x07, L_D, Conv_Sat_DTUL, __has_nontrapping, "i64.trunc_u:sat/f64")
 #undef __has_nontrapping
+#define __has_bulkmemory (Wasm::BulkMemory::IsEnabled())
+WASM_MISC_OPCODE(MemoryInit, __prefix | 0x08, Limit, __has_bulkmemory, "memory.init")
+WASM_MISC_OPCODE(DataDrop,   __prefix | 0x09, Limit, __has_bulkmemory, "data.drop")
+WASM_MISC_OPCODE(MemoryCopy, __prefix | 0x0a, Limit, __has_bulkmemory, "memory.copy")
+WASM_MISC_OPCODE(MemoryFill, __prefix | 0x0b, Limit, __has_bulkmemory, "memory.fill")
+WASM_MISC_OPCODE(TableInit,  __prefix | 0x0c, Limit, __has_bulkmemory, "table.init")
+WASM_MISC_OPCODE(ElemDrop,   __prefix | 0x0d, Limit, __has_bulkmemory, "elem.drop")
+WASM_MISC_OPCODE(TableCopy,  __prefix | 0x0e, Limit, __has_bulkmemory, "table.copy")
+#undef __has_bulkmemory
+#define __has_reftypes (Wasm::ReferenceTypes::IsEnabled())
+WASM_MISC_OPCODE(TableGrow,  __prefix | 0x0f, Limit, __has_reftypes, "table.grow")
+WASM_MISC_OPCODE(TableSize,  __prefix | 0x10, Limit, __has_reftypes, "table.size")
+WASM_MISC_OPCODE(TableFill,  __prefix | 0x11, Limit, __has_reftypes, "table.fill")
+#undef __has_reftypes
 #undef __prefix
 
 WASM_UNARY__OPCODE(F32SConvertI32,    0xb2, F_I , Fround_Int     , true, "f32.convert_s/i32")
@@ -345,6 +367,13 @@ WASM_UNARY__OPCODE(I32Extend16_s, 0xc1, I_I, I32Extend16_s, __has_signextends, "
 WASM_UNARY__OPCODE(I64Extend8_s , 0xc2, L_L, I64Extend8_s , __has_signextends, "i64.extend8_s")
 WASM_UNARY__OPCODE(I64Extend16_s, 0xc3, L_L, I64Extend16_s, __has_signextends, "i64.extend16_s")
 WASM_UNARY__OPCODE(I64Extend32_s, 0xc4, L_L, I64Extend32_s, __has_signextends, "i64.extend32_s")
+
+// Reference type operators
+#define __has_reftypes (Wasm::ReferenceTypes::IsEnabled())
+WASM_MISC_OPCODE(RefNull,     0xd0, Limit, __has_reftypes, "ref.null")
+WASM_MISC_OPCODE(RefIsNull,   0xd1, Limit, __has_reftypes, "ref.is_null")
+WASM_MISC_OPCODE(RefFunc,     0xd2, Limit, __has_reftypes, "ref.func")
+#undef __has_reftypes
 
 #define __has_atomics (Wasm::Threads::IsEnabled())
 #define __prefix (WASM_PREFIX_THREADS << 8)

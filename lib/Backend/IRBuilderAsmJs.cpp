@@ -936,6 +936,11 @@ IRBuilderAsmJs::BuildConstantLoads()
                 }
             );
             break;
+        case WAsmJs::REF:
+            // Return register slot (0) is reserved; Wasm emits Ld_RefNull rather than const table entries.
+            Assert(info.constCount == 1);
+            ++regAllocated;
+            break;
         default:
             Assert(false);
             break;
@@ -951,6 +956,7 @@ IRBuilderAsmJs::BuildImplicitArgIns()
     int32 floatArgInCount = 0;
     int32 doubleArgInCount = 0;
     int32 simd128ArgInCount = 0;
+    int32 refArgInCount = 0;
 
     // formal params are offset from EBP by the EBP chain, return address, and function object
     int32 offset = 3 * MachPtr;
@@ -1003,6 +1009,16 @@ IRBuilderAsmJs::BuildImplicitArgIns()
             instr = IR::Instr::New(Js::OpCode::ArgIn_A, dstOpnd, srcOpnd, m_func);
             offset += 8;
             ++int64ArgInCount;
+            break;
+        case Js::AsmJsVarType::Which::WasmRef:
+            symSrc = StackSym::NewParamSlotSym(i, m_func, TyVar);
+            m_func->SetArgOffset(symSrc, offset);
+            srcOpnd = IR::SymOpnd::New(symSrc, TyVar, m_func);
+            dstOpnd = BuildDstOpnd(GetFirstVar(WAsmJs::REF) + refArgInCount, TyVar);
+            dstOpnd->SetValueType(ValueType::Uninitialized);
+            instr = IR::Instr::New(Js::OpCode::ArgIn_A, dstOpnd, srcOpnd, m_func);
+            offset += MachPtr;
+            ++refArgInCount;
             break;
         default:
         {
@@ -1158,6 +1174,12 @@ IRBuilderAsmJs::BuildEmpty(Js::OpCodeAsmJs newOpcode, uint32 offset)
             regOpnd->SetValueType(ValueType::GetInt(false));
             break;
 
+        case Js::AsmJsRetType::Which::WasmRef:
+            retSlot = GetRegSlotFromRefReg(0);
+            regOpnd = BuildDstOpnd(retSlot, TyVar);
+            regOpnd->SetValueType(ValueType::Uninitialized);
+            break;
+
         case Js::AsmJsRetType::Which::Void:
             break;
 
@@ -1309,6 +1331,66 @@ IRBuilderAsmJs::BuildElementSlot(Js::OpCodeAsmJs newOpcode, uint32 offset, int32
         isStore = newOpcode == Js::OpCodeAsmJs::StSlot_Db;
         goto ProcessGenericSlot;
 
+#ifdef ENABLE_WASM
+    case Js::OpCodeAsmJs::StSlot_Ref:
+    case Js::OpCodeAsmJs::LdSlot_Ref:
+        type = WAsmJs::REF;
+        irType = TyVar;
+        valueType = ValueType::Uninitialized;
+        isStore = newOpcode == Js::OpCodeAsmJs::StSlot_Ref;
+        goto ProcessGenericSlot;
+
+    case Js::OpCodeAsmJs::StExtSlot_Int:
+    case Js::OpCodeAsmJs::LdExtSlot_Int:
+        type = WAsmJs::INT32;
+        irType = TyInt32;
+        valueType = ValueType::GetInt(false);
+        isStore = newOpcode == Js::OpCodeAsmJs::StExtSlot_Int;
+        goto ProcessExtSlot;
+
+    case Js::OpCodeAsmJs::StExtSlot_Long:
+    case Js::OpCodeAsmJs::LdExtSlot_Long:
+        type = WAsmJs::INT64;
+        irType = TyInt64;
+        valueType = ValueType::GetInt(false);
+        isStore = newOpcode == Js::OpCodeAsmJs::StExtSlot_Long;
+        goto ProcessExtSlot;
+
+    case Js::OpCodeAsmJs::StExtSlot_Flt:
+    case Js::OpCodeAsmJs::LdExtSlot_Flt:
+        type = WAsmJs::FLOAT32;
+        irType = TyFloat32;
+        valueType = ValueType::Float;
+        isStore = newOpcode == Js::OpCodeAsmJs::StExtSlot_Flt;
+        goto ProcessExtSlot;
+
+    case Js::OpCodeAsmJs::StExtSlot_Db:
+    case Js::OpCodeAsmJs::LdExtSlot_Db:
+        type = WAsmJs::FLOAT64;
+        irType = TyFloat64;
+        valueType = ValueType::Float;
+        isStore = newOpcode == Js::OpCodeAsmJs::StExtSlot_Db;
+        goto ProcessExtSlot;
+
+    case Js::OpCodeAsmJs::StExtSlot_Ref:
+    case Js::OpCodeAsmJs::LdExtSlot_Ref:
+        type = WAsmJs::REF;
+        irType = TyVar;
+        valueType = ValueType::Uninitialized;
+        isStore = newOpcode == Js::OpCodeAsmJs::StExtSlot_Ref;
+        goto ProcessExtSlot;
+
+#ifdef ENABLE_WASM_SIMD
+    case Js::OpCodeAsmJs::Simd128_StExtSlot_I4:
+    case Js::OpCodeAsmJs::Simd128_LdExtSlot_I4:
+        type = WAsmJs::SIMD;
+        irType = TySimd128I4;
+        valueType = GetSimdValueTypeFromIRType(irType);
+        isStore = newOpcode == Js::OpCodeAsmJs::Simd128_StExtSlot_I4;
+        goto ProcessExtSlot;
+#endif
+#endif
+
     case Js::OpCodeAsmJs::Simd128_StSlot_I4:
     case Js::OpCodeAsmJs::Simd128_LdSlot_I4:
         irType = TySimd128I4;
@@ -1389,6 +1471,38 @@ ProcessGenericSlot:
             instr = IR::Instr::New(Js::OpCode::LdSlot, regOpnd, slotOpnd, m_func);
         }
         break;
+#ifdef ENABLE_WASM
+ProcessExtSlot:
+    {
+        valueRegSlot = GetRegSlotFromTypedReg(value, type);
+        IR::SymOpnd * envSlotOpnd = BuildFieldOpnd(AsmJsRegSlots::ModuleMemReg, slotIndex, PropertyKindSlotArray, TyVar);
+        IR::RegOpnd * globalObjOpnd = IR::RegOpnd::New(TyMachReg, m_func);
+        IR::Instr * ldGlobalInstr = IR::Instr::New(Js::OpCode::LdSlot, globalObjOpnd, envSlotOpnd, m_func);
+        AddInstr(ldGlobalInstr, offset);
+
+        PropertySym * valPropSym = PropertySym::FindOrCreate(
+            globalObjOpnd->m_sym->m_id,
+            type == WAsmJs::REF ? Js::WebAssemblyGlobal::GetOffsetOfRefValue() : Js::WebAssemblyGlobal::GetOffsetOfValue(),
+            (Js::PropertyIdIndexType)-1,
+            (uint)-1,
+            PropertyKindSlots,
+            m_func);
+        slotOpnd = IR::SymOpnd::New(valPropSym, irType, m_func);
+        if (isStore)
+        {
+            regOpnd = BuildSrcOpnd(valueRegSlot, irType);
+            regOpnd->SetValueType(valueType);
+            instr = IR::Instr::New(Js::OpCode::StSlot, slotOpnd, regOpnd, m_func);
+        }
+        else
+        {
+            regOpnd = BuildDstOpnd(valueRegSlot, irType);
+            regOpnd->SetValueType(valueType);
+            instr = IR::Instr::New(Js::OpCode::LdSlot, regOpnd, slotOpnd, m_func);
+        }
+        break;
+    }
+#endif
     }
 
     AddInstr(instr, offset);
@@ -1732,6 +1846,12 @@ IRBuilderAsmJs::BuildAsmCall(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::ArgSl
             dstOpnd->SetValueType(ValueType::GetInt(false));
             break;
 
+        case Js::AsmJsRetType::Which::WasmRef:
+            dstRegSlot = GetRegSlotFromRefReg(ret);
+            dstOpnd = BuildDstOpnd(dstRegSlot, TyVar);
+            dstOpnd->SetValueType(ValueType::Uninitialized);
+            break;
+
         case Js::AsmJsRetType::Which::Void:
             break;
 
@@ -1917,6 +2037,16 @@ IRBuilderAsmJs::BuildAsmReg1(Js::OpCodeAsmJs newOpcode, uint32 offset)
 void
 IRBuilderAsmJs::BuildAsmReg1(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot dstReg)
 {
+    if (newOpcode == Js::OpCodeAsmJs::Ld_RefNull)
+    {
+        Js::RegSlot dstRegSlot = GetRegSlotFromRefReg(dstReg);
+        IR::RegOpnd * dstOpnd = BuildDstOpnd(dstRegSlot, TyVar);
+        dstOpnd->SetValueType(ValueType::Uninitialized);
+        IR::Instr * instr = IR::Instr::New(Js::OpCode::WasmLdRefNull, dstOpnd, m_func);
+        AddInstr(instr, offset);
+        return;
+    }
+
     Assert(newOpcode == Js::OpCodeAsmJs::MemorySize_Int);
     Js::RegSlot dstRegSlot = GetRegSlotFromIntReg(dstReg);
     IR::RegOpnd * dstOpnd = BuildDstOpnd(dstRegSlot, TyInt32);
@@ -1944,6 +2074,7 @@ IRBuilderAsmJs::BuildAsmReg1(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSl
 #define LongProc(v) GetRegSlotFromInt64Reg(v)
 #define FloatProc(v) GetRegSlotFromFloatReg(v)
 #define DoubleProc(v) GetRegSlotFromDoubleReg(v)
+#define RefProc(v) GetRegSlotFromRefReg(v)
 #define PtrProc(v) GetRegSlotFromPtrReg(v)
 #define IntConstProc(v) v
 #define LongConstProc(v) v
@@ -1988,6 +2119,7 @@ IRBuilderAsmJs::BuildAsmReg1(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSl
 #undef LongProc
 #undef FloatProc
 #undef DoubleProc
+#undef RefProc
 #undef IntConstProc
 #undef LongConstProc
 #undef FloatConstProc
@@ -2302,6 +2434,20 @@ IRBuilderAsmJs::BuildInt1Const1(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::Re
 void
 IRBuilderAsmJs::BuildReg1IntConst1(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot reg1, int constInt)
 {
+    if (newOpcode == Js::OpCodeAsmJs::WasmDataDrop || newOpcode == Js::OpCodeAsmJs::WasmElemDrop)
+    {
+        IR::RegOpnd * stateOpnd = BuildLoadWasmInstanceState(offset);
+        IR::IntConstOpnd * segIdxOpnd = IR::IntConstOpnd::New(constInt, TyInt32, m_func);
+        Js::OpCode op = (newOpcode == Js::OpCodeAsmJs::WasmDataDrop)
+            ? Js::OpCode::WasmDataDrop
+            : Js::OpCode::WasmElemDrop;
+        IR::Instr * instr = IR::Instr::New(op, m_func);
+        instr->SetSrc1(stateOpnd);
+        instr->SetSrc2(segIdxOpnd);
+        AddInstr(instr, offset);
+        return;
+    }
+
     Assert(newOpcode == Js::OpCodeAsmJs::CheckSignature);
 
     IR::RegOpnd * funcReg = BuildSrcOpnd(GetRegSlotFromPtrReg(reg1), TyMachReg);
@@ -2496,6 +2642,10 @@ IRBuilderAsmJs::BuildInt2(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot 
         instr = IR::Instr::New(Js::OpCode::GrowWasmMemory, dstOpnd, BuildSrcOpnd(AsmJsRegSlots::WasmMemoryReg, TyVar), srcOpnd, m_func);
         break;
 
+    case Js::OpCodeAsmJs::WasmTableSize:
+        instr = IR::Instr::New(Js::OpCode::WasmTableSize, dstOpnd, BuildLoadWasmInstanceState(offset), srcOpnd, m_func);
+        break;
+
     case Js::OpCodeAsmJs::I32Extend8_s:
         instr = CreateSignExtendInstr(dstOpnd, srcOpnd, TyInt8);
         break;
@@ -2539,9 +2689,366 @@ IR::Instr* IRBuilderAsmJs::CreateSignExtendInstr(IR::Opnd* dst, IR::Opnd* src, I
     return IR::Instr::New(Js::OpCode::Conv_Prim, dst, src, fromTypeOpnd, m_func);
 }
 
+IR::RegOpnd *
+IRBuilderAsmJs::BuildLoadWasmInstanceState(uint32 offset)
+{
+#ifdef ENABLE_WASM
+    IR::RegOpnd * stateOpnd = IR::RegOpnd::New(TyVar, m_func);
+    IR::Opnd * srcOpnd = IR::IndirOpnd::New(
+        BuildSrcOpnd(AsmJsRegSlots::ModuleMemReg, TyVar),
+        (int32)(Js::WebAssemblyModule::GetInstanceStateOffset() * sizeof(Js::Var)),
+        TyVar,
+        m_func);
+    AddInstr(IR::Instr::New(Js::OpCode::Ld_A, stateOpnd, srcOpnd, m_func), offset);
+    return stateOpnd;
+#else
+    Assert(UNREACHED);
+    return nullptr;
+#endif
+}
+
+void
+IRBuilderAsmJs::BuildWasmBulkMemoryOp(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot dstRegSlot, Js::RegSlot srcOrValRegSlot, Js::RegSlot lenRegSlot)
+{
+    IR::RegOpnd * dstOpnd = BuildSrcOpnd(dstRegSlot, TyInt32);
+    dstOpnd->SetValueType(ValueType::GetInt(false));
+
+    IR::RegOpnd * srcOrValOpnd = BuildSrcOpnd(srcOrValRegSlot, TyInt32);
+    srcOrValOpnd->SetValueType(ValueType::GetInt(false));
+
+    IR::RegOpnd * lenOpnd = BuildSrcOpnd(lenRegSlot, TyInt32);
+    lenOpnd->SetValueType(ValueType::GetInt(false));
+
+    // Chain extra arguments in C-parameter order (dst, srcOrVal, len) so LowerWasmBulkMemory
+    // walks outermost-first (len, srcOrVal, dst) matching LoadHelperArgument's reverse order.
+    IR::Instr * linkInstr = AddExtendedArg(dstOpnd, nullptr, offset);
+    linkInstr = AddExtendedArg(srcOrValOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+    linkInstr = AddExtendedArg(lenOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+
+    Js::OpCode op;
+    IR::RegOpnd * primaryOpnd = nullptr;
+    switch (newOpcode)
+    {
+    case Js::OpCodeAsmJs::WasmMemoryCopy:
+        op = Js::OpCode::WasmMemoryCopy;
+        primaryOpnd = BuildSrcOpnd(AsmJsRegSlots::WasmMemoryReg, TyVar);
+        break;
+    case Js::OpCodeAsmJs::WasmMemoryFill:
+        op = Js::OpCode::WasmMemoryFill;
+        primaryOpnd = BuildSrcOpnd(AsmJsRegSlots::WasmMemoryReg, TyVar);
+        break;
+    default:
+        Assume(UNREACHED);
+    }
+
+    IR::Instr * instr = IR::Instr::New(op, m_func);
+    instr->SetSrc1(primaryOpnd);
+    instr->SetSrc2(linkInstr->GetDst());
+    AddInstr(instr, offset);
+}
+
+void
+IRBuilderAsmJs::BuildInt4(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot dstRegSlot, Js::RegSlot srcRegSlot, Js::RegSlot lenRegSlot, Js::RegSlot segIdxRegSlot)
+{
+    Assert(newOpcode == Js::OpCodeAsmJs::WasmMemoryInit);
+
+    IR::RegOpnd * dstOpnd = BuildSrcOpnd(dstRegSlot, TyInt32);
+    dstOpnd->SetValueType(ValueType::GetInt(false));
+
+    IR::RegOpnd * srcOpnd = BuildSrcOpnd(srcRegSlot, TyInt32);
+    srcOpnd->SetValueType(ValueType::GetInt(false));
+
+    IR::RegOpnd * lenOpnd = BuildSrcOpnd(lenRegSlot, TyInt32);
+    lenOpnd->SetValueType(ValueType::GetInt(false));
+
+    IR::RegOpnd * segIdxOpnd = BuildSrcOpnd(segIdxRegSlot, TyInt32);
+    segIdxOpnd->SetValueType(ValueType::GetInt(false));
+
+    // Chain extra arguments in C-parameter order (segIdx, dst, src, len) so LowerWasmBulkMemory
+    // walks outermost-first (len, src, dst, segIdx) matching LoadHelperArgument's reverse order.
+    IR::Instr * linkInstr = AddExtendedArg(segIdxOpnd, nullptr, offset);
+    linkInstr = AddExtendedArg(dstOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+    linkInstr = AddExtendedArg(srcOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+    linkInstr = AddExtendedArg(lenOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+
+    IR::RegOpnd * stateOpnd = BuildLoadWasmInstanceState(offset);
+    IR::Instr * instr = IR::Instr::New(Js::OpCode::WasmMemoryInit, m_func);
+    instr->SetSrc1(stateOpnd);
+    instr->SetSrc2(linkInstr->GetDst());
+    AddInstr(instr, offset);
+}
+
+void
+IRBuilderAsmJs::BuildInt5(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot i0, Js::RegSlot i1, Js::RegSlot i2, Js::RegSlot i3, Js::RegSlot i4)
+{
+    Assert(newOpcode == Js::OpCodeAsmJs::WasmTableInit || newOpcode == Js::OpCodeAsmJs::WasmTableCopy);
+
+    IR::RegOpnd * dstOpnd = BuildSrcOpnd(i0, TyInt32);
+    dstOpnd->SetValueType(ValueType::GetInt(false));
+
+    IR::RegOpnd * srcOpnd = BuildSrcOpnd(i1, TyInt32);
+    srcOpnd->SetValueType(ValueType::GetInt(false));
+
+    IR::RegOpnd * lenOpnd = BuildSrcOpnd(i2, TyInt32);
+    lenOpnd->SetValueType(ValueType::GetInt(false));
+
+    IR::RegOpnd * idx3Opnd = BuildSrcOpnd(i3, TyInt32);
+    idx3Opnd->SetValueType(ValueType::GetInt(false));
+
+    IR::RegOpnd * idx4Opnd = BuildSrcOpnd(i4, TyInt32);
+    idx4Opnd->SetValueType(ValueType::GetInt(false));
+
+    IR::Instr * linkInstr = nullptr;
+    Js::OpCode op;
+    if (newOpcode == Js::OpCodeAsmJs::WasmTableInit)
+    {
+        // TableInitHelper(state, tableIdx=i4, elemIdx=i3, dst=i0, src=i1, len=i2)
+        linkInstr = AddExtendedArg(idx4Opnd, nullptr, offset);
+        linkInstr = AddExtendedArg(idx3Opnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+        linkInstr = AddExtendedArg(dstOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+        linkInstr = AddExtendedArg(srcOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+        linkInstr = AddExtendedArg(lenOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+        op = Js::OpCode::WasmTableInit;
+    }
+    else
+    {
+        // TableCopyHelper(state, dstTableIdx=i3, srcTableIdx=i4, dst=i0, src=i1, len=i2)
+        linkInstr = AddExtendedArg(idx3Opnd, nullptr, offset);
+        linkInstr = AddExtendedArg(idx4Opnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+        linkInstr = AddExtendedArg(dstOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+        linkInstr = AddExtendedArg(srcOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+        linkInstr = AddExtendedArg(lenOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+        op = Js::OpCode::WasmTableCopy;
+    }
+
+    IR::RegOpnd * stateOpnd = BuildLoadWasmInstanceState(offset);
+    IR::Instr * instr = IR::Instr::New(op, m_func);
+    instr->SetSrc1(stateOpnd);
+    instr->SetSrc2(linkInstr->GetDst());
+    AddInstr(instr, offset);
+}
+
+void
+IRBuilderAsmJs::BuildRef2(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot dstRegSlot, Js::RegSlot srcRegSlot)
+{
+    IR::RegOpnd * srcOpnd = BuildSrcOpnd(srcRegSlot, TyVar);
+    srcOpnd->SetValueType(ValueType::Uninitialized);
+
+    IR::RegOpnd * dstOpnd = BuildDstOpnd(dstRegSlot, TyVar);
+    dstOpnd->SetValueType(ValueType::Uninitialized);
+
+    IR::Instr * instr = nullptr;
+    switch (newOpcode)
+    {
+    case Js::OpCodeAsmJs::Ld_Ref:
+        instr = IR::Instr::New(Js::OpCode::Ld_A, dstOpnd, srcOpnd, m_func);
+        break;
+    case Js::OpCodeAsmJs::Return_Ref:
+        instr = IR::Instr::New(Js::OpCode::Ld_A, dstOpnd, srcOpnd, m_func);
+        CheckJitLoopReturn(dstRegSlot, TyVar);
+        break;
+    default:
+        Assume(UNREACHED);
+    }
+
+    AddInstr(instr, offset);
+}
+
+void
+IRBuilderAsmJs::BuildInt1Ref1(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot dstRegSlot, Js::RegSlot srcRegSlot)
+{
+    Assert(newOpcode == Js::OpCodeAsmJs::Ref_IsNull);
+
+    IR::RegOpnd * srcOpnd = BuildSrcOpnd(srcRegSlot, TyVar);
+    srcOpnd->SetValueType(ValueType::Uninitialized);
+
+    IR::RegOpnd * dstOpnd = BuildDstOpnd(dstRegSlot, TyInt32);
+    dstOpnd->SetValueType(ValueType::GetInt(false));
+
+    IR::Instr * instr = IR::Instr::New(Js::OpCode::WasmRefIsNull, dstOpnd, srcOpnd, m_func);
+    AddInstr(instr, offset);
+}
+
+void
+IRBuilderAsmJs::BuildReg1Ref1(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot dstReg, Js::RegSlot srcRegSlot)
+{
+    IR::RegOpnd * srcOpnd = BuildSrcOpnd(srcRegSlot, TyVar);
+    srcOpnd->SetValueType(ValueType::Uninitialized);
+
+    Js::ArgSlot dstArgSlot = (Js::ArgSlot)dstReg;
+    if ((uint32)dstArgSlot != dstReg)
+    {
+        AssertMsg(UNREACHED, "Arg count too big...");
+        Fatal();
+    }
+
+    switch (newOpcode)
+    {
+    case Js::OpCodeAsmJs::ArgOut_Ref:
+    {
+        StackSym * symDst = m_func->m_symTable->GetArgSlotSym(ArgSlotMath::Add(dstArgSlot, 1));
+        IR::Opnd * tmpDst = IR::RegOpnd::New(StackSym::New(m_func), TyVar, m_func);
+        IR::Instr * convInstr = IR::Instr::New(Js::OpCode::WasmRefToVar, tmpDst, srcOpnd, m_func);
+        AddInstr(convInstr, offset);
+
+        IR::Opnd * dstOpnd = IR::SymOpnd::New(symDst, TyVar, m_func);
+        IR::Instr * argInstr = IR::Instr::New(Js::OpCode::ArgOut_A, dstOpnd, tmpDst, m_func);
+        AddInstr(argInstr, offset);
+        m_argStack->Push(argInstr);
+        break;
+    }
+    case Js::OpCodeAsmJs::I_ArgOut_Ref:
+    {
+        // Internal WASM call arg out (cannot use BuildArgOut(..., TyVar) which treats TyVar as external JS call).
+        Assert(dstArgSlot >= m_argStack->Count());
+        uint slotIndex = m_argStack->Count();
+        AssertOrFailFast(slotIndex < UINT16_MAX);
+
+        StackSym * symDst = StackSym::NewArgSlotSym((Js::ArgSlot)slotIndex, m_func, TyVar);
+        symDst->m_allocated = true;
+        IR::Opnd * dstOpnd = IR::SymOpnd::New(symDst, TyVar, m_func);
+        IR::Instr * argInstr = IR::Instr::New(Js::OpCode::ArgOut_A, dstOpnd, srcOpnd, m_func);
+        AddInstr(argInstr, offset);
+        m_argStack->Push(argInstr);
+        break;
+    }
+    default:
+        Assume(UNREACHED);
+    }
+}
+
+void
+IRBuilderAsmJs::BuildRef1Reg1(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot dstRegSlot, Js::RegSlot src1RegSlot)
+{
+    Assert(newOpcode == Js::OpCodeAsmJs::Conv_VTFuncRef || newOpcode == Js::OpCodeAsmJs::Conv_VTExternRef);
+
+    IR::RegOpnd * srcOpnd = BuildSrcOpnd(GetRegSlotFromPtrReg(src1RegSlot), TyVar);
+    IR::RegOpnd * dstOpnd = BuildDstOpnd(dstRegSlot, TyVar);
+    dstOpnd->SetValueType(ValueType::Uninitialized);
+
+    Js::OpCode op = (newOpcode == Js::OpCodeAsmJs::Conv_VTFuncRef)
+        ? Js::OpCode::WasmFromVarFuncRef
+        : Js::OpCode::WasmFromVarExternRef;
+    IR::Instr * instr = IR::Instr::New(op, dstOpnd, srcOpnd, m_func);
+    AddInstr(instr, offset);
+}
+
+void
+IRBuilderAsmJs::BuildRef1Int2(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot dstRegSlot, Js::RegSlot tableIdxRegSlot, Js::RegSlot indexRegSlot)
+{
+    Assert(newOpcode == Js::OpCodeAsmJs::WasmTableGet);
+
+    IR::RegOpnd * tableIdxOpnd = BuildSrcOpnd(tableIdxRegSlot, TyInt32);
+    tableIdxOpnd->SetValueType(ValueType::GetInt(false));
+
+    IR::RegOpnd * indexOpnd = BuildSrcOpnd(indexRegSlot, TyInt32);
+    indexOpnd->SetValueType(ValueType::GetInt(false));
+
+    IR::RegOpnd * dstOpnd = BuildDstOpnd(dstRegSlot, TyVar);
+    dstOpnd->SetValueType(ValueType::Uninitialized);
+
+    // TableGetHelper(state, tableIdx, index)
+    IR::Instr * linkInstr = AddExtendedArg(tableIdxOpnd, nullptr, offset);
+    linkInstr = AddExtendedArg(indexOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+
+    IR::RegOpnd * stateOpnd = BuildLoadWasmInstanceState(offset);
+    IR::Instr * instr = IR::Instr::New(Js::OpCode::WasmTableGet, dstOpnd, stateOpnd, linkInstr->GetDst(), m_func);
+    AddInstr(instr, offset);
+}
+
+void
+IRBuilderAsmJs::BuildInt2Ref1(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot tableIdxRegSlot, Js::RegSlot indexRegSlot, Js::RegSlot valRegSlot)
+{
+    Assert(newOpcode == Js::OpCodeAsmJs::WasmTableSet);
+
+    IR::RegOpnd * tableIdxOpnd = BuildSrcOpnd(tableIdxRegSlot, TyInt32);
+    tableIdxOpnd->SetValueType(ValueType::GetInt(false));
+
+    IR::RegOpnd * indexOpnd = BuildSrcOpnd(indexRegSlot, TyInt32);
+    indexOpnd->SetValueType(ValueType::GetInt(false));
+
+    IR::RegOpnd * valOpnd = BuildSrcOpnd(valRegSlot, TyVar);
+    valOpnd->SetValueType(ValueType::Uninitialized);
+
+    // TableSetHelper(state, tableIdx, index, value)
+    IR::Instr * linkInstr = AddExtendedArg(tableIdxOpnd, nullptr, offset);
+    linkInstr = AddExtendedArg(indexOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+    linkInstr = AddExtendedArg(valOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+
+    IR::RegOpnd * stateOpnd = BuildLoadWasmInstanceState(offset);
+    IR::Instr * instr = IR::Instr::New(Js::OpCode::WasmTableSet, m_func);
+    instr->SetSrc1(stateOpnd);
+    instr->SetSrc2(linkInstr->GetDst());
+    AddInstr(instr, offset);
+}
+
+void
+IRBuilderAsmJs::BuildInt2Ref1Int1(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot i0, Js::RegSlot i1, Js::RegSlot ref2, Js::RegSlot i3)
+{
+    if (newOpcode == Js::OpCodeAsmJs::WasmTableGrow)
+    {
+        // Build uses before def (i0 is dst).
+        IR::RegOpnd * tableIdxOpnd = BuildSrcOpnd(i1, TyInt32);
+        tableIdxOpnd->SetValueType(ValueType::GetInt(false));
+
+        IR::RegOpnd * initValOpnd = BuildSrcOpnd(ref2, TyVar);
+        initValOpnd->SetValueType(ValueType::Uninitialized);
+
+        IR::RegOpnd * deltaOpnd = BuildSrcOpnd(i3, TyInt32);
+        deltaOpnd->SetValueType(ValueType::GetInt(false));
+
+        IR::RegOpnd * dstOpnd = BuildDstOpnd(i0, TyInt32);
+        dstOpnd->SetValueType(ValueType::GetInt(false));
+
+        // TableGrowHelper(state, tableIdx, initVal, delta)
+        IR::Instr * linkInstr = AddExtendedArg(tableIdxOpnd, nullptr, offset);
+        linkInstr = AddExtendedArg(initValOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+        linkInstr = AddExtendedArg(deltaOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+
+        IR::RegOpnd * stateOpnd = BuildLoadWasmInstanceState(offset);
+        IR::Instr * instr = IR::Instr::New(Js::OpCode::WasmTableGrow, dstOpnd, stateOpnd, linkInstr->GetDst(), m_func);
+        AddInstr(instr, offset);
+    }
+    else
+    {
+        Assert(newOpcode == Js::OpCodeAsmJs::WasmTableFill);
+
+        IR::RegOpnd * tableIdxOpnd = BuildSrcOpnd(i0, TyInt32);
+        tableIdxOpnd->SetValueType(ValueType::GetInt(false));
+
+        IR::RegOpnd * dstIdxOpnd = BuildSrcOpnd(i1, TyInt32);
+        dstIdxOpnd->SetValueType(ValueType::GetInt(false));
+
+        IR::RegOpnd * valOpnd = BuildSrcOpnd(ref2, TyVar);
+        valOpnd->SetValueType(ValueType::Uninitialized);
+
+        IR::RegOpnd * lenOpnd = BuildSrcOpnd(i3, TyInt32);
+        lenOpnd->SetValueType(ValueType::GetInt(false));
+
+        // TableFillHelper(state, tableIdx, dst, val, len)
+        IR::Instr * linkInstr = AddExtendedArg(tableIdxOpnd, nullptr, offset);
+        linkInstr = AddExtendedArg(dstIdxOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+        linkInstr = AddExtendedArg(valOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+        linkInstr = AddExtendedArg(lenOpnd, linkInstr->GetDst()->AsRegOpnd(), offset);
+
+        IR::RegOpnd * stateOpnd = BuildLoadWasmInstanceState(offset);
+        IR::Instr * instr = IR::Instr::New(Js::OpCode::WasmTableFill, m_func);
+        instr->SetSrc1(stateOpnd);
+        instr->SetSrc2(linkInstr->GetDst());
+        AddInstr(instr, offset);
+    }
+}
+
 void
 IRBuilderAsmJs::BuildInt3(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot dstRegSlot, Js::RegSlot src1RegSlot, Js::RegSlot src2RegSlot)
 {
+    if (newOpcode == Js::OpCodeAsmJs::WasmMemoryCopy ||
+        newOpcode == Js::OpCodeAsmJs::WasmMemoryFill)
+    {
+        BuildWasmBulkMemoryOp(newOpcode, offset, dstRegSlot, src1RegSlot, src2RegSlot);
+        return;
+    }
+
     IR::RegOpnd * src1Opnd = BuildSrcOpnd(src1RegSlot, TyInt32);
     src1Opnd->SetValueType(ValueType::GetInt(false));
 
@@ -3073,7 +3580,20 @@ void
 IRBuilderAsmJs::BuildLong1Reg1(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot dstRegSlot, Js::RegSlot src1RegSlot)
 {
     Assert(newOpcode == Js::OpCodeAsmJs::Conv_VTL);
+#ifdef ENABLE_WASM
+    IR::RegOpnd * srcOpnd = BuildSrcOpnd(GetRegSlotFromPtrReg(src1RegSlot), TyVar);
+    IR::RegOpnd * dstOpnd = BuildDstOpnd(dstRegSlot, TyInt64);
+    dstOpnd->SetValueType(ValueType::GetInt(false));
+    IR::Instr * instr = IR::Instr::New(Js::OpCode::WasmBigIntToInt64, dstOpnd, srcOpnd, m_func);
+    AddInstr(instr, offset);
+    // ToBigInt may invoke user valueOf/[Symbol.toPrimitive] which can call memory.grow
+    if (m_asmFuncInfo->UsesHeapBuffer() && m_func->GetJITFunctionBody()->IsWasmFunction())
+    {
+        BuildHeapBufferReload(offset);
+    }
+#else
     BuildFromVar(offset, dstRegSlot, src1RegSlot, TyInt64, ValueType::GetInt(false));
+#endif
 }
 
 void
@@ -3085,8 +3605,29 @@ IRBuilderAsmJs::BuildReg1Long1(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::Reg
     switch (newOpcode)
     {
     case Js::OpCodeAsmJs::ArgOut_Long:
+#ifdef ENABLE_WASM
+    {
+        Js::ArgSlot dstArgSlot = (Js::ArgSlot)dstReg;
+        if ((uint32)dstArgSlot != dstReg)
+        {
+            AssertMsg(UNREACHED, "Arg count too big...");
+            Fatal();
+        }
+        StackSym * symDst = m_func->m_symTable->GetArgSlotSym(ArgSlotMath::Add(dstArgSlot, 1));
+        IR::Opnd * tmpDst = IR::RegOpnd::New(StackSym::New(m_func), TyVar, m_func);
+        IR::Instr * convInstr = IR::Instr::New(Js::OpCode::WasmInt64ToBigInt, tmpDst, srcOpnd, m_func);
+        AddInstr(convInstr, offset);
+
+        IR::Opnd * dstOpnd = IR::SymOpnd::New(symDst, TyVar, m_func);
+        IR::Instr * argInstr = IR::Instr::New(Js::OpCode::ArgOut_A, dstOpnd, tmpDst, m_func);
+        AddInstr(argInstr, offset);
+        m_argStack->Push(argInstr);
+        break;
+    }
+#else
         BuildArgOut(srcOpnd, dstReg, offset, TyVar);
         break;
+#endif
     case Js::OpCodeAsmJs::I_ArgOut_Long:
         BuildArgOut(srcOpnd, dstReg, offset, TyInt64, ValueType::GetInt(false));
         break;
@@ -3657,6 +4198,11 @@ IRBuilderAsmJs::GenerateLoopBodySlotAccesses(uint offset)
             // SIMD regs are non-typed. There is no way to know the incoming SIMD type to a StSlot after a loop body, so we pick any type.
             // However, at this point all src syms are already defined and assigned a type.
             valueType = ValueType::GetObject(ObjectType::UninitializedObject);
+        }
+        else if (RegIs(regSlot, WAsmJs::REF))
+        {
+            type = IRType::TyVar;
+            valueType = ValueType::Uninitialized;
         }
         else
         {
@@ -6178,7 +6724,9 @@ IRBuilderAsmJs::BuildInt1Bool32x4_1(Js::OpCodeAsmJs newOpcode, uint32 offset, BU
 
     Js::OpCode opcode = GetSimdOpcode(newOpcode);
 
-    AssertMsg((opcode == Js::OpCode::Simd128_AllTrue_B4 || opcode == Js::OpCode::Simd128_AnyTrue_B4),
+    AssertMsg((opcode == Js::OpCode::Simd128_AllTrue_B4 || opcode == Js::OpCode::Simd128_AnyTrue_B4
+        || opcode == Js::OpCode::Simd128_BitMask_I16 || opcode == Js::OpCode::Simd128_BitMask_I8
+        || opcode == Js::OpCode::Simd128_BitMask_I4 || opcode == Js::OpCode::Simd128_BitMask_I2),
         "Unexpected opcode for this format.");
 
     IR::Instr * instr = IR::Instr::New(opcode, dstOpnd, src1Opnd, m_func);

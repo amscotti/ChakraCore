@@ -17,14 +17,6 @@ namespace Js
         size_t m_current;
         size_t m_length;
 
-        //
-        // Get number of bytes left for read in the buffer.
-        //
-        size_t GetBytesInBuffer() const
-        {
-            return m_length - m_current;
-        }
-
         // ULONG RealRead(void* pv, ULONG cb);
 
     public:
@@ -37,14 +29,41 @@ namespace Js
         {
         }
 
+        //
+        // Get number of bytes left for read in the buffer.
+        //
+        size_t GetBytesInBuffer() const
+        {
+            return m_length - m_current;
+        }
+
         Var ReadHostObject();
+        Var GetSharedArrayBufferFromId(uint32 id);
         void Read(void* pv, size_t cb);
 
-        void ReadRawBytes(void** pv, size_t cb)
+        bool TryReadRawBytes(void** pv, size_t cb)
         {
-            Assert(cb < m_length);
+            if (cb > GetBytesInBuffer())
+            {
+                return false;
+            }
             *pv = (m_buffer + m_current);
             m_current += cb;
+            return true;
+        }
+
+        bool TryReadBytes(void* pv, size_t cb)
+        {
+            if (cb > GetBytesInBuffer() || (cb > 0 && pv == nullptr))
+            {
+                return false;
+            }
+            if (cb > 0)
+            {
+                js_memcpy_s(pv, cb, m_buffer + m_current, cb);
+                m_current += cb;
+            }
+            return true;
         }
 
         template <typename T>
@@ -52,12 +71,12 @@ namespace Js
         {
             if (GetBytesInBuffer() >= sizeof(T))
             {
-                *value = *(T*)(m_buffer + m_current);
+                memcpy(value, m_buffer + m_current, sizeof(T));
                 m_current += sizeof(T);
             }
             else
             {
-                Read(value, sizeof(T));
+                this->ThrowSCADataCorrupt();
             }
         }
 

@@ -41,6 +41,7 @@
 #include "unicode/ucol.h"
 #include "unicode/ucurr.h"
 #include "unicode/udat.h"
+#include "unicode/udateintervalformat.h"
 #include "unicode/udatpg.h"
 #include "unicode/udisplaycontext.h"
 #include "unicode/uformattedvalue.h"
@@ -49,6 +50,7 @@
 #include "unicode/uloc.h"
 #include "unicode/ulocdata.h"
 #include "unicode/unumberformatter.h"
+#include "unicode/unumberrangeformatter.h"
 #include "unicode/unumsys.h"
 #include "unicode/ureldatefmt.h"
 #include "unicode/ures.h"
@@ -117,6 +119,12 @@ namespace PlatformAgnostic
         typedef ScopedICUObject<UResourceBundle *, ures_close> ScopedUResourceBundle;
         typedef ScopedICUObject<UNumberFormatter *, unumf_close> ScopedUNumberFormatter;
         typedef ScopedICUObject<UFormattedNumber *, unumf_closeResult> ScopedUFormattedNumber;
+        typedef ScopedICUObject<UPluralRules *, uplrules_close> ScopedUPluralRules;
+        typedef ScopedICUObject<UNumberRangeFormatter *, unumrf_close> ScopedUNumberRangeFormatter;
+        typedef ScopedICUObject<UFormattedNumberRange *, unumrf_closeResult> ScopedUFormattedNumberRange;
+        typedef ScopedICUObject<UCalendar *, ucal_close> ScopedUCalendar;
+        typedef ScopedICUObject<UDateIntervalFormat *, udtitvfmt_close> ScopedUDateIntervalFormat;
+        typedef ScopedICUObject<UFormattedDateInterval *, udtitvfmt_closeResult> ScopedUFormattedDateInterval;
 
         inline int GetICUMajorVersion()
         {

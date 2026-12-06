@@ -79,9 +79,10 @@ testRunner.runTests([
             test((options) => assert.areEqual("1000", new Intl.NumberFormat("en-US", options).format(1000)), "useGrouping", false, false);
             test((options) => assert.areEqual("$1.50", new Intl.NumberFormat("en-US", Object.assign(options, { currency: "USD" })).format(1.5)), "style", "currency", false);
 
-            // This was the original bug - at present, all browsers format the string as "" because the value returned by the second getter dictates format selection
-            test((options) => assert.areEqual("", new Intl.DateTimeFormat("en-US", options).format()), "year", "numeric", true);
-            test((options) => assert.areEqual("", new Intl.DateTimeFormat("en-US", options).format()), "minute", "numeric", true);
+            // Modern ECMA-402 CreateDateTimeFormat reads each component option once (no ToDateTimeOptions double-read).
+            const fixedDate = new Date(Date.UTC(2020, 5, 15, 12, 34, 56));
+            test((options) => assert.areEqual("2020", new Intl.DateTimeFormat("en-US", Object.assign(options, { timeZone: "UTC" })).format(fixedDate)), "year", "numeric", false);
+            test((options) => assert.areEqual("34", new Intl.DateTimeFormat("en-US", Object.assign(options, { timeZone: "UTC" })).format(fixedDate)), "minute", "numeric", false);
         }
     },
     {
@@ -100,12 +101,13 @@ testRunner.runTests([
                 if (shouldHaveFallbackSymbol) {
                     assert.areEqual(1, symbols.length, "Incorrect number of OwnPropertySymbols");
                     const fallbackSymbol = symbols[0];
-                    assert.areEqual("Symbol(Intl.FallbackSymbol)", fallbackSymbol.toString(), "Unexpected symbol description");
+                    const symDesc = "IntlLegacyConstructedSymbol";
+                    assert.areEqual(`Symbol(${symDesc})`, fallbackSymbol.toString(), "Unexpected symbol description");
                     assert.areEqual("object", typeof objCall[fallbackSymbol], "objCall[fallbackSymbol] should be an object");
                     assert.isTrue(objCall[fallbackSymbol] instanceof Ctor, `objCall[fallbackSymbol] should be an instance of ${Ctor.name}`);
 
-                    assert.throws(() => Ctor.call(objNew), TypeError, "Should not be able to legacy-construct an already-legacy-constructed Intl object (using original non-legacy new object)", "Cannot modify non-writable property 'Intl.FallbackSymbol'");
-                    assert.throws(() => Ctor.call(objCall), TypeError, "Should not be able to legacy-construct an already-legacy-constructed Intl object (using legacy .call() object", "Cannot modify non-writable property 'Intl.FallbackSymbol'");
+                    assert.throws(() => Ctor.call(objNew), TypeError, "Should not be able to legacy-construct an already-legacy-constructed Intl object (using original non-legacy new object)", `Cannot modify non-writable property '${symDesc}'`);
+                    assert.throws(() => Ctor.call(objCall), TypeError, "Should not be able to legacy-construct an already-legacy-constructed Intl object (using legacy .call() object", `Cannot modify non-writable property '${symDesc}'`);
 
                     assert.areEqual(objNew, objCall, "Object created with .call should return `this`");
                 } else {

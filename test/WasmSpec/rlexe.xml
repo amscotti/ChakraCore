@@ -574,14 +574,14 @@
     <default>
       <files>spec.js</files>
       <baseline>baselines/testsuite/core/func.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/core/func.wast -endargs</compile-flags>
+      <compile-flags>-wasm -WasmMultiValue- -args testsuite/core/func.wast -endargs</compile-flags>
     </default>
   </test>
   <test>
     <default>
       <files>spec.js</files>
       <baseline>baselines/testsuite/core/func.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/core/func.wast -endargs -nonative</compile-flags>
+      <compile-flags>-wasm -WasmMultiValue- -args testsuite/core/func.wast -endargs -nonative</compile-flags>
       <tags>exclude_dynapogo</tags>
     </default>
   </test>
@@ -693,14 +693,14 @@
     <default>
       <files>spec.js</files>
       <baseline>baselines/testsuite/core/imports.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/core/imports.wast -endargs</compile-flags>
+      <compile-flags>-wasm -WasmReferenceTypes- -args testsuite/core/imports.wast -endargs</compile-flags>
     </default>
   </test>
   <test>
     <default>
       <files>spec.js</files>
       <baseline>baselines/testsuite/core/imports.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/core/imports.wast -endargs -nonative</compile-flags>
+      <compile-flags>-wasm -WasmReferenceTypes- -args testsuite/core/imports.wast -endargs -nonative</compile-flags>
       <tags>exclude_dynapogo</tags>
     </default>
   </test>
@@ -1106,14 +1106,14 @@
     <default>
       <files>spec.js</files>
       <baseline>baselines/testsuite/core/type.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/core/type.wast -endargs</compile-flags>
+      <compile-flags>-wasm -WasmMultiValue- -args testsuite/core/type.wast -endargs</compile-flags>
     </default>
   </test>
   <test>
     <default>
       <files>spec.js</files>
       <baseline>baselines/testsuite/core/type.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/core/type.wast -endargs -nonative</compile-flags>
+      <compile-flags>-wasm -WasmMultiValue- -args testsuite/core/type.wast -endargs -nonative</compile-flags>
       <tags>exclude_dynapogo</tags>
     </default>
   </test>
@@ -1571,14 +1571,14 @@
     <default>
       <files>jsapi.js</files>
       <baseline>baselines/testsuite/js-api/table/constructor.any.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/js-api/table/constructor.any.js -endargs</compile-flags>
+      <compile-flags>-wasm -WasmReferenceTypes- -args testsuite/js-api/table/constructor.any.js -endargs</compile-flags>
     </default>
   </test>
   <test>
     <default>
       <files>jsapi.js</files>
       <baseline>baselines/testsuite/js-api/table/constructor.any.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/js-api/table/constructor.any.js -endargs -nonative</compile-flags>
+      <compile-flags>-wasm -WasmReferenceTypes- -args testsuite/js-api/table/constructor.any.js -endargs -nonative</compile-flags>
       <tags>exclude_dynapogo</tags>
     </default>
   </test>
@@ -1586,14 +1586,14 @@
     <default>
       <files>jsapi.js</files>
       <baseline>baselines/testsuite/js-api/table/get-set.any.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/js-api/table/get-set.any.js -endargs</compile-flags>
+      <compile-flags>-wasm -WasmReferenceTypes- -args testsuite/js-api/table/get-set.any.js -endargs</compile-flags>
     </default>
   </test>
   <test>
     <default>
       <files>jsapi.js</files>
       <baseline>baselines/testsuite/js-api/table/get-set.any.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/js-api/table/get-set.any.js -endargs -nonative</compile-flags>
+      <compile-flags>-wasm -WasmReferenceTypes- -args testsuite/js-api/table/get-set.any.js -endargs -nonative</compile-flags>
       <tags>exclude_dynapogo</tags>
     </default>
   </test>
@@ -1601,14 +1601,14 @@
     <default>
       <files>jsapi.js</files>
       <baseline>baselines/testsuite/js-api/table/grow.any.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/js-api/table/grow.any.js -endargs</compile-flags>
+      <compile-flags>-wasm -WasmReferenceTypes- -args testsuite/js-api/table/grow.any.js -endargs</compile-flags>
     </default>
   </test>
   <test>
     <default>
       <files>jsapi.js</files>
       <baseline>baselines/testsuite/js-api/table/grow.any.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/js-api/table/grow.any.js -endargs -nonative</compile-flags>
+      <compile-flags>-wasm -WasmReferenceTypes- -args testsuite/js-api/table/grow.any.js -endargs -nonative</compile-flags>
       <tags>exclude_dynapogo</tags>
     </default>
   </test>

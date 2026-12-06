@@ -419,16 +419,37 @@ int main(int argc, char** argv) {
     chakra_nodeapi_destroy_env(env2);
     CheckStatus(chakra_nodeapi_run_pending_registrations(dead_val, exports, &result),
                 napi_invalid_arg, "R3 dead env invalid_arg");
-    /* Fresh env after the double still runs (per-env, not global once). */
+    /* Fresh env after consumption sees empty thread-local queue (no stale
+     * historical module replay!), whereas a newly registered module runs once. */
+    Check(chakra_nodeapi_pending_module_count() == 0,
+          "R3 queue drained after run_pending");
     napi_env env3 = chakra_nodeapi_create_env(g_runtime, g_context, "r3c", nullptr, nullptr);
     napi_value exports3 = nullptr;
     (void)napi_create_object(env3, &exports3);
     napi_value result3 = nullptr;
     int before3 = g_reg1_calls;
     CheckStatus(chakra_nodeapi_run_pending_registrations(env3, exports3, &result3),
-                napi_ok, "R3 fresh env ok");
-    Check(g_reg1_calls > before3, "R3 fresh env invoked again");
+                napi_ok, "R3 fresh env ok (empty)");
+    Check(g_reg1_calls == before3, "R3 fresh env did NOT replay stale modules");
+    Check(result3 == exports3, "R3 empty run preserves exports");
     chakra_nodeapi_destroy_env(env3);
+
+    napi_module mod_fresh{};
+    mod_fresh.nm_version = 1; mod_fresh.nm_flags = 0;
+    mod_fresh.nm_filename = "fresh.node";
+    mod_fresh.nm_register_func = RegBasic;
+    mod_fresh.nm_modname = "fresh";
+    mod_fresh.nm_priv = nullptr;
+    napi_module_register(&mod_fresh);
+    napi_env env4 = chakra_nodeapi_create_env(g_runtime, g_context, "r3d", nullptr, nullptr);
+    napi_value exports4 = nullptr;
+    (void)napi_create_object(env4, &exports4);
+    napi_value result4 = nullptr;
+    int before4 = g_reg1_calls;
+    CheckStatus(chakra_nodeapi_run_pending_registrations(env4, exports4, &result4),
+                napi_ok, "R3d fresh module ok");
+    Check(g_reg1_calls == before4 + 1, "R3d fresh env invoked only new module");
+    chakra_nodeapi_destroy_env(env4);
     chakra_nodeapi_destroy_env(env);
     std::printf("phaseR3: done\n");
   }
@@ -458,12 +479,9 @@ int main(int argc, char** argv) {
     Check(g_reg_replace_calls == replace_before + 1, "R4 replacer invoked");
     Check(result != nullptr && result != exports, "R4 result is replacement");
     Check(GetStrProp(result, "who") == "replaced-by-deprecated", "R4 replacement prop");
-    /* NULL-return module keeps input: register null-returner, fresh env
-     * result should still chain correctly (replacer runs last here
-     * because it was registered before null-returner? Order: null after
-     * replacer => replacer replacement is input to null-returner which
-     * returns NULL => final is replacer object). Just assert result
-     * non-null and who preserved. */
+    /* NULL-return module keeps input: register replacer + null-returner in
+     * sequence for envb; null-returner keeps replacer's replacement object. */
+    napi_module_register(&mod);
     napi_module modnull{};
     modnull.nm_version = 1; modnull.nm_flags = 0;
     modnull.nm_filename = "nullret.node";
@@ -483,6 +501,13 @@ int main(int argc, char** argv) {
 
     /* Pending-at-entry: gated without invoking/consuming (retryable). */
     {
+      napi_module mod_retry{};
+      mod_retry.nm_version = 1; mod_retry.nm_flags = 0;
+      mod_retry.nm_filename = "retry.node";
+      mod_retry.nm_register_func = RegBasic;
+      mod_retry.nm_modname = "retry";
+      mod_retry.nm_priv = nullptr;
+      napi_module_register(&mod_retry);
       napi_env envp = chakra_nodeapi_create_env(g_runtime, g_context, "r4p", nullptr, nullptr);
       JsValueRef marker = JS_INVALID_REFERENCE;
       (void)JsCreateObject(&marker);
@@ -496,12 +521,14 @@ int main(int argc, char** argv) {
       CheckStatus(chakra_nodeapi_run_pending_registrations(envp, exportsp, &resultp),
                   napi_pending_exception, "R4p gated => pending");
       Check(g_reg1_calls == calls_before, "R4p no invoke when pending");
+      Check(chakra_nodeapi_pending_module_count() == 1,
+            "R4p pending queue NOT consumed on gated failure");
       napi_value cl = ClearEx(envp);
       Check(cl == reinterpret_cast<napi_value>(marker), "R4p original preserved");
       /* Retry after clear must succeed (not consumed). */
       CheckStatus(chakra_nodeapi_run_pending_registrations(envp, exportsp, &resultp),
                   napi_ok, "R4p retry ok after clear");
-      Check(g_reg1_calls > calls_before, "R4p retry invoked");
+      Check(g_reg1_calls == calls_before + 1, "R4p retry invoked");
       chakra_nodeapi_destroy_env(envp);
     }
     /* Throwing: last registered throws => pending_exception, stops. */
@@ -533,19 +560,20 @@ int main(int argc, char** argv) {
     std::printf("phaseR4: done\n");
   }
 
-  /* ========== R5: parallel register smoke ========== */
+  /* ========== R5: multi-worker thread-local isolation ========== */
   {
-    std::printf("phaseR5 parallel register: ...\n");
-    size_t b = chakra_nodeapi_pending_module_count();
+    std::printf("phaseR5 parallel thread-local register: ...\n");
+    size_t main_before = chakra_nodeapi_pending_module_count();
     const int kThreads = 4, kPer = 25;
+    std::vector<int> thread_ok(kThreads, 0);
     std::vector<std::thread> th;
     for (int t = 0; t < kThreads; ++t) {
-      th.emplace_back([t] {
+      th.emplace_back([t, kPer, &thread_ok] {
+        bool ok = (chakra_nodeapi_pending_module_count() == 0);
         for (int i = 0; i < kPer; ++i) {
           char fnbuf[64], mnbuf[64];
           std::snprintf(fnbuf, sizeof fnbuf, "par_%d_%d.node", t, i);
           std::snprintf(mnbuf, sizeof mnbuf, "par_%d_%d", t, i);
-          /* Strings must outlive only the call (provider copies). */
           napi_module m{};
           m.nm_version = 1; m.nm_flags = 0;
           m.nm_filename = fnbuf;
@@ -553,19 +581,32 @@ int main(int argc, char** argv) {
           m.nm_modname = mnbuf;
           m.nm_priv = nullptr;
           napi_module_register(&m);
-          /* Query count concurrently (must be thread-safe). */
-          (void)chakra_nodeapi_pending_module_count();
+          if (chakra_nodeapi_pending_module_count() != static_cast<size_t>(i + 1)) {
+            ok = false;
+          }
         }
+        /* Verify every record belongs ONLY to this thread (zero cross-thread
+         * contamination from concurrent workers). */
+        char prefix[32];
+        std::snprintf(prefix, sizeof prefix, "par_%d_", t);
+        size_t plen = std::strlen(prefix);
+        for (int i = 0; i < kPer; ++i) {
+          chakra_nodeapi_pending_module_info info{};
+          if (chakra_nodeapi_get_pending_module(static_cast<size_t>(i), &info) != napi_ok ||
+              info.nm_filename == nullptr ||
+              std::strncmp(info.nm_filename, prefix, plen) != 0) {
+            ok = false;
+          }
+        }
+        thread_ok[t] = ok ? 1 : 0;
       });
     }
     for (auto& t : th) t.join();
-    Check(chakra_nodeapi_pending_module_count() == b + kThreads * kPer,
-          "R5 count +100");
-    /* Spot-check one parallel record's copies. */
-    chakra_nodeapi_pending_module_info info{};
-    CheckStatus(chakra_nodeapi_get_pending_module(b, &info), napi_ok, "R5 get parallel");
-    Check(info.nm_filename != nullptr && std::strncmp(info.nm_filename, "par_", 4) == 0,
-          "R5 parallel filename");
+    for (int t = 0; t < kThreads; ++t) {
+      Check(thread_ok[t] == 1, "R5 worker thread saw exact own isolated registrations");
+    }
+    Check(chakra_nodeapi_pending_module_count() == main_before,
+          "R5 main thread pending count untouched by workers");
     std::printf("phaseR5: done\n");
   }
 

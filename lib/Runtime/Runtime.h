@@ -534,6 +534,7 @@ enum tagDEBUG_EVENT_INFO_TYPE
 #include "Library/JavascriptBoolean.h"
 #include "Library/JavascriptBigInt.h"
 #include "Library/WebAssemblyEnvironment.h"
+#include "Library/WebAssemblyGlobal.h"
 #include "Library/WebAssemblyTable.h"
 #include "Library/WebAssemblyMemory.h"
 #include "Library/WebAssemblyModule.h"

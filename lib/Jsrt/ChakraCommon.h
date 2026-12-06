@@ -38,27 +38,63 @@ typedef BYTE* ChakraBytePtr;
 #else // Non-Windows VC++
 
 // SAL compat
+#ifndef _Return_type_success_
 #define _Return_type_success_(x)
+#endif
+#ifndef _In_
 #define _In_
+#endif
+#ifndef _In_z_
 #define _In_z_
+#endif
+#ifndef _In_opt_
 #define _In_opt_
+#endif
+#ifndef _Inout_
 #define _Inout_
+#endif
+#ifndef _Inout_opt_
 #define _Inout_opt_
+#endif
+#ifndef _Out_
 #define _Out_
+#endif
+#ifndef _Out_opt_
 #define _Out_opt_
+#endif
+#ifndef _In_reads_
 #define _In_reads_(x)
+#endif
+#ifndef _Pre_maybenull_
 #define _Pre_maybenull_
+#endif
+#ifndef _Pre_writable_byte_size_
 #define _Pre_writable_byte_size_(byteLength)
+#endif
+#ifndef _Outptr_result_buffer_
 #define _Outptr_result_buffer_(byteLength)
+#endif
+#ifndef _Outptr_result_bytebuffer_
 #define _Outptr_result_bytebuffer_(byteLength)
+#endif
+#ifndef _Outptr_result_maybenull_
 #define _Outptr_result_maybenull_
+#endif
+#ifndef _Outptr_result_z_
 #define _Outptr_result_z_
+#endif
+#ifndef _Ret_maybenull_
 #define _Ret_maybenull_
+#endif
+#ifndef _Out_writes_
 #define _Out_writes_(size)
+#endif
+#ifndef _Out_writes_to_opt_
 #define _Out_writes_to_opt_(byteLength, byteLength2)
+#endif
 
 // Header macros
-#ifdef __i386___
+#ifdef __i386__
 #define CHAKRA_CALLBACK __attribute__((cdecl))
 #else // non-32 bit x86 doesn't have cdecl support
 #define CHAKRA_CALLBACK
@@ -79,6 +115,20 @@ typedef BYTE* ChakraBytePtr;
 
 #include <stddef.h>  // for size_t
 #include <stdint.h>  // for uintptr_t
+#if defined(_WIN32) && defined(__has_include)
+#if __has_include(<windows.h>)
+#include <windows.h>
+#define _CHAKRA_HAS_WINDOWS_H_ 1
+#endif
+#endif
+
+#if defined(_CHAKRA_HAS_WINDOWS_H_)
+typedef DWORD_PTR ChakraCookie;
+typedef BYTE* ChakraBytePtr;
+#ifndef __RPCNDR_H__
+typedef unsigned char byte;
+#endif
+#else
 typedef uintptr_t ChakraCookie;
 typedef unsigned char* ChakraBytePtr;
 
@@ -92,10 +142,11 @@ typedef BYTE byte;
 typedef UINT32 DWORD;
 typedef unsigned short WCHAR;
 #endif
+#endif // defined(_CHAKRA_HAS_WINDOWS_H_)
 
 #endif //  defined(_WIN32) && defined(_MSC_VER)
 
-#if (defined(_MSC_VER) && _MSC_VER <= 1900) || (!defined(_MSC_VER) && __cplusplus <= 199711L) // !C++11
+#if (defined(_MSC_VER) && _MSC_VER <= 1900) || (!defined(_MSC_VER) && defined(__cplusplus) && __cplusplus <= 199711L) // !C++11
 typedef unsigned short uint16_t;
 #else
 #include <stdint.h>
@@ -654,6 +705,10 @@ typedef unsigned short uint16_t;
         ///     The value is a JavaScript DataView object value.
         /// </summary>
         JsDataView = 12,
+        /// <summary>
+        ///     The value is a JavaScript BigInt primitive value.
+        /// </summary>
+        JsBigInt = 13,
     } JsValueType;
 
     typedef enum _JsScriptEncodingType

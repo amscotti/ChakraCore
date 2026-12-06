@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #pragma once
@@ -83,12 +84,24 @@ public:
 
     uint32 GetEquivalentSignatureId(uint32 sigId) const;
 
-    void InitializeTable(_In_ Wasm::TableSectionLimits* tableLimits);
-    WebAssemblyTable * CreateTable() const;
-    bool HasTable() const { return m_hasTable; }
-    bool HasTableImport() const { return m_tableImport != nullptr; }
-    uint32 GetTableInitSize() const { return m_tableInitSize; }
-    uint32 GetTableMaxSize() const { return m_tableMaxSize; }
+    struct WasmTableDesc
+    {
+        Wasm::WasmTypes::WasmType elementType;
+        uint32 initial;
+        uint32 maximum;
+        bool isImported;
+    };
+
+    void AddTable(Wasm::WasmTypes::WasmType elementType, _In_ Wasm::TableSectionLimits* tableLimits, bool isImported);
+    WebAssemblyTable * CreateTable(uint32 index) const;
+    uint32 GetTableCount() const;
+    uint32 GetImportedTableCount() const { return m_importedTableCount; }
+    const WasmTableDesc& GetTableDesc(uint32 index) const;
+    bool HasTable() const { return GetTableCount() > 0; }
+    bool HasTableImport() const { return m_importedTableCount > 0; }
+
+    void MarkFuncDeclared(uint32 funcIndex);
+    bool IsFuncDeclared(uint32 funcIndex) const;
 
     uint GetWasmFunctionCount() const;
     Wasm::WasmFunctionInfo* AddWasmFunctionInfo(Wasm::WasmSignature* funsig);
@@ -111,17 +124,25 @@ public:
     void AddTableImport(const char16* modName, uint32 modNameLen, const char16* importName, uint32 importNameLen);
     uint32 GetImportedFunctionCount() const { return m_importedFunctionCount; }
 
-    uint GetOffsetFromInit(const Wasm::WasmNode& initExpr, const class WebAssemblyEnvironment* env) const;
-    void ValidateInitExportForOffset(const Wasm::WasmNode& initExpr) const;
+    Wasm::WasmConstLitNode EvaluateConstExpr(const Wasm::WasmConstExpr& expr, const class WebAssemblyEnvironment* env) const;
+    Js::Var EvaluateRefConstExpr(const Wasm::WasmConstExpr& expr, const Field(Js::Var)* envStart) const;
+    uint GetOffsetFromInit(const Wasm::WasmConstExpr& initExpr, const class WebAssemblyEnvironment* env) const;
+    void ValidateInitExportForOffset(const Wasm::WasmConstExpr& initExpr) const;
 
-    void AddGlobal(Wasm::GlobalReferenceTypes::Type refType, Wasm::WasmTypes::WasmType type, bool isMutable, Wasm::WasmNode init);
+    void AddGlobal(Wasm::GlobalReferenceTypes::Type refType, Wasm::WasmTypes::WasmType type, bool isMutable, const Wasm::WasmConstExpr& init);
+    void FinalizeGlobalsLayout();
     uint32 GetGlobalCount() const;
     Wasm::WasmGlobal* GetGlobal(uint32 index) const;
+    uint32 GetExternalGlobalCount() const { return m_externalGlobalCount; }
 
     void AllocateDataSegs(uint32 count);
     void SetDataSeg(Wasm::WasmDataSegment* seg, uint32 index);
     Wasm::WasmDataSegment* GetDataSeg(uint32 index) const;
     uint32 GetDataSegCount() const { return m_datasegCount; }
+
+    void SetDataCount(uint32 count) { m_hasDataCount = true; m_dataCount = count; }
+    bool HasDataCount() const { return m_hasDataCount; }
+    uint32 GetDataCount() const { return m_dataCount; }
 
     void AllocateElementSegs(uint32 count);
     void SetElementSeg(Wasm::WasmElementSegment* seg, uint32 index);
@@ -135,12 +156,16 @@ public:
 
     // elements at known offsets
     static uint GetMemoryOffset() { return 0; }
-    static uint GetImportFuncOffset() { return GetMemoryOffset() + 1; }
+    static uint GetInstanceStateOffset() { return GetMemoryOffset() + 1; }
+    static uint GetImportFuncOffset() { return GetInstanceStateOffset() + 1; }
 
     // elements at instance dependent offsets
     uint GetFuncOffset() const { return GetImportFuncOffset() + GetImportedFunctionCount(); }
     uint GetTableEnvironmentOffset() const { return GetFuncOffset() + GetWasmFunctionCount(); }
-    uint GetGlobalOffset() const { return GetTableEnvironmentOffset() + 1; }
+    uint GetTableEnvironmentOffset(uint32 tableIndex) const { return GetTableEnvironmentOffset() + tableIndex; }
+    uint GetExternalGlobalOffset() const { return GetTableEnvironmentOffset() + GetTableCount(); }
+    uint GetExternalGlobalEnvSlot(Wasm::WasmGlobal* global) const;
+    uint GetGlobalOffset() const { return GetExternalGlobalOffset() + GetExternalGlobalCount(); }
     uint GetOffsetForGlobal(Wasm::WasmGlobal* global) const;
     uint AddGlobalByteSizeToOffset(Wasm::WasmTypes::WasmType type, uint32 offset) const;
     uint GetGlobalsByteSize() const;
@@ -160,16 +185,14 @@ public:
 private:
     static JavascriptString * GetExternalKindString(ScriptContext * scriptContext, Wasm::ExternalKinds kind);
 
-    Field(bool) m_hasTable : 1;
     Field(bool) m_hasMemory : 1;
     Field(bool) m_memoryIsShared : 1;
+    Field(bool) m_hasDataCount : 1;
     // The binary buffer is recycler allocated, tied the lifetime of the buffer to the module
     Field(const byte*) m_binaryBuffer;
     Field(uint) m_binaryBufferLength;
     Field(uint32) m_memoryInitSize;
     Field(uint32) m_memoryMaxSize;
-    Field(uint32) m_tableInitSize;
-    Field(uint32) m_tableMaxSize;
     Field(Wasm::WasmSignature*) m_signatures;
     Field(uint32*) m_indirectfuncs;
     Field(Wasm::WasmElementSegment**) m_elementsegs;
@@ -179,7 +202,11 @@ private:
     typedef JsUtil::List<Wasm::WasmImport*, ArenaAllocator> WasmImportsList;
     Field(WasmImportsList*) m_imports;
     Field(Wasm::WasmImport*) m_memImport;
-    Field(Wasm::WasmImport*) m_tableImport;
+    typedef JsUtil::List<WasmTableDesc, ArenaAllocator> WasmTablesList;
+    Field(WasmTablesList*) m_tables;
+    Field(uint32) m_importedTableCount;
+    typedef JsUtil::BaseHashSet<uint32, ArenaAllocator, PowerOf2SizePolicy> DeclaredFuncsSet;
+    Field(DeclaredFuncsSet*) m_declaredFuncs;
     Field(uint32) m_importedFunctionCount;
     Field(Wasm::WasmDataSegment**) m_datasegs;
     Field(Wasm::WasmBinaryReader*) m_reader;
@@ -188,12 +215,15 @@ private:
     Field(CustomSectionsList*) m_customSections;
 
     Field(uint) m_globalCounts[Wasm::WasmTypes::Limit];
+    Field(uint32) m_externalGlobalCount;
+    Field(bool) m_globalsFinalized;
     typedef JsUtil::List<Wasm::WasmGlobal*, ArenaAllocator> WasmGlobalsList;
     Field(WasmGlobalsList *) m_globals;
 
     Field(uint) m_signaturesCount;
     Field(uint) m_exportCount;
     Field(uint32) m_datasegCount;
+    Field(uint32) m_dataCount;
     Field(uint32) m_elementsegCount;
 
     Field(uint32) m_startFuncIndex;

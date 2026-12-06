@@ -85,7 +85,7 @@ namespace
 
             JavascriptPromise::PerformPromiseThen(
                 resolvedPromise,
-                JavascriptPromise::UnusedPromiseCapability(scriptContext),
+                JavascriptPromise::UnusedPromiseCapability(scriptContext, resolvedPromise),
                 onFulfilled,
                 onRejected,
                 scriptContext);

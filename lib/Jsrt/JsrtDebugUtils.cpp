@@ -301,6 +301,7 @@ void JsrtDebugUtils::AddPropertyType(Js::DynamicObject * object, Js::IDiagObject
         case Js::TypeIds_WebAssemblyInstance:
         case Js::TypeIds_WebAssemblyMemory:
         case Js::TypeIds_WebAssemblyTable:
+        case Js::TypeIds_WebAssemblyGlobal:
 #endif
 
         case Js::TypeIds_Proxy:
@@ -510,6 +511,7 @@ const char16 * JsrtDebugUtils::GetClassName(Js::TypeId typeId)
     case Js::TypeIds_WebAssemblyInstance:   return _u("WebAssembly.Instance");
     case Js::TypeIds_WebAssemblyMemory:     return _u("WebAssembly.Memory");
     case Js::TypeIds_WebAssemblyTable:      return _u("WebAssembly.Table");
+    case Js::TypeIds_WebAssemblyGlobal:     return _u("WebAssembly.Global");
 #endif
     default:
         Assert(false);

@@ -20,6 +20,7 @@ namespace Js {
         static void DumpLongReg(RegSlot reg);
         static void DumpDoubleReg(RegSlot reg);
         static void DumpFloatReg(RegSlot reg);
+        static void DumpRefReg(RegSlot reg);
         static void DumpR8Float(float value);
         static void DumpFloat32x4Reg(RegSlot reg);
         static void DumpInt32x4Reg(RegSlot reg);

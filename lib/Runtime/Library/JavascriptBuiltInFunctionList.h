@@ -361,6 +361,10 @@ BUILTIN(WebAssemblyTable, GetterLength, EntryGetterLength, FunctionInfo::ErrorOn
 BUILTIN(WebAssemblyTable, Grow, EntryGrow, FunctionInfo::ErrorOnNew)
 BUILTIN(WebAssemblyTable, Get, EntryGet, FunctionInfo::ErrorOnNew)
 BUILTIN(WebAssemblyTable, Set, EntrySet, FunctionInfo::ErrorOnNew)
+BUILTIN(WebAssemblyGlobal, NewInstance, NewInstance, FunctionInfo::SkipDefaultNewObject)
+BUILTIN(WebAssemblyGlobal, GetterValue, EntryGetterValue, FunctionInfo::ErrorOnNew | FunctionInfo::HasNoSideEffect)
+BUILTIN(WebAssemblyGlobal, SetterValue, EntrySetterValue, FunctionInfo::ErrorOnNew)
+BUILTIN(WebAssemblyGlobal, ValueOf, EntryValueOf, FunctionInfo::ErrorOnNew | FunctionInfo::HasNoSideEffect)
 #ifdef ENABLE_WABT
 // wabt entry points
 BUILTIN(WabtInterface, ConvertWast2Wasm, EntryConvertWast2Wasm, FunctionInfo::ErrorOnNew)
@@ -707,6 +711,36 @@ BUILTIN(IntlDurationFormat, SupportedLocalesOf, EntrySupportedLocalesOf, Functio
 BUILTIN(IntlDurationFormat, Format, EntryFormat, FunctionInfo::ErrorOnNew)
 BUILTIN(IntlDurationFormat, FormatToParts, EntryFormatToParts, FunctionInfo::ErrorOnNew)
 BUILTIN(IntlDurationFormat, ResolvedOptions, EntryResolvedOptions, FunctionInfo::ErrorOnNew)
+
+BUILTIN(IntlCollator, NewInstance, EntryNewInstance, FunctionInfo::SkipDefaultNewObject)
+BUILTIN(IntlCollator, SupportedLocalesOf, EntrySupportedLocalesOf, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlCollator, GetCompare, EntryGetCompare, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlCollator, BoundCompare, EntryBoundCompare, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlCollator, ResolvedOptions, EntryResolvedOptions, FunctionInfo::ErrorOnNew)
+
+BUILTIN(IntlPluralRules, NewInstance, EntryNewInstance, FunctionInfo::SkipDefaultNewObject)
+BUILTIN(IntlPluralRules, SupportedLocalesOf, EntrySupportedLocalesOf, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlPluralRules, Select, EntrySelect, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlPluralRules, SelectRange, EntrySelectRange, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlPluralRules, ResolvedOptions, EntryResolvedOptions, FunctionInfo::ErrorOnNew)
+
+BUILTIN(IntlNumberFormat, NewInstance, EntryNewInstance, FunctionInfo::SkipDefaultNewObject)
+BUILTIN(IntlNumberFormat, SupportedLocalesOf, EntrySupportedLocalesOf, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlNumberFormat, GetFormat, EntryGetFormat, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlNumberFormat, BoundFormat, EntryBoundFormat, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlNumberFormat, FormatToParts, EntryFormatToParts, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlNumberFormat, FormatRange, EntryFormatRange, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlNumberFormat, FormatRangeToParts, EntryFormatRangeToParts, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlNumberFormat, ResolvedOptions, EntryResolvedOptions, FunctionInfo::ErrorOnNew)
+
+BUILTIN(IntlDateTimeFormat, NewInstance, EntryNewInstance, FunctionInfo::SkipDefaultNewObject)
+BUILTIN(IntlDateTimeFormat, SupportedLocalesOf, EntrySupportedLocalesOf, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlDateTimeFormat, GetFormat, EntryGetFormat, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlDateTimeFormat, BoundFormat, EntryBoundFormat, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlDateTimeFormat, FormatToParts, EntryFormatToParts, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlDateTimeFormat, FormatRange, EntryFormatRange, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlDateTimeFormat, FormatRangeToParts, EntryFormatRangeToParts, FunctionInfo::ErrorOnNew)
+BUILTIN(IntlDateTimeFormat, ResolvedOptions, EntryResolvedOptions, FunctionInfo::ErrorOnNew)
 #endif
 
 BUILTIN(JavascriptError, NewSuppressedErrorInstance, NewSuppressedErrorInstance, FunctionInfo::None)

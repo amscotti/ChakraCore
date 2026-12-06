@@ -1749,6 +1749,72 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
         case Js::OpCode::GrowWasmMemory:
             instrPrev = this->LowerGrowWasmMemory(instr);
             break;
+        case Js::OpCode::WasmMemoryCopy:
+            this->LowerWasmBulkMemory(instr, IR::HelperOp_WasmMemoryCopy);
+            break;
+        case Js::OpCode::WasmMemoryFill:
+            this->LowerWasmBulkMemory(instr, IR::HelperOp_WasmMemoryFill);
+            break;
+        case Js::OpCode::WasmMemoryInit:
+            this->LowerWasmBulkMemory(instr, IR::HelperOp_WasmMemoryInit);
+            break;
+        case Js::OpCode::WasmDataDrop:
+            this->LowerWasmSegmentDrop(instr, IR::HelperOp_WasmDataDrop);
+            break;
+        case Js::OpCode::WasmTableInit:
+            this->LowerWasmBulkMemory(instr, IR::HelperOp_WasmTableInit);
+            break;
+        case Js::OpCode::WasmElemDrop:
+            this->LowerWasmSegmentDrop(instr, IR::HelperOp_WasmElemDrop);
+            break;
+        case Js::OpCode::WasmTableCopy:
+            this->LowerWasmBulkMemory(instr, IR::HelperOp_WasmTableCopy);
+            break;
+        case Js::OpCode::WasmTableGet:
+            this->LowerWasmBulkMemory(instr, IR::HelperOp_WasmTableGet);
+            break;
+        case Js::OpCode::WasmTableSet:
+            this->LowerWasmBulkMemory(instr, IR::HelperOp_WasmTableSet);
+            break;
+        case Js::OpCode::WasmTableSize:
+            this->LowerWasmSegmentDrop(instr, IR::HelperOp_WasmTableSize);
+            break;
+        case Js::OpCode::WasmTableGrow:
+            this->LowerWasmBulkMemory(instr, IR::HelperOp_WasmTableGrow);
+            break;
+        case Js::OpCode::WasmTableFill:
+            this->LowerWasmBulkMemory(instr, IR::HelperOp_WasmTableFill);
+            break;
+        case Js::OpCode::WasmLdRefNull:
+            instr->SetSrc1(IR::IntConstOpnd::New(0, TyMachPtr, m_func));
+            m_lowererMD.ChangeToAssign(instr);
+            break;
+        case Js::OpCode::WasmRefIsNull:
+        {
+            IR::Opnd * dst = instr->UnlinkDst();
+            IR::Opnd * src = instr->UnlinkSrc1();
+            IR::LabelInstr * doneLabel = InsertLabel(false, instr->m_next);
+            InsertMove(dst, IR::IntConstOpnd::New(1, TyInt32, m_func), instr);
+            InsertCompareBranch(src, IR::IntConstOpnd::New(0, TyMachPtr, m_func), Js::OpCode::BrEq_A, doneLabel, instr);
+            InsertMove(dst, IR::IntConstOpnd::New(0, TyInt32, m_func), instr);
+            instr->Remove();
+            break;
+        }
+        case Js::OpCode::WasmFromVarFuncRef:
+            this->LowerUnaryHelperMem(instr, IR::HelperOp_WasmFromVarFuncRef);
+            break;
+        case Js::OpCode::WasmFromVarExternRef:
+            this->LowerUnaryHelperMem(instr, IR::HelperOp_WasmFromVarExternRef);
+            break;
+        case Js::OpCode::WasmRefToVar:
+            this->LowerUnaryHelperMem(instr, IR::HelperOp_WasmRefToVar);
+            break;
+        case Js::OpCode::WasmInt64ToBigInt:
+            this->LowerUnaryHelperMem(instr, IR::HelperOp_WasmInt64ToBigInt);
+            break;
+        case Js::OpCode::WasmBigIntToInt64:
+            this->LowerUnaryHelperMem(instr, IR::HelperOp_WasmBigIntToInt64);
+            break;
 #endif
         case Js::OpCode::Ld_I4:
             LowererMD::ChangeToAssign(instr);
@@ -1836,9 +1902,13 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
             else if (instr->GetDst()->IsInt64())
             {
                 Assert(m_func->GetJITFunctionBody()->IsWasmFunction());
+#ifdef ENABLE_WASM
+                this->LowerUnaryHelperMem(instr, IR::HelperOp_WasmBigIntToInt64);
+#else
                 GenerateRuntimeError(instr, WASMERR_InvalidTypeConversion);
                 instr->ReplaceSrc1(IR::Int64ConstOpnd::New(0, TyInt64, m_func));
                 LowererMD::ChangeToAssign(instr);
+#endif
             }
 #ifdef ENABLE_WASM_SIMD
             else if (instr->GetDst()->IsSimd128())
@@ -1902,7 +1972,18 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
                     float64Opnd, instr, instr);
                 instr->Remove();
             }
-            else if (instr->GetSrc1()->IsInt64() || instr->GetSrc1()->IsSimd128())
+            else if (instr->GetSrc1()->IsInt64())
+            {
+                Assert(m_func->GetJITFunctionBody()->IsWasmFunction());
+#ifdef ENABLE_WASM
+                this->LowerUnaryHelperMem(instr, IR::HelperOp_WasmInt64ToBigInt);
+#else
+                GenerateRuntimeError(instr, WASMERR_InvalidTypeConversion);
+                instr->ReplaceSrc1(IR::IntConstOpnd::New(0, TyMachReg, m_func));
+                LowererMD::ChangeToAssign(instr);
+#endif
+            }
+            else if (instr->GetSrc1()->IsSimd128())
             {
                 Assert(m_func->GetJITFunctionBody()->IsWasmFunction());
                 GenerateRuntimeError(instr, WASMERR_InvalidTypeConversion);
@@ -8839,6 +8920,40 @@ Lowerer::LowerGrowWasmMemory(IR::Instr* instr)
     m_lowererMD.ChangeToHelperCall(instr, IR::HelperOp_GrowWasmMemory);
 
     return instrPrev;
+}
+
+void
+Lowerer::LowerWasmBulkMemory(IR::Instr* instr, IR::JnHelperMethod helperMethod)
+{
+    IR::Opnd * memOpnd = instr->UnlinkSrc1();
+    IR::Opnd * chainOpnd = instr->UnlinkSrc2();
+
+    while (chainOpnd != nullptr)
+    {
+        IR::RegOpnd * linkOpnd = chainOpnd->AsRegOpnd();
+        IR::Instr * linkInstr = linkOpnd->m_sym->m_instrDef;
+        Assert(linkInstr && linkInstr->m_opcode == Js::OpCode::ExtendArg_A
+            && linkInstr->GetDst()->IsRegOpnd()
+            && linkInstr->GetDst()->AsRegOpnd()->m_sym == linkOpnd->m_sym);
+        IR::Opnd * argOpnd = linkInstr->GetSrc1()->Copy(this->m_func);
+        if (argOpnd->IsRegOpnd())
+        {
+            this->addToLiveOnBackEdgeSyms->Set(argOpnd->AsRegOpnd()->m_sym->m_id);
+        }
+        m_lowererMD.LoadHelperArgument(instr, argOpnd);
+        chainOpnd = linkInstr->GetSrc2();
+    }
+
+    m_lowererMD.LoadHelperArgument(instr, memOpnd);
+    m_lowererMD.ChangeToHelperCall(instr, helperMethod);
+}
+
+void
+Lowerer::LowerWasmSegmentDrop(IR::Instr* instr, IR::JnHelperMethod helperMethod)
+{
+    m_lowererMD.LoadHelperArgument(instr, instr->UnlinkSrc2());
+    m_lowererMD.LoadHelperArgument(instr, instr->UnlinkSrc1());
+    m_lowererMD.ChangeToHelperCall(instr, helperMethod);
 }
 #endif
 

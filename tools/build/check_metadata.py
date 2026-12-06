@@ -26,14 +26,14 @@ prefixes, doc/b3-profiles.md section 10):
      Release-shared asserts its own 8 MiB by DIRECT otool reads of
      the release binaries — the 8MiB-via-shared-path assumption is
      observed, never inferred from the test profile.
-  3. The 4 staged public headers present, nonempty and byte-identical
+  3. The 6 staged public headers present, nonempty and byte-identical
      to their lib/ sources in <prefix>/include.
   4. Shared profiles: JsCreateRuntime plus key JsRT exports present
      as dynamic text symbols (`nm -gU`: `T _Js...`) in
      libChakraCore.dylib, with a sanity floor on the total
      exported-symbol count. Static profiles: no dylib beside ch or
      in lib/; libChakraCoreStatic.a present with the expected
-     member count (default 538 for debug-static; --static-members N for
+     member count (default 542 for debug-static; --static-members N for
      JIT static profiles) and the key JsRT text symbols (`nm -g`); ch links
      no libChakraCore (self-contained static executable).
   5. The `.profile` marker names this profile (B3.4 isolation pin:
@@ -96,8 +96,8 @@ def resolve_profile(profile):
 # Static archive member count, legacy-exact on both sides
 # (ar t: 524 members in build-legacy-debug and out/debug-static at the
 # B3 baseline; C2-S13 added 2 TUs; I1 added 6 TUs; I2 added 2 TUs; C3.1 added 1 TU;
-# Q3 added 2 TUs => 537 C/C++ + 1 Z1 Zig codec object = 538).
-WANT_STATIC_MEMBERS = 538
+# Q3 added 2 TUs; I3.1 added IntlCollator.cpp; I3.2 added IntlPluralRules.cpp; I3.3 added IntlNumberFormat.cpp; I3.4 added IntlDateTimeFormat.cpp => 541 C/C++ + 1 Z1 Zig codec object = 542).
+WANT_STATIC_MEMBERS = 542
 STATIC_ARCHIVE = "lib/libChakraCoreStatic.a"
 
 EXECUTABLES = ("bin/ch", "bin/GCStress")
@@ -105,6 +105,8 @@ DYLIBS = ("bin/libChakraCore.dylib", "lib/libChakraCore.dylib")
 HEADERS = (
     ("include/ChakraCore.h", "lib/Jsrt/ChakraCore.h"),
     ("include/ChakraCommon.h", "lib/Jsrt/ChakraCommon.h"),
+    ("include/ChakraCommonWindows.h", "lib/Jsrt/ChakraCommonWindows.h"),
+    ("include/ChakraCoreWindows.h", "lib/Jsrt/ChakraCoreWindows.h"),
     ("include/ChakraDebug.h", "lib/Jsrt/ChakraDebug.h"),
     ("include/ChakraCoreVersion.h", "lib/Common/ChakraCoreVersion.h"),
 )
@@ -117,6 +119,30 @@ REQUIRED_EXPORTS = (
     "_JsGetCurrentContext",
     "_JsIdle",
     "_JsCollectGarbage",
+    "_JsSetPromiseHook",
+    "_JsGetContinuationPreservedEmbedderData",
+    "_JsSetContinuationPreservedEmbedderData",
+    "_JsDiagGetHeapStatistics",
+    "_JsDiagTakeHeapSnapshot",
+    "_JsDiagStartCpuProfiler",
+    "_JsDiagStopCpuProfiler",
+    "_JsDiagSetAsyncStackTraceDepth",
+    "_JsDiagGetAsyncStackTrace",
+    "_JsCreateBigIntFromInt64",
+    "_JsCreateBigIntFromUint64",
+    "_JsCreateBigIntFromWords",
+    "_JsBigIntToInt64",
+    "_JsBigIntToUint64",
+    "_JsBigIntGetWordCount",
+    "_JsBigIntToWords",
+    "_JsCreateSyntheticModuleRecord",
+    "_JsSetSyntheticModuleExport",
+    "_JsGetVersion",
+    "_JsGetRuntimeCapabilities",
+    "_JsAdjustExternalMemory",
+    "_JsObjectFreeze",
+    "_JsObjectSeal",
+    "_JsResetTimeZoneCache",
 )
 
 
@@ -347,8 +373,8 @@ def self_test():
         # Empty include dir fails the header gate.
         root = os.path.dirname(os.path.dirname(
             os.path.dirname(os.path.abspath(__file__))))
-        bad += report("empty dir fails header gate (4 missing)",
-                      len(check_headers(tmp, root)) == 4)
+        bad += report("empty dir fails header gate (%d missing)" % len(HEADERS),
+                      len(check_headers(tmp, root)) == len(HEADERS))
         # .profile marker controls (B3.4 isolation pin).
         bad += report("missing marker fails marker gate",
                       check_profile_marker(tmp, "test") is not None)
@@ -381,8 +407,8 @@ def self_test():
                       "jit-debug" in STATIC_PROFILES)
         bad += report("release-jit wants stacksize 8388608",
                       WANT_STACK_BY_PROFILE.get("release-jit") == 8388608)
-        bad += report("static archive wants 538 members",
-                      WANT_STATIC_MEMBERS == 538)
+        bad += report("static archive wants 542 members",
+                      WANT_STATIC_MEMBERS == 542)
         if sys.platform == "darwin":
             bad += report("garbage victim fails static-archive gate with custom count",
                           check_static_archive(src, want_static_members=683) != [])
@@ -776,13 +802,13 @@ def main(argv):
         return 1
     if is_static:
         print("check_metadata: PASS: minos 26.0 (otool+vtool), stacksize 0, "
-              "4 headers byte-identical, no dylib, static archive %d "
+              "%d headers byte-identical, no dylib, static archive %d "
               "members + %d JsRT symbols, ch self-contained"
-              % (static_members, len(REQUIRED_EXPORTS)))
+              % (len(HEADERS), static_members, len(REQUIRED_EXPORTS)))
     else:
         print("check_metadata: PASS: minos 26.0 (otool+vtool), 8MiB stacks, "
-              "4 headers byte-identical, %d JsRT exports present"
-              % len(REQUIRED_EXPORTS))
+              "%d headers byte-identical, %d JsRT exports present"
+              % (len(HEADERS), len(REQUIRED_EXPORTS)))
     return 0
 
 

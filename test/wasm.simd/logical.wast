@@ -1,5 +1,6 @@
 ;;-------------------------------------------------------------------------------------------------------
 ;; Copyright (C) Microsoft Corporation and contributors. All rights reserved.
+;; Copyright (c) ChakraCore Project Contributors. All rights reserved.
 ;; Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 ;;-------------------------------------------------------------------------------------------------------
 
@@ -30,7 +31,7 @@
             )
 
             (func (export "i32x4_anytrue") (result i32)
-                (i32x4.any_true (v128.load offset=0 align=4 (i32.const 0)))
+                (v128.any_true (v128.load offset=0 align=4 (i32.const 0)))
             )
             
             (func (export "i32x4_alltrue") (result i32)
@@ -38,7 +39,7 @@
             )
             
             (func (export "i16x8_anytrue") (result i32)
-                (i16x8.any_true (v128.load offset=0 align=4 (i32.const 0)))
+                (v128.any_true (v128.load offset=0 align=4 (i32.const 0)))
             )
             
             (func (export "i16x8_alltrue") (result i32)
@@ -46,7 +47,7 @@
             )
             
             (func (export "i8x16_anytrue") (result i32)
-                (i8x16.any_true (v128.load offset=0 align=4 (i32.const 0)))
+                (v128.any_true (v128.load offset=0 align=4 (i32.const 0)))
             )
             
             (func (export "i8x16_alltrue") (result i32)

@@ -105,6 +105,9 @@ extern "C" {
  * this via EntryGuard/ContextGuard; destroy does via its guard). */
 void nodeapi_wrap_drain(napi_env env);
 
+/* True iff the env has >= 1 wrap/external/Buffer finalizer queued for drain. */
+bool nodeapi_wrap_has_queued(napi_env env);
+
 /* Drain + backstop for destroy steps 2/6 (called by NodeApiEnv.cpp):
  * first drain until empty (step 2), then run every remaining live
  * record's finalizer exactly once and free their container entries

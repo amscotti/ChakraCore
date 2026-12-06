@@ -6,6 +6,9 @@
 #include "RuntimeLibraryPch.h"
 #include "Library/EngineInterfaceObject.h"
 #include "Library/IntlEngineInterfaceExtensionObject.h"
+#ifdef INTL_ICU
+#include "Library/IntlDateTimeFormat.h"
+#endif
 
 namespace Js
 {
@@ -1337,7 +1340,21 @@ namespace Js
         }
         JavascriptDate* date = VarTo<JavascriptDate>(args[0]);
 
-#ifdef ENABLE_INTL_OBJECT
+#if defined(ENABLE_INTL_OBJECT) && defined(INTL_ICU)
+        if (CONFIG_FLAG(IntlBuiltIns) && scriptContext->IsIntlEnabled())
+        {
+            Var undefined = scriptContext->GetLibrary()->GetUndefined();
+            Var locales = args.Info.Count > 1 ? args[1] : undefined;
+            Var options = args.Info.Count > 2 ? args[2] : undefined;
+            return IntlDateTimeFormat::FormatDate(
+                date->GetTime(),
+                locales,
+                options,
+                IntlDateTimeFormat::DateTimeRequired::Date,
+                IntlDateTimeFormat::DateTimeDefaults::Date,
+                scriptContext);
+        }
+#elif defined(ENABLE_INTL_OBJECT)
         if (CONFIG_FLAG(IntlBuiltIns) && scriptContext->IsIntlEnabled()){
 
             EngineInterfaceObject* nativeEngineInterfaceObj = scriptContext->GetLibrary()->GetEngineInterfaceObject();
@@ -1395,7 +1412,21 @@ namespace Js
         }
         JavascriptDate* date = VarTo<JavascriptDate>(args[0]);
 
-#ifdef ENABLE_INTL_OBJECT
+#if defined(ENABLE_INTL_OBJECT) && defined(INTL_ICU)
+        if (CONFIG_FLAG(IntlBuiltIns) && scriptContext->IsIntlEnabled())
+        {
+            Var undefined = scriptContext->GetLibrary()->GetUndefined();
+            Var locales = args.Info.Count > 1 ? args[1] : undefined;
+            Var options = args.Info.Count > 2 ? args[2] : undefined;
+            return IntlDateTimeFormat::FormatDate(
+                date->GetTime(),
+                locales,
+                options,
+                IntlDateTimeFormat::DateTimeRequired::Any,
+                IntlDateTimeFormat::DateTimeDefaults::All,
+                scriptContext);
+        }
+#elif defined(ENABLE_INTL_OBJECT)
         if (CONFIG_FLAG(IntlBuiltIns) && scriptContext->IsIntlEnabled()){
 
             EngineInterfaceObject* nativeEngineInterfaceObj = scriptContext->GetLibrary()->GetEngineInterfaceObject();
@@ -1463,7 +1494,21 @@ namespace Js
         }
         JavascriptDate* date = VarTo<JavascriptDate>(args[0]);
 
-#ifdef ENABLE_INTL_OBJECT
+#if defined(ENABLE_INTL_OBJECT) && defined(INTL_ICU)
+        if (CONFIG_FLAG(IntlBuiltIns) && scriptContext->IsIntlEnabled())
+        {
+            Var undefined = scriptContext->GetLibrary()->GetUndefined();
+            Var locales = args.Info.Count > 1 ? args[1] : undefined;
+            Var options = args.Info.Count > 2 ? args[2] : undefined;
+            return IntlDateTimeFormat::FormatDate(
+                date->GetTime(),
+                locales,
+                options,
+                IntlDateTimeFormat::DateTimeRequired::Time,
+                IntlDateTimeFormat::DateTimeDefaults::Time,
+                scriptContext);
+        }
+#elif defined(ENABLE_INTL_OBJECT)
         if (CONFIG_FLAG(IntlBuiltIns) && scriptContext->IsIntlEnabled()){
 
             EngineInterfaceObject* nativeEngineInterfaceObj = scriptContext->GetLibrary()->GetEngineInterfaceObject();

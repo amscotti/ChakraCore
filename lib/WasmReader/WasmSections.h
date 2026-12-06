@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -16,5 +17,6 @@ WASM_SECTION(StartFunction  , "start"    , fSectNone  , Type      )
 WASM_SECTION(Element        , "element"  , fSectNone  , Limit     )
 WASM_SECTION(FunctionBodies , "code"     , fSectNone  , Function  )
 WASM_SECTION(Data           , "data"     , fSectNone  , Limit     )
+WASM_SECTION(DataCount      , "datacount", fSectNone  , Limit     )
 WASM_SECTION(Name           , "name"     , fSectIgnore, Type      )
 #undef WASM_SECTION

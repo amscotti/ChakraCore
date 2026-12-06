@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 // Shared interpreter loop
@@ -171,6 +172,13 @@ Js::Var Js::InterpreterStackFrame::INTERPRETERLOOPNAME()
 
     Assert(this->returnAddress != nullptr);
     AssertMsg(!this->GetFunctionBody()->GetUsesArgumentsObject() || m_arguments == NULL || Js::VarIs<Js::ArgumentsObject>(m_arguments), "Bad arguments!");
+
+#if defined(ENABLE_SCRIPT_DEBUGGING) && !defined(INTERPRETER_ASMJS)
+    if (this->scriptContext->GetThreadContext()->IsCpuProfileSamplePending())
+    {
+        this->scriptContext->GetThreadContext()->CaptureCpuProfileSample(this->scriptContext);
+    }
+#endif
 
     // IP Passing in the interpreter:
     // We keep a local copy of the bytecode's instruction pointer and

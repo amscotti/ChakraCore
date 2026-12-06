@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #pragma once
@@ -37,6 +38,8 @@ public:
     bool DispatchExceptions() const { return dispatchExceptions; }
 
     void CloseContexts();
+    int64_t AdjustExternalMemory(int64_t changeInBytes, size_t* outIncreaseBytes);
+    size_t GetReportedExternalMemoryBytes() const { return this->reportedExternalMemoryBytes; }
     void SetBeforeCollectCallback(JsBeforeCollectCallback beforeCollectCallback, void * callbackContext);
 #ifdef _CHAKRACOREBUILD
     void SetBeforeSweepCallback(JsBeforeSweepCallback beforeCollectCallback, void * callbackContext);
@@ -65,6 +68,8 @@ private:
 private:
     ThreadContext * threadContext;
     AllocationPolicyManager* allocationPolicyManager;
+    int64_t externalMemoryBytes;
+    size_t reportedExternalMemoryBytes;
     JsrtContext * contextList;
     ThreadContext::CollectCallBack * collectCallback;
     JsBeforeCollectCallback beforeCollectCallback;

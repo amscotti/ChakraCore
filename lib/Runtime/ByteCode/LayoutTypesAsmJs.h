@@ -107,6 +107,7 @@
 #define LAYOUT_PREFIX_Long() L
 #define LAYOUT_PREFIX_Float() F
 #define LAYOUT_PREFIX_Double() D
+#define LAYOUT_PREFIX_Ref() RF
 #define LAYOUT_PREFIX_IntConst() C
 #define LAYOUT_PREFIX_LongConst() C
 #define LAYOUT_PREFIX_FloatConst() C
@@ -165,6 +166,15 @@ LAYOUT_TYPE_WMS_REG3  ( Int1Double2   , Int, Double, Double) // 1 int register a
 LAYOUT_TYPE_WMS_REG3  ( Int1Float2    , Int, Float, Float) // 1 int register and 2 float register ( float comparisons )
 LAYOUT_TYPE_WMS_REG2  ( Int2          , Int, Int) // 2 int register
 LAYOUT_TYPE_WMS_REG3  ( Int3          , Int, Int, Int) // 3 int register
+LAYOUT_TYPE_WMS_REG4  ( Int4          , Int, Int, Int, Int) // 4 int register
+LAYOUT_TYPE_WMS_REG5  ( Int5          , Int, Int, Int, Int, Int) // 5 int register
+LAYOUT_TYPE_WMS_REG2  ( Ref2          , Ref, Ref) // 2 ref register
+LAYOUT_TYPE_WMS_REG2  ( Int1Ref1      , Int, Ref) // 1 int register and 1 ref register
+LAYOUT_TYPE_WMS_REG2  ( Reg1Ref1      , Reg, Ref) // 1 var register and 1 ref register
+LAYOUT_TYPE_WMS_REG2  ( Ref1Reg1      , Ref, Reg) // 1 ref register and 1 var register
+LAYOUT_TYPE_WMS_REG3  ( Ref1Int2      , Ref, Int, Int) // 1 ref register and 2 int registers
+LAYOUT_TYPE_WMS_REG3  ( Int2Ref1      , Int, Int, Ref) // 2 int registers and 1 ref register
+LAYOUT_TYPE_WMS_REG4  ( Int2Ref1Int1  , Int, Int, Ref, Int) // 2 int, 1 ref, 1 int register
 LAYOUT_TYPE_WMS_REG2  ( Double2       , Double, Double) // 2 double register
 LAYOUT_TYPE_WMS_REG2  ( Float2        , Float, Float) // 2 float register
 LAYOUT_TYPE_WMS_REG3  ( Float3        , Float, Float, Float) // 3 float register

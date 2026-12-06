@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -16,6 +17,8 @@ namespace Wasm
         const int8 f64 = -0x4;
         const int8 v128 = -0x5;
         const int8 anyfunc = -0x10;
+        const int8 funcref = -0x10;
+        const int8 externref = -0x11;
         const int8 func = -0x20;
         const int8 emptyBlock = -0x40;
         WasmTypes::WasmType ToWasmType(int8);
@@ -75,9 +78,14 @@ namespace Wasm
         void BrNode();
         void BrTableNode();
         void MemNode();
+        void MemLaneNode();
         void LaneNode();
         void ShuffleNode();
         void VarNode();
+        void TypedSelectNode();
+        void RefNullNode();
+        void RefFuncNode();
+        void TableIdxNode();
 
         // Module readers
         void ValidateModuleHeader();
@@ -89,6 +97,7 @@ namespace Wasm
         void ReadExportSection();
         void ReadTableSection(bool isImportSection);
         void ReadDataSection();
+        void ReadDataCountSection();
         void ReadImportSection();
         void ReadStartFunction();
         void ReadNameSection();
@@ -110,7 +119,7 @@ namespace Wasm
             CompileAssert(LEBType(-1) < LEBType(0));
             return LEB128<LEBType, bits>(length);
         }
-        WasmNode ReadInitExpr(bool isOffset = false);
+        WasmConstExpr ReadInitExpr(WasmTypes::WasmType expectedType);
         template<typename SectionLimitType>
         SectionLimitType ReadSectionLimitsBase(uint32 maxInitial, uint32 maxMaximum, const char16* errorMsg);
 
@@ -119,6 +128,7 @@ namespace Wasm
         bool EndOfModule();
         DECLSPEC_NORETURN void ThrowDecodingError(const char16* msg, ...) const;
         Wasm::WasmTypes::WasmType ReadWasmType(uint32& length);
+        Wasm::WasmTypes::WasmType ReadRefType(uint32& length);
 
         ArenaAllocator* m_alloc;
         const byte* m_start, *m_end, *m_pc, *m_curFuncEnd;

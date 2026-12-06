@@ -78,6 +78,17 @@ namespace Js
                 }
             });
         }
+        else if (sourceTextModuleRecord->IsSyntheticModule() && sourceTextModuleRecord->GetSyntheticExportIndexList() != nullptr)
+        {
+            Js::LocalExportIndexList* syntheticList = sourceTextModuleRecord->GetSyntheticExportIndexList();
+            for (int i = 0; i < syntheticList->Count(); ++i)
+            {
+                PropertyId exportNameId = syntheticList->Item(i);
+                const Js::PropertyRecord* exportNameRecord = scriptContext->GetThreadContext()->GetPropertyName(exportNameId);
+                SimpleDictionaryPropertyDescriptor<BigPropertyIndex> propertyDescriptor = { static_cast<BigPropertyIndex>(i), PropertyModuleNamespaceDefault };
+                propertyMap->Add(exportNameRecord, propertyDescriptor);
+            }
+        }
         // update the local slot to use the storage for local exports.
         SetNSSlotsForModuleNS(sourceTextModuleRecord->GetLocalExportSlots());
 

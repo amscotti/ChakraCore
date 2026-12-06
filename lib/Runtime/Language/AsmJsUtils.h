@@ -53,6 +53,9 @@ namespace Js {
 
 #if defined(_M_X64) || defined(_M_ARM64)
 #ifdef ENABLE_WASM
+    // W7 multi-value: overflow-checked, 16-byte-aligned byte size for N raw 8B
+    // result slots returned via AsmJsInterpreterMulti / OP_UnpackMultiRet.
+    size_t GetWasmMultiRetBufSize(const Wasm::WasmSignature* sig);
     // W7 multi-value: box N raw 8B result bits per WasmSignature types into
     // a JS Array (element k from values[k]); i64/v128 fail with TypeError
     // exactly like BoxAsmJsReturnValue unless WasmI64 objects are enabled.

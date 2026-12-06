@@ -364,4 +364,103 @@ WebAssembly::GetSignatureSize()
     return sizeof(Wasm::WasmSignature);
 }
 
+Var
+WebAssembly::Int64ToBigIntHelper(int64 value, ScriptContext* scriptContext)
+{
+    JIT_HELPER_NOT_REENTRANT_NOLOCK_HEADER(Op_WasmInt64ToBigInt);
+    return JavascriptBigInt::CreateFromInt64(value, scriptContext);
+    JIT_HELPER_END(Op_WasmInt64ToBigInt);
+}
+
+int64
+WebAssembly::BigIntToInt64Helper(Var value, ScriptContext* scriptContext)
+{
+    JIT_HELPER_REENTRANT_HEADER(Op_WasmBigIntToInt64);
+    int64 result = 0;
+    BEGIN_SAFE_REENTRANT_REGION(scriptContext->GetThreadContext())
+    {
+        JavascriptBigInt* bigInt = JavascriptConversion::ToBigInt(value, scriptContext);
+        result = static_cast<int64>(bigInt->ToUInt64Low());
+    }
+    END_SAFE_REENTRANT_REGION
+    return result;
+    JIT_HELPER_END(Op_WasmBigIntToInt64);
+}
+
+Var
+WebAssembly::ToWebAssemblyRefValue(Var val, Wasm::WasmTypes::WasmType type, ScriptContext* scriptContext)
+{
+    if (type == Wasm::WasmTypes::FuncRef)
+    {
+        if (JavascriptOperators::IsNull(val))
+        {
+            return nullptr;
+        }
+        if (VarIs<WasmScriptFunction>(val))
+        {
+            return CrossSite::MarshalVar(scriptContext, val);
+        }
+        JavascriptError::ThrowTypeError(scriptContext, WASMERR_NeedWebAssemblyFunc);
+    }
+    if (type == Wasm::WasmTypes::ExternRef)
+    {
+        if (JavascriptOperators::IsNull(val))
+        {
+            return nullptr;
+        }
+        return CrossSite::MarshalVar(scriptContext, val);
+    }
+    Assert(UNREACHED);
+    JavascriptError::ThrowTypeError(scriptContext, WASMERR_InvalidTypeConversion);
+}
+
+Var
+WebAssembly::FromWebAssemblyRefValue(Var val, ScriptContext* scriptContext)
+{
+    if (val == nullptr)
+    {
+        return scriptContext->GetLibrary()->GetNull();
+    }
+    return CrossSite::MarshalVar(scriptContext, val);
+}
+
+Var
+WebAssembly::DefaultWebAssemblyRefValue(Wasm::WasmTypes::WasmType type, ScriptContext* scriptContext)
+{
+    if (type == Wasm::WasmTypes::FuncRef)
+    {
+        return nullptr;
+    }
+    if (type == Wasm::WasmTypes::ExternRef)
+    {
+        return scriptContext->GetLibrary()->GetUndefined();
+    }
+    Assert(UNREACHED);
+    return nullptr;
+}
+
+Var
+WebAssembly::FromVarFuncRefHelper(Var value, ScriptContext* scriptContext)
+{
+    JIT_HELPER_NOT_REENTRANT_NOLOCK_HEADER(Op_WasmFromVarFuncRef);
+    return ToWebAssemblyRefValue(value, Wasm::WasmTypes::FuncRef, scriptContext);
+    JIT_HELPER_END(Op_WasmFromVarFuncRef);
+}
+
+Var
+WebAssembly::FromVarExternRefHelper(Var value, ScriptContext* scriptContext)
+{
+    JIT_HELPER_NOT_REENTRANT_NOLOCK_HEADER(Op_WasmFromVarExternRef);
+    return ToWebAssemblyRefValue(value, Wasm::WasmTypes::ExternRef, scriptContext);
+    JIT_HELPER_END(Op_WasmFromVarExternRef);
+}
+
+Var
+WebAssembly::RefToVarHelper(Var value, ScriptContext* scriptContext)
+{
+    JIT_HELPER_NOT_REENTRANT_NOLOCK_HEADER(Op_WasmRefToVar);
+    return FromWebAssemblyRefValue(value, scriptContext);
+    JIT_HELPER_END(Op_WasmRefToVar);
+}
+
 #endif // ENABLE_WASM

@@ -4,6 +4,7 @@
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #pragma once
+#include <atomic>
 
 namespace Js
 {
@@ -12,6 +13,8 @@ namespace Js
     class CodeGenRecyclableData;
 #ifdef ENABLE_SCRIPT_DEBUGGING
     class DebugManager;
+    class DiagCpuProfiler;
+    struct DiagAsyncStackTraceNode;
     struct ReturnedValue;
     typedef JsUtil::List<ReturnedValue*> ReturnedValueList;
 #endif
@@ -359,7 +362,13 @@ public:
     bool IsJSRT() const { return !this->isThreadBound; }
     virtual bool IsThreadBound() const override { return this->isThreadBound; }
     void SetStackProber(StackProber * stackProber);
-    static DWORD GetStackLimitForCurrentThreadOffset() { return offsetof(ThreadContext, stackLimitForCurrentThread); }
+    static DWORD GetStackLimitForCurrentThreadOffset()
+    {
+        CompileAssert(sizeof(std::atomic<size_t>) == sizeof(size_t));
+        CompileAssert(alignof(std::atomic<size_t>) == alignof(size_t));
+        static_assert(std::atomic<size_t>::is_always_lock_free, "ThreadContext::stackLimitForCurrentThread must be lock-free for JIT loads");
+        return offsetof(ThreadContext, stackLimitForCurrentThread);
+    }
 
     template <class Fn>
     Js::ImplicitCallFlags TryWithDisabledImplicitCall(Fn fn)
@@ -383,7 +392,7 @@ public:
     {
         FAULTINJECT_SCRIPT_TERMINATION
 
-        return &this->stackLimitForCurrentThread;
+        return static_cast<void*>(&this->stackLimitForCurrentThread);
     }
     void InitAvailableCommit();
 
@@ -461,6 +470,9 @@ private:
 
 #ifdef ENABLE_SCRIPT_DEBUGGING
     Js::DebugManager * debugManager;
+    std::atomic<bool> cpuProfileSamplePending{ false };
+    Js::DiagCpuProfiler * cpuProfiler;
+    uint32 asyncStackTraceMaxDepth;
 #endif
 
     static uint const MaxTemporaryArenaAllocators = 5;
@@ -632,6 +644,8 @@ private:
 #ifdef ENABLE_SCRIPT_DEBUGGING
         // Just holding the reference to the returnedValueList of the stepController. This way that list will not get recycled prematurely.
         Field(Js::ReturnedValueList *) returnedValueList;
+        // GC-traced active parent async stack trace chain for the executing Promise/async reaction.
+        Field(Js::DiagAsyncStackTraceNode *) currentAsyncStackTrace;
 #endif
 
         Field(uint) constructorCacheInvalidationCount;
@@ -646,7 +660,7 @@ private:
 
     ThreadContextFlags threadContextFlags;
     DWORD currentThreadId;
-    mutable size_t stackLimitForCurrentThread;
+    mutable std::atomic<size_t> stackLimitForCurrentThread;
     // ARM64 wasm/JIT entry reserve floor: when nonzero, JITted wasm frames must stay
     // above this address. The 64KB alloca reserve below the slot image cannot hold
     // arbitrarily deep recursion; the prolog floor check throws StackOverflow before
@@ -861,6 +875,14 @@ private:
     // or when JIT thread is getting auxPtrs from function body, we should not be modifying the list of 
     // functionBody/entrypoints, or expanding the auxPtrs
     CriticalSection csFunctionBody;
+
+    // Interruptible Atomics.wait hook (doc/memory-management.md section 3):
+    // csActiveSyncWait serializes publication/unregistration by the runtime's
+    // script thread against cross-thread DisableExecution() wakeups.
+    // Lock order: WaiterList::csForAccess -> csActiveSyncWait -> SyncWaiterState::mutex.
+    CriticalSection csActiveSyncWait;
+    void (*activeSyncWaitWakeCallback)(void*) = nullptr;
+    void* activeSyncWaitContext = nullptr;
 
 #ifdef _M_X64
     friend class Js::Amd64StackFrame;
@@ -1799,8 +1821,11 @@ public:
     {
         return this->GetStackLimitForCurrentThread() == Js::Constants::StackLimitForScriptInterrupt;
     }
+    typedef void (*SyncWaitWakeCallback)(void* context);
     void DisableExecution();
     void EnableExecution();
+    bool TryRegisterActiveSyncWait(SyncWaitWakeCallback wakeCallback, void* context);
+    void UnregisterActiveSyncWait(void* context);
     bool TestThreadContextFlag(ThreadContextFlags threadContextFlag) const;
     void SetThreadContextFlag(ThreadContextFlags threadContextFlag);
     void ClearThreadContextFlag(ThreadContextFlags threadContextFlag);
@@ -1811,6 +1836,27 @@ public:
 
 #ifdef ENABLE_SCRIPT_DEBUGGING
     Js::DebugManager * GetDebugManager() const { return this->debugManager; }
+    bool IsCpuProfilerActive() const { return this->cpuProfiler != nullptr; }
+    bool IsCpuProfileSamplePending() const { return this->cpuProfileSamplePending.load(std::memory_order_acquire); }
+    void RequestCpuProfileSample() { this->cpuProfileSamplePending.store(true, std::memory_order_release); }
+    bool ConsumeCpuProfileSamplePending() { return this->cpuProfileSamplePending.exchange(false, std::memory_order_acq_rel); }
+    Js::DiagCpuProfiler * GetCpuProfiler() const { return this->cpuProfiler; }
+    void SetCpuProfiler(Js::DiagCpuProfiler * profiler) { this->cpuProfiler = profiler; }
+    void CaptureCpuProfileSample(Js::ScriptContext * scriptContext);
+    void StopAndDestroyCpuProfiler();
+    uint32 GetAsyncStackTraceDepth() const { return this->asyncStackTraceMaxDepth; }
+    void SetAsyncStackTraceDepth(uint32 maxDepth);
+    Js::DiagAsyncStackTraceNode * GetCurrentAsyncStackTrace() const
+    {
+        return this->recyclableData != nullptr ? this->recyclableData->currentAsyncStackTrace : nullptr;
+    }
+    void SetCurrentAsyncStackTrace(Js::DiagAsyncStackTraceNode * node)
+    {
+        if (this->recyclableData != nullptr)
+        {
+            this->recyclableData->currentAsyncStackTrace = node;
+        }
+    }
 #endif
 
     const NativeLibraryEntryRecord::Entry* PeekNativeLibraryEntry() const { return this->nativeLibraryEntry.Peek(); }

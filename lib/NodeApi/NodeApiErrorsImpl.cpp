@@ -317,6 +317,7 @@ napi_status IsErrorImpl(napi_env env, napi_value value, bool* isErr) {
     case JsString:
     case JsBoolean:
     case JsSymbol:
+    case JsBigInt:
       /* Primitives cannot be errors (JS instanceof also false). No
        * JsInstanceOf call, so no user code, no pending mutation. */
       *isErr = false;

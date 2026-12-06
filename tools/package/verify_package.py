@@ -28,6 +28,8 @@ import tempfile
 REQUIRED_CHAKRA_HEADERS = (
     "include/ChakraCore.h",
     "include/ChakraCommon.h",
+    "include/ChakraCommonWindows.h",
+    "include/ChakraCoreWindows.h",
     "include/ChakraDebug.h",
     "include/ChakraCoreVersion.h",
 )
@@ -36,12 +38,33 @@ REQUIRED_NODEAPI_HEADERS = (
     "include/nodeapi/js_native_api_types.h",
     "include/nodeapi/node_api.h",
     "include/nodeapi/node_api_types.h",
+    "include/nodeapi/chakra_nodeapi_host.h",
+)
+REQUIRED_SDK_METADATA = (
+    "lib/pkgconfig/chakracore.pc",
+    "lib/pkgconfig/chakracore-nodeapi.pc",
+    "lib/cmake/ChakraCore/ChakraCoreConfig.cmake",
 )
 REQUIRED_NOTICES = (
     "LICENSE.txt",
     "THIRD-PARTY-NOTICES.txt",
     "README.md",
 )
+
+
+def is_executable_package_path(rel_path):
+    norm = rel_path.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    if norm.startswith("bin/"):
+        return True
+    if norm.startswith("lib/"):
+        if norm.startswith(("lib/pkgconfig/", "lib/cmake/")):
+            return False
+        if norm.endswith((".pc", ".cmake", ".a")):
+            return False
+        return True
+    return False
 _MACHO_MAGICS = {
     b"\xfe\xed\xfa\xce",
     b"\xce\xfa\xed\xfe",
@@ -233,10 +256,11 @@ def verify_extracted_dir(target_dir, expected_profile=None):
             errors.append("SHA-256 mismatch for '{}': expected {}, got {}".format(
                 norm_rel, exp_sha, actual_sha))
 
-        # Verify permissions: binaries in bin/ and libraries in lib/ require 0755 on POSIX
+        # Verify permissions: executables in bin/ and shared libraries in lib/ require 0755 on POSIX;
+        # text SDK metadata files (pkg-config/CMake) must not carry executable bits.
         if os.name != "nt":
             st_mode = os.stat(actual_path).st_mode
-            if norm_rel.startswith("bin/") or norm_rel.startswith("lib/"):
+            if is_executable_package_path(norm_rel):
                 # Check executable bits
                 if not (st_mode & stat.S_IXUSR):
                     errors.append("File '{}' missing user executable permission (expected 0755, mode: {:o})".format(
@@ -246,6 +270,10 @@ def verify_extracted_dir(target_dir, expected_profile=None):
                         norm_rel, st_mode & 0o777))
                 if not (st_mode & stat.S_IXOTH):
                     errors.append("File '{}' missing others executable permission (expected 0755, mode: {:o})".format(
+                        norm_rel, st_mode & 0o777))
+            elif norm_rel in REQUIRED_SDK_METADATA:
+                if st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+                    errors.append("SDK metadata file '{}' should not be executable (expected 0644, mode: {:o})".format(
                         norm_rel, st_mode & 0o777))
 
     # Check for unexpected files
@@ -273,9 +301,35 @@ def verify_extracted_dir(target_dir, expected_profile=None):
         pkg_target.startswith("darwin-")
         or (not pkg_target.startswith("linux-") and sys.platform == "darwin")
     )
-    for req_rel in REQUIRED_CHAKRA_HEADERS + REQUIRED_NODEAPI_HEADERS + REQUIRED_NOTICES:
+    for req_rel in REQUIRED_CHAKRA_HEADERS + REQUIRED_NODEAPI_HEADERS + REQUIRED_SDK_METADATA + REQUIRED_NOTICES:
         if req_rel not in actual_files:
             errors.append("Missing required package file: {}".format(req_rel))
+
+    # Validate relocatable pkg-config and CMake SDK metadata contents
+    for rel_meta in REQUIRED_SDK_METADATA:
+        meta_path = os.path.join(target_dir, *rel_meta.split("/"))
+        if not os.path.isfile(meta_path):
+            continue
+        try:
+            with open(meta_path, "r", encoding="utf-8") as mf:
+                meta_text = mf.read()
+        except Exception as e:
+            errors.append("Failed to read SDK metadata '{}': {}".format(rel_meta, e))
+            continue
+        for bad_host in ("/Users/", "/home/", ".zig-cache"):
+            if bad_host in meta_text:
+                errors.append("SDK metadata '{}' contains non-relocatable host path '{}'".format(rel_meta, bad_host))
+        if rel_meta.endswith(".pc"):
+            if "${prefix}" not in meta_text or "${pcfiledir}" not in meta_text:
+                errors.append("pkg-config file '{}' missing relocatable ${{prefix}}/${{pcfiledir}} paths".format(rel_meta))
+            if "Libs.private:" not in meta_text:
+                errors.append("pkg-config file '{}' missing Libs.private closure".format(rel_meta))
+            if rel_meta.endswith("chakracore-nodeapi.pc") and "-DNAPI_VERSION=10" not in meta_text:
+                errors.append("pkg-config file '{}' missing -DNAPI_VERSION=10".format(rel_meta))
+        elif rel_meta.endswith("ChakraCoreConfig.cmake"):
+            for needle in ("${CMAKE_CURRENT_LIST_DIR}", "ChakraCore::ChakraCore", "ChakraCore::NodeApi", "NAPI_VERSION=10"):
+                if needle not in meta_text:
+                    errors.append("CMake config '{}' missing required token '{}'".format(rel_meta, needle))
     if is_windows:
         for req_rel in ("bin/ch.exe", "bin/ch-nodeapi.exe", "bin/ChakraCore.dll",
                         "bin/libChakraNodeApi.dll", "lib/ChakraCore.lib", "lib/libChakraNodeApi.lib"):
@@ -450,11 +504,12 @@ def verify_package(source_path, expected_profile=None):
                             while arc.startswith("./"):
                                 arc = arc[2:]
                             parts = [p for p in arc.split("/") if p]
-                            is_bin_or_lib = (
-                                (len(parts) >= 2 and parts[0] in ("bin", "lib"))
-                                or (len(parts) >= 3 and parts[1] in ("bin", "lib"))
-                            )
-                            if is_bin_or_lib and (ti.mode & 0o755) != 0o755:
+                            # Strip optional single top-level directory prefix if present
+                            if len(parts) >= 3 and parts[0] not in ("bin", "lib", "include") and parts[1] in ("bin", "lib", "include"):
+                                rel_for_mode = "/".join(parts[1:])
+                            else:
+                                rel_for_mode = "/".join(parts)
+                            if is_executable_package_path(rel_for_mode) and (ti.mode & 0o755) != 0o755:
                                 tar_mode_errors.append(
                                     "Tar entry '{}' missing 0755 permission (mode: {:o})".format(
                                         arc, ti.mode & 0o777))

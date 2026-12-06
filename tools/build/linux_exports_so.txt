@@ -1,6 +1,11 @@
 DllMain
 JsAddRef
+JsAdjustExternalMemory
 JsAllocRawData
+JsBigIntGetWordCount
+JsBigIntToInt64
+JsBigIntToUint64
+JsBigIntToWords
 JsBoolToBoolean
 JsBooleanToBool
 JsCallFunction
@@ -17,6 +22,9 @@ JsCopyStringOneByte
 JsCopyStringUtf16
 JsCreateArray
 JsCreateArrayBuffer
+JsCreateBigIntFromInt64
+JsCreateBigIntFromUint64
+JsCreateBigIntFromWords
 JsCreateContext
 JsCreateCustomExternalObject
 JsCreateDataView
@@ -39,6 +47,7 @@ JsCreateString
 JsCreateStringUtf16
 JsCreateSymbol
 JsCreateSyntaxError
+JsCreateSyntheticModuleRecord
 JsCreateTracedExternalObject
 JsCreateTypeError
 JsCreateTypedArray
@@ -50,9 +59,11 @@ JsDeleteProperty
 JsDeserializeParserState
 JsDetachArrayBuffer
 JsDiagEvaluate
+JsDiagGetAsyncStackTrace
 JsDiagGetBreakOnException
 JsDiagGetBreakpoints
 JsDiagGetFunctionPosition
+JsDiagGetHeapStatistics
 JsDiagGetObjectFromHandle
 JsDiagGetProperties
 JsDiagGetScripts
@@ -61,11 +72,15 @@ JsDiagGetStackProperties
 JsDiagGetStackTrace
 JsDiagRemoveBreakpoint
 JsDiagRequestAsyncBreak
+JsDiagSetAsyncStackTraceDepth
 JsDiagSetBreakOnException
 JsDiagSetBreakpoint
 JsDiagSetStepType
+JsDiagStartCpuProfiler
 JsDiagStartDebugging
+JsDiagStopCpuProfiler
 JsDiagStopDebugging
+JsDiagTakeHeapSnapshot
 JsDisableRuntimeExecution
 JsDiscardBackgroundParse_Experimental
 JsDisposeRuntime
@@ -85,6 +100,7 @@ JsGetArrayKeysFunction
 JsGetArrayValuesFunction
 JsGetContextData
 JsGetContextOfObject
+JsGetContinuationPreservedEmbedderData
 JsGetCurrentContext
 JsGetDataViewInfo
 JsGetDataViewStorage
@@ -114,6 +130,7 @@ JsGetPropertyNameFromId
 JsGetPrototype
 JsGetProxyProperties
 JsGetRuntime
+JsGetRuntimeCapabilities
 JsGetRuntimeMemoryLimit
 JsGetRuntimeMemoryUsage
 JsGetSharedArrayBufferContent
@@ -124,6 +141,7 @@ JsGetTypedArrayInfo
 JsGetTypedArrayStorage
 JsGetUndefinedValue
 JsGetValueType
+JsGetVersion
 JsGetWeakReferenceValue
 JsHasException
 JsHasExternalData
@@ -148,10 +166,12 @@ JsNumberToInt
 JsObjectDefineProperty
 JsObjectDefinePropertyFull
 JsObjectDeleteProperty
+JsObjectFreeze
 JsObjectGetOwnPropertyDescriptor
 JsObjectGetProperty
 JsObjectHasOwnProperty
 JsObjectHasProperty
+JsObjectSeal
 JsObjectSetProperty
 JsParse
 JsParseModuleSource
@@ -168,6 +188,7 @@ JsPrivateSetProperty
 JsQueueBackgroundParse_Experimental
 JsRelease
 JsReleaseSharedArrayBufferContentHandle
+JsResetTimeZoneCache
 JsRun
 JsRunScriptWithParserState
 JsRunSerialized
@@ -177,6 +198,7 @@ JsSerializeParserStateCore
 JsSerializeScript
 JsSetArrayBufferExtraInfo
 JsSetContextData
+JsSetContinuationPreservedEmbedderData
 JsSetCurrentContext
 JsSetEmbedderData
 JsSetException
@@ -187,6 +209,7 @@ JsSetIndexedProperty
 JsSetModuleHostInfo
 JsSetObjectBeforeCollectCallback
 JsSetPromiseContinuationCallback
+JsSetPromiseHook
 JsSetProperty
 JsSetPrototype
 JsSetRuntimeBeforeCollectCallback
@@ -194,6 +217,7 @@ JsSetRuntimeBeforeSweepCallback
 JsSetRuntimeDomWrapperTracingCallbacks
 JsSetRuntimeMemoryAllocationCallback
 JsSetRuntimeMemoryLimit
+JsSetSyntheticModuleExport
 JsSetTimerContinuationCallback
 JsSetTimerContinuationCancelCallback
 JsStrictEquals

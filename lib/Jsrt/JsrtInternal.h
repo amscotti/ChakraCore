@@ -337,6 +337,22 @@ JsErrorCode SetContextAPIWrapper(JsrtContext* newContext, Fn fn)
 {
     JsrtContext* oldContext = JsrtContext::GetCurrent();
     Js::ScriptContext* scriptContext = newContext->GetScriptContext();
+    bool switchedContext = false;
+
+    struct ContextRestoreGuard
+    {
+        JsrtContext* savedContext;
+        bool& switched;
+
+        ~ContextRestoreGuard()
+        {
+            if (switched)
+            {
+                AUTO_NESTED_HANDLED_EXCEPTION_TYPE((ExceptionType)(ExceptionType_OutOfMemory | ExceptionType_StackOverflow));
+                JsrtContext::TrySetCurrent(savedContext);
+            }
+        }
+    } restoreGuard{ oldContext, switchedContext };
 
     JsErrorCode errorCode = JsNoError;
     try
@@ -346,6 +362,7 @@ JsErrorCode SetContextAPIWrapper(JsrtContext* newContext, Fn fn)
         AUTO_NESTED_HANDLED_EXCEPTION_TYPE((ExceptionType)(ExceptionType_OutOfMemory | ExceptionType_StackOverflow | ExceptionType_JavascriptException));
         if (JsrtContext::TrySetCurrent(newContext))
         {
+            switchedContext = true;
             // Enter script
             BEGIN_ENTER_SCRIPT(scriptContext, true, true, true)
             {
@@ -389,11 +406,9 @@ JsErrorCode SetContextAPIWrapper(JsrtContext* newContext, Fn fn)
     }
     catch (Js::StackOverflowException)
     {
-        return JsErrorOutOfMemory;
+        errorCode = JsErrorOutOfMemory;
     }
     CATCH_OTHER_EXCEPTIONS(errorCode)
-    AUTO_NESTED_HANDLED_EXCEPTION_TYPE((ExceptionType)(ExceptionType_OutOfMemory | ExceptionType_StackOverflow));
-    JsrtContext::TrySetCurrent(oldContext);
     return errorCode;
 }
 

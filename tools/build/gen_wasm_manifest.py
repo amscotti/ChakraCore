@@ -140,14 +140,18 @@ TOKEN_FEATURELESS = {
 # The enabled form of wasmsharedarrayvirtualbuffer is intentionally NOT
 # listed: it does not occur in the tree and would be an error until
 # classified, rather than a guess.
-# wasmthreads/essharedarraybuffer disabled forms pin the default-off
-# posture (negative tests such as threads rejection); the enabled forms
-# still map to the "threads" feature (P3) via TOKEN_FEATURES.
+# wasmthreads/essharedarraybuffer/wasmmultivalue/wasmreferencetypes disabled
+# forms pin the MVP/default-off posture on legacy negative tests (e.g. threads
+# rejection, MVP result-arity-1 assertions in core/func.wast & core/type.wast,
+# MVP single-table/Table-API/call_indirect-reserved assertions); the enabled
+# forms still map to their features via TOKEN_FEATURES.
 DISABLED_FEATURELESS_BASES = {
     "wasmfastarray",
     "wasmsharedarrayvirtualbuffer",
     "wasmthreads",
     "essharedarraybuffer",
+    "wasmmultivalue",
+    "wasmreferencetypes",
 }
 
 NONATIVE_TOKEN = "nonative"
@@ -242,8 +246,8 @@ def has_wasm_token(tokens):
 
 
 def is_p1_features(features):
-    """True when features are within the P1 set {mvp, sign-ext, nontrapping, wabt-free}."""
-    return set(features) <= {"mvp", "sign-ext", "nontrapping", "wabt-free"}
+    """True when features are within the P1 set {mvp, sign-ext, nontrapping, wabt-free, simd}."""
+    return set(features) <= {"mvp", "sign-ext", "nontrapping", "wabt-free", "simd"}
 
 
 def assign_phase(suite, features, runner_tags):
@@ -270,7 +274,7 @@ def assign_phase(suite, features, runner_tags):
         return "excluded"
     if is_p1_features(feature_set):
         return "P1"
-    if feature_set & {"threads", "simd", "multi-value", "wabt"}:
+    if feature_set & {"threads", "multi-value", "wabt"}:
         return "P3"
     return "excluded"
 
@@ -645,7 +649,7 @@ def run_selftest():
     for feats, expected in [
         (["mvp"], True), (["mvp", "sign-ext"], True), (["mvp", "nontrapping"], True),
         (["mvp", "wabt-free"], True), (["mvp", "threads"], False),
-        (["mvp", "simd"], False), (["mvp", "multi-value"], False),
+        (["mvp", "simd"], True), (["mvp", "multi-value"], False),
         (["mvp", "wabt"], False), (["mvp", "fast-array"], False),
         (["non-wasm"], False),
     ]:
@@ -662,7 +666,7 @@ def run_selftest():
           "fast-array excluded")
     check(assign_phase("wasm", ["mvp"], []) == "P1", "mvp P1")
     check(assign_phase("wasm", ["mvp", "threads"], []) == "P3", "threads P3")
-    check(assign_phase("wasm", ["mvp", "simd"], []) == "P3", "simd P3")
+    check(assign_phase("wasm", ["mvp", "simd"], []) == "P1", "simd P1")
     check(assign_phase("WasmSpec.MultiValue", ["mvp", "multi-value"], []) == "P3",
           "multi-value P3")
     check(assign_phase("wasm", ["mvp", "wabt"], []) == "P3", "wabt P3")

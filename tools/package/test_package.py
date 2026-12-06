@@ -18,6 +18,8 @@ from __future__ import print_function
 import argparse
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -67,6 +69,234 @@ def is_native_binary(path):
     except OSError:
         return False
     return not head.startswith(b"#!")
+
+
+def _find_c_compiler(is_windows=False):
+    if is_windows:
+        for cand in ("clang", "gcc"):
+            p = shutil.which(cand)
+            if p:
+                return [p]
+        zig = shutil.which("zig")
+        if zig:
+            return [zig, "cc"]
+        return None
+    for cand in ("clang", "cc", "gcc"):
+        p = shutil.which(cand)
+        if p:
+            return [p]
+    zig = shutil.which("zig")
+    if zig:
+        return [zig, "cc"]
+    return None
+
+
+CONSUMER_C11_SMOKE_SRC = r"""
+#include <ChakraCore.h>
+#include <ChakraDebug.h>
+#include <ChakraCoreVersion.h>
+#include <chakra_nodeapi_host.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#define CHECK_JS(expr) \
+    do { \
+        JsErrorCode _ec = (expr); \
+        if (_ec != JsNoError) { \
+            fprintf(stderr, "consumer smoke failed: %s -> 0x%x\n", #expr, (unsigned)_ec); \
+            return 1; \
+        } \
+    } while (0)
+
+int main(void) {
+    unsigned int major = 0, minor = 0, patch = 0;
+    const char *commit = NULL;
+    CHECK_JS(JsGetVersion(&major, &minor, &patch, &commit));
+    if (major != CHAKRA_CORE_MAJOR_VERSION ||
+        minor != CHAKRA_CORE_MINOR_VERSION ||
+        patch != CHAKRA_CORE_PATCH_VERSION ||
+        commit == NULL || commit[0] == '\0') {
+        fprintf(stderr, "version mismatch: %u.%u.%u (%s)\n",
+                major, minor, patch, commit ? commit : "null");
+        return 1;
+    }
+
+    uint64_t caps = 0;
+    CHECK_JS(JsGetRuntimeCapabilities(&caps));
+    if (caps == 0) {
+        fprintf(stderr, "capabilities mask unexpectedly 0\n");
+        return 1;
+    }
+
+    JsRuntimeHandle runtime = JS_INVALID_RUNTIME_HANDLE;
+    JsContextRef context = JS_INVALID_REFERENCE;
+    CHECK_JS(JsCreateRuntime(JsRuntimeAttributeNone, NULL, &runtime));
+    CHECK_JS(JsCreateContext(runtime, &context));
+    CHECK_JS(JsSetCurrentContext(context));
+
+    /* Test JsBigInt C API */
+    JsValueRef bi = JS_INVALID_REFERENCE;
+    const int64_t expected_i64 = -123456789012345LL;
+    CHECK_JS(JsCreateBigIntFromInt64(expected_i64, &bi));
+    JsValueType vt = JsUndefined;
+    CHECK_JS(JsGetValueType(bi, &vt));
+    if (vt != JsBigInt) {
+        fprintf(stderr, "expected JsBigInt, got %d\n", (int)vt);
+        return 1;
+    }
+    int64_t got_i64 = 0;
+    bool lossless = false;
+    CHECK_JS(JsBigIntToInt64(bi, &got_i64, &lossless));
+    if (got_i64 != expected_i64 || !lossless) {
+        fprintf(stderr, "JsBigIntToInt64 mismatch\n");
+        return 1;
+    }
+
+    /* Test Continuation-Preserved Embedder Data C API */
+    JsValueRef cped = JS_INVALID_REFERENCE;
+    CHECK_JS(JsGetContinuationPreservedEmbedderData(&cped));
+    JsValueType cped_type = JsError;
+    CHECK_JS(JsGetValueType(cped, &cped_type));
+    if (cped_type != JsUndefined) {
+        fprintf(stderr, "expected initial cped undefined, got %d\n", (int)cped_type);
+        return 1;
+    }
+    CHECK_JS(JsSetContinuationPreservedEmbedderData(bi));
+    CHECK_JS(JsGetContinuationPreservedEmbedderData(&cped));
+    bool eq = false;
+    CHECK_JS(JsStrictEquals(bi, cped, &eq));
+    if (!eq) {
+        fprintf(stderr, "cped round-trip mismatch\n");
+        return 1;
+    }
+    CHECK_JS(JsSetContinuationPreservedEmbedderData(JS_INVALID_REFERENCE));
+
+    /* Test JsDiagGetHeapStatistics */
+    JsDiagHeapStatistics stats;
+    memset(&stats, 0, sizeof(stats));
+    stats.structSize = sizeof(stats);
+    JsErrorCode diag_ec = JsDiagGetHeapStatistics(runtime, &stats);
+    if ((caps & JsRuntimeCapabilityDebugger) != 0) {
+        if (diag_ec != JsNoError || stats.usedHeapSize == 0 ||
+            stats.totalHeapSize < stats.usedHeapSize) {
+            fprintf(stderr, "JsDiagGetHeapStatistics failed (0x%x)\n", (unsigned)diag_ec);
+            return 1;
+        }
+    } else if (diag_ec != JsErrorNotImplemented && diag_ec != JsNoError) {
+        fprintf(stderr, "JsDiagGetHeapStatistics unexpected rc 0x%x\n", (unsigned)diag_ec);
+        return 1;
+    }
+
+    /* Test Node-API host env create/version/destroy */
+    chakra_nodeapi_host_services services;
+    memset(&services, 0, sizeof(services));
+    services.struct_size = (uint32_t)sizeof(services);
+    services.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    napi_env env = chakra_nodeapi_create_env(runtime, context, "consumer-smoke", &services, NULL);
+    if (env == NULL) {
+        fprintf(stderr, "chakra_nodeapi_create_env returned NULL\n");
+        return 1;
+    }
+    uint32_t napi_ver = 0;
+    if (napi_get_version(env, &napi_ver) != napi_ok || napi_ver != 10u) {
+        fprintf(stderr, "napi_get_version returned %u\n", napi_ver);
+        chakra_nodeapi_destroy_env(env);
+        return 1;
+    }
+    chakra_nodeapi_destroy_env(env);
+
+    CHECK_JS(JsSetCurrentContext(JS_INVALID_REFERENCE));
+    CHECK_JS(JsDisposeRuntime(runtime));
+    printf("consumer-smoke:PASS version=%u.%u.%u napi=%u\n", major, minor, patch, napi_ver);
+    return 0;
+}
+"""
+
+
+def run_consumer_c11_smoke_test(package_dir, is_windows=False, clean_env=None,
+                                timeout=DEFAULT_SUBPROCESS_TIMEOUT):
+    """Compile, link, and execute a strict C11 consumer against the extracted SDK."""
+    compiler = _find_c_compiler(is_windows=is_windows)
+    if not compiler:
+        raise RuntimeError("No C compiler (clang/cc/gcc/zig cc) available for C11 consumer smoke test")
+
+    inc_dir = os.path.join(package_dir, "include")
+    nodeapi_inc_dir = os.path.join(inc_dir, "nodeapi")
+    lib_dir = os.path.join(package_dir, "lib")
+    bin_dir = os.path.join(package_dir, "bin")
+    pc_dir = os.path.join(lib_dir, "pkgconfig")
+
+    env = dict(clean_env) if clean_env is not None else os.environ.copy()
+    for var in ("DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH", "LD_LIBRARY_PATH"):
+        env.pop(var, None)
+
+    cflags = ["-DNAPI_VERSION=10", "-I" + inc_dir, "-I" + nodeapi_inc_dir]
+    if is_windows:
+        ldflags = [
+            os.path.join(lib_dir, "libChakraNodeApi.lib"),
+            os.path.join(lib_dir, "ChakraCore.lib"),
+        ]
+    else:
+        ldflags = ["-L" + lib_dir, "-Wl,-rpath," + lib_dir, "-lChakraNodeApi", "-lChakraCore"]
+
+    pkg_config = shutil.which("pkg-config")
+    if pkg_config and not is_windows and os.path.isfile(os.path.join(pc_dir, "chakracore-nodeapi.pc")):
+        pc_env = dict(env)
+        pc_env["PKG_CONFIG_PATH"] = pc_dir
+        pc_res = _run_subprocess(
+            [pkg_config, "--cflags", "--libs", "chakracore-nodeapi"],
+            timeout=timeout,
+            env=pc_env,
+            capture_output=True,
+            text=True,
+        )
+        if pc_res.returncode != 0:
+            raise RuntimeError(
+                "pkg-config --cflags --libs chakracore-nodeapi failed (rc={}):\n{}".format(
+                    pc_res.returncode, pc_res.stderr)
+            )
+        pc_tokens = shlex.split(pc_res.stdout)
+        cflags = [t for t in pc_tokens if t.startswith(("-I", "-D"))]
+        ldflags = [t for t in pc_tokens if not t.startswith(("-I", "-D"))]
+        print("C11 consumer smoke using pkg-config flags: {}".format(pc_res.stdout.strip()))
+
+    with tempfile.TemporaryDirectory(prefix="chakra-consumer-c11-") as work_dir:
+        src_path = os.path.join(work_dir, "consumer_smoke.c")
+        exe_name = "consumer_smoke.exe" if is_windows else "consumer_smoke"
+        exe_path = os.path.join(work_dir, exe_name)
+        with open(src_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(CONSUMER_C11_SMOKE_SRC)
+
+        cmd = (
+            list(compiler)
+            + ["-std=c11", "-Wall", "-Wextra", "-Wstrict-prototypes", "-Werror"]
+            + cflags
+            + [src_path]
+            + ldflags
+            + ["-o", exe_path]
+        )
+        comp = _run_subprocess(cmd, timeout=timeout, cwd=work_dir, env=env,
+                               capture_output=True, text=True)
+        if comp.returncode != 0:
+            raise RuntimeError(
+                "C11 consumer smoke compile/link failed (rc={}):\ncmd: {}\nstdout: {}\nstderr: {}".format(
+                    comp.returncode, " ".join(cmd), comp.stdout, comp.stderr)
+            )
+
+        run_env = dict(env)
+        if is_windows:
+            run_env["PATH"] = bin_dir + os.pathsep + run_env.get("PATH", "")
+        run_res = _run_subprocess([exe_path], timeout=timeout, cwd=work_dir, env=run_env,
+                                  capture_output=True, text=True)
+        out = (run_res.stdout or "").strip()
+        if run_res.returncode != 0 or "consumer-smoke:PASS" not in out:
+            raise RuntimeError(
+                "C11 consumer smoke execution failed (rc={}):\nstdout: {}\nstderr: {}".format(
+                    run_res.returncode, run_res.stdout, run_res.stderr)
+            )
+        print("C11 consumer smoke succeeded: {}".format(out))
+    return True
 
 
 def check_macos_no_external_homebrew(package_dir, bin_paths, lib_paths,
@@ -413,6 +643,24 @@ def run_package_smoke_tests(package_dir, repo_root, case_file=None, expected_pro
                     raise RuntimeError(
                         "Out-of-tree cwd ch-nodeapi dynamic link check failed:\n{}".format(stderr5)
                     )
+
+        # 6. C11 consumer compile + link + run smoke test (real ChakraCore SDK headers & libs)
+        chakra_h = os.path.join(package_dir, "include", "ChakraCore.h")
+        has_real_sdk_headers = False
+        if os.path.isfile(chakra_h):
+            try:
+                with open(chakra_h, "r", encoding="utf-8", errors="ignore") as hf:
+                    has_real_sdk_headers = "CHAKRA_API" in hf.read()
+            except OSError:
+                has_real_sdk_headers = False
+        if has_real_sdk_headers:
+            print("--- Test 6: C11 consumer SDK compile+link+run smoke test ---")
+            run_consumer_c11_smoke_test(
+                package_dir,
+                is_windows=is_windows,
+                clean_env=clean_env,
+                timeout=timeout,
+            )
 
     print("\nALL PACKAGE TESTS PASSED SUCCESSFULLY!")
     return True

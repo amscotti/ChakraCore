@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft Corporation and contributors. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -79,14 +80,14 @@ let conversionType = function (type) {
 }
 
 check("i32x4_trunc_s", [2147483520.0, -1, 1.25, -0.25], [2147483520, -1, 1, 0]);
-checkThrows("argument out of range", "i32x4_trunc_s", [2147483520.0, -1, Number.NaN, -0.25]);
-checkThrows("argument out of range", "i32x4_trunc_s", [2147483520.0, 2147483647.0, 1.25, -0.25]);
-checkThrows("argument out of range", "i32x4_trunc_s", [-4294967040.0, -1, 1.25, -0.25]);
+check("i32x4_trunc_s", [2147483520.0, -1, Number.NaN, -0.25], [2147483520, -1, 0, 0]);
+check("i32x4_trunc_s", [2147483520.0, 2147483647.0, 1.25, -0.25], [2147483520, 2147483647, 1, 0]);
+check("i32x4_trunc_s", [-4294967040.0, -1, 1.25, -0.25], [-2147483648, -1, 1, 0]);
 
 check("i32x4_trunc_u", [4294967040.0, 2147483520.0, 1.25, 0.25], [4294967040, 2147483520, 1, 0]);
-checkThrows("argument out of range", "i32x4_trunc_u", [4294967040.0, 2147483520.0, Number.NaN, 0.25]);
-checkThrows("argument out of range", "i32x4_trunc_u", [4294967040.0, 4294967296.0, 1.25, 0.25]);
-checkThrows("argument out of range", "i32x4_trunc_u", [4294967040.0, 2147483520.0, 1.25, -1]);
+check("i32x4_trunc_u", [4294967040.0, 2147483520.0, Number.NaN, 0.25], [4294967040, 2147483520, 0, 0]);
+check("i32x4_trunc_u", [4294967040.0, 4294967296.0, 1.25, 0.25], [4294967040, 4294967295, 1, 0]);
+check("i32x4_trunc_u", [4294967040.0, 2147483520.0, 1.25, -1], [4294967040, 2147483520, 1, 0]);
 
 check("f32x4_convert_s", [2147483647, -2147483647, 0, 65535], [2.14748365e+09, -2.14748365e+09, 0, 65535]);
 check("f32x4_convert_s", [101, 1003, -10007, -65535], [101, 1003, -10007, -65535]);

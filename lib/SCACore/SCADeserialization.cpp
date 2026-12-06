@@ -5,6 +5,8 @@
 //-------------------------------------------------------------------------------------------------------
 
 #include "SCACorePch.h"
+#include "Library/JavascriptBigInt.h"
+#include "Library/JavascriptBigIntObject.h"
 
 namespace Js
 {
@@ -81,6 +83,12 @@ namespace Js
                 unsigned __int64 n;
                 m_reader->Read(&n);
                 *dst = JavascriptUInt64Number::ToVar(n, scriptContext);
+            }
+            break;
+
+        case SCA_BigIntValue:
+            {
+                *dst = ReadBigInt();
             }
             break;
 
@@ -163,6 +171,12 @@ namespace Js
             }
             break;
 
+        case SCA_BigIntObject:
+            {
+                *dst = lib->CreateBigIntObject(ReadBigInt());
+            }
+            break;
+
         case SCA_RegExpObject:
             {
                 charcount_t len;
@@ -197,6 +211,18 @@ namespace Js
             break;
 
         case SCA_DenseArray:
+            {
+                uint32 length;
+                Read(&length);
+                if (static_cast<size_t>(length) > m_reader->GetBytesInBuffer() / sizeof(uint32))
+                {
+                    this->ThrowSCADataCorrupt();
+                }
+                *dst = lib->CreateArray(length);
+                *deepClone = SCADeepCloneType::Object;
+            }
+            break;
+
         case SCA_SparseArray:
             {
                 uint32 length;
@@ -210,29 +236,39 @@ namespace Js
             {
                 uint32 len;
                 m_reader->Read(&len);
+                if (len > m_reader->GetBytesInBuffer())
+                {
+                    this->ThrowSCADataCorrupt();
+                }
                 ArrayBuffer* arrayBuffer = lib->CreateArrayBuffer(len);
-                Read(arrayBuffer->GetBuffer(), arrayBuffer->GetByteLength());
+                if (len > 0)
+                {
+                    Read(arrayBuffer->GetBuffer(), arrayBuffer->GetByteLength());
+                }
                 *dst = arrayBuffer;
             }
             break;
 
         case SCA_SharedArrayBuffer:
             {
-                SharedContents * sharedContents;
-                m_reader->Read((intptr_t*)&sharedContents);
+                uint32 id = 0;
+                m_reader->Read(&id);
 
-                SharedArrayBuffer* arrayBuffer = lib->CreateSharedArrayBuffer(sharedContents);
-                // Deserialization materializes a wrapper over contents
-                // produced by another runtime, so the contents are
-                // cross-runtime by construction -- mark them exactly as
-                // JsCreateSharedArrayBufferWithSharedContent does
-                // (JsrtCore.cpp). Without this, Atomics.waitAsync
-                // registrations through an SCA-created wrapper never
-                // schedule a monitor task and stay deaf to foreign
-                // notifies (the SharedArrayBuffer.h contract comment
-                // already promised this marking).
-                sharedContents->MarkCrossRuntime();
-                Assert(arrayBuffer->IsWebAssemblyArrayBuffer() == sharedContents->IsWebAssembly());
+                Var sabVar = m_reader->GetSharedArrayBufferFromId(id);
+                if (sabVar == nullptr || !VarIs<SharedArrayBuffer>(sabVar))
+                {
+                    this->ThrowSCADataCorrupt();
+                }
+                SharedArrayBuffer* arrayBuffer = VarTo<SharedArrayBuffer>(sabVar);
+                SharedContents* sharedContents = arrayBuffer->GetSharedContents();
+                if (sharedContents != nullptr)
+                {
+                    // Deserialization materializes/receives a wrapper over contents
+                    // shared across runtimes; ensure cross-runtime marking so
+                    // Atomics.waitAsync monitor scheduling stays active.
+                    sharedContents->MarkCrossRuntime();
+                    Assert(arrayBuffer->IsWebAssemblyArrayBuffer() == sharedContents->IsWebAssembly());
+                }
                 *dst = arrayBuffer;
             }
             break;
@@ -379,6 +415,10 @@ namespace Js
 
         int32 size;
         m_reader->Read(&size);
+        if (size < 0 || static_cast<size_t>(size) > m_reader->GetBytesInBuffer() / (sizeof(uint32) * 2))
+        {
+            this->ThrowSCADataCorrupt();
+        }
 
         for (int i = 0; i < size; i++)
         {
@@ -408,6 +448,10 @@ namespace Js
 
         int32 size;
         m_reader->Read(&size);
+        if (size < 0 || static_cast<size_t>(size) > m_reader->GetBytesInBuffer() / sizeof(uint32))
+        {
+            this->ThrowSCADataCorrupt();
+        }
 
         for (int i = 0; i < size; i++)
         {
@@ -457,6 +501,10 @@ namespace Js
         }
         else
         {
+            if ((byteLen % sizeof(char16)) != 0 || byteLen > m_reader->GetBytesInBuffer())
+            {
+                this->ThrowSCADataCorrupt();
+            }
             charcount_t newLen = byteLen / sizeof(char16);
             char16* buf;
 
@@ -515,6 +563,10 @@ namespace Js
     template <class Reader>
     void DeserializationCloner<Reader>::Read(BYTE* buf, uint32 len) const
     {
+        if (len == 0)
+        {
+            return;
+        }
         m_reader->Read(buf, len);
 
         uint32 unalignedLen = len % sizeof(uint32);
@@ -523,6 +575,42 @@ namespace Js
             uint32 padding;
             m_reader->Read(&padding, sizeof(uint32) - unalignedLen);
         }
+    }
+
+    template <class Reader>
+    JavascriptBigInt* DeserializationCloner<Reader>::ReadBigInt() const
+    {
+        uint32 signFlag = 0;
+        uint32 unitCount = 0;
+        m_reader->Read(&signFlag);
+        m_reader->Read(&unitCount);
+
+        // Cap at 2^24 units and require payload bytes to fit in the remaining stream.
+        const uint32 maxUnits = 1u << 24;
+        if (signFlag > 1 ||
+            unitCount > maxUnits ||
+            (unitCount == 0 && signFlag != 0) ||
+            static_cast<size_t>(unitCount) > m_reader->GetBytesInBuffer() / sizeof(uint32))
+        {
+            this->ThrowSCADataCorrupt();
+        }
+
+        ScriptContext* scriptContext = this->GetScriptContext();
+        if (unitCount == 0)
+        {
+            return JavascriptBigInt::CreateZero(scriptContext);
+        }
+
+        if (unitCount <= 16)
+        {
+            uint32 stackUnits[16];
+            m_reader->Read(stackUnits, static_cast<size_t>(unitCount) * sizeof(uint32));
+            return JavascriptBigInt::CreateFromUnits(stackUnits, unitCount, signFlag != 0, scriptContext);
+        }
+
+        uint32* units = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), uint32, unitCount);
+        m_reader->Read(units, static_cast<size_t>(unitCount) * sizeof(uint32));
+        return JavascriptBigInt::CreateFromUnits(units, unitCount, signFlag != 0, scriptContext);
     }
 
     //
@@ -573,6 +661,14 @@ namespace Js
             ReadTypedArray<Float16Bits, false>(dst);
             break;
 
+        case SCA_BigInt64Array:
+            ReadTypedArray<int64, false>(dst);
+            break;
+
+        case SCA_BigUint64Array:
+            ReadTypedArray<uint64, false>(dst);
+            break;
+
         case SCA_DataView:
             ReadTypedArray<DataView, false>(dst);
             break;
@@ -593,6 +689,10 @@ namespace Js
         // Read version
         uint32 version;
         reader->Read(&version);
+        if (GetSCAMajor(version) == 0)
+        {
+            cloner.ThrowSCADataCorrupt();
+        }
         if (GetSCAMajor(version) > SCA_FORMAT_MAJOR)
         {
             cloner.ThrowSCANewVersion();

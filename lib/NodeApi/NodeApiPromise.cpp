@@ -399,8 +399,30 @@ napi_status NodeApiPromise_Pump(napi_env env, size_t max_tasks,
     q = reinterpret_cast<PromiseState*>(raw)->queue;
   }
   if (q == nullptr) {
-    /* Host owns the queue (or provider never installed): nothing to
-     * pump here. Success (quiet) by definition. */
+    /* Host owns the promise queue (or provider never installed). When the host
+     * supplies services.drain_microtasks with host_manages_promise_queue, run
+     * the host microtask checkpoint so napi_make_callback honors Node-API's
+     * microtask contract. */
+    if (nenv->services.host_manages_promise_queue &&
+        nenv->services.drain_microtasks != nullptr) {
+      void (*drain_fn)(void*) = nenv->services.drain_microtasks;
+      void* host_ctx = nenv->host_ctx;
+      try {
+        drain_fn(host_ctx);
+      } catch (...) {
+        nodeapi::SetLastError(env, napi_generic_failure,
+                              "promise pump: host drain_microtasks threw");
+        return napi_generic_failure;
+      }
+      bool has = false;
+      if (JsHasException(&has) == JsNoError && has) {
+        if (out_pumped != nullptr) *out_pumped = 1;
+        nodeapi::SetLastError(env, napi_pending_exception,
+                              "promise pump: host microtask threw");
+        return napi_pending_exception;
+      }
+      if (out_pumped != nullptr) *out_pumped = 1;
+    }
     nodeapi::ClearLastError(env);
     return napi_ok;
   }

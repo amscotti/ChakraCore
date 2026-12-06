@@ -20,12 +20,12 @@ All 155 inventory symbols are landed and must appear in the dylib;
 landing or removing a napi_*/node_api_* requires updating the generator's
 landed list, regenerating the allowlist, and rebuilding -- this
 check then fails until all three happen together. The allowlist is
-155 napi_*/node_api_* + 6 host = 161 symbols.
+155 napi_*/node_api_* + 7 host = 162 symbols.
 
 Visibility: the provider builds with -fvisibility=hidden. The
 155 napi_*/node_api_* declarations already carry __attribute__((visibility
 ("default"))) via NAPI_EXTERN in the vendored headers, and the
-6 host entries carry it on their definitions (create/destroy/set_version in
+7 host entries carry it on their definitions (create/destroy/drain/set_version in
 NodeApiEnv.cpp, pending-module helpers in NodeApiHost.cpp), so
 exactly those survive. Everything else provider-owned
 (nodeapi::* C++ internals, NodeApi* helpers,
@@ -66,6 +66,7 @@ import common
 HOST_API = {
     "chakra_nodeapi_create_env",
     "chakra_nodeapi_destroy_env",
+    "chakra_nodeapi_drain_finalizers",
     "chakra_nodeapi_get_pending_module",
     "chakra_nodeapi_pending_module_count",
     "chakra_nodeapi_run_pending_registrations",

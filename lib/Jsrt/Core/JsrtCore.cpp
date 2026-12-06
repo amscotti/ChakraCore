@@ -18,6 +18,10 @@
 #include "Base/ThreadContextTlsEntry.h"
 #include "Library/JavascriptPromise.h"
 #include "Codex/Utf8Helper.h"
+#include "ChakraCoreVersion.h"
+#include "PlatformAgnostic/ChakraICU.h"
+#include <stdlib.h>
+#include <time.h>
 
 CHAKRA_API
 JsInitializeModuleRecord(
@@ -146,9 +150,9 @@ JsSetModuleHostInfo(
     _In_ JsModuleHostInfoKind moduleHostInfo,
     _In_ void* hostInfo)
 {
-    Js::ScriptContext* scriptContext;
-    Js::SourceTextModuleRecord* moduleRecord;
-    if (!Js::SourceTextModuleRecord::Is(requestModule))
+    Js::ScriptContext* scriptContext = nullptr;
+    Js::SourceTextModuleRecord* moduleRecord = nullptr;
+    if (requestModule == nullptr)
     {
         if (moduleHostInfo == JsModuleHostInfo_Exception ||
             moduleHostInfo == JsModuleHostInfo_HostDefined ||
@@ -156,12 +160,25 @@ JsSetModuleHostInfo(
         {
             return JsErrorInvalidArgument;
         }
-        scriptContext = JsrtContext::GetCurrent()->GetScriptContext();
+        JsrtContext* currentContext = JsrtContext::GetCurrent();
+        if (currentContext == nullptr)
+        {
+            return JsErrorNoCurrentContext;
+        }
+        scriptContext = currentContext->GetScriptContext();
     }
-    else
+    else if (Js::SourceTextModuleRecord::Is(requestModule))
     {
         moduleRecord = Js::SourceTextModuleRecord::FromHost(requestModule);
         scriptContext = moduleRecord->GetScriptContext();
+    }
+    else
+    {
+        return JsErrorInvalidArgument;
+    }
+    if (scriptContext == nullptr)
+    {
+        return JsErrorInvalidArgument;
     }
     JsrtContext* jsrtContext = (JsrtContext*)scriptContext->GetLibrary()->GetJsrtContext();
     JsErrorCode errorCode = SetContextAPIWrapper(jsrtContext, [&](Js::ScriptContext *scriptContext) -> JsErrorCode {
@@ -300,9 +317,9 @@ JsVarSerializer(
     PARAM_NOT_NULL(serializerHandle);
     JsErrorCode errorCode = ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
 
-        ChakraCoreStreamWriter *writer = HeapNew(ChakraCoreStreamWriter, reallocateBufferMemory, writeHostObject, callbackState);
+        AutoPtr<ChakraCoreStreamWriter> writer(HeapNew(ChakraCoreStreamWriter, reallocateBufferMemory, writeHostObject, callbackState));
         writer->SetSerializer(HeapNew(Js::SCACore::Serializer, scriptContext, writer));
-        *serializerHandle = writer;
+        *serializerHandle = writer.Detach();
         return JsNoError;
     });
 
@@ -419,9 +436,9 @@ JsVarDeserializer(
     PARAM_NOT_NULL(getSharedArrayBufferFromId);
     PARAM_NOT_NULL(deserializerHandle);
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
-        ChakraHostDeserializerHandle *reader = HeapNew(ChakraHostDeserializerHandle, readHostObject, getSharedArrayBufferFromId, callbackState);
+        AutoPtr<ChakraHostDeserializerHandle> reader(HeapNew(ChakraHostDeserializerHandle, readHostObject, getSharedArrayBufferFromId, callbackState));
         reader->SetDeserializer(HeapNew(Js::SCACore::Deserializer, data, size, scriptContext, reader));
-        *deserializerHandle = reader;
+        *deserializerHandle = reader.Detach();
         return JsNoError;
     });
 }
@@ -657,6 +674,11 @@ JsDetachArrayBuffer(
 
 CHAKRA_API JsCreateSharedArrayBufferWithSharedContent(_In_ JsSharedArrayBufferContentHandle sharedContents, _Out_ JsValueRef *result)
 {
+    if (sharedContents == nullptr)
+    {
+        return JsErrorInvalidArgument;
+    }
+
     return ContextAPIWrapper<JSRT_MAYBE_TRUE>([&](Js::ScriptContext *scriptContext, TTDRecorder& _actionEntryPopper) -> JsErrorCode {
 
         PARAM_NOT_NULL(result);
@@ -715,12 +737,27 @@ CHAKRA_API JsGetSharedArrayBufferContent(_In_ JsValueRef sharedArrayBuffer, _Out
     });
 }
 
+// Ownership record (doc/memory-management.md section 3):
+// Resource: JsSharedArrayBufferContentHandle -> Js::SharedContents* (native C++ heap,
+//   HeapNew in SharedArrayBuffer::Init, untraced by Recycler).
+// Physical allocation: SharedContents struct (HeapAllocator) + backing buffer
+//   (VirtualAlloc when isVirtualAllocated, else HeapNewNoThrowArray(allocatedByteLength)).
+// Logical length: atomic bufferLength (separate from physical allocatedByteLength).
+// Owner / transfer: intrusive atomic refCount shared by all runtime SharedArrayBuffer
+//   wrappers and host/SCA content handles (JsGetSharedArrayBufferContent / SCA AddRef).
+// Thread/context contract: safe to call on ANY thread with NO active JsContextRef
+//   (no ContextAPIWrapper or ThreadContext TLS access). Uses atomic refCount decrement
+//   and context-free backing release when refCount reaches 0 so worker queues can drop
+//   undelivered SAB handles on non-JS threads or after runtime teardown without leaking.
 CHAKRA_API JsReleaseSharedArrayBufferContentHandle(_In_ JsSharedArrayBufferContentHandle sharedContents)
 {
-    return ContextAPIWrapper<JSRT_MAYBE_TRUE>([&](Js::ScriptContext *scriptContext, TTDRecorder& _actionEntryPopper) -> JsErrorCode {
-        ((Js::SharedContents*)sharedContents)->Release();
-        return JsNoError;
-    });
+    if (sharedContents == nullptr)
+    {
+        return JsErrorInvalidArgument;
+    }
+
+    static_cast<Js::SharedContents*>(sharedContents)->ReleaseAndDeleteIfZero();
+    return JsNoError;
 }
 
 CHAKRA_API JsCreateCustomExternalObject(
@@ -751,7 +788,10 @@ CHAKRA_API JsCreateCustomExternalObject(
         Js::JsGetterSetterInterceptor * interceptor = nullptr;
         *object = Js::CustomExternalWrapperObject::Create(data, (uint)inlineSlotSize, traceCallback, finalizeCallback, &interceptor, prototypeObject, scriptContext);
         Assert(interceptor);
-        *getterSetterInterceptor = reinterpret_cast<JsGetterSetterInterceptor*>(interceptor);
+        if (getterSetterInterceptor != nullptr)
+        {
+            *getterSetterInterceptor = reinterpret_cast<JsGetterSetterInterceptor*>(interceptor);
+        }
 
         PERFORM_JSRT_TTD_RECORD_ACTION_RESULT(scriptContext, object);
 
@@ -1182,9 +1222,51 @@ CHAKRA_API JsGetAndClearExceptionWithMetadata(_Out_ JsValueRef *metadata)
         return JsErrorInThreadServiceCallback;
     }
 
-    if (scriptContext->GetThreadContext()->IsExecutionDisabled())
+    ThreadContext* threadContext = scriptContext->GetThreadContext();
+    bool isDisabled = threadContext->IsExecutionDisabled();
+    Js::JavascriptExceptionObject *pendingException = threadContext->GetRecordedException();
+
+    auto populateDefaultMetadataNoScript = [&](Js::Var exceptionVar) -> JsErrorCode {
+        HRESULT metaHr = S_OK;
+        BEGIN_TRANSLATE_OOM_TO_HRESULT
+            Js::JavascriptLibrary* library = scriptContext->GetLibrary();
+            Js::DynamicObject* exceptionMetadata = Js::VarTo<Js::DynamicObject>(
+                Js::JavascriptExceptionMetadata::CreateMetadataVar(scriptContext));
+            Js::Var nanVar = library->GetNaN();
+            Js::Var undefStr = library->CreateStringFromCppLiteral(_u("undefined"));
+            exceptionMetadata->SetProperty(Js::PropertyIds::exception, exceptionVar, Js::PropertyOperation_None, nullptr);
+            exceptionMetadata->SetProperty(Js::PropertyIds::line, nanVar, Js::PropertyOperation_None, nullptr);
+            exceptionMetadata->SetProperty(Js::PropertyIds::column, nanVar, Js::PropertyOperation_None, nullptr);
+            exceptionMetadata->SetProperty(Js::PropertyIds::length, nanVar, Js::PropertyOperation_None, nullptr);
+            exceptionMetadata->SetProperty(Js::PropertyIds::source, undefStr, Js::PropertyOperation_None, nullptr);
+            exceptionMetadata->SetProperty(Js::PropertyIds::url, undefStr, Js::PropertyOperation_None, nullptr);
+            *metadata = exceptionMetadata;
+        END_TRANSLATE_OOM_TO_HRESULT(metaHr)
+        if (metaHr == E_OUTOFMEMORY || *metadata == nullptr)
+        {
+            return JsErrorOutOfMemory;
+        }
+        return JsNoError;
+    };
+
+    if (isDisabled && (pendingException == nullptr || pendingException == threadContext->GetPendingTerminatedErrorObject()))
     {
-        return JsErrorInDisabledState;
+        // Per ChakraCore.h: while runtime execution is disabled, return metadata
+        // with a termination exception without clearing the disabled termination
+        // state (which is cleared by JsEnableRuntimeExecution). Avoid
+        // ContextAPIWrapper / PROBE_STACK so disabled stackLimit cannot abort.
+        HRESULT termHr = S_OK;
+        Js::Var terminatedErrorVar = nullptr;
+        BEGIN_TRANSLATE_OOM_TO_HRESULT
+            Js::JavascriptError* terminatedError = scriptContext->GetLibrary()->CreateError();
+            Js::JavascriptError::SetErrorMessageProperties(terminatedError, E_FAIL, _u("Script execution was terminated"), scriptContext);
+            terminatedErrorVar = terminatedError;
+        END_TRANSLATE_OOM_TO_HRESULT(termHr)
+        if (termHr == E_OUTOFMEMORY || terminatedErrorVar == nullptr)
+        {
+            return JsErrorOutOfMemory;
+        }
+        return populateDefaultMetadataNoScript(terminatedErrorVar);
     }
 
     HRESULT hr = S_OK;
@@ -1199,7 +1281,7 @@ CHAKRA_API JsGetAndClearExceptionWithMetadata(_Out_ JsValueRef *metadata)
 
         if (hr == E_OUTOFMEMORY)
         {
-            recordedException = scriptContext->GetThreadContext()->GetRecordedException();
+            recordedException = threadContext->GetRecordedException();
         }
     if (recordedException == nullptr)
     {
@@ -1208,10 +1290,55 @@ CHAKRA_API JsGetAndClearExceptionWithMetadata(_Out_ JsValueRef *metadata)
 
     Js::Var exception = recordedException->GetThrownObject(nullptr);
 
+    if (exception == nullptr && recordedException == threadContext->GetPendingTerminatedErrorObject())
+    {
+        HRESULT termHr = S_OK;
+        BEGIN_TRANSLATE_OOM_TO_HRESULT
+            Js::JavascriptError* terminatedError = scriptContext->GetLibrary()->CreateError();
+            Js::JavascriptError::SetErrorMessageProperties(terminatedError, E_FAIL, _u("Script execution was terminated"), scriptContext);
+            exception = terminatedError;
+        END_TRANSLATE_OOM_TO_HRESULT(termHr)
+        if (termHr == E_OUTOFMEMORY || exception == nullptr)
+        {
+            return JsErrorOutOfMemory;
+        }
+    }
+
     if (exception == nullptr)
     {
         // TODO: How does this early bailout impact TTD?
         return JsErrorInvalidArgument;
+    }
+
+    if (isDisabled)
+    {
+        // Execution is disabled after a regular exception was recorded; build
+        // metadata without entering script / PROBE_STACK.
+        Js::FunctionBody *functionBody = recordedException->GetFunctionBody();
+        if (functionBody == nullptr)
+        {
+            return populateDefaultMetadataNoScript(exception);
+        }
+        HRESULT metaHr = S_OK;
+        bool populated = false;
+        Js::Var exceptionMetadata = nullptr;
+        BEGIN_TRANSLATE_OOM_TO_HRESULT
+            exceptionMetadata = Js::JavascriptExceptionMetadata::CreateMetadataVar(scriptContext);
+            Js::VarTo<Js::DynamicObject>(exceptionMetadata)->SetProperty(
+                Js::PropertyIds::exception, exception, Js::PropertyOperation_None, nullptr);
+            populated = Js::JavascriptExceptionMetadata::PopulateMetadataFromException(
+                exceptionMetadata, recordedException, scriptContext);
+        END_TRANSLATE_OOM_TO_HRESULT(metaHr)
+        if (metaHr == E_OUTOFMEMORY)
+        {
+            return JsErrorOutOfMemory;
+        }
+        if (!populated)
+        {
+            return JsErrorInvalidArgument;
+        }
+        *metadata = exceptionMetadata;
+        return JsNoError;
     }
 
     return ContextAPIWrapper<false>([&](Js::ScriptContext* scriptContext, TTDRecorder& _actionEntryPopper) -> JsErrorCode {
@@ -1294,6 +1421,50 @@ CHAKRA_API JsSetHostPromiseRejectionTracker(_In_ JsHostPromiseRejectionTrackerCa
         return JsNoError;
     },
         /*allowInObjectBeforeCollectCallback*/true);
+}
+
+static_assert((int)JsPromiseHookInit == (int)Js::JavascriptLibrary::PromiseHookInit, "JsPromiseHookInit mismatch");
+static_assert((int)JsPromiseHookBefore == (int)Js::JavascriptLibrary::PromiseHookBefore, "JsPromiseHookBefore mismatch");
+static_assert((int)JsPromiseHookAfter == (int)Js::JavascriptLibrary::PromiseHookAfter, "JsPromiseHookAfter mismatch");
+static_assert((int)JsPromiseHookResolve == (int)Js::JavascriptLibrary::PromiseHookResolve, "JsPromiseHookResolve mismatch");
+
+CHAKRA_API JsSetPromiseHook(_In_opt_ JsPromiseHookCallback promiseHook, _In_opt_ void *callbackState)
+{
+    return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
+        scriptContext->GetLibrary()->SetNativeHostPromiseHook((Js::JavascriptLibrary::PromiseHookCallback)promiseHook, callbackState);
+        return JsNoError;
+    },
+        /*allowInObjectBeforeCollectCallback*/true);
+}
+
+CHAKRA_API JsGetContinuationPreservedEmbedderData(_Out_ JsValueRef *data)
+{
+    return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
+        PARAM_NOT_NULL(data);
+        Js::Var current = scriptContext->GetContinuationPreservedEmbedderData();
+        *data = (current != nullptr)
+            ? (JsValueRef)current
+            : (JsValueRef)scriptContext->GetLibrary()->GetUndefined();
+        return JsNoError;
+    },
+        /*allowInObjectBeforeCollectCallback*/true);
+}
+
+CHAKRA_API JsSetContinuationPreservedEmbedderData(_In_opt_ JsValueRef data)
+{
+    return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
+        Js::Var value = nullptr;
+        if (data != JS_INVALID_REFERENCE)
+        {
+            VALIDATE_INCOMING_REFERENCE(data, scriptContext);
+            if (!Js::JavascriptOperators::IsUndefined(data))
+            {
+                value = data;
+            }
+        }
+        scriptContext->SetContinuationPreservedEmbedderData(value);
+        return JsNoError;
+    });
 }
 
 CHAKRA_API JsGetProxyProperties(_In_ JsValueRef object, _Out_ bool* isProxy, _Out_opt_ JsValueRef* target, _Out_opt_ JsValueRef* handler)
@@ -1429,9 +1600,12 @@ JsGetPropertyIdSymbolIterator(_Out_ JsPropertyIdRef * propertyId)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
         PARAM_NOT_NULL(propertyId);
+        *propertyId = nullptr;
 
         Js::PropertyId symbolIteratorPropertyId = scriptContext->GetLibrary()->GetPropertyIdSymbolIterator();
-        *propertyId = Js::JavascriptNumber::ToVar(symbolIteratorPropertyId, scriptContext);
+        const Js::PropertyRecord* propertyRecord = scriptContext->GetPropertyName(symbolIteratorPropertyId);
+        Assert(propertyRecord != nullptr && propertyRecord->IsSymbol());
+        *propertyId = reinterpret_cast<JsPropertyIdRef>(const_cast<Js::PropertyRecord*>(propertyRecord));
 
         return JsNoError;
     },
@@ -1615,4 +1789,628 @@ JsGetArrayBufferFreeFunction(
         *freeFn = Js::VarTo<Js::ArrayBuffer>(arrayBuffer)->GetArrayBufferFreeFn();
         return JsNoError;
       });
+}
+
+// Ownership record (doc/memory-management.md section 3) for JsBigInt APIs:
+// - Resource: Recycler-allocated Js::JavascriptBigInt primitives returned via
+//   *result (published only on JsNoError), plus temporary uint32 unit buffers
+//   used solely within JsCreateBigIntFromWords / JsBigIntToWords.
+// - Domain/allocator: returned BigInts live in the current ScriptContext's
+//   Recycler; scratch unit arrays <= 128 uint32s use stack storage and larger
+//   bounded arrays use HeapNewArray wrapped in AutoArrayPtr<uint32> (released
+//   synchronously on normal exit and on OOM/exception unwind).
+// - Bounds: JsCreateBigIntFromWords caps trimmed wordCount at kMaxJsBigIntWords
+//   (4M 64-bit words = 256M bits) so uint32 unitCount = wordCount * 2 never
+//   overflows and oversized requests fail with JsErrorInvalidArgument.
+// - Thread/context: creation requires a bound active ScriptContext (via
+//   ContextAPINoScriptWrapper_NoRecord, allowing calls with pending exceptions);
+//   read-only extraction (ToInt64/ToUint64/GetWordCount/ToWords) executes no JS
+//   and performs no GC allocations.
+namespace
+{
+    constexpr size_t kMaxJsBigIntWords = static_cast<size_t>(1u) << 22;
+    constexpr size_t kStackBigIntUnitCap = 128;
+}
+
+CHAKRA_API
+JsCreateBigIntFromInt64(
+    _In_ int64_t value,
+    _Out_ JsValueRef* result)
+{
+    PARAM_NOT_NULL(result);
+    *result = JS_INVALID_REFERENCE;
+
+    return ContextAPINoScriptWrapper_NoRecord(
+        [&](Js::ScriptContext* scriptContext) -> JsErrorCode {
+            *result = Js::JavascriptBigInt::CreateFromInt64(value, scriptContext);
+            return JsNoError;
+        });
+}
+
+CHAKRA_API
+JsCreateBigIntFromUint64(
+    _In_ uint64_t value,
+    _Out_ JsValueRef* result)
+{
+    PARAM_NOT_NULL(result);
+    *result = JS_INVALID_REFERENCE;
+
+    return ContextAPINoScriptWrapper_NoRecord(
+        [&](Js::ScriptContext* scriptContext) -> JsErrorCode {
+            *result = Js::JavascriptBigInt::CreateFromUInt64(value, scriptContext);
+            return JsNoError;
+        });
+}
+
+CHAKRA_API
+JsCreateBigIntFromWords(
+    _In_ int signBit,
+    _In_ size_t wordCount,
+    _In_opt_ const uint64_t* words,
+    _Out_ JsValueRef* result)
+{
+    PARAM_NOT_NULL(result);
+    *result = JS_INVALID_REFERENCE;
+    if (wordCount > 0 && words == nullptr)
+    {
+        return JsErrorNullArgument;
+    }
+
+    return ContextAPINoScriptWrapper_NoRecord(
+        [&](Js::ScriptContext* scriptContext) -> JsErrorCode {
+            size_t trimmedWords = wordCount;
+            while (trimmedWords > 0 && words[trimmedWords - 1] == 0)
+            {
+                --trimmedWords;
+            }
+            if (trimmedWords == 0)
+            {
+                *result = Js::JavascriptBigInt::CreateZero(scriptContext);
+                return JsNoError;
+            }
+            if (trimmedWords > kMaxJsBigIntWords)
+            {
+                return JsErrorInvalidArgument;
+            }
+
+            const uint32 unitCount = static_cast<uint32>(trimmedWords * 2);
+            uint32 stackUnits[kStackBigIntUnitCap];
+            AutoArrayPtr<uint32> heapUnits(nullptr, 0);
+            uint32* units = stackUnits;
+            if (unitCount > kStackBigIntUnitCap)
+            {
+                heapUnits.Set(HeapNewArray(uint32, unitCount), unitCount);
+                units = heapUnits;
+            }
+
+            for (size_t i = 0; i < trimmedWords; ++i)
+            {
+                const uint64_t w = words[i];
+                units[i * 2] = static_cast<uint32>(w & 0xFFFFFFFFull);
+                units[i * 2 + 1] = static_cast<uint32>(w >> 32);
+            }
+
+            *result = Js::JavascriptBigInt::CreateFromUnits(units, unitCount, signBit != 0, scriptContext);
+            return JsNoError;
+        });
+}
+
+CHAKRA_API
+JsBigIntToInt64(
+    _In_ JsValueRef value,
+    _Out_ int64_t* result,
+    _Out_opt_ bool* lossless)
+{
+    VALIDATE_JSREF(value);
+    PARAM_NOT_NULL(result);
+
+    BEGIN_JSRT_NO_EXCEPTION
+    {
+        if (!Js::VarIs<Js::JavascriptBigInt>(value))
+        {
+            RETURN_NO_EXCEPTION(JsErrorInvalidArgument);
+        }
+        Js::JavascriptBigInt* bi = Js::UnsafeVarTo<Js::JavascriptBigInt>(value);
+        const uint64_t lowBits = bi->ToUInt64Low();
+        *result = static_cast<int64_t>(lowBits);
+        if (lossless != nullptr)
+        {
+            const uint32 unitCount = bi->GetMagnitudeUint32UnitCount();
+            if (unitCount == 0)
+            {
+                *lossless = true;
+            }
+            else if (unitCount > 2)
+            {
+                *lossless = false;
+            }
+            else
+            {
+                uint32 units[2] = { 0, 0 };
+                bi->CopyMagnitudeToUint32Units(units, unitCount);
+                const uint64_t mag = static_cast<uint64_t>(units[0]) |
+                    (static_cast<uint64_t>(units[1]) << 32);
+                if (!bi->isNegative())
+                {
+                    *lossless = (mag <= static_cast<uint64_t>(INT64_MAX));
+                }
+                else
+                {
+                    *lossless = (mag <= (static_cast<uint64_t>(INT64_MAX) + 1ull));
+                }
+            }
+        }
+    }
+    END_JSRT_NO_EXCEPTION
+}
+
+CHAKRA_API
+JsBigIntToUint64(
+    _In_ JsValueRef value,
+    _Out_ uint64_t* result,
+    _Out_opt_ bool* lossless)
+{
+    VALIDATE_JSREF(value);
+    PARAM_NOT_NULL(result);
+
+    BEGIN_JSRT_NO_EXCEPTION
+    {
+        if (!Js::VarIs<Js::JavascriptBigInt>(value))
+        {
+            RETURN_NO_EXCEPTION(JsErrorInvalidArgument);
+        }
+        Js::JavascriptBigInt* bi = Js::UnsafeVarTo<Js::JavascriptBigInt>(value);
+        *result = bi->ToUInt64Low();
+        if (lossless != nullptr)
+        {
+            const uint32 unitCount = bi->GetMagnitudeUint32UnitCount();
+            *lossless = (!bi->isNegative() && unitCount <= 2);
+        }
+    }
+    END_JSRT_NO_EXCEPTION
+}
+
+CHAKRA_API
+JsBigIntGetWordCount(
+    _In_ JsValueRef value,
+    _Out_ size_t* wordCount)
+{
+    VALIDATE_JSREF(value);
+    PARAM_NOT_NULL(wordCount);
+
+    BEGIN_JSRT_NO_EXCEPTION
+    {
+        if (!Js::VarIs<Js::JavascriptBigInt>(value))
+        {
+            RETURN_NO_EXCEPTION(JsErrorInvalidArgument);
+        }
+        Js::JavascriptBigInt* bi = Js::UnsafeVarTo<Js::JavascriptBigInt>(value);
+        const uint32 unitCount = bi->GetMagnitudeUint32UnitCount();
+        *wordCount = (static_cast<size_t>(unitCount) + 1) / 2;
+    }
+    END_JSRT_NO_EXCEPTION
+}
+
+CHAKRA_API
+JsBigIntToWords(
+    _In_ JsValueRef value,
+    _Out_opt_ int* signBit,
+    _Inout_ size_t* wordCount,
+    _Out_opt_ uint64_t* words)
+{
+    VALIDATE_JSREF(value);
+    PARAM_NOT_NULL(wordCount);
+
+    return GlobalAPIWrapper_NoRecord([&]() -> JsErrorCode {
+        if (!Js::VarIs<Js::JavascriptBigInt>(value))
+        {
+            return JsErrorInvalidArgument;
+        }
+        Js::JavascriptBigInt* bi = Js::UnsafeVarTo<Js::JavascriptBigInt>(value);
+        const uint32 unitCount = bi->GetMagnitudeUint32UnitCount();
+        const size_t requiredWords = (static_cast<size_t>(unitCount) + 1) / 2;
+        const size_t providedWords = *wordCount;
+
+        if (signBit != nullptr)
+        {
+            *signBit = (bi->isNegative() && unitCount > 0) ? 1 : 0;
+        }
+        *wordCount = requiredWords;
+
+        if (words != nullptr && requiredWords > 0 && providedWords > 0)
+        {
+            const size_t wordsToCopy = (requiredWords < providedWords) ? requiredWords : providedWords;
+            uint32 unitsToCopy = static_cast<uint32>(wordsToCopy * 2);
+            if (unitsToCopy > unitCount)
+            {
+                unitsToCopy = unitCount;
+            }
+
+            uint32 stackUnits[kStackBigIntUnitCap];
+            AutoArrayPtr<uint32> heapUnits(nullptr, 0);
+            uint32* units = stackUnits;
+            if (unitsToCopy > kStackBigIntUnitCap)
+            {
+                heapUnits.Set(HeapNewArray(uint32, unitsToCopy), unitsToCopy);
+                units = heapUnits;
+            }
+
+            bi->CopyMagnitudeToUint32Units(units, unitsToCopy);
+            for (size_t i = 0; i < wordsToCopy; ++i)
+            {
+                const uint64_t lo = static_cast<uint64_t>(units[i * 2]);
+                const uint64_t hi = (i * 2 + 1 < unitsToCopy)
+                    ? static_cast<uint64_t>(units[i * 2 + 1])
+                    : 0ull;
+                words[i] = lo | (hi << 32);
+            }
+        }
+        return JsNoError;
+    });
+}
+
+namespace
+{
+    constexpr size_t kStackSyntheticExportCap = 32;
+
+    void SyntheticModuleEvalTrampolineImpl(
+        Js::SourceTextModuleRecord* moduleRecord,
+        void* callbackFn,
+        void* callbackState)
+    {
+        Js::ScriptContext* scriptContext = moduleRecord->GetScriptContext();
+        JsSyntheticModuleEvaluationCallback cb =
+            reinterpret_cast<JsSyntheticModuleEvaluationCallback>(callbackFn);
+        JsErrorCode ec = JsNoError;
+        LEAVE_SCRIPT_IF_ACTIVE(scriptContext,
+        {
+            AUTO_NO_EXCEPTION_REGION;
+            ec = cb(static_cast<JsModuleRecord>(moduleRecord), callbackState);
+        });
+        if (scriptContext->HasRecordedException())
+        {
+            Js::JavascriptExceptionObject* recorded = scriptContext->GetAndClearRecordedException();
+            Js::JavascriptExceptionOperators::DoThrowCheckClone(recorded, scriptContext);
+        }
+        if (ec != JsNoError)
+        {
+            Js::JavascriptError::ThrowError(scriptContext, E_FAIL, _u("Synthetic module evaluation failed"));
+        }
+    }
+}
+
+CHAKRA_API
+JsCreateSyntheticModuleRecord(
+    _In_opt_ JsValueRef specifier,
+    _In_reads_(exportNameCount) const JsValueRef* exportNames,
+    _In_ size_t exportNameCount,
+    _In_ JsSyntheticModuleEvaluationCallback evaluateCallback,
+    _In_opt_ void* callbackState,
+    _Outptr_result_maybenull_ JsModuleRecord* moduleRecord)
+{
+    PARAM_NOT_NULL(moduleRecord);
+    *moduleRecord = JS_INVALID_REFERENCE;
+    PARAM_NOT_NULL(evaluateCallback);
+    if (exportNameCount > 0 && exportNames == nullptr)
+    {
+        return JsErrorNullArgument;
+    }
+    if (exportNameCount > static_cast<size_t>(INT_MAX))
+    {
+        return JsErrorInvalidArgument;
+    }
+
+    Js::SourceTextModuleRecord* newModuleRecord = nullptr;
+    JsErrorCode errorCode = ContextAPIWrapper_NoRecord<true>([&](Js::ScriptContext* scriptContext) -> JsErrorCode {
+        Js::Var specifierVar = nullptr;
+        if (specifier != JS_INVALID_REFERENCE)
+        {
+            if (!Js::VarIs<Js::JavascriptString>(specifier))
+            {
+                return JsErrorInvalidArgument;
+            }
+            MARSHAL_OBJECT(specifier, scriptContext);
+            specifierVar = specifier;
+        }
+
+        const uint count = static_cast<uint>(exportNameCount);
+        Js::PropertyId stackPids[kStackSyntheticExportCap];
+        AutoArrayPtr<Js::PropertyId> heapPids(nullptr, 0);
+        Js::PropertyId* pids = stackPids;
+        if (count > kStackSyntheticExportCap)
+        {
+            heapPids.Set(HeapNewArray(Js::PropertyId, count), count);
+            pids = heapPids;
+        }
+
+        for (uint i = 0; i < count; ++i)
+        {
+            JsValueRef nameRef = exportNames[i];
+            if (nameRef == JS_INVALID_REFERENCE || !Js::VarIs<Js::JavascriptString>(nameRef))
+            {
+                return JsErrorInvalidArgument;
+            }
+            Js::JavascriptString* nameStr = Js::UnsafeVarTo<Js::JavascriptString>(nameRef);
+            Js::PropertyId pid = scriptContext->GetOrAddPropertyIdTracked(nameStr->GetSz(), nameStr->GetLength());
+            for (uint j = 0; j < i; ++j)
+            {
+                if (pids[j] == pid)
+                {
+                    return JsErrorInvalidArgument;
+                }
+            }
+            pids[i] = pid;
+        }
+
+        newModuleRecord = Js::SourceTextModuleRecord::CreateSynthetic(
+            scriptContext,
+            specifierVar,
+            pids,
+            count,
+            SyntheticModuleEvalTrampolineImpl,
+            reinterpret_cast<void*>(evaluateCallback),
+            callbackState);
+        return JsNoError;
+    });
+
+    if (errorCode == JsNoError)
+    {
+        *moduleRecord = newModuleRecord;
+    }
+    return errorCode;
+}
+
+CHAKRA_API
+JsSetSyntheticModuleExport(
+    _In_ JsModuleRecord moduleRecord,
+    _In_ JsValueRef exportName,
+    _In_ JsValueRef exportValue)
+{
+    PARAM_NOT_NULL(moduleRecord);
+    VALIDATE_JSREF(exportName);
+    VALIDATE_JSREF(exportValue);
+
+    if (!Js::SourceTextModuleRecord::Is(moduleRecord))
+    {
+        return JsErrorInvalidArgument;
+    }
+    Js::SourceTextModuleRecord* mod = Js::SourceTextModuleRecord::FromHost(moduleRecord);
+    if (!mod->IsSyntheticModule())
+    {
+        return JsErrorInvalidArgument;
+    }
+    Js::ScriptContext* modScriptContext = mod->GetScriptContext();
+    if (modScriptContext == nullptr)
+    {
+        return JsErrorInvalidArgument;
+    }
+    JsrtContext* jsrtContext = reinterpret_cast<JsrtContext*>(modScriptContext->GetLibrary()->GetJsrtContext());
+    return SetContextAPIWrapper(jsrtContext, [&](Js::ScriptContext* scriptContext) -> JsErrorCode {
+        if (!Js::VarIs<Js::JavascriptString>(exportName))
+        {
+            return JsErrorInvalidArgument;
+        }
+        VALIDATE_INCOMING_REFERENCE(exportValue, scriptContext);
+
+        Js::JavascriptString* nameStr = Js::UnsafeVarTo<Js::JavascriptString>(exportName);
+        const Js::PropertyRecord* propRecord = nullptr;
+        scriptContext->FindPropertyRecord(nameStr->GetSz(), nameStr->GetLength(), &propRecord);
+        if (propRecord == nullptr)
+        {
+            return JsErrorInvalidArgument;
+        }
+        if (!mod->SetSyntheticExport(propRecord->GetPropertyId(), exportValue))
+        {
+            return JsErrorInvalidArgument;
+        }
+        return JsNoError;
+    });
+}
+
+#ifndef CHAKRA_CORE_GIT_COMMIT
+#define CHAKRA_CORE_GIT_COMMIT "unknown"
+#endif
+
+CHAKRA_API
+JsGetVersion(
+    _Out_ unsigned int* major,
+    _Out_ unsigned int* minor,
+    _Out_ unsigned int* patch,
+    _Out_opt_ const char** gitCommit)
+{
+    PARAM_NOT_NULL(major);
+    PARAM_NOT_NULL(minor);
+    PARAM_NOT_NULL(patch);
+
+    *major = CHAKRA_CORE_MAJOR_VERSION;
+    *minor = CHAKRA_CORE_MINOR_VERSION;
+    *patch = CHAKRA_CORE_PATCH_VERSION;
+    if (gitCommit != nullptr)
+    {
+        *gitCommit = CHAKRA_CORE_GIT_COMMIT;
+    }
+    return JsNoError;
+}
+
+CHAKRA_API
+JsGetRuntimeCapabilities(
+    _Out_ uint64_t* capabilities)
+{
+    PARAM_NOT_NULL(capabilities);
+
+    uint64_t caps = JsRuntimeCapabilityNone;
+#if ENABLE_NATIVE_CODEGEN
+    caps |= static_cast<uint64_t>(JsRuntimeCapabilityJit);
+#endif
+#ifdef ENABLE_WASM
+    caps |= static_cast<uint64_t>(JsRuntimeCapabilityWasm);
+#endif
+#if defined(ENABLE_WASM) && defined(ENABLE_WASM_SIMD)
+    caps |= static_cast<uint64_t>(JsRuntimeCapabilityWasm2);
+#endif
+#if defined(INTL_ICU) || defined(HAS_ICU)
+    caps |= static_cast<uint64_t>(JsRuntimeCapabilityIcu);
+#endif
+#ifdef ENABLE_SCRIPT_DEBUGGING
+    caps |= static_cast<uint64_t>(JsRuntimeCapabilityDebugger);
+#endif
+#if defined(_CHAKRACOREBUILD) && !defined(CHAKRACORE_LITE)
+    caps |= static_cast<uint64_t>(JsRuntimeCapabilityNodeApi);
+#endif
+#if DBG
+    caps |= static_cast<uint64_t>(JsRuntimeCapabilityDebugBuild);
+#elif defined(ENABLE_DEBUG_CONFIG_OPTIONS)
+    caps |= static_cast<uint64_t>(JsRuntimeCapabilityTestBuild);
+#endif
+#if !defined(CHAKRACORE_LITE)
+    if (Js::Configuration::Global.flags.ESSharedArrayBuffer)
+    {
+        caps |= static_cast<uint64_t>(JsRuntimeCapabilitySharedArrayBuffer);
+    }
+#endif
+    *capabilities = caps;
+    return JsNoError;
+}
+
+CHAKRA_API
+JsAdjustExternalMemory(
+    _In_ JsRuntimeHandle runtimeHandle,
+    _In_ int64_t changeInBytes,
+    _Out_opt_ int64_t* adjustedValue)
+{
+    return GlobalAPIWrapper_NoRecord([&]() -> JsErrorCode {
+        VALIDATE_INCOMING_RUNTIME_HANDLE(runtimeHandle);
+
+        JsrtRuntime* runtime = JsrtRuntime::FromHandle(runtimeHandle);
+        ThreadContext* threadContext = runtime->GetThreadContext();
+        ThreadContextScope scope(threadContext);
+        if (!scope.IsValid())
+        {
+            return JsErrorWrongThread;
+        }
+
+        size_t increaseBytes = 0;
+        const int64_t updated = runtime->AdjustExternalMemory(changeInBytes, &increaseBytes);
+        if (adjustedValue != nullptr)
+        {
+            *adjustedValue = updated;
+        }
+
+        if (increaseBytes > 0)
+        {
+            Recycler* recycler = threadContext->GetRecycler();
+            if (recycler != nullptr &&
+                !recycler->IsHeapEnumInProgress() &&
+                !threadContext->IsInThreadServiceCallback() &&
+                !recycler->IsSweeping() &&
+                !recycler->IsExiting())
+            {
+                const size_t kMaxSinglePressure = static_cast<size_t>(256u) * 1024u * 1024u;
+                const size_t pressure = (increaseBytes <= kMaxSinglePressure)
+                    ? increaseBytes
+                    : kMaxSinglePressure;
+                recycler->AddExternalMemoryUsage(pressure);
+            }
+        }
+        return JsNoError;
+    });
+}
+
+CHAKRA_API
+JsObjectFreeze(
+    _In_ JsValueRef object)
+{
+    return ContextAPIWrapper_NoRecord<JSRT_MAYBE_TRUE>([&](Js::ScriptContext* scriptContext) -> JsErrorCode {
+        VALIDATE_INCOMING_OBJECT(object, scriptContext);
+        Js::JavascriptObject::FreezeObject(Js::VarTo<Js::RecyclableObject>(object), scriptContext);
+        return JsNoError;
+    });
+}
+
+CHAKRA_API
+JsObjectSeal(
+    _In_ JsValueRef object)
+{
+    return ContextAPIWrapper_NoRecord<JSRT_MAYBE_TRUE>([&](Js::ScriptContext* scriptContext) -> JsErrorCode {
+        VALIDATE_INCOMING_OBJECT(object, scriptContext);
+        Js::JavascriptObject::SealObject(Js::VarTo<Js::RecyclableObject>(object), scriptContext);
+        return JsNoError;
+    });
+}
+
+CHAKRA_API
+JsResetTimeZoneCache(void)
+{
+#ifdef _WIN32
+    _tzset();
+#else
+    tzset();
+#endif
+
+    JsrtContext* currentContext = JsrtContext::GetCurrent();
+    if (currentContext != nullptr)
+    {
+        Js::ScriptContext* scriptContext = currentContext->GetScriptContext();
+        if (scriptContext != nullptr)
+        {
+            scriptContext->GetDaylightTimeHelper()->Reset();
+            scriptContext->GetDateUtility()->Reset();
+        }
+    }
+
+#ifdef HAS_ICU
+    {
+        UChar tzU16[128];
+        bool updatedIcuTz = false;
+#ifdef _WIN32
+        const char* tzEnv = getenv("TZ");
+        if (tzEnv != nullptr)
+        {
+            if (tzEnv[0] == ':')
+            {
+                ++tzEnv;
+            }
+            size_t len = strlen(tzEnv);
+            if (len > 0 && len < _countof(tzU16))
+            {
+                bool allAscii = true;
+                for (size_t i = 0; i < len; ++i)
+                {
+                    unsigned char ch = static_cast<unsigned char>(tzEnv[i]);
+                    if (ch == 0 || ch > 0x7F)
+                    {
+                        allAscii = false;
+                        break;
+                    }
+                    tzU16[i] = static_cast<UChar>(ch);
+                }
+                if (allAscii)
+                {
+                    tzU16[len] = 0;
+                    UErrorCode setStatus = U_ZERO_ERROR;
+                    ucal_setDefaultTimeZone(tzU16, &setStatus);
+                    updatedIcuTz = U_SUCCESS(setStatus) != 0;
+                }
+            }
+        }
+#endif
+#if !defined(WINDOWS10_ICU) && defined(U_ICU_VERSION_MAJOR_NUM) && (U_ICU_VERSION_MAJOR_NUM >= 65)
+        if (!updatedIcuTz)
+        {
+            UErrorCode hostStatus = U_ZERO_ERROR;
+            int32_t tzLen = ucal_getHostTimeZone(tzU16, static_cast<int32_t>(_countof(tzU16) - 1), &hostStatus);
+            if (U_SUCCESS(hostStatus) && tzLen > 0 && static_cast<size_t>(tzLen) < _countof(tzU16))
+            {
+                tzU16[tzLen] = 0;
+                UErrorCode setStatus = U_ZERO_ERROR;
+                ucal_setDefaultTimeZone(tzU16, &setStatus);
+            }
+        }
+#else
+        (void)updatedIcuTz;
+#endif
+    }
+#endif
+
+    return JsNoError;
 }

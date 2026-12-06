@@ -474,10 +474,17 @@ function assertReturn(moduleRegistry, command, compareType) {
       originalResult = res.original;
       success = res.passed;
     } else if (action.type === "get") {
-      const field = getField(moduleRegistry, action);
+      const rawField = getField(moduleRegistry, action);
+      const field = rawField instanceof WebAssembly.Global ? rawField.value : rawField;
       originalResult = {value: field, type: expected[0].type};
       switch (compareType) {
-        case CompareType.exact: success = field === mapWasmArg(expected[0]); break;
+        case CompareType.exact:
+          if (expected[0].type === "i64" && typeof field === "bigint") {
+            success = field === BigInt.asIntN(64, BigInt(expected[0].value));
+          } else {
+            success = field === mapWasmArg(expected[0]);
+          }
+          break;
         case CompareType.arithmeticNan:
         case CompareType.canonicalNan: success = isNaN(field); break;
         default:

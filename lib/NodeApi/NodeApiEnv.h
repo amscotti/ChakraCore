@@ -76,6 +76,7 @@
 #include "js_native_api.h" /* napi_status, napi_finalize (NAPI_VERSION=10) */
 #include "js_native_api_types.h" /* napi_extended_error_info */
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -180,6 +181,11 @@ struct NodeEnv {
   std::string module_file_url;
   chakra_nodeapi_host_services services{};
   void* host_ctx = nullptr;
+  // Owned copy of services.node_version (if provided at create time) so
+  // stack-allocated caller structs/strings never dangle (memory-management.md).
+  bool has_custom_node_version = false;
+  std::string custom_node_version_release;
+  napi_node_version custom_node_version{};
 
   // --- N1.4 lifetime state (plan section 3.3 fields) ---
   struct InstanceData {
@@ -256,6 +262,13 @@ struct NodeEnv {
   // host cannot delete host_ctx/host_loop while a worker post_task is in
   // flight).
   size_t active_host_dispatches = 0;
+
+  // Deduplication flag for GC-triggered finalizer drain wakeups via
+  // services.post_task (NodeApiWrap GcEnqueue + NodeApiBinary EnqueueRecord).
+  // Set false -> true before posting FinalizerDrainTaskTramp; cleared back to
+  // false on the env thread before draining so concurrent/reentrant GC
+  // enqueues cannot lose a wakeup.
+  std::atomic<bool> finalizer_drain_scheduled{false};
 
   // Per-env last error (plan section 3.10 storage half; N1.5 owns the
   // mapping discipline). `message` is owned (fixed buffer);
@@ -334,6 +347,12 @@ bool FetchLiveEnvServices(napi_env env_value,
 // lease; invokes post_task unlocked; releases lease and notifies destroy_env
 // waiters. Guarantees neither NodeEnv nor host_ctx can be destroyed mid-call.
 bool DispatchHostPostTask(napi_env env_value, void (*fn)(void*), void* arg);
+
+// Deduplicated, generation-checked, lease-synchronized host post_task wakeup
+// triggered when GC enqueues a wrap/external/Buffer or external-ArrayBuffer
+// finalizer. Safe from any GC/finalizer thread; never dereferences a dead env
+// and holds an active_host_dispatches lease across services.post_task.
+void NotifyFinalizerEnqueued(napi_env env_value, std::uint64_t generation);
 
 // Generation-aware lookup: same as LookupLiveEnv but additionally
 // requires the live-registry generation to equal expected_generation.

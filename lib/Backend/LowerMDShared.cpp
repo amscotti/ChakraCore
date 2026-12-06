@@ -945,6 +945,9 @@ LowererMD::LowerRet(IR::Instr * retInstr)
         case Js::AsmJsRetType::Signed:
             regType = TyInt32;
             break;
+        case Js::AsmJsRetType::WasmRef:
+            regType = TyVar;
+            break;
 #ifdef ENABLE_WASM_SIMD
         case Js::AsmJsRetType::Float32x4:
             regType = TySimd128F4;

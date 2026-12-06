@@ -218,6 +218,7 @@ class HostReadStream
 {
 public:
     virtual Js::Var ReadHostObject() = 0;
+    virtual Js::Var GetSharedArrayBufferFromId(uint32 id) = 0;
 };
 
 #if ENABLE_TTD
@@ -1380,6 +1381,22 @@ private:
         void KeepDuringJob(RecyclableObject* object);
         void ClearKeptObjects();
         void RegisterFinalizationRegistry(Js::JavascriptFinalizationRegistry* registry);
+
+        // Per-ScriptContext continuation-preserved embedder data (backed by a
+        // Recycler-traced write-barriered Field(Var) slot on JavascriptLibrary).
+        Var GetContinuationPreservedEmbedderData() const
+        {
+            return this->javascriptLibrary != nullptr
+                ? this->javascriptLibrary->GetContinuationPreservedEmbedderData()
+                : nullptr;
+        }
+        void SetContinuationPreservedEmbedderData(Var data)
+        {
+            if (this->javascriptLibrary != nullptr)
+            {
+                this->javascriptLibrary->SetContinuationPreservedEmbedderData(data);
+            }
+        }
 
         template <bool stackProbe, bool leaveForHost>
         bool LeaveScriptStart(void * frameAddress);

@@ -27,8 +27,8 @@ for sanitizer lanes):
      in NEEDED.
   3. Version-script exports (`nm -D --defined-only`) on shared profiles:
      the EXACT committed set for the .so (tools/build/linux_exports_so.txt:
-     237 symbols incl. DllMain + Js* at B4 record time; release-shared is
-     234 because non-test profiles omit the three JsPrivate* debug APIs
+     262 symbols incl. DllMain + Js* after Wave H1-B; release-shared is
+     259 because non-test profiles omit the three JsPrivate* debug APIs
      guarded by ENABLE_DEBUG_CONFIG_OPTIONS -- export membership is source-
      and script-determined, so any other delta is a real finding). Provenance honesty: the B4 record does NOT
      document whether linux_exports_*.txt were captured from the
@@ -75,19 +75,19 @@ for sanitizer lanes):
      lib/wabt/config.h sha256 == the reference hash (byte-exact) for
      test and debug-static, and absent on release-shared (Release
      disables WABT).
-  5. The 4 staged public headers present, nonempty and byte-identical
+  5. The 6 staged public headers present, nonempty and byte-identical
      to their lib/ sources; on shared profiles, bin/ and lib/ .so copies
      identical; on debug-static, no .so and no singular archives, plus
      required JsRT symbols defined in libChakraCoreStatic.a; archives
-     present with parameterized member counts (base static 681
-     (680 static_order C/C++/ASM TUs + u8a_codec.o) minus 91 when
+     present with parameterized member counts (base static 686
+     (685 static_order C/C++/ASM TUs + u8a_codec.o) minus 91 when
      --no-jit and minus 37 on release-shared; Pal 90, Codex 1,
      PlatformAgnostic 11 on shared profiles; `ar t`), and
      libChakraCoreStatic.a contains u8a_codec.o.
   6. Phase-4 symbol & Node-API checks: zero leaked `zig_u8a_*` dynamic
      exports on ch, GCStress, libChakraCore.so, or (when staged)
      libChakraNodeApi.so; tools/build/nodeapi_exports.txt carries the
-     161 Node-API v10 + host exports (checked against libChakraNodeApi.so
+     162 Node-API v10 + host exports (checked against libChakraNodeApi.so
      when present in the prefix).
   7. The `.profile` marker reads `<profile>` (exact `sanitize-<mode>`
      or `<base>-sanitize-<mode>` on sanitizer builds).
@@ -118,7 +118,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 EXPORTS_SO = os.path.join(HERE, "linux_exports_so.txt")
 EXPORTS_CH = os.path.join(HERE, "linux_exports_ch.txt")
 NODEAPI_EXPORTS = os.path.join(HERE, "nodeapi_exports.txt")
-EXPECTED_NODEAPI_EXPORT_COUNT = 161
+EXPECTED_NODEAPI_EXPORT_COUNT = 162
 FORBIDDEN_EXPORT_PREFIXES = ("zig_u8a_",)
 REQUIRED_STATIC_ARCHIVE_MEMBERS = ("u8a_codec.o",)
 
@@ -137,7 +137,7 @@ SANITIZE_BASE_PROFILES = ("test", "debug-static")
 DEFAULT_ICU_MAJOR = "74"
 BACKEND_TU_COUNT = 91
 WABT_TU_COUNT = 37
-STATIC_ARCHIVE_BASE = 681
+STATIC_ARCHIVE_BASE = 686
 
 WANT_SONAME = "libChakraCore.so"
 WANT_NODEAPI_SONAME = "libChakraNodeApi.so"
@@ -206,8 +206,8 @@ ALL_SANITIZER_SYM_PREFIXES = (
 )
 WANT_WABT_SHA256 = "4d365a89ec93f99a52137a5db99446514892cf928b2ff4a824ca997a271749d9"
 WANT_MEMBERS = {
-    # 680 static_order C/C++/ASM TUs + 1 u8a_codec.o = 681 members
-    # (tables_linux.zig compiles 695 C/C++/ASM TUs + u8a_codec.zig).
+    # 685 static_order C/C++/ASM TUs + 1 u8a_codec.o = 686 members
+    # (tables_linux.zig compiles 700 C/C++/ASM TUs + u8a_codec.zig).
     "lib/libChakraCoreStatic.a": STATIC_ARCHIVE_BASE,
     "lib/libChakra.Pal.Singular.a": 90,
     "lib/libChakra.Common.Codex.Singular.a": 1,
@@ -233,6 +233,8 @@ SOLIBS = ("bin/libChakraCore.so", "lib/libChakraCore.so")
 HEADERS = (
     ("include/ChakraCore.h", "lib/Jsrt/ChakraCore.h"),
     ("include/ChakraCommon.h", "lib/Jsrt/ChakraCommon.h"),
+    ("include/ChakraCommonWindows.h", "lib/Jsrt/ChakraCommonWindows.h"),
+    ("include/ChakraCoreWindows.h", "lib/Jsrt/ChakraCoreWindows.h"),
     ("include/ChakraDebug.h", "lib/Jsrt/ChakraDebug.h"),
     ("include/ChakraCoreVersion.h", "lib/Common/ChakraCoreVersion.h"),
 )
@@ -1123,25 +1125,25 @@ def self_test():
                       and not validate_icu_major("abc"))
 
         # Archive member parameterization across profiles and --no-jit.
-        bad += report("test JIT expects 681 static + 3 singular archives",
+        bad += report("test JIT expects 686 static + 3 singular archives",
                       expected_archive_members("test", jit=True) == WANT_MEMBERS)
-        bad += report("test --no-jit expects 590 static + 3 singular",
+        bad += report("test --no-jit expects 595 static + 3 singular",
                       expected_archive_members("test", jit=False)[
-                          "lib/libChakraCoreStatic.a"] == 590
+                          "lib/libChakraCoreStatic.a"] == 595
                       and len(expected_archive_members("test", jit=False)) == 4)
-        bad += report("release-shared JIT expects 644 static + 3 singular",
+        bad += report("release-shared JIT expects 649 static + 3 singular",
                       expected_archive_members("release-shared", jit=True)[
-                          "lib/libChakraCoreStatic.a"] == 644
+                          "lib/libChakraCoreStatic.a"] == 649
                       and len(expected_archive_members("release-shared", jit=True)) == 4)
-        bad += report("release-shared --no-jit expects 553 static",
+        bad += report("release-shared --no-jit expects 558 static",
                       expected_archive_members("release-shared", jit=False)[
-                          "lib/libChakraCoreStatic.a"] == 553)
-        bad += report("debug-static JIT expects 681 static, no singulars",
+                          "lib/libChakraCoreStatic.a"] == 558)
+        bad += report("debug-static JIT expects 686 static, no singulars",
                       expected_archive_members("debug-static", jit=True)
-                      == {"lib/libChakraCoreStatic.a": 681})
-        bad += report("debug-static --no-jit expects 590 static, no singulars",
+                      == {"lib/libChakraCoreStatic.a": 686})
+        bad += report("debug-static --no-jit expects 595 static, no singulars",
                       expected_archive_members("debug-static", jit=False)
-                      == {"lib/libChakraCoreStatic.a": 590})
+                      == {"lib/libChakraCoreStatic.a": 595})
 
         # Static no-so & self-contained controls.
         static_dir = os.path.join(tmp, "static-clean")
@@ -1228,11 +1230,11 @@ def self_test():
                           resolve_profile(base_san)
                           == ("debug-static", mode, base_san))
             bad += report("expected_archive_members(%s, jit=False) uses test counts" % sname,
-                          expected_archive_members(sname, jit=False)["lib/libChakraCoreStatic.a"] == 590
+                          expected_archive_members(sname, jit=False)["lib/libChakraCoreStatic.a"] == 595
                           and len(expected_archive_members(sname, jit=False)) == 4)
             bad += report("expected_archive_members(%s, jit=False) uses static counts" % base_san,
                           expected_archive_members(base_san, jit=False)
-                          == {"lib/libChakraCoreStatic.a": 590})
+                          == {"lib/libChakraCoreStatic.a": 595})
 
         bad += report("resolve_profile(test, none) -> (test, None, test)",
                       resolve_profile("test", "none") == ("test", None, "test"))
@@ -1463,10 +1465,10 @@ def self_test():
                       find_forbidden_symbol_prefixes(["JsCreateRuntime", "napi_create_int32"]) == [])
         bad += report("non-ELF target fails no-leaked-prefix gate",
                       check_no_leaked_symbol_prefixes(p_txt) is not None)
-        bad += report("nodeapi_exports.txt passes at 161 exports",
+        bad += report("nodeapi_exports.txt passes at 162 exports",
                       check_nodeapi_exports_ref(NODEAPI_EXPORTS, EXPECTED_NODEAPI_EXPORT_COUNT) is None)
-        bad += report("nodeapi_exports.txt fails at mismatched count 160",
-                      check_nodeapi_exports_ref(NODEAPI_EXPORTS, 160) is not None)
+        bad += report("nodeapi_exports.txt fails at mismatched count 161",
+                      check_nodeapi_exports_ref(NODEAPI_EXPORTS, 161) is not None)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

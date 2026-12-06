@@ -93,6 +93,11 @@ namespace Js
         // Low 64 bits of the two's-complement representation (ToBigInt64 /
         // ToBigUint64). Negative values wrap modulo 2**64.
         uint64 ToUInt64Low() const;
+        // Portable little-endian 32-bit magnitude word accessors for SCA
+        // serialization/deserialization (independent of 32-bit vs 64-bit limbs).
+        uint32 GetMagnitudeUint32UnitCount() const;
+        void CopyMagnitudeToUint32Units(uint32 * outUnits, uint32 unitCount) const;
+        static JavascriptBigInt * CreateFromUnits(const uint32 * units, uint32 unitCount, bool isNegative, ScriptContext * scriptContext);
         // Value hash for Map/Set/SameValueZero dictionaries. Equal canonical
         // BigInts hash identically regardless of object identity.
         hash_t GetHashCode() const;
@@ -161,7 +166,6 @@ namespace Js
         static JavascriptBigInt * ShiftLeftMagnitude(const JavascriptBigInt * pbi, uint64 bits);
         static JavascriptBigInt * ShiftRightMagnitudeFloor(const JavascriptBigInt * pbi, uint64 bits);
         static JavascriptBigInt * BitwiseOperation(const JavascriptBigInt * pbiLeft, const JavascriptBigInt * pbiRight, uint32 operation);
-        static JavascriptBigInt * CreateFromUnits(const uint32 * units, uint32 unitCount, bool isNegative, ScriptContext * scriptContext);
         static uint64 GetMagnitudeAsUInt64(const JavascriptBigInt * pbi, bool* tooLarge);
         int Compare(JavascriptBigInt * pbi) const;
         int CompareAbsolute(JavascriptBigInt * pbi) const;

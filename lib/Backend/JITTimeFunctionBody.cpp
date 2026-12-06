@@ -265,8 +265,8 @@ JITTimeFunctionBody::InitializeJITFunctionData(
     {
         jitBody->asmJsData = Anew(arena, AsmJsDataIDL);
         Js::AsmJsFunctionInfo * asmFuncInfo = functionBody->GetAsmJsFunctionInfoWithLock();
-        // 5 is hard coded in JITTypes.h
-        CompileAssert(WAsmJs::LIMIT == 5);
+        // 6 is hard coded in JITTypes.h
+        CompileAssert(WAsmJs::LIMIT == 6);
         for (int i = 0; i < WAsmJs::LIMIT; ++i)
         {
             WAsmJs::Types type = (WAsmJs::Types)i;

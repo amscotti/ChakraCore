@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 /// \mainpage Chakra Hosting Debugging API Reference
@@ -20,10 +21,14 @@
 #ifndef _CHAKRADEBUG_H_
 #define _CHAKRADEBUG_H_
 
-#ifdef _WIN32
-//Other platforms already include <stdint.h> and have this defined automatically
+#include "ChakraCommon.h"
+
+#if defined(_WIN32) && defined(_MSC_VER) && _MSC_VER <= 1900
+// Older MSVC toolsets lacked <stdint.h>; other platforms already include it via ChakraCommon.h.
 typedef __int64 int64_t;
 typedef unsigned __int32 uint32_t;
+#else
+#include <stdint.h>
 #endif
 
     /// <summary>
@@ -798,7 +803,7 @@ typedef unsigned __int32 uint32_t;
     /// </summary>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
     CHAKRA_API
-        JsTTDStart();
+        JsTTDStart(void);
 
     /// <summary>
     ///     TTD API -- may change in future versions:
@@ -806,7 +811,7 @@ typedef unsigned __int32 uint32_t;
     /// </summary>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
     CHAKRA_API
-        JsTTDStop();
+        JsTTDStop(void);
 
     /// <summary>
     ///     TTD API -- may change in future versions:
@@ -814,7 +819,7 @@ typedef unsigned __int32 uint32_t;
     /// </summary>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
     CHAKRA_API
-        JsTTDPauseTimeTravelBeforeRuntimeOperation();
+        JsTTDPauseTimeTravelBeforeRuntimeOperation(void);
 
     /// <summary>
     ///     TTD API -- may change in future versions:
@@ -822,7 +827,7 @@ typedef unsigned __int32 uint32_t;
     /// </summary>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
     CHAKRA_API
-        JsTTDReStartTimeTravelAfterRuntimeOperation();
+        JsTTDReStartTimeTravelAfterRuntimeOperation(void);
 
     /// <summary>
     ///     TTD API -- may change in future versions:
@@ -830,7 +835,7 @@ typedef unsigned __int32 uint32_t;
     /// </summary>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
     CHAKRA_API
-        JsTTDNotifyYield();
+        JsTTDNotifyYield(void);
 
     /// <summary>
     ///     TTD API -- may change in future versions:
@@ -1037,5 +1042,165 @@ typedef unsigned __int32 uint32_t;
             _In_reads_(uriLength) const char* uri,
             _In_ size_t uriLength
         );
+
+    /// <summary>
+    ///     Heap memory statistics reported by <c>JsDiagGetHeapStatistics</c>.
+    /// </summary>
+    /// <remarks>
+    ///     Callers must initialize <c>structSize</c> to <c>sizeof(JsDiagHeapStatistics)</c>
+    ///     before calling <c>JsDiagGetHeapStatistics</c>.
+    /// </remarks>
+    typedef struct _JsDiagHeapStatistics
+    {
+        /// <summary>
+        ///     Size of this structure in bytes (must be initialized by caller).
+        /// </summary>
+        size_t structSize;
+
+        /// <summary>
+        ///     Total bytes committed in the Recycler GC heap.
+        /// </summary>
+        size_t totalHeapSize;
+
+        /// <summary>
+        ///     Bytes currently used in the Recycler GC heap.
+        /// </summary>
+        size_t usedHeapSize;
+
+        /// <summary>
+        ///     Configured runtime memory limit in bytes, or <c>(size_t)-1</c> if unlimited.
+        /// </summary>
+        size_t heapSizeLimit;
+
+        /// <summary>
+        ///     Live external memory bytes tracked by the runtime (e.g. ArrayBuffers).
+        /// </summary>
+        size_t externalMemoryBytes;
+
+        /// <summary>
+        ///     Total virtual bytes reserved by the Recycler GC heap.
+        /// </summary>
+        size_t reservedHeapSize;
+
+        /// <summary>
+        ///     Total runtime memory usage reported by the AllocationPolicyManager.
+        /// </summary>
+        size_t totalRuntimeMemoryUsage;
+    } JsDiagHeapStatistics;
+
+    /// <summary>
+    ///     Gets heap memory statistics for the specified runtime.
+    /// </summary>
+    /// <param name="runtimeHandle">Runtime to query.</param>
+    /// <param name="stats">
+    ///     Pointer to a caller-allocated <c>JsDiagHeapStatistics</c> structure whose
+    ///     <c>structSize</c> field has been initialized to <c>sizeof(JsDiagHeapStatistics)</c>.
+    /// </param>
+    /// <returns>
+    ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+    /// </returns>
+    CHAKRA_API
+        JsDiagGetHeapStatistics(
+            _In_ JsRuntimeHandle runtimeHandle,
+            _Out_ JsDiagHeapStatistics* stats);
+
+    /// <summary>
+    ///     Callback invoked with UTF-8 JSON chunks while streaming a Chrome DevTools
+    ///     <c>.heapsnapshot</c> from <c>JsDiagTakeHeapSnapshot</c>.
+    /// </summary>
+    /// <param name="chunk">Pointer to a UTF-8 JSON byte chunk (not NUL-terminated).</param>
+    /// <param name="chunkLength">Length of the chunk in bytes.</param>
+    /// <param name="callbackState">User state passed to <c>JsDiagTakeHeapSnapshot</c>.</param>
+    /// <returns>
+    ///     <c>true</c> to continue streaming, or <c>false</c> to abort snapshot emission early.
+    /// </returns>
+    typedef bool (CHAKRA_CALLBACK *JsDiagHeapSnapshotChunkCallback)(
+        _In_reads_(chunkLength) const char* chunk,
+        _In_ size_t chunkLength,
+        _In_opt_ void* callbackState);
+
+    /// <summary>
+    ///     Takes a read-only heap snapshot of the runtime and streams valid Chrome DevTools
+    ///     <c>.heapsnapshot</c> JSON chunks to <c>chunkCallback</c> without executing user JS.
+    /// </summary>
+    /// <param name="runtimeHandle">Runtime to snapshot.</param>
+    /// <param name="chunkCallback">Callback receiving bounded UTF-8 JSON chunks.</param>
+    /// <param name="callbackState">Optional user state forwarded to <c>chunkCallback</c>.</param>
+    /// <returns>
+    ///     The code <c>JsNoError</c> if all chunks were streamed,
+    ///     <c>JsErrorDiagUnableToPerformAction</c> if <c>chunkCallback</c> aborted early,
+    ///     or another error code on invalid arguments/state/OOM.
+    /// </returns>
+    CHAKRA_API
+        JsDiagTakeHeapSnapshot(
+            _In_ JsRuntimeHandle runtimeHandle,
+            _In_ JsDiagHeapSnapshotChunkCallback chunkCallback,
+            _In_opt_ void* callbackState);
+
+    /// <summary>
+    ///     Starts the safe-point CPU sampling profiler for the specified runtime.
+    /// </summary>
+    /// <param name="runtimeHandle">Runtime to profile.</param>
+    /// <param name="samplingIntervalMicros">
+    ///     Target sampling interval in microseconds. Pass 0 for the default (1000 us);
+    ///     values below 100 us are clamped to 100 us.
+    /// </param>
+    /// <returns>
+    ///     The code <c>JsNoError</c> if started, <c>JsErrorAlreadyProfilingContext</c> if
+    ///     already active, or another error code on invalid handle/thread/state.
+    /// </returns>
+    CHAKRA_API
+        JsDiagStartCpuProfiler(
+            _In_ JsRuntimeHandle runtimeHandle,
+            _In_ unsigned int samplingIntervalMicros);
+
+    /// <summary>
+    ///     Stops the CPU sampling profiler for the specified runtime and returns a Chrome
+    ///     DevTools Protocol <c>Profiler.Profile</c> JSON string.
+    /// </summary>
+    /// <param name="runtimeHandle">Runtime being profiled.</param>
+    /// <param name="profileJson">
+    ///     Receives a JavaScript string containing Chrome DevTools <c>Profiler.Profile</c> JSON.
+    ///     Requires a current context belonging to <c>runtimeHandle</c>.
+    /// </param>
+    /// <returns>
+    ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+    /// </returns>
+    CHAKRA_API
+        JsDiagStopCpuProfiler(
+            _In_ JsRuntimeHandle runtimeHandle,
+            _Out_ JsValueRef* profileJson);
+
+    /// <summary>
+    ///     Configures the maximum parent async stack trace capture depth for the runtime.
+    /// </summary>
+    /// <param name="runtimeHandle">Runtime to configure.</param>
+    /// <param name="maxDepth">
+    ///     Maximum number of parent async stack frames to capture across Promise/await
+    ///     boundaries. Default is 0 (disabled, zero runtime overhead).
+    /// </param>
+    /// <returns>
+    ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+    /// </returns>
+    CHAKRA_API
+        JsDiagSetAsyncStackTraceDepth(
+            _In_ JsRuntimeHandle runtimeHandle,
+            _In_ unsigned int maxDepth);
+
+    /// <summary>
+    ///     Gets the captured parent async stack trace chain for the currently executing
+    ///     Promise/async continuation as a JSON string.
+    /// </summary>
+    /// <param name="asyncStackTrace">
+    ///     Receives a JavaScript string containing a JSON array of parent async frames:
+    ///     <c>[{"description":"await","callFrames":[...]}]</c>, or <c>"[]"</c> if disabled
+    ///     or outside an async continuation.
+    /// </param>
+    /// <returns>
+    ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+    /// </returns>
+    CHAKRA_API
+        JsDiagGetAsyncStackTrace(
+            _Out_ JsValueRef* asyncStackTrace);
 
 #endif // _CHAKRADEBUG_H_

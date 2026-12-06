@@ -273,6 +273,99 @@ bool DispatchHostPostTask(napi_env env_value, void (*fn)(void*), void* arg) {
   return ok;
 }
 
+namespace {
+
+struct FinalizerWakeupArg {
+  napi_env env = nullptr;
+  std::uint64_t generation = 0;
+};
+
+// Host-task trampoline posted by NotifyFinalizerEnqueued. Always frees arg;
+// validates live env + exact generation + owner thread before touching NodeEnv.
+// Clears finalizer_drain_scheduled BEFORE draining so a new GC during drain
+// cannot lose its wakeup.
+void FinalizerDrainTaskTramp(void* raw_arg) {
+  auto* arg = static_cast<FinalizerWakeupArg*>(raw_arg);
+  if (arg == nullptr) return;
+  napi_env env_value = arg->env;
+  std::uint64_t gen = arg->generation;
+  delete arg;
+  if (env_value == nullptr || gen == 0) return;
+  bool should_drain = false;
+  {
+    std::lock_guard<std::mutex> lk(g_registry_mutex);
+    auto it = g_live_envs.find(static_cast<void*>(env_value));
+    if (it != g_live_envs.end() && it->second.generation == gen) {
+      NodeEnv* env = it->second.env;
+      if (env != nullptr && env->generation == gen &&
+          env->owner_thread == std::this_thread::get_id() &&
+          env->state != EnvState::Dead) {
+        env->finalizer_drain_scheduled.store(false, std::memory_order_release);
+        should_drain = true;
+      }
+    }
+  }
+  if (should_drain) {
+    (void)chakra_nodeapi_drain_finalizers(env_value);
+  }
+}
+
+} /* namespace */
+
+void NotifyFinalizerEnqueued(napi_env env_value, std::uint64_t generation) {
+  if (env_value == nullptr || generation == 0) return;
+  bool (*post_task)(void*, void (*)(void*), void*) = nullptr;
+  void* host_ctx = nullptr;
+  NodeEnv* env = nullptr;
+  FinalizerWakeupArg* arg = nullptr;
+  {
+    std::lock_guard<std::mutex> lk(g_registry_mutex);
+    auto it = g_live_envs.find(static_cast<void*>(env_value));
+    if (it == g_live_envs.end() || it->second.generation != generation) {
+      return;
+    }
+    env = it->second.env;
+    if (env == nullptr || env->generation != generation) return;
+    if (env->state != EnvState::Alive) return;
+    if (env->services.post_task == nullptr) return;
+    bool expected = false;
+    if (!env->finalizer_drain_scheduled.compare_exchange_strong(
+            expected, true, std::memory_order_acq_rel,
+            std::memory_order_relaxed)) {
+      return;
+    }
+    arg = new (std::nothrow) FinalizerWakeupArg{env_value, generation};
+    if (arg == nullptr) {
+      env->finalizer_drain_scheduled.store(false, std::memory_order_release);
+      return;
+    }
+    post_task = env->services.post_task;
+    host_ctx = env->host_ctx;
+    env->active_host_dispatches++;
+  }
+  bool ok = false;
+  try {
+    ok = post_task(host_ctx, FinalizerDrainTaskTramp, arg);
+  } catch (...) {
+    ok = false;
+  }
+  if (!ok) {
+    delete arg;
+  }
+  {
+    std::lock_guard<std::mutex> lk(g_registry_mutex);
+    if (!ok) {
+      env->finalizer_drain_scheduled.store(false, std::memory_order_release);
+    }
+    if (env->active_host_dispatches > 0) {
+      env->active_host_dispatches--;
+    }
+    if (env->active_host_dispatches == 0) {
+      g_registry_cv.notify_all();
+    }
+  }
+}
+
 bool LookupLiveEnvWithGeneration(void* env_value,
                                  std::uint64_t expected_generation,
                                  NodeEnv** out) {
@@ -1063,7 +1156,37 @@ napi_env chakra_nodeapi_create_env(
     }
     env->module_file_url = nodeapi::FormatModuleFileUrl(env->module_filename);
     if (services != nullptr) {
-      env->services = *services;
+      std::uint32_t raw_size = 0;
+      std::memcpy(&raw_size, &services->struct_size, sizeof(raw_size));
+      if (raw_size != 0 && raw_size < sizeof(std::uint32_t)) {
+        delete env;
+        return nullptr;
+      }
+      const size_t full_size = sizeof(chakra_nodeapi_host_services);
+      const size_t copy_len =
+          (raw_size == 0 || static_cast<size_t>(raw_size) > full_size)
+              ? full_size
+              : static_cast<size_t>(raw_size);
+      chakra_nodeapi_host_services copied{};
+      std::memcpy(&copied, services, copy_len);
+      if (copied.abi_version > CHAKRA_NODEAPI_HOST_ABI_VERSION) {
+        delete env;
+        return nullptr;
+      }
+      env->services = copied;
+      if (copied.node_version != nullptr) {
+        env->custom_node_version.major = copied.node_version->major;
+        env->custom_node_version.minor = copied.node_version->minor;
+        env->custom_node_version.patch = copied.node_version->patch;
+        env->custom_node_version_release =
+            (copied.node_version->release != nullptr)
+                ? copied.node_version->release
+                : "";
+        env->custom_node_version.release =
+            env->custom_node_version_release.c_str();
+        env->has_custom_node_version = true;
+        env->services.node_version = &env->custom_node_version;
+      }
     } else {
       env->services = chakra_nodeapi_host_services{};
     }
@@ -1265,11 +1388,13 @@ void chakra_nodeapi_destroy_env(napi_env env_value) {
     nodeapi::Lifetime_RunSyncCleanupHooks(env);
     nodeapi::Lifetime_RunAsyncCleanupHooks(env);
 
-    // Step 6: wraps backstop runs BEFORE refs/scopes teardown so wrap and
-    // add_finalizer callbacks can call napi_delete_reference and singleton
-    // getters during shutdown; TeardownRefs + TeardownScopes release any
-    // remaining refs/roots and emit "refs_scopes_release" verbatim.
+    // Step 6: wraps backstop + live external-ArrayBuffer backstop run BEFORE
+    // refs/scopes teardown so finalizer callbacks can call napi_delete_reference
+    // and napi_get_instance_data while Closing with context entered;
+    // TeardownRefs + TeardownScopes release any remaining refs/roots and emit
+    // "refs_scopes_release" verbatim.
     nodeapi::TeardownWraps(env);
+    NodeApiBinary_TeardownForEnv(env_value, live_generation);
     nodeapi::TeardownRefs(env);
     nodeapi::TeardownScopes(env);
     nodeapi::TeardownPromiseScript(env);
@@ -1299,6 +1424,32 @@ void chakra_nodeapi_destroy_env(napi_env env_value) {
   NodeApiBinary_DestroyForEnv(env_value, live_generation);
   g_live_count.fetch_sub(1, std::memory_order_relaxed);
   delete env;
+}
+
+CHAKRA_NODEAPI_EXPORT
+napi_status chakra_nodeapi_drain_finalizers(napi_env env_value) {
+  if (env_value == nullptr) return napi_invalid_arg;
+  napi_status v = nodeapi::CheckAliveAllowClosing(env_value);
+  if (v != napi_ok) return v;
+  nodeapi::ContextGuard guard(env_value);
+  (void)guard.entered();
+  // Drain both wrap/Buffer and external-ArrayBuffer finalizer queues until
+  // both are empty (a wrap finalizer may trigger GC that enqueues an external
+  // ArrayBuffer finalizer, or vice versa).
+  for (;;) {
+    bool did_work = false;
+    if (::nodeapi_wrap_has_queued(env_value)) {
+      ::nodeapi_wrap_drain(env_value);
+      did_work = true;
+    }
+    if (NodeApiBinary_HasQueuedForEnv(env_value)) {
+      DrainExternalFinalizers(env_value);
+      did_work = true;
+    }
+    if (!did_work) break;
+  }
+  nodeapi::ClearLastError(env_value);
+  return napi_ok;
 }
 
 // --- Debug/test-only introspection ---
@@ -1445,7 +1596,13 @@ napi_status NAPI_CDECL napi_get_node_version(
   }
   napi_status v = nodeapi::CheckAlive(env);
   if (v != napi_ok) return v;
-  *version = &g_provider_version;
+  nodeapi::NodeEnv* te = nullptr;
+  if (!nodeapi::LookupLiveEnvForOwner(static_cast<void*>(env), &te) ||
+      te == nullptr) {
+    return napi_invalid_arg;
+  }
+  *version =
+      te->has_custom_node_version ? &te->custom_node_version : &g_provider_version;
   nodeapi::ClearLastError(env);
   return napi_ok;
 }

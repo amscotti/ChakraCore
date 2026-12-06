@@ -30,6 +30,9 @@
 #include "Types/JavascriptStaticEnumerator.h"
 #include "Library/ForInObjectEnumerator.h"
 #include "Library/ES5Array.h"
+#ifdef INTL_ICU
+#include "Library/IntlModernShared.h"
+#endif
 
 namespace Js
 {
@@ -228,13 +231,23 @@ namespace Js
             }
             else
             {
-                ENTER_PINNED_SCOPE(JavascriptString, displayName);
-                displayName = returnValue->calledFunction->GetDisplayName();
+#ifdef INTL_ICU
+                const char16* intlName = Js::IntlModern::TryGetDebuggerDisplayName(returnValue->calledFunction->GetFunctionInfo());
+                if (intlName != nullptr)
+                {
+                    swprintf_s(finalName, RETURN_VALUE_MAX_NAME, _u("[%s returned]"), intlName);
+                }
+                else
+#endif
+                {
+                    ENTER_PINNED_SCOPE(JavascriptString, displayName);
+                    displayName = returnValue->calledFunction->GetDisplayName();
 
-                const char16 *builtInName = ParseFunctionName(displayName->GetString(), displayName->GetLength(), pResolvedObject->scriptContext);
-                swprintf_s(finalName, RETURN_VALUE_MAX_NAME, _u("[%s returned]"), builtInName);
+                    const char16 *builtInName = ParseFunctionName(displayName->GetString(), displayName->GetLength(), pResolvedObject->scriptContext);
+                    swprintf_s(finalName, RETURN_VALUE_MAX_NAME, _u("[%s returned]"), builtInName);
 
-                LEAVE_PINNED_SCOPE();
+                    LEAVE_PINNED_SCOPE();
+                }
             }
             pResolvedObject->obj = returnValue->returnedValue;
             defaultAttributes |= DBGPROP_ATTRIB_VALUE_READONLY;

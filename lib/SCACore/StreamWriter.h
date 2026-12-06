@@ -40,9 +40,9 @@ namespace Js
         template <typename T>
         void Write(const T& value)
         {
-            if ((m_current + sizeof(T)) < m_capacity)
+            if (m_buffer != nullptr && (m_current + sizeof(T)) <= m_capacity)
             {
-                *(T*)(m_buffer + m_current) = value;
+                memcpy(m_buffer + m_current, &value, sizeof(T));
                 m_current += sizeof(T);
             }
             else

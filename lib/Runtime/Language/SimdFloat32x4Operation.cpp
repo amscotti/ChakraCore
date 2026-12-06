@@ -84,10 +84,11 @@ namespace Js
     {
         SIMDValue result;
 
-        result.f32[SIMD_X] = -1 * value.f32[SIMD_X];
-        result.f32[SIMD_Y] = -1 * value.f32[SIMD_Y];
-        result.f32[SIMD_Z] = -1 * value.f32[SIMD_Z];
-        result.f32[SIMD_W] = -1 * value.f32[SIMD_W];
+        // Flip IEEE-754 sign bit directly so NaN sign bits match hardware FNEG / Wasm spec.
+        result.u32[SIMD_X] = value.u32[SIMD_X] ^ 0x80000000u;
+        result.u32[SIMD_Y] = value.u32[SIMD_Y] ^ 0x80000000u;
+        result.u32[SIMD_Z] = value.u32[SIMD_Z] ^ 0x80000000u;
+        result.u32[SIMD_W] = value.u32[SIMD_W] ^ 0x80000000u;
 
         return result;
     }

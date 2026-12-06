@@ -331,8 +331,13 @@ namespace Js
                 DWORD_PTR agent = (DWORD_PTR)scriptContext;
                 Assert(sharedArrayBuffer->GetSharedContents()->IsValidAgent(agent));
 #pragma prefast(suppress:__WARNING_CALLER_FAILING_TO_HOLD, "This is a prefast false-positive caused by it being unable to identify that the critical section used here is the same as the one held by the AutoCriticalSection")
-                awoken = waiterList->AddAndSuspendWaiter(agent, timeoutMs, infiniteTimeout);
+                awoken = waiterList->AddAndSuspendWaiter(agent, timeoutMs, infiniteTimeout, scriptContext->GetThreadContext());
             }
+        }
+
+        if (scriptContext->GetThreadContext()->IsExecutionDisabled())
+        {
+            scriptContext->GetThreadContext()->CheckScriptInterrupt();
         }
 
         if (notEqual)

@@ -7149,6 +7149,12 @@ namespace Js
 
     bool FunctionBody::TryTransitionToJitExecutionMode()
     {
+#ifdef ENABLE_SCRIPT_DEBUGGING
+        if (this->GetScriptContext()->GetThreadContext()->IsCpuProfilerActive())
+        {
+            return false;
+        }
+#endif
         return executionState.TryTransitionToJitExecutionMode();
     }
 

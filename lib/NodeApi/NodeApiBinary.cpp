@@ -58,17 +58,25 @@
 //       (b) GC `ExternalArrayBufferTrampoline(state)` extracts `id` by value,
 //           looks it up in `g_ext_records` (no raw pointer dereference!), removes
 //           it + `ab_key`, and enqueues via `EnqueueRecord`.
-//     Borrow invalidation: `napi_detach_arraybuffer` or GC finalization.
-//       `NodeApiBinary_DestroyForEnv` erases `g_ext_by_obj[generation]` and
-//       deletes undrained `g_ext_queues[generation]`; undetached records left
-//       in `g_ext_records` still resolve via `ExternalArrayBufferTrampoline`
-//       at later GC/disposal where `LookupLiveEnvWithGeneration` returns false
-//       and deletes `rec` without calling user code.
+//     Borrow invalidation: `napi_detach_arraybuffer`, GC finalization, or
+//       `chakra_nodeapi_destroy_env` step 6 (`NodeApiBinary_TeardownForEnv`).
+//       `NodeApiBinary_TeardownForEnv` runs while the env is `Closing` with
+//       context entered, atomically claiming and erasing every still-live or
+//       queued record for `generation` from `g_ext_records` / `g_ext_queues`
+//       under `g_ext_mutex` and invoking `finalize_cb(env, data, hint)` once
+//       (preventing native buffer leaks on env destroy). Any subsequent GC
+//       `ExternalArrayBufferTrampoline` (e.g. during `JsDisposeRuntime`) looks
+//       up the integer token `id` in `g_ext_records`, finds it absent, and
+//       returns cleanly with zero dereference and zero double-finalize.
+//       `NodeApiBinary_DestroyForEnv` at step 7 cleans up any post-dead
+//       stragglers without invoking user code.
 //     Potential user-code/reentrancy: GC trampoline never calls user code
-//       (D4): it only looks up `id`, removes it under mutex, and pushes onto
-//       `g_ext_queues[generation]` under `LookupLiveEnvWithGeneration`. Drain on
-//       env thread invokes user `finalize_cb(env, data, hint)` with a live env
-//       and context entered, queue moved out before user execution.
+//       (D4): it only looks up `id`, removes it under mutex, pushes onto
+//       `g_ext_queues[generation]` under `LookupLiveEnvWithGeneration`, and
+//       notifies the host via `nodeapi::NotifyFinalizerEnqueued` (deduped,
+//       lease-synchronized `services.post_task`). Drain and step-6 teardown
+//       run on the env thread with a live env and context entered, popping
+//       records out of `g_ext_mutex` before invoking user `finalize_cb`.
 //     Thread/context: trampoline on arbitrary GC thread, no context, never
 //       mutates JS objects. Drain/detach on owner thread with context entered.
 //     Release on success/partial failure/exception/OOM/cancel/shutdown:
@@ -302,17 +310,27 @@ void EnqueueRecord(ExternalRecord* rec) {
   // dereferences a dead env; on miss the record is deleted here without
   // invoking the user finalizer (invoking with a dead env would be a UAF).
   // Lock order is registry-then-ext (never the reverse), matching drain.
+  napi_env env_handle = rec->env;
+  uint64_t gen = rec->generation;
   nodeapi::NodeEnv* nenv = nullptr;
   if (!nodeapi::LookupLiveEnvWithGeneration(
-          static_cast<void*>(rec->env), rec->generation, &nenv)) {
+          static_cast<void*>(env_handle), gen, &nenv)) {
     DeleteExtRecord(rec);
     return;
   }
-  std::lock_guard<std::mutex> lk(g_ext_mutex);
-  try {
-    g_ext_queues[rec->generation].push_back(rec);
-  } catch (...) {
-    DeleteExtRecord(rec);
+  bool pushed = false;
+  {
+    std::lock_guard<std::mutex> lk(g_ext_mutex);
+    try {
+      g_ext_queues[gen].push_back(rec);
+      pushed = true;
+    } catch (...) {
+      DeleteExtRecord(rec);
+    }
+  }
+  // Wake the host event loop (outside g_ext_mutex, deduped + lease-safe).
+  if (pushed) {
+    nodeapi::NotifyFinalizerEnqueued(env_handle, gen);
   }
 }
 
@@ -374,25 +392,103 @@ void DrainExternalFinalizers(napi_env env) {
   }
 }
 
-// A8-1 destroy tail (step 7): discard records still queued for a destroyed
-// env's generation WITHOUT invoking the user finalizer, and drop live-object
-// detach keys for that generation. Undetached records remain in `g_ext_records`
-// until their GC trampoline fires (which sees the dead generation and deletes
-// them without invocation).
+bool NodeApiBinary_HasQueuedForEnv(napi_env env) {
+  if (!env) return false;
+  uint64_t gen = 0;
+  if (!nodeapi::LookupLiveEnvGeneration(static_cast<void*>(env), &gen)) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lk(g_ext_mutex);
+  auto it = g_ext_queues.find(gen);
+  return it != g_ext_queues.end() && !it->second.empty();
+}
+
+// Destroy step 6 backstop (Closing env, context entered, owner thread):
+// Atomically claim and invoke finalize_cb for every queued AND still-live
+// external-ArrayBuffer record belonging to `generation`, one record at a time
+// (O(1) stack space, reentrancy-safe, lock never held across user code).
+//
+// Ownership / exactly-once proof (doc/memory-management.md section 3):
+//   - JsCreateExternalArrayBuffer stores the integer token `id` (never a raw
+//     ExternalRecord*) as callbackState.
+//   - Under g_ext_mutex, erasing `id` from g_ext_records + g_ext_by_obj is the
+//     sole atomic claim point shared across detach, GC trampoline, and env
+//     teardown.
+//   - Once erased here, a later ExternalArrayBufferTrampoline (at subsequent
+//     GC or JsDisposeRuntime) looks up `id` in g_ext_records, sees it absent,
+//     and returns immediately without dereferencing freed memory or double-
+//     invoking finalize_cb.
+void NodeApiBinary_TeardownForEnv(napi_env env, uint64_t generation) {
+  (void)env;
+  if (generation == 0) return;
+  for (;;) {
+    ExternalRecord* rec = nullptr;
+    {
+      std::lock_guard<std::mutex> lk(g_ext_mutex);
+      auto qit = g_ext_queues.find(generation);
+      if (qit != g_ext_queues.end() && !qit->second.empty()) {
+        rec = qit->second.front();
+        qit->second.erase(qit->second.begin());
+        if (qit->second.empty()) {
+          g_ext_queues.erase(qit);
+        }
+      } else {
+        for (auto rit = g_ext_records.begin(); rit != g_ext_records.end();
+             ++rit) {
+          if (rit->second != nullptr && rit->second->generation == generation) {
+            rec = rit->second;
+            uint64_t id = rit->first;
+            g_ext_records.erase(rit);
+            EraseObjKeyLocked(generation, rec->ab_key, id);
+            break;
+          }
+        }
+        if (rec == nullptr) {
+          g_ext_by_obj.erase(generation);
+        }
+      }
+    }
+    if (rec == nullptr) break;
+    if (rec->finalize_cb != nullptr) {
+      try {
+        rec->finalize_cb(rec->env, rec->finalize_data, rec->finalize_hint);
+      } catch (...) {
+      }
+    }
+    DeleteExtRecord(rec);
+  }
+}
+
+// Destroy step 7 tail (env already Dead and erased from g_live_envs):
+// Discard any straggler records still belonging to `generation` WITHOUT
+// invoking user finalizers. Pure native; no context needed.
 void NodeApiBinary_DestroyForEnv(napi_env env, uint64_t generation) {
   (void)env;  // Keyed by generation, never dereferenced (may be Dead/deleted).
   if (generation == 0) return;
-  std::vector<ExternalRecord*> leftover;
-  {
-    std::lock_guard<std::mutex> lk(g_ext_mutex);
-    g_ext_by_obj.erase(generation);
-    auto it = g_ext_queues.find(generation);
-    if (it != g_ext_queues.end()) {
-      leftover = std::move(it->second);
-      g_ext_queues.erase(it);
+  for (;;) {
+    ExternalRecord* rec = nullptr;
+    {
+      std::lock_guard<std::mutex> lk(g_ext_mutex);
+      g_ext_by_obj.erase(generation);
+      auto qit = g_ext_queues.find(generation);
+      if (qit != g_ext_queues.end() && !qit->second.empty()) {
+        rec = qit->second.front();
+        qit->second.erase(qit->second.begin());
+        if (qit->second.empty()) {
+          g_ext_queues.erase(qit);
+        }
+      } else {
+        for (auto rit = g_ext_records.begin(); rit != g_ext_records.end();
+             ++rit) {
+          if (rit->second != nullptr && rit->second->generation == generation) {
+            rec = rit->second;
+            g_ext_records.erase(rit);
+            break;
+          }
+        }
+      }
     }
-  }
-  for (auto* rec : leftover) {
+    if (rec == nullptr) break;
     DeleteExtRecord(rec);
   }
 }

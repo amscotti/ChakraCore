@@ -1946,6 +1946,157 @@ EncoderMD::GenerateEncoding(IR::Instr* instr, BYTE *pc)
         bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonUqsub, NeonSizeForSimdType(instr->GetDst()->GetType()));
         break;
 
+    // Wasm 2.0 Fixed-Width SIMD NEON opcodes
+    case Js::OpCode::ABSV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonAbs, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::CNTV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonCnt, SIZE_16B);
+        break;
+
+    case Js::OpCode::SQXTNV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonSqxtn, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::SQXTUNV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonSqxtun, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::UQXTNV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonUqxtn, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::SXTLV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonSxtl, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::SXTL2V:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonSxtl2, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::UXTLV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonUxtl, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::UXTL2V:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonUxtl2, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::SADDLPV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonSaddlp, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::UADDLPV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonUaddlp, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::CMLT0V:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonCmlt0, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::ADDVV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonAddv, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::SHLLV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonShll, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::FRINTPV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonFrintp, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::FRINTMV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonFrintm, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::FRINTZV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonFrintz, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::FRINTNV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonFrintn, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::FCVTLV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonFcvtl, SIZE_4S);
+        break;
+
+    case Js::OpCode::FCVTNV:
+        bytes = this->EmitOp2NeonRegister(Emitter, instr, EmitNeonFcvtn, SIZE_2D);
+        break;
+
+    case Js::OpCode::BICV:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonBicRegister, SIZE_16B);
+        break;
+
+    case Js::OpCode::SMAXVV:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonSmax, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::UMAXVV:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonUmax, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::SMINVV:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonSmin, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::UMINVV:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonUmin, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::URHADDV:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonUrhadd, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::SQRDMULHV:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonSqrdmulh, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::SMULLV:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonSmull, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::SMULL2V:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonSmull2, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::UMULLV:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonUmull, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::UMULL2V:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonUmull2, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::ADDPV:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr,
+            static_cast<int(*)(Arm64CodeEmitter&, NeonRegisterParam, NeonRegisterParam, NeonRegisterParam, NEON_SIZE)>(EmitNeonAddp),
+            NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::UZP1V:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonUzp1, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::UZP2V:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonUzp2, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::ZIP1V:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonZip1, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::FMINV:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonFmin, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
+    case Js::OpCode::FMAXV:
+        bytes = this->EmitOp3NeonRegister(Emitter, instr, EmitNeonFmax, NeonSizeForSimdType(instr->GetSrc1()->GetType()));
+        break;
+
     // Opcode not yet implemented
     default:
 #if DBG_DUMP

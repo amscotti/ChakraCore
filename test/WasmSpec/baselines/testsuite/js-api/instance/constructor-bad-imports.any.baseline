@@ -1,5 +1,5 @@
 Harness Status: OK
-Found 59 tests: Pass = 58 Fail = 1
+Found 59 tests: Pass = 59
 Pass new WebAssembly.Instance(module): Non-object imports argument: null  
 Pass new WebAssembly.Instance(module): Non-object imports argument: true  
 Pass new WebAssembly.Instance(module): Non-object imports argument: ""  
@@ -19,7 +19,7 @@ Pass new WebAssembly.Instance(module): Missing imports argument
 Pass new WebAssembly.Instance(module): Imports argument with missing property: undefined  
 Pass new WebAssembly.Instance(module): Imports argument with missing property: empty object  
 Pass new WebAssembly.Instance(module): Imports argument with missing property: wrong property  
-Fail new WebAssembly.Instance(module): Importing an i64 global  assert_throws: function "() => new WebAssembly.Instance(module, ...arguments)" threw object "TypeError: Invalid WebAssembly type conversion Var to i64" ("TypeError") expected object "LinkError" ("LinkError")
+Pass new WebAssembly.Instance(module): Importing an i64 global  
 Pass new WebAssembly.Instance(module): Importing a function with an incorrectly-typed value: undefined  
 Pass new WebAssembly.Instance(module): Importing a function with an incorrectly-typed value: null  
 Pass new WebAssembly.Instance(module): Importing a function with an incorrectly-typed value: true  

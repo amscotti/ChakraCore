@@ -6,6 +6,10 @@
 
 #include "ChakraCore.h"
 #include "../jsrt_phase3_tests.h"
+#include "../jsrt_h1_fixes_tests.h"
+#include "../jsrt_h1b_apis_tests.h"
+#include "../jsrt_async_context_tests.h"
+#include "../jsrt_inspector_profiler_tests.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string>
@@ -160,6 +164,24 @@ int main()
 
     JsrtPhase3Tests::ScrubStack();
     if (JsrtPhase3Tests::RunAll() != 0)
+    {
+        return 1;
+    }
+    if (JsrtH1FixesTests::RunAll() != 0)
+    {
+        return 1;
+    }
+    if (JsrtH1bApisTests::RunAll() != 0)
+    {
+        return 1;
+    }
+    JsrtAsyncContextTests::ScrubStack();
+    if (JsrtAsyncContextTests::RunAll() != 0)
+    {
+        return 1;
+    }
+    JsrtInspectorProfilerTests::ScrubStack();
+    if (JsrtInspectorProfilerTests::RunAll() != 0)
     {
         return 1;
     }

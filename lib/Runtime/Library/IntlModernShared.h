@@ -43,6 +43,10 @@ namespace Js
             DynamicObject* obj,
             const char16* propName,
             FunctionInfo* functionInfo);
+        static RuntimeFunction* CreateBoundFunctionImpl(
+            JavascriptLibrary* library,
+            FunctionInfo* functionInfo,
+            int length);
     };
 
     namespace IntlModern
@@ -56,7 +60,12 @@ namespace Js
             Segmenter,
             Segments,
             SegmentIterator,
-            DurationFormat
+            DurationFormat,
+            Collator,
+            PluralRules,
+            NumberFormat,
+            DateTimeFormat,
+            BoundFunction
         };
 
         class IntlModernState : public FinalizableObject
@@ -81,6 +90,19 @@ namespace Js
 
         bool SetState(DynamicObject* obj, IntlModernState* state);
         IntlModernState* TryGetRawState(Var val, IntlModernKind kind);
+        RuntimeFunction* CreateBoundIntlFunction(
+            JavascriptLibrary* library,
+            FunctionInfo* functionInfo,
+            int length,
+            IntlModernState* target);
+        IntlModernState* TryGetBoundTargetRaw(Var fnVal, IntlModernKind expectedTargetKind);
+
+        template <typename T>
+        inline T* TryGetBoundTarget(Var fnVal, IntlModernKind expectedTargetKind)
+        {
+            return static_cast<T*>(TryGetBoundTargetRaw(fnVal, expectedTargetKind));
+        }
+
         void ThrowInvalidReceiverTypeError(ScriptContext* scriptContext, const char16* methodName);
 
         template <typename T>
@@ -217,8 +239,103 @@ namespace Js
         int GetBoolOption(RecyclableObject* options, PropertyId propId, int fallback, ScriptContext* scriptContext);
         int GetBoolOption(RecyclableObject* options, const char16* propName, int fallback, ScriptContext* scriptContext);
 
+        enum class NumberRoundingType : uint8
+        {
+            FractionDigits = 0,
+            SignificantDigits = 1,
+            MorePrecision = 2,
+            LessPrecision = 3
+        };
+
+        enum class NumberRoundingMode : uint8
+        {
+            Ceil = 0,
+            Floor = 1,
+            Expand = 2,
+            Trunc = 3,
+            HalfCeil = 4,
+            HalfFloor = 5,
+            HalfExpand = 6,
+            HalfTrunc = 7,
+            HalfEven = 8
+        };
+
+        struct NumberDigitOptions
+        {
+            int32 minimumIntegerDigits;
+            int32 minimumFractionDigits;
+            int32 maximumFractionDigits;
+            int32 minimumSignificantDigits;
+            int32 maximumSignificantDigits;
+            int32 roundingIncrement;
+            NumberRoundingType roundingType;
+            NumberRoundingMode roundingMode;
+            bool stripTrailingZerosIfInteger;
+            bool hasFractionDigits;
+            bool hasSignificantDigits;
+        };
+
+        int32 DefaultNumberOption(
+            Var value,
+            int32 minimum,
+            int32 maximum,
+            int32 fallback,
+            bool hasFallback,
+            bool* outIsUndefined,
+            ScriptContext* scriptContext);
+        int32 GetNumberOption(
+            RecyclableObject* options,
+            PropertyId propId,
+            int32 minimum,
+            int32 maximum,
+            int32 fallback,
+            ScriptContext* scriptContext);
+        int32 GetNumberOption(
+            RecyclableObject* options,
+            const char16* propName,
+            int32 minimum,
+            int32 maximum,
+            int32 fallback,
+            ScriptContext* scriptContext);
+
+        void SetNumberFormatDigitOptions(
+            RecyclableObject* options,
+            int32 mnfdDefault,
+            int32 mxfdDefault,
+            bool isCompactNotation,
+            NumberDigitOptions* outOpts,
+            ScriptContext* scriptContext);
+
+        bool AppendDigitAndRoundingSkeleton(
+            const NumberDigitOptions& opts,
+            UChar* buf,
+            size_t cap,
+            size_t* inOutLen);
+
+        const char16* GetRoundingModeName(NumberRoundingMode mode);
+        const char16* GetRoundingPriorityName(NumberRoundingType type);
+
         JavascriptString* GetDefaultLocale(ScriptContext* scriptContext);
         bool IsSupportedNumberingSystem(const char* nu, size_t len);
+        bool StripUnicodeAndPrivateExtensionsTag(const char* tag, size_t len, size_t* outBaseLen);
+        bool BestAvailableLocaleTag(
+            IntlModernKind kind,
+            const char* baseTag,
+            size_t baseLen,
+            char* outBuf,
+            size_t outCap,
+            size_t* outLen,
+            ScriptContext* scriptContext = nullptr);
+
+        const char16* TryGetDebuggerDisplayName(const FunctionInfo* functionInfo);
+        bool OrdinaryHasInstanceWithoutSymbol(RecyclableObject* targetProto, Var objVal, ScriptContext* scriptContext);
+        bool ExtractUnicodeExtensionKeyword(
+            const char* canonicalTag,
+            size_t len,
+            const char key[2],
+            char* outVal,
+            size_t outCap,
+            bool* outPresent);
 
         struct ResolvedLocale
         {

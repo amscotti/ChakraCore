@@ -56,7 +56,7 @@ testRunner.runTests([
         name: "Options resolution",
         body() {
             assert.areEqual("es", Intl.Collator.supportedLocalesOf("es")[0], "Collator must support es for this test");
-            assert.areEqual("default", new Intl.Collator("es", { collation: "trad" }).resolvedOptions().collation, "Collation must not be taken through options object");
+            assert.areEqual(WScript.Platform.INTL_LIBRARY === "icu" ? "trad" : "default", new Intl.Collator("es", { collation: "trad" }).resolvedOptions().collation, "Collation option resolution");
             assert.areEqual("trad", new Intl.Collator("es-u-co-trad").resolvedOptions().collation, "Collation must be taken through unicode extension");
 
             function test(locale, options, expectedResolved) {
@@ -81,8 +81,8 @@ testRunner.runTests([
             }
 
             assert.areEqual("de-DE", Intl.Collator.supportedLocalesOf("de-DE")[0], "This test requires de-DE");
-            // collation can not be passed via options object
-            test("de-DE", { collation: "phonebk" }, { collation: "default" });
+            // ES2023+: collation option overrides locale / default under ICU
+            test("de-DE", { collation: "phonebk" }, { collation: "phonebk" });
             test("de-DE-u-co-phonebk", { collation: "phonebk" });
 
             // Defaults
@@ -209,6 +209,36 @@ testRunner.runTests([
             test("de", "search", "de", "search", "default", "A,AE,Ä,B");
             test("de-u-co-phonebk", "sort", "de-u-co-phonebk", "sort", "phonebk", "A,AE,Ä,B");
             test("de-u-co-phonebk", "search", "de", "search", "default", "A,AE,Ä,B");
+        }
+    },
+    {
+        name: "ECMA-402 Collator bound compare, -u-kn, ignorePunctuation, toStringTag, and reentrancy",
+        body() {
+            if (WScript.Platform.INTL_LIBRARY !== "icu") {
+                return;
+            }
+            const c = Intl.Collator("en-u-kn-true", { numeric: true });
+            assert.areEqual("en-u-kn", c.resolvedOptions().locale);
+            assert.areEqual(true, c.resolvedOptions().numeric);
+            assert.areEqual(true, c.compare === c.compare, "bound compare cached identity");
+            assert.areEqual("", c.compare.name);
+            assert.areEqual("length,name", Object.getOwnPropertyNames(c.compare).join(","));
+            assert.throws(() => Intl.Collator.prototype.resolvedOptions.call(c.compare), TypeError);
+            assert.areEqual("Intl.Collator", Intl.Collator.prototype[Symbol.toStringTag]);
+            assert.areEqual("[object Intl.Collator]", Object.prototype.toString.call(c));
+
+            const th = new Intl.Collator("th");
+            assert.areEqual(true, th.resolvedOptions().ignorePunctuation);
+            assert.areEqual(0, th.compare("", " "));
+            const thExplicit = new Intl.Collator("th", { ignorePunctuation: false });
+            assert.areEqual(false, thExplicit.resolvedOptions().ignorePunctuation);
+            assert.areEqual(-1, thExplicit.compare("", " "));
+
+            let order = 0;
+            const lhs = { toString() { order = order * 10 + 1; return "2"; } };
+            const rhs = { toString() { order = order * 10 + 2; return "10"; } };
+            assert.areEqual(-1, c.compare(lhs, rhs));
+            assert.areEqual(12, order);
         }
     }
 ], { verbose: !WScript.Arguments.includes("summary") });

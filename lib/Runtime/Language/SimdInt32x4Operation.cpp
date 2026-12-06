@@ -112,10 +112,10 @@ namespace Js
     {
         SIMDValue result;
 
-        result.i32[SIMD_X] = -1 * value.i32[SIMD_X];
-        result.i32[SIMD_Y] = -1 * value.i32[SIMD_Y];
-        result.i32[SIMD_Z] = -1 * value.i32[SIMD_Z];
-        result.i32[SIMD_W] = -1 * value.i32[SIMD_W];
+        result.u32[SIMD_X] = 0u - value.u32[SIMD_X];
+        result.u32[SIMD_Y] = 0u - value.u32[SIMD_Y];
+        result.u32[SIMD_Z] = 0u - value.u32[SIMD_Z];
+        result.u32[SIMD_W] = 0u - value.u32[SIMD_W];
 
         return result;
     }
@@ -136,10 +136,10 @@ namespace Js
     {
         SIMDValue result;
 
-        result.i32[SIMD_X] = aValue.i32[SIMD_X] + bValue.i32[SIMD_X];
-        result.i32[SIMD_Y] = aValue.i32[SIMD_Y] + bValue.i32[SIMD_Y];
-        result.i32[SIMD_Z] = aValue.i32[SIMD_Z] + bValue.i32[SIMD_Z];
-        result.i32[SIMD_W] = aValue.i32[SIMD_W] + bValue.i32[SIMD_W];
+        result.u32[SIMD_X] = aValue.u32[SIMD_X] + bValue.u32[SIMD_X];
+        result.u32[SIMD_Y] = aValue.u32[SIMD_Y] + bValue.u32[SIMD_Y];
+        result.u32[SIMD_Z] = aValue.u32[SIMD_Z] + bValue.u32[SIMD_Z];
+        result.u32[SIMD_W] = aValue.u32[SIMD_W] + bValue.u32[SIMD_W];
 
         return result;
     }
@@ -148,10 +148,10 @@ namespace Js
     {
         SIMDValue result;
 
-        result.i32[SIMD_X] = aValue.i32[SIMD_X] - bValue.i32[SIMD_X];
-        result.i32[SIMD_Y] = aValue.i32[SIMD_Y] - bValue.i32[SIMD_Y];
-        result.i32[SIMD_Z] = aValue.i32[SIMD_Z] - bValue.i32[SIMD_Z];
-        result.i32[SIMD_W] = aValue.i32[SIMD_W] - bValue.i32[SIMD_W];
+        result.u32[SIMD_X] = aValue.u32[SIMD_X] - bValue.u32[SIMD_X];
+        result.u32[SIMD_Y] = aValue.u32[SIMD_Y] - bValue.u32[SIMD_Y];
+        result.u32[SIMD_Z] = aValue.u32[SIMD_Z] - bValue.u32[SIMD_Z];
+        result.u32[SIMD_W] = aValue.u32[SIMD_W] - bValue.u32[SIMD_W];
 
         return result;
     }
@@ -160,10 +160,10 @@ namespace Js
     {
         SIMDValue result;
 
-        result.i32[SIMD_X] = aValue.i32[SIMD_X] * bValue.i32[SIMD_X];
-        result.i32[SIMD_Y] = aValue.i32[SIMD_Y] * bValue.i32[SIMD_Y];
-        result.i32[SIMD_Z] = aValue.i32[SIMD_Z] * bValue.i32[SIMD_Z];
-        result.i32[SIMD_W] = aValue.i32[SIMD_W] * bValue.i32[SIMD_W];
+        result.u32[SIMD_X] = aValue.u32[SIMD_X] * bValue.u32[SIMD_X];
+        result.u32[SIMD_Y] = aValue.u32[SIMD_Y] * bValue.u32[SIMD_Y];
+        result.u32[SIMD_Z] = aValue.u32[SIMD_Z] * bValue.u32[SIMD_Z];
+        result.u32[SIMD_W] = aValue.u32[SIMD_W] * bValue.u32[SIMD_W];
 
         return result;
     }
@@ -306,10 +306,10 @@ namespace Js
 
         count = count & SIMDUtils::SIMDGetShiftAmountMask(4);
 
-        result.i32[SIMD_X] = value.i32[SIMD_X] << count;
-        result.i32[SIMD_Y] = value.i32[SIMD_Y] << count;
-        result.i32[SIMD_Z] = value.i32[SIMD_Z] << count;
-        result.i32[SIMD_W] = value.i32[SIMD_W] << count;
+        result.u32[SIMD_X] = value.u32[SIMD_X] << count;
+        result.u32[SIMD_Y] = value.u32[SIMD_Y] << count;
+        result.u32[SIMD_Z] = value.u32[SIMD_Z] << count;
+        result.u32[SIMD_W] = value.u32[SIMD_W] << count;
 
         return result;
     }

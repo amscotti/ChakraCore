@@ -96,6 +96,23 @@ HELPERCALLCHK(Op_Rem_Double, Js::NumberUtilities::Modulus, AttrCanNotBeReentrant
 #ifdef ENABLE_WASM
 HELPERCALLCHK(Op_CheckWasmSignature, Js::WebAssembly::CheckSignature, AttrCanThrow | AttrCanNotBeReentrant)
 HELPERCALLCHK(Op_GrowWasmMemory, Js::WebAssemblyMemory::GrowHelper, AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmMemoryCopy, Js::WebAssemblyMemory::MemoryCopyHelper, AttrCanThrow | AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmMemoryFill, Js::WebAssemblyMemory::MemoryFillHelper, AttrCanThrow | AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmMemoryInit, Js::WebAssemblyInstanceState::MemoryInitHelper, AttrCanThrow | AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmDataDrop, Js::WebAssemblyInstanceState::DataDropHelper, AttrCanThrow | AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmTableInit, Js::WebAssemblyInstanceState::TableInitHelper, AttrCanThrow | AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmElemDrop, Js::WebAssemblyInstanceState::ElemDropHelper, AttrCanThrow | AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmTableCopy, Js::WebAssemblyInstanceState::TableCopyHelper, AttrCanThrow | AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmTableGet, Js::WebAssemblyInstanceState::TableGetHelper, AttrCanThrow | AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmTableSet, Js::WebAssemblyInstanceState::TableSetHelper, AttrCanThrow | AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmTableSize, Js::WebAssemblyInstanceState::TableSizeHelper, AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmTableGrow, Js::WebAssemblyInstanceState::TableGrowHelper, AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmTableFill, Js::WebAssemblyInstanceState::TableFillHelper, AttrCanThrow | AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmFromVarFuncRef, Js::WebAssembly::FromVarFuncRefHelper, AttrCanThrow | AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmFromVarExternRef, Js::WebAssembly::FromVarExternRefHelper, AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmRefToVar, Js::WebAssembly::RefToVarHelper, AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmInt64ToBigInt, Js::WebAssembly::Int64ToBigIntHelper, AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmBigIntToInt64, Js::WebAssembly::BigIntToInt64Helper, AttrCanThrow)
 HELPERCALLCHK(Op_GetAsmJsEntryPoint, Js::AsmJsGetEntryPoint, AttrCanNotBeReentrant)
 #if DBG
 HELPERCALLCHK(Op_WasmMemoryTraceWrite, Js::WebAssemblyMemory::TraceMemWrite, AttrCanNotBeReentrant)
@@ -398,6 +415,9 @@ HELPERCALL(Simd128TruncateI2, (void(*)(SIMDValue*, SIMDValue*))&Js::SIMDInt64x2O
 HELPERCALL(Simd128TruncateU2, (void(*)(SIMDValue*, SIMDValue*))&Js::SIMDInt64x2Operation::OpTrunc<uint64>, AttrCanThrow | AttrCanNotBeReentrant)
 HELPERCALL(Simd128ConvertSD2, (void(*)(SIMDValue*, SIMDValue*))&Js::SIMDFloat64x2Operation::OpConv<int64>, AttrCanNotBeReentrant)
 HELPERCALL(Simd128ConvertUD2, (void(*)(SIMDValue*, SIMDValue*))&Js::SIMDFloat64x2Operation::OpConv<uint64>, AttrCanNotBeReentrant)
+HELPERCALL(WasmSimdUnary, Js::WasmSimdOperation::JitUnary, AttrCanNotBeReentrant)
+HELPERCALL(WasmSimdBinary, Js::WasmSimdOperation::JitBinary, AttrCanNotBeReentrant)
+HELPERCALL(WasmSimdIntResult, Js::WasmSimdOperation::JitIntResult, AttrCanNotBeReentrant)
 #endif
 
 HELPERCALL(Op_TryCatch, nullptr, AttrCanNotBeReentrant)

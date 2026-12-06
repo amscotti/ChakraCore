@@ -1,16 +1,18 @@
 # libChakraNodeApi exports (generated) -- do not edit by hand.
 # Regenerate: python3 tools/build/gen_nodeapi_exports.py
 # Sources: doc/node-api-inventory.md (155 at NAPI_VERSION=10)
-#   + private host API (plan §3.2): chakra_nodeapi_create_env /
-#     chakra_nodeapi_destroy_env, chakra_nodeapi_set_module_api_version,
-#     plus 3 N4.1 pending-module helpers (6 host symbols).
-# Full coverage: 155 napi_*/node_api_* + 6 host = 161 symbols.
+#   + public host API (include/nodeapi/chakra_nodeapi_host.h):
+#     chakra_nodeapi_create_env, chakra_nodeapi_destroy_env,
+#     chakra_nodeapi_drain_finalizers, chakra_nodeapi_set_module_api_version,
+#     plus 3 pending-module helpers (7 host symbols).
+# Full coverage: 155 napi_*/node_api_* + 7 host = 162 symbols.
 # Format: one symbol per line, plain C name (no Mach-O leading
 # underscore). check-nodeapi compares nm -gU T symbols,
 # normalized by stripping one leading underscore on Mach-O.
 
 chakra_nodeapi_create_env
 chakra_nodeapi_destroy_env
+chakra_nodeapi_drain_finalizers
 chakra_nodeapi_get_pending_module
 chakra_nodeapi_pending_module_count
 chakra_nodeapi_run_pending_registrations
