@@ -118,6 +118,14 @@ test "all Phase-4 TUs, u8a_codec, 7 MASM files, 16 NodeApi TUs, and bin targets 
         "lib/Runtime/Library/JavascriptIteratorZip.cpp",
         "lib/Runtime/Library/JavascriptIteratorChunking.cpp",
         "lib/Runtime/Library/CustomExternalIterator.cpp",
+        "lib/Runtime/Library/TemporalCalendar.cpp",
+        "lib/Runtime/Library/TemporalDuration.cpp",
+        "lib/Runtime/Library/TemporalInstant.cpp",
+        "lib/Runtime/Library/TemporalPlainDate.cpp",
+        "lib/Runtime/Library/TemporalPlainDateTime.cpp",
+        "lib/Runtime/Library/TemporalZonedDateTime.cpp",
+        "lib/Runtime/Library/TemporalPlainTime.cpp",
+        "lib/Runtime/Library/TemporalShared.cpp",
         // Windows-exact Wasm / wabt / PlatformAgnostic / Codec TUs
         "lib/WasmReader/WasmByteCodeGenerator.cpp",
         "lib/wabt/chakra/wabtapi.cc",
@@ -431,7 +439,7 @@ test "strict extensions, no jserr.gen in groups, and exact non-overlapping TU co
     try std.testing.expectEqual(@as(usize, 0), tables.ch_group.c.len + tables.ch_group.asm_files.len);
     try std.testing.expectEqual(@as(usize, 0), tables.gcstress_group.c.len + tables.gcstress_group.asm_files.len);
 
-    try std.testing.expectEqual(@as(usize, 587), engine_cxx);
+    try std.testing.expectEqual(@as(usize, 595), engine_cxx);
     try std.testing.expectEqual(@as(usize, 1), engine_c);
     try std.testing.expectEqual(@as(usize, 7), engine_asm);
     try std.testing.expectEqual(@as(usize, 3), tables.dll_group.cxx.len);
@@ -441,8 +449,8 @@ test "strict extensions, no jserr.gen in groups, and exact non-overlapping TU co
 
     const engine_bin_total = engine_cxx + engine_c + engine_asm +
         tables.dll_group.cxx.len + tables.ch_group.cxx.len + tables.gcstress_group.cxx.len;
-    try std.testing.expectEqual(@as(usize, 611), engine_bin_total);
-    try std.testing.expectEqual(@as(usize, 611 + 1 + 16), files.len);
+    try std.testing.expectEqual(@as(usize, 619), engine_bin_total);
+    try std.testing.expectEqual(@as(usize, 619 + 1 + 16), files.len);
 
     const win_src = @embedFile("build/windows.zig");
     try std.testing.expect(std.mem.indexOf(u8, win_src, "ch_link.addFileArg(common_codex_lib);") != null);

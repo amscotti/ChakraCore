@@ -116,6 +116,7 @@ var controllerObj = (function () {
             "String",
             "Symbol",
             "SyntaxError",
+            "Temporal",
             "TypeError",
             "Uint16Array",
             "Uint32Array",

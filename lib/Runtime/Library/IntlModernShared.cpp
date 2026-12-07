@@ -1895,19 +1895,13 @@ namespace Js
         } // namespace
 
         IntlModernState::IntlModernState(IntlModernKind kind) :
-            magic(&gIntlModernStateSentinel),
-            kind(kind)
+            HiddenObjectState(&gIntlModernStateSentinel, HiddenObjectStateDomain::IntlModern, static_cast<uint8>(kind))
         {
         }
 
         bool IntlModernState::IsValidState() const
         {
-            return magic == &gIntlModernStateSentinel;
-        }
-
-        void IntlModernState::InvalidateMagic()
-        {
-            magic = nullptr;
+            return MatchesDomain(&gIntlModernStateSentinel, HiddenObjectStateDomain::IntlModern);
         }
 
         bool SetState(DynamicObject* obj, IntlModernState* state)
@@ -1930,39 +1924,17 @@ namespace Js
             {
                 obj = DynamicObject::TryVarToBaseDynamicObject(val);
             }
-            if (obj == nullptr)
+
+            HiddenObjectState* baseState = TryGetHiddenObjectState(
+                obj,
+                &gIntlModernStateSentinel,
+                HiddenObjectStateDomain::IntlModern);
+            if (baseState == nullptr || baseState->GetRawKind() != static_cast<uint8>(kind))
             {
                 return nullptr;
             }
 
-            Var hidden = nullptr;
-            if (!obj->GetInternalProperty(obj, InternalPropertyIds::HiddenObject, &hidden, nullptr, obj->GetScriptContext()) ||
-                hidden == nullptr ||
-                TaggedInt::Is(hidden) ||
-#if FLOATVAR
-                JavascriptNumber::Is_NoTaggedIntCheck(hidden) ||
-#endif
-                VirtualTableInfo<DynamicObject>::HasVirtualTable(hidden)
-#if !defined(USED_IN_STATIC_LIB)
-                || VirtualTableInfo<CrossSiteObject<DynamicObject>>::HasVirtualTable(hidden)
-#endif
-                )
-            {
-                return nullptr;
-            }
-
-            if ((reinterpret_cast<uintptr_t>(hidden) & (sizeof(void*) - 1)) != 0)
-            {
-                return nullptr;
-            }
-
-            IntlModernState* state = reinterpret_cast<IntlModernState*>(hidden);
-            if (!state->IsValidState() || state->GetKind() != kind)
-            {
-                return nullptr;
-            }
-
-            return state;
+            return static_cast<IntlModernState*>(baseState);
         }
 
         class IntlBoundState : public IntlModernState

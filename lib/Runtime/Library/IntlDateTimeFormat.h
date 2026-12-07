@@ -48,6 +48,31 @@ namespace Js
             DateTimeDefaults defaults,
             ScriptContext* scriptContext);
 
+        enum class TemporalFormatKind : uint8
+        {
+            Instant = 0,
+            PlainDate = 1,
+            PlainTime = 2,
+            PlainDateTime = 3,
+            PlainYearMonth = 4,
+            PlainMonthDay = 5,
+            ZonedDateTime = 6
+        };
+
+        struct TemporalFormatInput
+        {
+            TemporalFormatKind kind;
+            double epochMs;
+            const char* calendarId; // Static canonical ASCII calendar ID ("iso8601", ...), or nullptr.
+            char timeZoneId[128];   // Self-contained ASCII timezone ID for ZonedDateTime, else empty.
+        };
+
+        static JavascriptString* FormatTemporalToLocaleString(
+            const TemporalFormatInput& input,
+            Var locales,
+            Var options,
+            ScriptContext* scriptContext);
+
         static Var EntryNewInstance(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntrySupportedLocalesOf(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryGetFormat(RecyclableObject* function, CallInfo callInfo, ...);

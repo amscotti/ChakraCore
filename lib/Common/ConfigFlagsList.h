@@ -681,6 +681,7 @@ PHASE(All)
 #define DEFAULT_CONFIG_ESOptionalChaining      (true)
 #define DEFAULT_CONFIG_ESLogicalAssignment     (true)
 #define DEFAULT_CONFIG_ESIteratorHelpers       (true)
+#define DEFAULT_CONFIG_ESTemporal              (true)
 #define DEFAULT_CONFIG_ESGlobalThis            (true)
 
 // Jitting generator functions is not functional on ARM
@@ -1218,6 +1219,9 @@ FLAGR(Boolean, ESLogicalAssignment, "Enable logical assignment operators", DEFAU
 
 // ES Iterator helpers support (Iterator global, Iterator.from, Iterator.prototype methods)
 FLAGR(Boolean, ESIteratorHelpers, "Enable Iterator helpers", DEFAULT_CONFIG_ESIteratorHelpers)
+
+// ES2026 Temporal support (Temporal global, Date.prototype.toTemporalInstant)
+FLAGR(Boolean, ESTemporal, "Enable ES2026 Temporal", DEFAULT_CONFIG_ESTemporal)
 
 // ES Hashbang support for interpreter directive syntax
 FLAGR(Boolean, ESHashbang, "Enable Hashbang syntax", DEFAULT_CONFIG_ESHashbang)

@@ -183,6 +183,7 @@ namespace Js
         friend class IntlEnumeration;
         friend class IntlDurationFormat;
 #endif
+        friend class TemporalBuiltIns;
 #ifdef ENABLE_JS_BUILTINS
         friend class JsBuiltInEngineInterfaceExtensionObject;
 #endif
@@ -478,6 +479,15 @@ namespace Js
         Field(DynamicObject*) intlDateTimeFormatPrototype;
         Field(JavascriptSymbol*) intlFallbackSymbol;
 #endif
+        Field(DynamicObject*) temporalObject;
+        Field(DynamicObject*) temporalInstantPrototype;
+        Field(DynamicObject*) temporalDurationPrototype;
+        Field(DynamicObject*) temporalPlainTimePrototype;
+        Field(DynamicObject*) temporalPlainDatePrototype;
+        Field(DynamicObject*) temporalPlainYearMonthPrototype;
+        Field(DynamicObject*) temporalPlainMonthDayPrototype;
+        Field(DynamicObject*) temporalPlainDateTimePrototype;
+        Field(DynamicObject*) temporalZonedDateTimePrototype;
         Field(DynamicObject*) atomicsObject;
 
         Field(DynamicObject*) webAssemblyCompileErrorPrototype;
@@ -714,6 +724,15 @@ namespace Js
             intlDateTimeFormatPrototype(nullptr),
             intlFallbackSymbol(nullptr),
 #endif
+            temporalObject(nullptr),
+            temporalInstantPrototype(nullptr),
+            temporalDurationPrototype(nullptr),
+            temporalPlainTimePrototype(nullptr),
+            temporalPlainDatePrototype(nullptr),
+            temporalPlainYearMonthPrototype(nullptr),
+            temporalPlainMonthDayPrototype(nullptr),
+            temporalPlainDateTimePrototype(nullptr),
+            temporalZonedDateTimePrototype(nullptr),
             typesWithOnlyWritablePropertyProtoChain(recycler),
             typesWithNoSpecialPropertyProtoChain(recycler)
         {
@@ -832,6 +851,24 @@ namespace Js
         void InitializeIntlForNumberPrototype();
         void InitializeIntlForBigIntPrototype();
 #endif
+        void EnsureTemporalObjectReady();
+        DynamicObject* GetTemporalObject() const { return temporalObject; }
+        DynamicObject* GetTemporalInstantPrototype() const { return temporalInstantPrototype; }
+        void SetTemporalInstantPrototype(DynamicObject* proto) { temporalInstantPrototype = proto; }
+        DynamicObject* GetTemporalDurationPrototype() const { return temporalDurationPrototype; }
+        void SetTemporalDurationPrototype(DynamicObject* proto) { temporalDurationPrototype = proto; }
+        DynamicObject* GetTemporalPlainTimePrototype() const { return temporalPlainTimePrototype; }
+        void SetTemporalPlainTimePrototype(DynamicObject* proto) { temporalPlainTimePrototype = proto; }
+        DynamicObject* GetTemporalPlainDatePrototype() const { return temporalPlainDatePrototype; }
+        void SetTemporalPlainDatePrototype(DynamicObject* proto) { temporalPlainDatePrototype = proto; }
+        DynamicObject* GetTemporalPlainYearMonthPrototype() const { return temporalPlainYearMonthPrototype; }
+        void SetTemporalPlainYearMonthPrototype(DynamicObject* proto) { temporalPlainYearMonthPrototype = proto; }
+        DynamicObject* GetTemporalPlainMonthDayPrototype() const { return temporalPlainMonthDayPrototype; }
+        void SetTemporalPlainMonthDayPrototype(DynamicObject* proto) { temporalPlainMonthDayPrototype = proto; }
+        DynamicObject* GetTemporalPlainDateTimePrototype() const { return temporalPlainDateTimePrototype; }
+        void SetTemporalPlainDateTimePrototype(DynamicObject* proto) { temporalPlainDateTimePrototype = proto; }
+        DynamicObject* GetTemporalZonedDateTimePrototype() const { return temporalZonedDateTimePrototype; }
+        void SetTemporalZonedDateTimePrototype(DynamicObject* proto) { temporalZonedDateTimePrototype = proto; }
 
 #ifdef ENABLE_JS_BUILTINS
         void EnsureArrayBuiltInsAreReady();
@@ -1532,6 +1569,7 @@ namespace Js
 #ifdef ENABLE_INTL_OBJECT
         static bool __cdecl InitializeIntlObject(DynamicObject* IntlEngineObject, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode);
 #endif
+        static bool __cdecl InitializeTemporalObject(DynamicObject* temporalObject, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode);
 
         static bool __cdecl JavascriptLibrary::InitializeAsyncIteratorPrototype(DynamicObject* asyncIteratorPrototype, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode);
         static bool __cdecl InitializeIteratorPrototype(DynamicObject* iteratorPrototype, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode);

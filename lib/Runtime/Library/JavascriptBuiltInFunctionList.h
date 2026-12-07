@@ -764,4 +764,6 @@ BUILTIN(JavascriptAsyncDisposableStack, DisposeAsync, EntryDisposeAsync, Functio
 BUILTIN(JavascriptAsyncDisposableStack, Move, EntryMove, FunctionInfo::ErrorOnNew)
 BUILTIN(JavascriptAsyncDisposableStack, GetterDisposed, EntryGetterDisposed, FunctionInfo::ErrorOnNew)
 
+BUILTIN(JavascriptDate, ToTemporalInstant, EntryToTemporalInstant, FunctionInfo::ErrorOnNew)
+
 #undef BUILTIN_TEMPLATE

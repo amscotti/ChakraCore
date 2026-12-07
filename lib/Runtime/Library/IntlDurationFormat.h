@@ -7,6 +7,11 @@
 namespace Js
 {
 #ifdef INTL_ICU
+    namespace Temporal
+    {
+        struct ParsedDurationRecord;
+    }
+
     class IntlDurationFormat
     {
     public:
@@ -21,6 +26,12 @@ namespace Js
         };
 
         static void Initialize(JavascriptLibrary* library, DynamicObject* intlObject);
+
+        static JavascriptString* FormatDurationRecord(
+            const Temporal::ParsedDurationRecord& duration,
+            Var locales,
+            Var options,
+            ScriptContext* scriptContext);
 
         static Var EntryNewInstance(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntrySupportedLocalesOf(RecyclableObject* function, CallInfo callInfo, ...);

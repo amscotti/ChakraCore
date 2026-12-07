@@ -79,8 +79,8 @@ for sanitizer lanes):
      to their lib/ sources; on shared profiles, bin/ and lib/ .so copies
      identical; on debug-static, no .so and no singular archives, plus
      required JsRT symbols defined in libChakraCoreStatic.a; archives
-     present with parameterized member counts (base static 686
-     (685 static_order C/C++/ASM TUs + u8a_codec.o) minus 91 when
+     present with parameterized member counts (base static 694
+     (693 static_order C/C++/ASM TUs + u8a_codec.o) minus 91 when
      --no-jit and minus 37 on release-shared; Pal 90, Codex 1,
      PlatformAgnostic 11 on shared profiles; `ar t`), and
      libChakraCoreStatic.a contains u8a_codec.o.
@@ -137,7 +137,7 @@ SANITIZE_BASE_PROFILES = ("test", "debug-static")
 DEFAULT_ICU_MAJOR = "74"
 BACKEND_TU_COUNT = 91
 WABT_TU_COUNT = 37
-STATIC_ARCHIVE_BASE = 686
+STATIC_ARCHIVE_BASE = 694
 
 WANT_SONAME = "libChakraCore.so"
 WANT_NODEAPI_SONAME = "libChakraNodeApi.so"
@@ -206,8 +206,8 @@ ALL_SANITIZER_SYM_PREFIXES = (
 )
 WANT_WABT_SHA256 = "4d365a89ec93f99a52137a5db99446514892cf928b2ff4a824ca997a271749d9"
 WANT_MEMBERS = {
-    # 685 static_order C/C++/ASM TUs + 1 u8a_codec.o = 686 members
-    # (tables_linux.zig compiles 700 C/C++/ASM TUs + u8a_codec.zig).
+    # 693 static_order C/C++/ASM TUs + 1 u8a_codec.o = 694 members
+    # (tables_linux.zig compiles 708 C/C++/ASM TUs + u8a_codec.zig).
     "lib/libChakraCoreStatic.a": STATIC_ARCHIVE_BASE,
     "lib/libChakra.Pal.Singular.a": 90,
     "lib/libChakra.Common.Codex.Singular.a": 1,
@@ -1125,25 +1125,25 @@ def self_test():
                       and not validate_icu_major("abc"))
 
         # Archive member parameterization across profiles and --no-jit.
-        bad += report("test JIT expects 686 static + 3 singular archives",
+        bad += report("test JIT expects 694 static + 3 singular archives",
                       expected_archive_members("test", jit=True) == WANT_MEMBERS)
-        bad += report("test --no-jit expects 595 static + 3 singular",
+        bad += report("test --no-jit expects 603 static + 3 singular",
                       expected_archive_members("test", jit=False)[
-                          "lib/libChakraCoreStatic.a"] == 595
+                          "lib/libChakraCoreStatic.a"] == 603
                       and len(expected_archive_members("test", jit=False)) == 4)
-        bad += report("release-shared JIT expects 649 static + 3 singular",
+        bad += report("release-shared JIT expects 657 static + 3 singular",
                       expected_archive_members("release-shared", jit=True)[
-                          "lib/libChakraCoreStatic.a"] == 649
+                          "lib/libChakraCoreStatic.a"] == 657
                       and len(expected_archive_members("release-shared", jit=True)) == 4)
-        bad += report("release-shared --no-jit expects 558 static",
+        bad += report("release-shared --no-jit expects 566 static",
                       expected_archive_members("release-shared", jit=False)[
-                          "lib/libChakraCoreStatic.a"] == 558)
-        bad += report("debug-static JIT expects 686 static, no singulars",
+                          "lib/libChakraCoreStatic.a"] == 566)
+        bad += report("debug-static JIT expects 694 static, no singulars",
                       expected_archive_members("debug-static", jit=True)
-                      == {"lib/libChakraCoreStatic.a": 686})
-        bad += report("debug-static --no-jit expects 595 static, no singulars",
+                      == {"lib/libChakraCoreStatic.a": 694})
+        bad += report("debug-static --no-jit expects 603 static, no singulars",
                       expected_archive_members("debug-static", jit=False)
-                      == {"lib/libChakraCoreStatic.a": 595})
+                      == {"lib/libChakraCoreStatic.a": 603})
 
         # Static no-so & self-contained controls.
         static_dir = os.path.join(tmp, "static-clean")
@@ -1230,11 +1230,11 @@ def self_test():
                           resolve_profile(base_san)
                           == ("debug-static", mode, base_san))
             bad += report("expected_archive_members(%s, jit=False) uses test counts" % sname,
-                          expected_archive_members(sname, jit=False)["lib/libChakraCoreStatic.a"] == 595
+                          expected_archive_members(sname, jit=False)["lib/libChakraCoreStatic.a"] == 603
                           and len(expected_archive_members(sname, jit=False)) == 4)
             bad += report("expected_archive_members(%s, jit=False) uses static counts" % base_san,
                           expected_archive_members(base_san, jit=False)
-                          == {"lib/libChakraCoreStatic.a": 595})
+                          == {"lib/libChakraCoreStatic.a": 603})
 
         bad += report("resolve_profile(test, none) -> (test, None, test)",
                       resolve_profile("test", "none") == ("test", None, "test"))

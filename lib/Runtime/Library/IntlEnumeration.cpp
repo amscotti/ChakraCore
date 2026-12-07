@@ -743,7 +743,13 @@ namespace Js
                     {
                         continue;
                     }
-                    if (strcmp(tzBuf, "Etc/Unknown") == 0 || strcmp(tzBuf, "Factory") == 0)
+                    if (strcmp(tzBuf, "Etc/Unknown") == 0 ||
+                        strcmp(tzBuf, "Factory") == 0 ||
+                        strncmp(tzBuf, "SystemV/", 8) == 0 ||
+                        strcmp(tzBuf, "CST6CDT") == 0 ||
+                        strcmp(tzBuf, "EST5EDT") == 0 ||
+                        strcmp(tzBuf, "MST7MDT") == 0 ||
+                        strcmp(tzBuf, "PST8PDT") == 0)
                     {
                         continue;
                     }

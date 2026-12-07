@@ -33,6 +33,7 @@
 #ifdef INTL_ICU
 #include "Library/IntlModernShared.h"
 #endif
+#include "Library/TemporalShared.h"
 
 namespace Js
 {
@@ -239,6 +240,11 @@ namespace Js
                 }
                 else
 #endif
+                if (const char16* temporalName = Js::Temporal::TryGetDebuggerDisplayName(returnValue->calledFunction->GetFunctionInfo()))
+                {
+                    swprintf_s(finalName, RETURN_VALUE_MAX_NAME, _u("[%s returned]"), temporalName);
+                }
+                else
                 {
                     ENTER_PINNED_SCOPE(JavascriptString, displayName);
                     displayName = returnValue->calledFunction->GetDisplayName();

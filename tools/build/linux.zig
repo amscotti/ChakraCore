@@ -566,7 +566,7 @@ pub const all_groups = [_]*const tables.Group{
 };
 
 pub fn expectedCompileCount(profile: Profile, jit: bool) u32 {
-    var count: u32 = 700;
+    var count: u32 = 708;
     if (!jit) count -= 91;
     if (isReleaseProfile(profile)) count -= 37;
     if (isStaticProfile(profile)) count = count - 3 + @as(u32, @intCast(mac_tables.ch_static_extra_cxx.len));
@@ -593,12 +593,12 @@ test "linux group, define, and compile-count filtering across profiles" {
     try std.testing.expect(isExcludedStaticObj("lib/wabt/src/ast.cc", .release_shared, true));
     try std.testing.expect(!isExcludedStaticObj("lib/wabt/src/ast.cc", .debug_static, true));
 
-    try std.testing.expectEqual(@as(u32, 700), expectedCompileCount(.@"test", true));
-    try std.testing.expectEqual(@as(u32, 609), expectedCompileCount(.@"test", false));
-    try std.testing.expectEqual(@as(u32, 663), expectedCompileCount(.release_shared, true));
-    try std.testing.expectEqual(@as(u32, 572), expectedCompileCount(.release_shared, false));
-    try std.testing.expectEqual(@as(u32, 698), expectedCompileCount(.debug_static, true));
-    try std.testing.expectEqual(@as(u32, 607), expectedCompileCount(.debug_static, false));
+    try std.testing.expectEqual(@as(u32, 708), expectedCompileCount(.@"test", true));
+    try std.testing.expectEqual(@as(u32, 617), expectedCompileCount(.@"test", false));
+    try std.testing.expectEqual(@as(u32, 671), expectedCompileCount(.release_shared, true));
+    try std.testing.expectEqual(@as(u32, 580), expectedCompileCount(.release_shared, false));
+    try std.testing.expectEqual(@as(u32, 706), expectedCompileCount(.debug_static, true));
+    try std.testing.expectEqual(@as(u32, 615), expectedCompileCount(.debug_static, false));
 
     var seen: std.StringHashMap(void) = .init(std.testing.allocator);
     defer seen.deinit();

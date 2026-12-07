@@ -6,6 +6,7 @@
 #include "RuntimeLibraryPch.h"
 #include "Library/EngineInterfaceObject.h"
 #include "Library/IntlEngineInterfaceExtensionObject.h"
+#include "Library/TemporalInstant.h"
 #ifdef INTL_ICU
 #include "Library/IntlDateTimeFormat.h"
 #endif
@@ -1645,6 +1646,39 @@ namespace Js
 
         AssertMsg(args.Info.Count > 0, "Negative argument count");
         return JavascriptDate::ToString(date, scriptContext);
+    }
+
+    Var JavascriptDate::EntryToTemporalInstant(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        AUTO_TAG_NATIVE_LIBRARY_ENTRY(function, callInfo, _u("Date.prototype.toTemporalInstant"));
+
+        Assert(!(callInfo.Flags & CallFlags_New));
+
+        if (args.Info.Count == 0 || !VarIs<JavascriptDate>(args[0]))
+        {
+            Var result = nullptr;
+            if (TryInvokeRemotely(EntryToTemporalInstant, scriptContext, args, &result))
+            {
+                return result;
+            }
+            JavascriptError::ThrowTypeError(scriptContext, JSERR_This_NeedDate, _u("Date.prototype.toTemporalInstant"));
+        }
+        JavascriptDate* date = VarTo<JavascriptDate>(args[0]);
+        double tv = date->GetTime();
+        if (!NumberUtilities::IsFinite(tv))
+        {
+            JavascriptError::ThrowRangeError(scriptContext, JSERR_ArgumentOutOfRange, _u("Date.prototype.toTemporalInstant"));
+        }
+
+        // Date [[DateValue]] is already TimeClip'd to an integral number in [-8.64e15, +8.64e15].
+        int64 ms = static_cast<int64>(tv);
+        Temporal::Int128 epochNs = static_cast<Temporal::Int128>(ms) * static_cast<Temporal::Int128>(1000000);
+        scriptContext->GetLibrary()->EnsureTemporalObjectReady();
+        return Temporal::CreateInstant(epochNs, scriptContext);
     }
 
     BOOL JavascriptDate::TryInvokeRemotely(JavascriptMethod entryPoint, ScriptContext * scriptContext, Arguments & args, Var * result)

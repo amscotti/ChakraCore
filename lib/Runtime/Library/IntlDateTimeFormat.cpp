@@ -7,6 +7,9 @@
 #include "Library/IntlModernShared.h"
 #include "Library/IntlDateTimeFormat.h"
 #include "Library/JavascriptDate.h"
+#include "Library/TemporalInstant.h"
+#include "Library/TemporalPlainDate.h"
+#include "Library/TemporalZonedDateTime.h"
 #include <cmath>
 #include <limits>
 
@@ -17,11 +20,13 @@
 // Resource / creation call:   UDateFormat* from udat_open (eagerly created in EntryNewInstance ->
 //                             CreateDateTimeFormatState); lazy UDateIntervalFormat* from
 //                             udtitvfmt_open (created on first formatRange / formatRangeToParts in
-//                             EnsureRangeFormatter); transient stack-RAII ScopedUDateFormat in
-//                             FormatDate, plus transient ScopedUDateTimePatternGenerator,
-//                             ScopedUEnumeration, ScopedUNumberingSystem, ScopedULocaleDisplayNames,
-//                             ScopedUCalendar, ScopedUFieldPositionIterator,
-//                             ScopedUFormattedDateInterval, and ScopedUConstrainedFieldPosition.
+//                             EnsureRangeFormatter); transient stack-RAII ScopedUDateFormat and
+//                             ScopedUDateIntervalFormat in FormatDate, FormatTemporalToLocaleString,
+//                             and Temporal format/formatToParts/formatRange/formatRangeToParts,
+//                             plus transient ScopedUDateTimePatternGenerator, ScopedUEnumeration,
+//                             ScopedUNumberingSystem, ScopedULocaleDisplayNames, ScopedUCalendar,
+//                             ScopedUFieldPositionIterator, ScopedUFormattedDateInterval, and
+//                             ScopedUConstrainedFieldPosition.
 // Domain / allocator:         ICU library heap for all ICU handles; Recycler heap
 //                             (RecyclerNewWithBarrierFinalized) for IntlDateTimeFormatState
 //                             reachable via InternalPropertyIds::HiddenObject (referenced by bound
@@ -34,13 +39,16 @@
 //                             or via ScopedICUObject / guarded try-catch rollback on failure before
 //                             ownership transfer. All retained JS pointers (resolved option strings,
 //                             ICU locale/tz/skeleton strings, boundFormat) live in Field(...)
-//                             write-barrier slots; ICU pointers and POD fields live in
-//                             FieldNoBarrier(...).
+//                             write-barrier slots; ICU pointers and POD fields (including the
+//                             16-byte RequestedOptions struct) live in FieldNoBarrier(...).
+//                             Temporal formatting never mutates state->dateFormat or caches extra
+//                             persistent ICU handles on IntlDateTimeFormatState.
 // Logical / borrowed views:   No ICU handle, UFormattedValue const UChar* pointer, or raw scratch
 //                             buffer survives across user JS execution or GC allocation. All
-//                             user-visible coercions complete before ICU handle acquisition or use;
-//                             formatted UChar buffers are copied into Recycler JavascriptStrings
-//                             before RAII handles close.
+//                             Temporal state is copied into stack-local POD TemporalFormatInput
+//                             structs and all user-visible coercions complete before ICU handle
+//                             acquisition or use; formatted UChar buffers are copied into Recycler
+//                             JavascriptStrings before RAII handles close.
 // Owner / transfer point:     IntlDateTimeFormatState is the sole owner of its UDateFormat* and
 //                             lazily opened UDateIntervalFormat*. EntryNewInstance transfers the
 //                             UDateFormat* inside a try/catch around IntlDateTimeFormatState::New so
@@ -48,9 +56,9 @@
 // Borrow invalidation:        newTarget.prototype lookup, CanonicalizeLocaleList,
 //                             CoerceOptionsToObject, all 20 single-pass option reads,
 //                             OrdinaryHasInstanceWithoutSymbol, FallbackSymbol define/get, and
-//                             ToNumber coercions on date/startDate/endDate run strictly before
-//                             acquiring or invoking ICU handles. State validity is rechecked after
-//                             every user coercion.
+//                             ToDateTimeFormattable / ToNumber coercions on date/startDate/endDate
+//                             run strictly before acquiring or invoking ICU handles. State validity
+//                             is rechecked after every user coercion.
 // Thread / context:           Owning ScriptContext thread only; Dispose() is idempotent across GC
 //                             finalization and runtime shutdown.
 // Bounds / exhaustion:        Stack scratch buffers (256 UChars, 32 parts) grow explicitly with
@@ -59,8 +67,9 @@
 // Tests:                      test/Intl/DateTimeFormat.js, test/Intl/common.js,
 //                             test/Intl/IntlPlatform.js, test/Intl/IntlTaintingPreInitTests.js,
 //                             test/Intl/IntlReturnedValueTests.js,
-//                             test/DebuggerCommon/ES6_intl_simple_attach.js, and
-//                             test/intl402/{DateTimeFormat,Date,FallbackSymbol}/.
+//                             test/DebuggerCommon/ES6_intl_simple_attach.js,
+//                             test/Temporal/temporal_t6_intl_dtf.js, and
+//                             test/intl402/{DateTimeFormat,Date,FallbackSymbol,Temporal}/.
 
 namespace Js
 {
@@ -240,6 +249,181 @@ namespace Js
             }
         };
 
+        constexpr uint8 kReqFlagHasPrimary = 1u << 0;
+        constexpr uint8 kReqFlagHasStyle = 1u << 1;
+
+        // Compact 16-byte POD capture of raw user-requested options BEFORE legacy Date defaults
+        // are applied. Stored via FieldNoBarrier inside IntlDateTimeFormatState so Temporal
+        // formatting can synthesize exact per-type formats on demand without mutating state.
+        struct RequestedOptions
+        {
+            uint8 weekday;      // 0=none, 1=narrow, 2=short, 3=long
+            uint8 era;          // 0=none, 1=narrow, 2=short, 3=long
+            uint8 year;         // 0=none, 1=numeric, 2=2-digit
+            uint8 month;        // 0=none, 1=numeric, 2=2-digit, 3=narrow, 4=short, 5=long
+            uint8 day;          // 0=none, 1=numeric, 2=2-digit
+            uint8 dayPeriod;    // 0=none, 1=narrow, 2=short, 3=long
+            uint8 hour;         // 0=none, 1=numeric, 2=2-digit
+            uint8 minute;       // 0=none, 1=numeric, 2=2-digit
+            uint8 second;       // 0=none, 1=numeric, 2=2-digit
+            uint8 fsd;          // 0=none, 1..3
+            uint8 timeZoneName; // 0=none, 1=short, 2=long, 3=shortOffset, 4=longOffset, 5=shortGeneric, 6=longGeneric
+            uint8 dateStyle;    // 0=none, 1=full, 2=long, 3=medium, 4=short
+            uint8 timeStyle;    // 0=none, 1=full, 2=long, 3=medium, 4=short
+            uint8 hourCycle;    // 0=none, 1=h11, 2=h12, 3=h23, 4=h24
+            uint8 flags;        // kReqFlagHasPrimary | kReqFlagHasStyle
+            uint8 reserved;
+        };
+        static_assert(sizeof(RequestedOptions) == 16, "RequestedOptions must stay 16B POD");
+
+        uint8 EncodeNarrowShortLong(JavascriptString* s)
+        {
+            if (s == nullptr) return 0;
+            if (StringEqualsLiteral(s, _u("narrow"))) return 1;
+            if (StringEqualsLiteral(s, _u("short"))) return 2;
+            return 3;
+        }
+
+        uint8 EncodeNumericTwoDigit(JavascriptString* s)
+        {
+            if (s == nullptr) return 0;
+            return StringEqualsLiteral(s, _u("2-digit")) ? 2 : 1;
+        }
+
+        uint8 EncodeMonthOption(JavascriptString* s)
+        {
+            if (s == nullptr) return 0;
+            if (StringEqualsLiteral(s, _u("numeric"))) return 1;
+            if (StringEqualsLiteral(s, _u("2-digit"))) return 2;
+            if (StringEqualsLiteral(s, _u("narrow"))) return 3;
+            if (StringEqualsLiteral(s, _u("short"))) return 4;
+            return 5;
+        }
+
+        uint8 EncodeTimeZoneNameOption(JavascriptString* s)
+        {
+            if (s == nullptr) return 0;
+            if (StringEqualsLiteral(s, _u("short"))) return 1;
+            if (StringEqualsLiteral(s, _u("long"))) return 2;
+            if (StringEqualsLiteral(s, _u("shortOffset"))) return 3;
+            if (StringEqualsLiteral(s, _u("longOffset"))) return 4;
+            if (StringEqualsLiteral(s, _u("shortGeneric"))) return 5;
+            return 6;
+        }
+
+        uint8 EncodeStyleOption(JavascriptString* s)
+        {
+            if (s == nullptr) return 0;
+            if (StringEqualsLiteral(s, _u("full"))) return 1;
+            if (StringEqualsLiteral(s, _u("long"))) return 2;
+            if (StringEqualsLiteral(s, _u("medium"))) return 3;
+            return 4;
+        }
+
+        UDateFormatStyle DecodeIcuStyleCode(uint8 code)
+        {
+            switch (code)
+            {
+            case 1: return UDAT_FULL;
+            case 2: return UDAT_LONG;
+            case 3: return UDAT_MEDIUM;
+            case 4: return UDAT_SHORT;
+            default: return UDAT_NONE;
+            }
+        }
+
+        uint8 EncodeHourCycleCode(const char* hc)
+        {
+            if (hc == nullptr) return 0;
+            if (strcmp(hc, "h11") == 0) return 1;
+            if (strcmp(hc, "h12") == 0) return 2;
+            if (strcmp(hc, "h23") == 0) return 3;
+            if (strcmp(hc, "h24") == 0) return 4;
+            return 0;
+        }
+
+        const char* DecodeHourCycleCode(uint8 code)
+        {
+            switch (code)
+            {
+            case 1: return "h11";
+            case 2: return "h12";
+            case 3: return "h23";
+            case 4: return "h24";
+            default: return nullptr;
+            }
+        }
+
+        void BuildSkeletonFromRequested(
+            const RequestedOptions& opts,
+            UChar* skelBuf,
+            size_t skelCap,
+            size_t* outLen)
+        {
+            size_t skelLen = 0;
+            if (opts.weekday != 0)
+            {
+                size_t cnt = (opts.weekday == 1) ? 5 : ((opts.weekday == 3) ? 4 : 3);
+                AppendUCharRepeat(skelBuf, skelCap, &skelLen, 'E', cnt);
+            }
+            if (opts.era != 0)
+            {
+                size_t cnt = (opts.era == 1) ? 5 : ((opts.era == 3) ? 4 : 1);
+                AppendUCharRepeat(skelBuf, skelCap, &skelLen, 'G', cnt);
+            }
+            if (opts.year != 0)
+            {
+                AppendUCharRepeat(skelBuf, skelCap, &skelLen, 'y', (opts.year == 2) ? 2 : 1);
+            }
+            if (opts.month != 0)
+            {
+                size_t cnt = (opts.month == 1) ? 1 :
+                    ((opts.month == 2) ? 2 :
+                    ((opts.month == 4) ? 3 :
+                    ((opts.month == 5) ? 4 : 5)));
+                AppendUCharRepeat(skelBuf, skelCap, &skelLen, 'M', cnt);
+            }
+            if (opts.day != 0)
+            {
+                AppendUCharRepeat(skelBuf, skelCap, &skelLen, 'd', (opts.day == 2) ? 2 : 1);
+            }
+            if (opts.hour != 0)
+            {
+                AppendUCharRepeat(skelBuf, skelCap, &skelLen, 'j', (opts.hour == 2) ? 2 : 1);
+            }
+            if (opts.dayPeriod != 0)
+            {
+                size_t cnt = (opts.dayPeriod == 1) ? 5 : ((opts.dayPeriod == 3) ? 4 : 1);
+                AppendUCharRepeat(skelBuf, skelCap, &skelLen, 'B', cnt);
+            }
+            if (opts.minute != 0)
+            {
+                AppendUCharRepeat(skelBuf, skelCap, &skelLen, 'm', (opts.minute == 2) ? 2 : 1);
+            }
+            if (opts.second != 0)
+            {
+                AppendUCharRepeat(skelBuf, skelCap, &skelLen, 's', (opts.second == 2) ? 2 : 1);
+            }
+            if (opts.fsd > 0)
+            {
+                AppendUCharRepeat(skelBuf, skelCap, &skelLen, 'S', static_cast<size_t>(opts.fsd));
+            }
+            if (opts.timeZoneName != 0)
+            {
+                switch (opts.timeZoneName)
+                {
+                case 1: AppendUCharRepeat(skelBuf, skelCap, &skelLen, 'z', 1); break;
+                case 2: AppendUCharRepeat(skelBuf, skelCap, &skelLen, 'z', 4); break;
+                case 3: AppendUCharRepeat(skelBuf, skelCap, &skelLen, 'O', 1); break;
+                case 4: AppendUCharRepeat(skelBuf, skelCap, &skelLen, 'O', 4); break;
+                case 5: AppendUCharRepeat(skelBuf, skelCap, &skelLen, 'v', 1); break;
+                default: AppendUCharRepeat(skelBuf, skelCap, &skelLen, 'v', 4); break;
+                }
+            }
+            skelBuf[skelLen] = 0;
+            *outLen = skelLen;
+        }
+
         class IntlDateTimeFormatState : public IntlModern::IntlModernState
         {
         private:
@@ -267,6 +451,7 @@ namespace Js
             Field(JavascriptString*) intervalSkeletonStr;
             Field(RuntimeFunction*) boundFormat;
             FieldNoBarrier(int32) fractionalSecondDigits;
+            FieldNoBarrier(RequestedOptions) requested;
 
         public:
             IntlDateTimeFormatState(
@@ -291,7 +476,8 @@ namespace Js
                 JavascriptString* timeStyle,
                 JavascriptString* icuLocaleStr,
                 JavascriptString* icuTimeZoneStr,
-                JavascriptString* intervalSkeletonStr) :
+                JavascriptString* intervalSkeletonStr,
+                const RequestedOptions& requested) :
                 IntlModern::IntlModernState(IntlModern::IntlModernKind::DateTimeFormat),
                 dateFormat(dateFormat),
                 rangeFormatter(nullptr),
@@ -316,7 +502,8 @@ namespace Js
                 icuTimeZoneStr(icuTimeZoneStr),
                 intervalSkeletonStr(intervalSkeletonStr),
                 boundFormat(nullptr),
-                fractionalSecondDigits(fractionalSecondDigits)
+                fractionalSecondDigits(fractionalSecondDigits),
+                requested(requested)
             {
             }
 
@@ -343,7 +530,8 @@ namespace Js
                 JavascriptString* timeStyle,
                 JavascriptString* icuLocaleStr,
                 JavascriptString* icuTimeZoneStr,
-                JavascriptString* intervalSkeletonStr)
+                JavascriptString* intervalSkeletonStr,
+                const RequestedOptions& requested)
             {
                 return RecyclerNewWithBarrierFinalized(
                     recycler,
@@ -369,7 +557,8 @@ namespace Js
                     timeStyle,
                     icuLocaleStr,
                     icuTimeZoneStr,
-                    intervalSkeletonStr);
+                    intervalSkeletonStr,
+                    requested);
             }
 
             UDateFormat* GetDateFormat() const { return dateFormat; }
@@ -391,6 +580,7 @@ namespace Js
             JavascriptString* GetMinute() const { return minute; }
             JavascriptString* GetSecond() const { return second; }
             int32 GetFractionalSecondDigits() const { return fractionalSecondDigits; }
+            const RequestedOptions& GetRequestedOptions() const { return requested; }
             JavascriptString* GetTimeZoneName() const { return timeZoneName; }
             JavascriptString* GetDateStyle() const { return dateStyle; }
             JavascriptString* GetTimeStyle() const { return timeStyle; }
@@ -1034,7 +1224,7 @@ namespace Js
             if (U_SUCCESS(status) && calType != nullptr &&
                 (strcmp(calType, "gregorian") == 0 || strcmp(calType, "iso8601") == 0))
             {
-                ucal_setGregorianChange(cal, -8.64e15, &status);
+                ucal_setGregorianChange(cal, -std::numeric_limits<double>::max(), &status);
                 if (ICU_FAILURE(status))
                 {
                     ThrowIcuFailure(scriptContext, status);
@@ -1072,6 +1262,7 @@ namespace Js
             bool useStyle;
             UDateFormatStyle uDateStyle;
             UDateFormatStyle uTimeStyle;
+            RequestedOptions requested;
 
             ResolvedDateTimeConfig() :
                 locale(nullptr),
@@ -1096,7 +1287,8 @@ namespace Js
                 patternLen(0),
                 useStyle(false),
                 uDateStyle(UDAT_NONE),
-                uTimeStyle(UDAT_NONE)
+                uTimeStyle(UDAT_NONE),
+                requested{}
             {
                 icuLocale[0] = '\0';
                 icuTimeZone[0] = '\0';
@@ -1290,14 +1482,16 @@ namespace Js
         }
 
         // Implements ECMA-402 CreateDateTimeFormat option resolution (single-pass order).
-        // Returns an open owned UDateFormat* (caller transfers to state or ScopedUDateFormat).
+        // Returns an open owned UDateFormat* when openFormatter is true, or nullptr when false.
         UDateFormat* ResolveDateTimeFormatConfig(
             Var localesArg,
             Var optionsArg,
             IntlDateTimeFormat::DateTimeRequired required,
             IntlDateTimeFormat::DateTimeDefaults defaults,
             ScriptContext* scriptContext,
-            ResolvedDateTimeConfig* cfg)
+            ResolvedDateTimeConfig* cfg,
+            const char* forcedTimeZone = nullptr,
+            bool openFormatter = true)
         {
             Assert(scriptContext != nullptr && cfg != nullptr);
 
@@ -1603,7 +1797,34 @@ namespace Js
             Var tzVar = (options != nullptr)
                 ? JavascriptOperators::GetPropertyNoCache(options, PropertyIds::timeZone, scriptContext)
                 : scriptContext->GetLibrary()->GetUndefined();
-            if (JavascriptOperators::IsUndefined(tzVar))
+            if (forcedTimeZone != nullptr)
+            {
+                if (!JavascriptOperators::IsUndefined(tzVar))
+                {
+                    JavascriptError::ThrowTypeError(
+                        scriptContext,
+                        JSERR_FunctionArgument_Invalid,
+                        _u("Temporal.ZonedDateTime.prototype.toLocaleString: timeZone option is not allowed"));
+                }
+                size_t ftzLen = strlen(forcedTimeZone);
+                if (!TryParseOffsetTimeZone(
+                        forcedTimeZone, ftzLen, resolvedTz, sizeof(resolvedTz), icuTz, sizeof(icuTz)))
+                {
+                    char primaryTz[128] = { 0 };
+                    Temporal::CanonicalizePrimaryTimeZoneId(forcedTimeZone, primaryTz, sizeof(primaryTz), scriptContext);
+                    size_t pLen = strlen(primaryTz);
+                    if (pLen > 0 && pLen < sizeof(resolvedTz))
+                    {
+                        js_memcpy_s(resolvedTz, sizeof(resolvedTz), primaryTz, pLen + 1);
+                    }
+                    else
+                    {
+                        js_memcpy_s(resolvedTz, sizeof(resolvedTz), forcedTimeZone, ftzLen + 1);
+                    }
+                    ResolveIcuTimeZoneId(resolvedTz, icuTz, sizeof(icuTz), scriptContext);
+                }
+            }
+            else if (JavascriptOperators::IsUndefined(tzVar))
             {
                 GetDefaultTimeZone(resolvedTz, sizeof(resolvedTz), scriptContext);
                 js_memcpy_s(icuTz, sizeof(icuTz), resolvedTz, strlen(resolvedTz) + 1);
@@ -1677,6 +1898,32 @@ namespace Js
                 reqHour != nullptr || reqMinute != nullptr || reqSecond != nullptr ||
                 reqFsd != 0 || reqTimeZoneName != nullptr;
 
+            // Only the 9 primary date/time components suppress defaults; era and timeZoneName
+            // still conflict with dateStyle/timeStyle above, but alone do not suppress defaults.
+            bool hasExplicitPrimaryComponent =
+                reqWeekday != nullptr || reqYear != nullptr || reqMonth != nullptr ||
+                reqDay != nullptr || reqDayPeriod != nullptr || reqHour != nullptr ||
+                reqMinute != nullptr || reqSecond != nullptr || reqFsd != 0;
+
+            // Capture raw requested options BEFORE legacy Date defaults mutate reqYear..reqSecond.
+            cfg->requested.weekday = EncodeNarrowShortLong(reqWeekday);
+            cfg->requested.era = EncodeNarrowShortLong(reqEra);
+            cfg->requested.year = EncodeNumericTwoDigit(reqYear);
+            cfg->requested.month = EncodeMonthOption(reqMonth);
+            cfg->requested.day = EncodeNumericTwoDigit(reqDay);
+            cfg->requested.dayPeriod = EncodeNarrowShortLong(reqDayPeriod);
+            cfg->requested.hour = EncodeNumericTwoDigit(reqHour);
+            cfg->requested.minute = EncodeNumericTwoDigit(reqMinute);
+            cfg->requested.second = EncodeNumericTwoDigit(reqSecond);
+            cfg->requested.fsd = static_cast<uint8>(reqFsd);
+            cfg->requested.timeZoneName = EncodeTimeZoneNameOption(reqTimeZoneName);
+            cfg->requested.dateStyle = EncodeStyleOption(reqDateStyle);
+            cfg->requested.timeStyle = EncodeStyleOption(reqTimeStyle);
+            cfg->requested.flags =
+                (hasExplicitPrimaryComponent ? kReqFlagHasPrimary : 0) |
+                ((reqDateStyle != nullptr || reqTimeStyle != nullptr) ? kReqFlagHasStyle : 0);
+            cfg->requested.reserved = 0;
+
             // Step 42: style vs explicit component / required conflict checks.
             if (reqDateStyle != nullptr || reqTimeStyle != nullptr)
             {
@@ -1702,9 +1949,9 @@ namespace Js
                         _u("Date.prototype.toLocaleTimeString: dateStyle cannot be used"));
                 }
             }
-            else
+            else if (openFormatter)
             {
-                // Step 43: apply defaults if needed.
+                // Step 43: apply legacy Date defaults if needed.
                 bool needDefaults = true;
                 if (required == IntlDateTimeFormat::DateTimeRequired::Date ||
                     required == IntlDateTimeFormat::DateTimeRequired::Any)
@@ -1743,19 +1990,25 @@ namespace Js
                 }
             }
 
-            // Determine effective hourCycle for ICU when hour/timeStyle is present.
+            // Capture user-requested hourCycle unconditionally so Temporal formatting can apply
+            // hour12/hourCycle/-u-hc- even when legacy Date defaults omit hour.
+            const char* requestedHc = nullptr;
+            if (optHour12 != -1)
+            {
+                requestedHc = ResolvePreferredHourCycleForHour12(icuBase, optHour12 == 1, scriptContext);
+            }
+            else if (resolvedHc[0] != '\0')
+            {
+                requestedHc = resolvedHc;
+            }
+            cfg->requested.hourCycle = EncodeHourCycleCode(requestedHc);
+
+            // Determine effective hourCycle for legacy Date ICU locale when hour/timeStyle is present.
             const char* effectiveHc = nullptr;
             bool needHourCycle = (reqTimeStyle != nullptr) || (reqHour != nullptr);
             if (needHourCycle)
             {
-                if (optHour12 != -1)
-                {
-                    effectiveHc = ResolvePreferredHourCycleForHour12(icuBase, optHour12 == 1, scriptContext);
-                }
-                else if (resolvedHc[0] != '\0')
-                {
-                    effectiveHc = resolvedHc;
-                }
+                effectiveHc = requestedHc;
             }
 
             // Build ICU locale string with resolved calendar, numberingSystem, and effective hours.
@@ -1776,6 +2029,11 @@ namespace Js
             cfg->timeZone = IntlModern::CreateAsciiString(resolvedTz, strlen(resolvedTz), scriptContext);
             cfg->dateStyle = reqDateStyle;
             cfg->timeStyle = reqTimeStyle;
+
+            if (!openFormatter)
+            {
+                return nullptr;
+            }
 
             if (reqDateStyle != nullptr || reqTimeStyle != nullptr)
             {
@@ -1936,7 +2194,7 @@ namespace Js
                 dtpg,
                 cfg->intervalSkeleton,
                 cfg->intervalSkeletonLen,
-                UDATPG_MATCH_ALL_FIELDS_LENGTH,
+                UDATPG_MATCH_HOUR_FIELD_LENGTH,
                 cfg->pattern,
                 static_cast<int32_t>(_countof(cfg->pattern)),
                 &status);
@@ -2002,7 +2260,8 @@ namespace Js
                     cfg.timeStyle,
                     icuLocStr,
                     icuTzStr,
-                    skelStr);
+                    skelStr,
+                    cfg.requested);
                 df = nullptr; // Ownership transferred to state.
             }
             catch (...)
@@ -2383,22 +2642,23 @@ namespace Js
             }
         }
 
-        Var FormatDateRangeImpl(
-            IntlDateTimeFormatState* state,
+        Var FormatDateRangeCore(
+            UDateFormat* df,
+            UDateIntervalFormat* itv,
+            int32 fsd,
             double x,
             double y,
             bool toParts,
             ScriptContext* scriptContext)
         {
-            UDateFormat* df = state->GetDateFormat();
-            if (AreTimesPracticallyEqualForFsd(x, y, state->GetFractionalSecondDigits()))
+            if (AreTimesPracticallyEqualForFsd(x, y, fsd))
             {
                 return toParts
                     ? static_cast<Var>(FormatSingleDateToParts(df, x, true, scriptContext))
                     : static_cast<Var>(FormatSingleDateToString(df, x, scriptContext));
             }
 
-            UDateIntervalFormat* itv = EnsureRangeFormatter(state, scriptContext);
+            Assert(itv != nullptr);
 
             UErrorCode status = U_ZERO_ERROR;
             const UCalendar* baseCal = udat_getCalendar(df);
@@ -2571,6 +2831,796 @@ namespace Js
 
             return MaterializePartsArray(str, strLen, parts.Data(), partCount, true, scriptContext);
         }
+
+        Var FormatDateRangeImpl(
+            IntlDateTimeFormatState* state,
+            double x,
+            double y,
+            bool toParts,
+            ScriptContext* scriptContext)
+        {
+            UDateFormat* df = state->GetDateFormat();
+            int32 fsd = state->GetFractionalSecondDigits();
+            if (AreTimesPracticallyEqualForFsd(x, y, fsd))
+            {
+                return toParts
+                    ? static_cast<Var>(FormatSingleDateToParts(df, x, true, scriptContext))
+                    : static_cast<Var>(FormatSingleDateToString(df, x, scriptContext));
+            }
+            UDateIntervalFormat* itv = EnsureRangeFormatter(state, scriptContext);
+            return FormatDateRangeCore(df, itv, fsd, x, y, toParts, scriptContext);
+        }
+
+        // Extracts a self-contained stack POD TemporalFormatInput from any of the 7 date/time
+        // Temporal objects. Returns false for Temporal.Duration and all non-Temporal values so
+        // they fall through to legacy ToNumber coercion per ECMA-402 ToDateTimeFormattable.
+        bool TryExtractTemporalFormatInput(Var val, IntlDateTimeFormat::TemporalFormatInput* out)
+        {
+            Temporal::TemporalState* raw = Temporal::TryGetAnyState(val);
+            if (raw == nullptr)
+            {
+                return false;
+            }
+            out->calendarId = nullptr;
+            out->timeZoneId[0] = '\0';
+
+            switch (raw->GetKind())
+            {
+            case Temporal::TemporalKind::Instant:
+            {
+                Temporal::TemporalInstantState* st = static_cast<Temporal::TemporalInstantState*>(raw);
+                out->kind = IntlDateTimeFormat::TemporalFormatKind::Instant;
+                out->epochMs = static_cast<double>(
+                    Temporal::FloorDiv128(st->GetEpochNanoseconds(), Temporal::kNsPerMillisecond));
+                return true;
+            }
+            case Temporal::TemporalKind::PlainDate:
+            {
+                Temporal::TemporalPlainDateState* st = static_cast<Temporal::TemporalPlainDateState*>(raw);
+                Temporal::IsoDateRecord iso = st->ToIsoDate();
+                out->kind = IntlDateTimeFormat::TemporalFormatKind::PlainDate;
+                out->epochMs = static_cast<double>(Temporal::IsoDateToEpochDays(iso.year, iso.month, iso.day)) * 86400000.0 + 43200000.0;
+                out->calendarId = Temporal::CalendarIdToAscii(st->GetCalendarId());
+                return true;
+            }
+            case Temporal::TemporalKind::PlainTime:
+            {
+                Temporal::TemporalPlainTimeState* st = static_cast<Temporal::TemporalPlainTimeState*>(raw);
+                out->kind = IntlDateTimeFormat::TemporalFormatKind::PlainTime;
+                out->epochMs = static_cast<double>(
+                    (static_cast<int64>(st->GetHour()) * 3600LL +
+                     static_cast<int64>(st->GetMinute()) * 60LL +
+                     static_cast<int64>(st->GetSecond())) * 1000LL +
+                    static_cast<int64>(st->GetMillisecond()));
+                return true;
+            }
+            case Temporal::TemporalKind::PlainDateTime:
+            {
+                Temporal::TemporalPlainDateTimeState* st = static_cast<Temporal::TemporalPlainDateTimeState*>(raw);
+                Temporal::PlainDateTimeRecord rec = st->ToRecord();
+                double dayMs = static_cast<double>(Temporal::IsoDateToEpochDays(rec.date.year, rec.date.month, rec.date.day)) * 86400000.0;
+                double timeMs = static_cast<double>(
+                    (static_cast<int64>(rec.time.hour) * 3600LL +
+                     static_cast<int64>(rec.time.minute) * 60LL +
+                     static_cast<int64>(rec.time.second)) * 1000LL +
+                    static_cast<int64>(rec.time.millisecond));
+                out->kind = IntlDateTimeFormat::TemporalFormatKind::PlainDateTime;
+                out->epochMs = dayMs + timeMs;
+                out->calendarId = Temporal::CalendarIdToAscii(rec.calendarId);
+                return true;
+            }
+            case Temporal::TemporalKind::PlainYearMonth:
+            {
+                Temporal::TemporalPlainYearMonthState* st = static_cast<Temporal::TemporalPlainYearMonthState*>(raw);
+                Temporal::IsoDateRecord iso = st->ToIsoDate();
+                out->kind = IntlDateTimeFormat::TemporalFormatKind::PlainYearMonth;
+                out->epochMs = static_cast<double>(Temporal::IsoDateToEpochDays(iso.year, iso.month, iso.day)) * 86400000.0 + 43200000.0;
+                out->calendarId = Temporal::CalendarIdToAscii(st->GetCalendarId());
+                return true;
+            }
+            case Temporal::TemporalKind::PlainMonthDay:
+            {
+                Temporal::TemporalPlainMonthDayState* st = static_cast<Temporal::TemporalPlainMonthDayState*>(raw);
+                Temporal::IsoDateRecord iso = st->ToIsoDate();
+                out->kind = IntlDateTimeFormat::TemporalFormatKind::PlainMonthDay;
+                out->epochMs = static_cast<double>(Temporal::IsoDateToEpochDays(iso.year, iso.month, iso.day)) * 86400000.0 + 43200000.0;
+                out->calendarId = Temporal::CalendarIdToAscii(st->GetCalendarId());
+                return true;
+            }
+            case Temporal::TemporalKind::ZonedDateTime:
+            {
+                Temporal::TemporalZonedDateTimeState* st = static_cast<Temporal::TemporalZonedDateTimeState*>(raw);
+                out->kind = IntlDateTimeFormat::TemporalFormatKind::ZonedDateTime;
+                out->epochMs = static_cast<double>(
+                    Temporal::FloorDiv128(st->GetEpochNanoseconds(), Temporal::kNsPerMillisecond));
+                out->calendarId = Temporal::CalendarIdToAscii(st->GetCalendarId());
+                JavascriptString* tzStr = st->GetTimeZoneIdString();
+                if (tzStr != nullptr)
+                {
+                    charcount_t tzLen = tzStr->GetLength();
+                    if (tzLen < sizeof(out->timeZoneId))
+                    {
+                        const char16* chars = tzStr->GetString();
+                        for (charcount_t i = 0; i < tzLen; ++i)
+                        {
+                            out->timeZoneId[i] = static_cast<char>(chars[i] & 0x7F);
+                        }
+                        out->timeZoneId[tzLen] = '\0';
+                    }
+                }
+                return true;
+            }
+            default:
+                return false;
+            }
+        }
+
+        void CheckTemporalCalendarCompatibility(
+            IntlDateTimeFormat::TemporalFormatKind kind,
+            const char* inputCalendarId,
+            JavascriptString* dtfCalendarStr,
+            ScriptContext* scriptContext)
+        {
+            if (kind == IntlDateTimeFormat::TemporalFormatKind::Instant ||
+                kind == IntlDateTimeFormat::TemporalFormatKind::PlainTime)
+            {
+                return;
+            }
+            Assert(inputCalendarId != nullptr && dtfCalendarStr != nullptr);
+
+            IntlModern::ScopedAsciiString dtfCalAscii;
+            if (!dtfCalAscii.Init(dtfCalendarStr))
+            {
+                if (dtfCalAscii.IsOom())
+                {
+                    JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                }
+                IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DateTimeFormat: incompatible calendar"));
+            }
+
+            bool strictMatch =
+                (kind == IntlDateTimeFormat::TemporalFormatKind::PlainYearMonth ||
+                 kind == IntlDateTimeFormat::TemporalFormatKind::PlainMonthDay);
+            if (!strictMatch && strcmp(inputCalendarId, "iso8601") == 0)
+            {
+                return;
+            }
+            if (strcmp(inputCalendarId, dtfCalAscii.Data()) != 0)
+            {
+                IntlModern::ThrowRangeErrorMessage(
+                    scriptContext,
+                    _u("Intl.DateTimeFormat: Temporal object calendar does not match DateTimeFormat calendar"));
+            }
+        }
+
+        uint8 DowngradeFullLongStyleToMedium(uint8 styleCode)
+        {
+            if (styleCode == 1 || styleCode == 2)
+            {
+                return 3; // UDAT_MEDIUM
+            }
+            return styleCode;
+        }
+
+        bool IsYearMonthSkeletonChar(UChar ch)
+        {
+            return ch == 'G' || ch == 'y' || ch == 'Y' || ch == 'u' ||
+                ch == 'U' || ch == 'r' || ch == 'M' || ch == 'L';
+        }
+
+        bool IsMonthDaySkeletonChar(UChar ch)
+        {
+            return ch == 'M' || ch == 'L' || ch == 'd';
+        }
+
+        // Synthesizes a call-local owned UDateFormat* tailored for a specific Temporal type per
+        // ECMA-402 GetDateTimeFormat / AdjustDateTimeFormatOptions. Never mutates any cached
+        // IntlDateTimeFormatState; caller immediately adopts the returned handle in ScopedUDateFormat.
+        UDateFormat* SynthesizeTemporalDateFormat(
+            const RequestedOptions& req,
+            const char* baseIcuLocale,
+            const char* baseIcuTimeZone,
+            IntlDateTimeFormat::TemporalFormatKind kind,
+            char* outFinalIcuLocale,
+            size_t finalLocaleCap,
+            char* outFinalIcuTz,
+            size_t finalTzCap,
+            UChar* outIntervalSkeleton,
+            size_t skelCap,
+            int32_t* outIntervalSkeletonLen,
+            int32* outEffectiveFsd,
+            ScriptContext* scriptContext)
+        {
+            const bool isPlain =
+                (kind != IntlDateTimeFormat::TemporalFormatKind::Instant &&
+                 kind != IntlDateTimeFormat::TemporalFormatKind::ZonedDateTime);
+            const char* chosenTz = isPlain ? "UTC" : baseIcuTimeZone;
+            size_t tzLen = strlen(chosenTz);
+            if (tzLen >= finalTzCap)
+            {
+                IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DateTimeFormat: invalid internal timeZone"));
+            }
+            js_memcpy_s(outFinalIcuTz, finalTzCap, chosenTz, tzLen + 1);
+
+            size_t locLen = strlen(baseIcuLocale);
+            if (locLen >= finalLocaleCap)
+            {
+                IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DateTimeFormat: invalid internal locale"));
+            }
+            js_memcpy_s(outFinalIcuLocale, finalLocaleCap, baseIcuLocale, locLen + 1);
+
+            UChar tzU16[128];
+            Assert(tzLen < _countof(tzU16));
+            for (size_t i = 0; i < tzLen; ++i)
+            {
+                tzU16[i] = static_cast<UChar>(static_cast<unsigned char>(chosenTz[i]));
+            }
+            tzU16[tzLen] = 0;
+
+            if (outEffectiveFsd != nullptr)
+            {
+                *outEffectiveFsd = 0;
+            }
+            if (outIntervalSkeletonLen != nullptr)
+            {
+                *outIntervalSkeletonLen = 0;
+            }
+            if (outIntervalSkeleton != nullptr && skelCap > 0)
+            {
+                outIntervalSkeleton[0] = 0;
+            }
+
+            if ((req.flags & kReqFlagHasStyle) != 0)
+            {
+                uint8 effDateStyle = 0;
+                uint8 effTimeStyle = 0;
+                bool filterYearMonth = false;
+                bool filterMonthDay = false;
+
+                switch (kind)
+                {
+                case IntlDateTimeFormat::TemporalFormatKind::Instant:
+                case IntlDateTimeFormat::TemporalFormatKind::ZonedDateTime:
+                    effDateStyle = req.dateStyle;
+                    effTimeStyle = req.timeStyle;
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::PlainDateTime:
+                    effDateStyle = req.dateStyle;
+                    effTimeStyle = DowngradeFullLongStyleToMedium(req.timeStyle);
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::PlainDate:
+                    if (req.dateStyle == 0)
+                    {
+                        JavascriptError::ThrowTypeError(
+                            scriptContext,
+                            JSERR_FunctionArgument_Invalid,
+                            _u("Intl.DateTimeFormat: cannot format Temporal.PlainDate with timeStyle only"));
+                    }
+                    effDateStyle = req.dateStyle;
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::PlainTime:
+                    if (req.timeStyle == 0)
+                    {
+                        JavascriptError::ThrowTypeError(
+                            scriptContext,
+                            JSERR_FunctionArgument_Invalid,
+                            _u("Intl.DateTimeFormat: cannot format Temporal.PlainTime with dateStyle only"));
+                    }
+                    effTimeStyle = DowngradeFullLongStyleToMedium(req.timeStyle);
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::PlainYearMonth:
+                    if (req.dateStyle == 0)
+                    {
+                        JavascriptError::ThrowTypeError(
+                            scriptContext,
+                            JSERR_FunctionArgument_Invalid,
+                            _u("Intl.DateTimeFormat: cannot format Temporal.PlainYearMonth with timeStyle only"));
+                    }
+                    effDateStyle = req.dateStyle;
+                    filterYearMonth = true;
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::PlainMonthDay:
+                    if (req.dateStyle == 0)
+                    {
+                        JavascriptError::ThrowTypeError(
+                            scriptContext,
+                            JSERR_FunctionArgument_Invalid,
+                            _u("Intl.DateTimeFormat: cannot format Temporal.PlainMonthDay with timeStyle only"));
+                    }
+                    effDateStyle = req.dateStyle;
+                    filterMonthDay = true;
+                    break;
+                }
+
+                if (effTimeStyle != 0 && req.hourCycle != 0)
+                {
+                    const char* hcStr = DecodeHourCycleCode(req.hourCycle);
+                    if (hcStr != nullptr)
+                    {
+                        SetIcuKeyword("hours", hcStr, outFinalIcuLocale, finalLocaleCap, scriptContext);
+                    }
+                }
+
+                UErrorCode status = U_ZERO_ERROR;
+                if (filterYearMonth || filterMonthDay)
+                {
+                    PlatformAgnostic::ICUHelpers::ScopedUDateFormat styleDf(
+                        udat_open(
+                            UDAT_NONE,
+                            DecodeIcuStyleCode(effDateStyle),
+                            outFinalIcuLocale,
+                            tzU16,
+                            static_cast<int32_t>(tzLen),
+                            nullptr,
+                            0,
+                            &status));
+                    if (ICU_FAILURE(status) || styleDf == nullptr)
+                    {
+                        ThrowIcuFailure(scriptContext, status);
+                    }
+
+                    UChar rawPat[256];
+                    int32_t rawPatLen = udat_toPattern(
+                        styleDf, FALSE, rawPat, static_cast<int32_t>(_countof(rawPat)), &status);
+                    if (ICU_FAILURE(status) || rawPatLen < 0 || rawPatLen >= static_cast<int32_t>(_countof(rawPat)))
+                    {
+                        ThrowIcuFailure(scriptContext, status);
+                    }
+
+                    PlatformAgnostic::ICUHelpers::ScopedUDateTimePatternGenerator dtpg(
+                        udatpg_open(outFinalIcuLocale, &status));
+                    if (ICU_FAILURE(status) || dtpg == nullptr)
+                    {
+                        ThrowIcuFailure(scriptContext, status);
+                    }
+
+                    UChar rawSkel[128];
+                    int32_t rawSkelLen = udatpg_getSkeleton(
+                        dtpg, rawPat, rawPatLen, rawSkel, static_cast<int32_t>(_countof(rawSkel)), &status);
+                    if (ICU_FAILURE(status) || rawSkelLen < 0 || rawSkelLen >= static_cast<int32_t>(_countof(rawSkel)))
+                    {
+                        ThrowIcuFailure(scriptContext, status);
+                    }
+
+                    UChar filtSkel[128];
+                    int32_t filtLen = 0;
+                    for (int32_t i = 0; i < rawSkelLen; ++i)
+                    {
+                        bool keep = filterYearMonth
+                            ? IsYearMonthSkeletonChar(rawSkel[i])
+                            : IsMonthDaySkeletonChar(rawSkel[i]);
+                        if (keep && filtLen + 1 < static_cast<int32_t>(_countof(filtSkel)))
+                        {
+                            filtSkel[filtLen++] = rawSkel[i];
+                        }
+                    }
+                    if (filtLen == 0)
+                    {
+                        if (filterYearMonth)
+                        {
+                            filtSkel[0] = 'y';
+                            filtSkel[1] = 'M';
+                            filtLen = 2;
+                        }
+                        else
+                        {
+                            filtSkel[0] = 'M';
+                            filtSkel[1] = 'd';
+                            filtLen = 2;
+                        }
+                    }
+                    filtSkel[filtLen] = 0;
+
+                    if (outIntervalSkeleton != nullptr && outIntervalSkeletonLen != nullptr &&
+                        static_cast<size_t>(filtLen) < skelCap)
+                    {
+                        js_memcpy_s(outIntervalSkeleton, skelCap * sizeof(UChar), filtSkel, static_cast<size_t>(filtLen + 1) * sizeof(UChar));
+                        *outIntervalSkeletonLen = filtLen;
+                    }
+
+                    UChar finalPat[256];
+                    int32_t finalPatLen = udatpg_getBestPatternWithOptions(
+                        dtpg,
+                        filtSkel,
+                        filtLen,
+                        UDATPG_MATCH_HOUR_FIELD_LENGTH,
+                        finalPat,
+                        static_cast<int32_t>(_countof(finalPat)),
+                        &status);
+                    if (ICU_FAILURE(status) || finalPatLen < 0 || finalPatLen >= static_cast<int32_t>(_countof(finalPat)))
+                    {
+                        ThrowIcuFailure(scriptContext, status);
+                    }
+
+                    UDateFormat* df = udat_open(
+                        UDAT_PATTERN,
+                        UDAT_PATTERN,
+                        outFinalIcuLocale,
+                        tzU16,
+                        static_cast<int32_t>(tzLen),
+                        finalPat,
+                        finalPatLen,
+                        &status);
+                    if (ICU_FAILURE(status) || df == nullptr)
+                    {
+                        if (df != nullptr)
+                        {
+                            udat_close(df);
+                        }
+                        ThrowIcuFailure(scriptContext, status);
+                    }
+                    try
+                    {
+                        SetProlepticGregorianIfApplicable(df, scriptContext);
+                    }
+                    catch (...)
+                    {
+                        udat_close(df);
+                        throw;
+                    }
+                    return df;
+                }
+
+                UDateFormat* df = udat_open(
+                    DecodeIcuStyleCode(effTimeStyle),
+                    DecodeIcuStyleCode(effDateStyle),
+                    outFinalIcuLocale,
+                    tzU16,
+                    static_cast<int32_t>(tzLen),
+                    nullptr,
+                    0,
+                    &status);
+                if (ICU_FAILURE(status) || df == nullptr)
+                {
+                    if (df != nullptr)
+                    {
+                        udat_close(df);
+                    }
+                    ThrowIcuFailure(scriptContext, status);
+                }
+                try
+                {
+                    SetProlepticGregorianIfApplicable(df, scriptContext);
+                    if (outIntervalSkeleton != nullptr && outIntervalSkeletonLen != nullptr)
+                    {
+                        UChar pat[256];
+                        int32_t patLen = udat_toPattern(
+                            df, FALSE, pat, static_cast<int32_t>(_countof(pat)), &status);
+                        if (ICU_FAILURE(status) || patLen < 0 || patLen >= static_cast<int32_t>(_countof(pat)))
+                        {
+                            ThrowIcuFailure(scriptContext, status);
+                        }
+                        PlatformAgnostic::ICUHelpers::ScopedUDateTimePatternGenerator dtpg(
+                            udatpg_open(outFinalIcuLocale, &status));
+                        if (ICU_FAILURE(status) || dtpg == nullptr)
+                        {
+                            ThrowIcuFailure(scriptContext, status);
+                        }
+                        int32_t sLen = udatpg_getSkeleton(
+                            dtpg, pat, patLen, outIntervalSkeleton, static_cast<int32_t>(skelCap), &status);
+                        if (ICU_FAILURE(status) || sLen < 0 || static_cast<size_t>(sLen) >= skelCap)
+                        {
+                            ThrowIcuFailure(scriptContext, status);
+                        }
+                        outIntervalSkeleton[sLen] = 0;
+                        *outIntervalSkeletonLen = sLen;
+                    }
+                }
+                catch (...)
+                {
+                    udat_close(df);
+                    throw;
+                }
+                return df;
+            }
+
+            // Component mode: either apply per-type defaults (when no primary component was
+            // requested) or filter the requested components to the type's allowed subset.
+            RequestedOptions eff = {};
+            if ((req.flags & kReqFlagHasPrimary) == 0)
+            {
+                switch (kind)
+                {
+                case IntlDateTimeFormat::TemporalFormatKind::Instant:
+                    eff.era = req.era;
+                    eff.year = 1;
+                    eff.month = 1;
+                    eff.day = 1;
+                    eff.hour = 1;
+                    eff.minute = 1;
+                    eff.second = 1;
+                    eff.timeZoneName = req.timeZoneName;
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::ZonedDateTime:
+                    eff.era = req.era;
+                    eff.year = 1;
+                    eff.month = 1;
+                    eff.day = 1;
+                    eff.hour = 1;
+                    eff.minute = 1;
+                    eff.second = 1;
+                    eff.timeZoneName = (req.timeZoneName != 0) ? req.timeZoneName : 1; // "short"
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::PlainDateTime:
+                    eff.era = req.era;
+                    eff.year = 1;
+                    eff.month = 1;
+                    eff.day = 1;
+                    eff.hour = 1;
+                    eff.minute = 1;
+                    eff.second = 1;
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::PlainDate:
+                    eff.era = req.era;
+                    eff.year = 1;
+                    eff.month = 1;
+                    eff.day = 1;
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::PlainTime:
+                    eff.hour = 1;
+                    eff.minute = 1;
+                    eff.second = 1;
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::PlainYearMonth:
+                    eff.era = req.era;
+                    eff.year = 1;
+                    eff.month = 1;
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::PlainMonthDay:
+                    eff.month = 1;
+                    eff.day = 1;
+                    break;
+                }
+            }
+            else
+            {
+                switch (kind)
+                {
+                case IntlDateTimeFormat::TemporalFormatKind::Instant:
+                case IntlDateTimeFormat::TemporalFormatKind::ZonedDateTime:
+                    eff = req;
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::PlainDateTime:
+                    eff = req;
+                    eff.timeZoneName = 0;
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::PlainDate:
+                    eff.weekday = req.weekday;
+                    eff.era = req.era;
+                    eff.year = req.year;
+                    eff.month = req.month;
+                    eff.day = req.day;
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::PlainTime:
+                    eff.dayPeriod = req.dayPeriod;
+                    eff.hour = req.hour;
+                    eff.minute = req.minute;
+                    eff.second = req.second;
+                    eff.fsd = req.fsd;
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::PlainYearMonth:
+                    eff.era = req.era;
+                    eff.year = req.year;
+                    eff.month = req.month;
+                    break;
+                case IntlDateTimeFormat::TemporalFormatKind::PlainMonthDay:
+                    eff.month = req.month;
+                    eff.day = req.day;
+                    break;
+                }
+
+                bool hasAnyAllowed =
+                    eff.weekday != 0 || eff.era != 0 || eff.year != 0 || eff.month != 0 ||
+                    eff.day != 0 || eff.dayPeriod != 0 || eff.hour != 0 || eff.minute != 0 ||
+                    eff.second != 0 || eff.fsd != 0 || eff.timeZoneName != 0;
+                if (!hasAnyAllowed)
+                {
+                    JavascriptError::ThrowTypeError(
+                        scriptContext,
+                        JSERR_FunctionArgument_Invalid,
+                        _u("Intl.DateTimeFormat: no overlapping format options for Temporal object"));
+                }
+            }
+
+            if (outEffectiveFsd != nullptr)
+            {
+                *outEffectiveFsd = static_cast<int32>(eff.fsd);
+            }
+
+            const char* effectiveHc = nullptr;
+            if (eff.hour != 0 && req.hourCycle != 0)
+            {
+                effectiveHc = DecodeHourCycleCode(req.hourCycle);
+                if (effectiveHc != nullptr)
+                {
+                    SetIcuKeyword("hours", effectiveHc, outFinalIcuLocale, finalLocaleCap, scriptContext);
+                }
+            }
+
+            UChar skel[128];
+            size_t skelLen = 0;
+            BuildSkeletonFromRequested(eff, skel, _countof(skel), &skelLen);
+
+            if (outIntervalSkeleton != nullptr && outIntervalSkeletonLen != nullptr && skelLen < skelCap)
+            {
+                js_memcpy_s(outIntervalSkeleton, skelCap * sizeof(UChar), skel, (skelLen + 1) * sizeof(UChar));
+                *outIntervalSkeletonLen = static_cast<int32_t>(skelLen);
+            }
+
+            UErrorCode status = U_ZERO_ERROR;
+            PlatformAgnostic::ICUHelpers::ScopedUDateTimePatternGenerator dtpg(
+                udatpg_open(outFinalIcuLocale, &status));
+            if (ICU_FAILURE(status) || dtpg == nullptr)
+            {
+                ThrowIcuFailure(scriptContext, status);
+            }
+
+            UChar pattern[256];
+            int32_t patLen = udatpg_getBestPatternWithOptions(
+                dtpg,
+                skel,
+                static_cast<int32_t>(skelLen),
+                UDATPG_MATCH_HOUR_FIELD_LENGTH,
+                pattern,
+                static_cast<int32_t>(_countof(pattern)),
+                &status);
+            if (ICU_FAILURE(status) || patLen < 0 || patLen >= static_cast<int32_t>(_countof(pattern)))
+            {
+                ThrowIcuFailure(scriptContext, status);
+            }
+            pattern[patLen] = 0;
+
+            if (effectiveHc != nullptr)
+            {
+                ReplaceHourCycleInPattern(pattern, patLen, HourCycleToSymbol(effectiveHc));
+            }
+
+            UDateFormat* df = udat_open(
+                UDAT_PATTERN,
+                UDAT_PATTERN,
+                outFinalIcuLocale,
+                tzU16,
+                static_cast<int32_t>(tzLen),
+                pattern,
+                patLen,
+                &status);
+            if (ICU_FAILURE(status) || df == nullptr)
+            {
+                if (df != nullptr)
+                {
+                    udat_close(df);
+                }
+                ThrowIcuFailure(scriptContext, status);
+            }
+            try
+            {
+                SetProlepticGregorianIfApplicable(df, scriptContext);
+            }
+            catch (...)
+            {
+                udat_close(df);
+                throw;
+            }
+            return df;
+        }
+
+        Var FormatTemporalSingle(
+            const RequestedOptions& req,
+            JavascriptString* dtfCalStr,
+            const char* baseIcuLocale,
+            const char* baseIcuTz,
+            const IntlDateTimeFormat::TemporalFormatInput& input,
+            bool toParts,
+            ScriptContext* scriptContext)
+        {
+            CheckTemporalCalendarCompatibility(input.kind, input.calendarId, dtfCalStr, scriptContext);
+
+            char finalIcuLocale[ULOC_FULLNAME_CAPACITY + 96];
+            char finalIcuTz[128];
+            PlatformAgnostic::ICUHelpers::ScopedUDateFormat df(
+                SynthesizeTemporalDateFormat(
+                    req,
+                    baseIcuLocale,
+                    baseIcuTz,
+                    input.kind,
+                    finalIcuLocale,
+                    sizeof(finalIcuLocale),
+                    finalIcuTz,
+                    sizeof(finalIcuTz),
+                    nullptr,
+                    0,
+                    nullptr,
+                    nullptr,
+                    scriptContext));
+
+            return toParts
+                ? static_cast<Var>(FormatSingleDateToParts(df, input.epochMs, false, scriptContext))
+                : static_cast<Var>(FormatSingleDateToString(df, input.epochMs, scriptContext));
+        }
+
+        Var FormatTemporalRange(
+            IntlDateTimeFormatState* state,
+            const IntlDateTimeFormat::TemporalFormatInput& xInput,
+            const IntlDateTimeFormat::TemporalFormatInput& yInput,
+            bool toParts,
+            ScriptContext* scriptContext)
+        {
+            CheckTemporalCalendarCompatibility(xInput.kind, xInput.calendarId, state->GetCalendar(), scriptContext);
+            CheckTemporalCalendarCompatibility(yInput.kind, yInput.calendarId, state->GetCalendar(), scriptContext);
+
+            IntlModern::ScopedAsciiString baseLoc;
+            if (!baseLoc.Init(state->GetIcuLocaleStr()))
+            {
+                if (baseLoc.IsOom())
+                {
+                    JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                }
+                IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DateTimeFormat: invalid internal locale"));
+            }
+            IntlModern::ScopedAsciiString baseTz;
+            if (!baseTz.Init(state->GetIcuTimeZoneStr()))
+            {
+                if (baseTz.IsOom())
+                {
+                    JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                }
+                IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DateTimeFormat: invalid internal timeZone"));
+            }
+
+            char finalIcuLocale[ULOC_FULLNAME_CAPACITY + 96];
+            char finalIcuTz[128];
+            UChar intervalSkel[128];
+            int32_t intervalSkelLen = 0;
+            int32 effectiveFsd = 0;
+
+            PlatformAgnostic::ICUHelpers::ScopedUDateFormat df(
+                SynthesizeTemporalDateFormat(
+                    state->GetRequestedOptions(),
+                    baseLoc.Data(),
+                    baseTz.Data(),
+                    xInput.kind,
+                    finalIcuLocale,
+                    sizeof(finalIcuLocale),
+                    finalIcuTz,
+                    sizeof(finalIcuTz),
+                    intervalSkel,
+                    _countof(intervalSkel),
+                    &intervalSkelLen,
+                    &effectiveFsd,
+                    scriptContext));
+
+            if (AreTimesPracticallyEqualForFsd(xInput.epochMs, yInput.epochMs, effectiveFsd))
+            {
+                return toParts
+                    ? static_cast<Var>(FormatSingleDateToParts(df, xInput.epochMs, true, scriptContext))
+                    : static_cast<Var>(FormatSingleDateToString(df, xInput.epochMs, scriptContext));
+            }
+
+            UChar tzU16[128];
+            size_t tzLen = strlen(finalIcuTz);
+            Assert(tzLen < _countof(tzU16));
+            for (size_t i = 0; i < tzLen; ++i)
+            {
+                tzU16[i] = static_cast<UChar>(static_cast<unsigned char>(finalIcuTz[i]));
+            }
+            tzU16[tzLen] = 0;
+
+            UErrorCode status = U_ZERO_ERROR;
+            PlatformAgnostic::ICUHelpers::ScopedUDateIntervalFormat itv(
+                udtitvfmt_open(
+                    finalIcuLocale,
+                    intervalSkel,
+                    intervalSkelLen,
+                    tzU16,
+                    static_cast<int32_t>(tzLen),
+                    &status));
+            if (ICU_FAILURE(status) || itv == nullptr)
+            {
+                ThrowIcuFailure(scriptContext, status);
+            }
+
+            return FormatDateRangeCore(df, itv, effectiveFsd, xInput.epochMs, yInput.epochMs, toParts, scriptContext);
+        }
     } // namespace
 
     void IntlDateTimeFormat::Initialize(JavascriptLibrary* library, DynamicObject* intlObject)
@@ -2621,6 +3671,66 @@ namespace Js
         PlatformAgnostic::ICUHelpers::ScopedUDateFormat df(
             ResolveDateTimeFormatConfig(locales, options, required, defaults, scriptContext, &cfg));
         return FormatSingleDateToString(df, x, scriptContext);
+    }
+
+    JavascriptString* IntlDateTimeFormat::FormatTemporalToLocaleString(
+        const TemporalFormatInput& input,
+        Var locales,
+        Var options,
+        ScriptContext* scriptContext)
+    {
+        Assert(scriptContext != nullptr);
+
+        DateTimeRequired required = DateTimeRequired::Any;
+        DateTimeDefaults defaults = DateTimeDefaults::All;
+        const char* forcedTimeZone = nullptr;
+
+        switch (input.kind)
+        {
+        case TemporalFormatKind::Instant:
+            required = DateTimeRequired::Any;
+            defaults = DateTimeDefaults::All;
+            break;
+        case TemporalFormatKind::ZonedDateTime:
+            required = DateTimeRequired::Any;
+            defaults = DateTimeDefaults::All;
+            forcedTimeZone = input.timeZoneId;
+            break;
+        case TemporalFormatKind::PlainDateTime:
+            required = DateTimeRequired::Any;
+            defaults = DateTimeDefaults::All;
+            break;
+        case TemporalFormatKind::PlainDate:
+        case TemporalFormatKind::PlainYearMonth:
+        case TemporalFormatKind::PlainMonthDay:
+            required = DateTimeRequired::Date;
+            defaults = DateTimeDefaults::Date;
+            break;
+        case TemporalFormatKind::PlainTime:
+            required = DateTimeRequired::Time;
+            defaults = DateTimeDefaults::Time;
+            break;
+        }
+
+        ResolvedDateTimeConfig cfg;
+        (void)ResolveDateTimeFormatConfig(
+            locales,
+            options,
+            required,
+            defaults,
+            scriptContext,
+            &cfg,
+            forcedTimeZone,
+            false);
+
+        return VarTo<JavascriptString>(FormatTemporalSingle(
+            cfg.requested,
+            cfg.calendar,
+            cfg.icuLocale,
+            cfg.icuTimeZone,
+            input,
+            false,
+            scriptContext));
     }
 
     Var IntlDateTimeFormat::EntryNewInstance(RecyclableObject* function, CallInfo callInfo, ...)
@@ -2733,6 +3843,45 @@ namespace Js
             IntlModern::ThrowInvalidReceiverTypeError(scriptContext, _u("Intl.DateTimeFormat.prototype.format"));
         }
 
+        if (args.Info.Count > 1 && !JavascriptOperators::IsUndefined(args[1]))
+        {
+            TemporalFormatInput tInput;
+            if (TryExtractTemporalFormatInput(args[1], &tInput))
+            {
+                if (tInput.kind == TemporalFormatKind::ZonedDateTime)
+                {
+                    JavascriptError::ThrowTypeError(
+                        scriptContext,
+                        JSERR_FunctionArgument_Invalid,
+                        _u("Intl.DateTimeFormat.prototype.format: Temporal.ZonedDateTime is not supported"));
+                }
+                if (!state->IsValidState() || state->GetDateFormat() == nullptr)
+                {
+                    IntlModern::ThrowInvalidReceiverTypeError(scriptContext, _u("Intl.DateTimeFormat.prototype.format"));
+                }
+                IntlModern::ScopedAsciiString baseLoc;
+                if (!baseLoc.Init(state->GetIcuLocaleStr()))
+                {
+                    if (baseLoc.IsOom()) JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                    IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DateTimeFormat: invalid internal locale"));
+                }
+                IntlModern::ScopedAsciiString baseTz;
+                if (!baseTz.Init(state->GetIcuTimeZoneStr()))
+                {
+                    if (baseTz.IsOom()) JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                    IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DateTimeFormat: invalid internal timeZone"));
+                }
+                return FormatTemporalSingle(
+                    state->GetRequestedOptions(),
+                    state->GetCalendar(),
+                    baseLoc.Data(),
+                    baseTz.Data(),
+                    tInput,
+                    false,
+                    scriptContext);
+            }
+        }
+
         double rawTime = 0.0;
         if (args.Info.Count <= 1 || JavascriptOperators::IsUndefined(args[1]))
         {
@@ -2770,6 +3919,45 @@ namespace Js
         Var receiver = args.Info.Count > 0 ? args[0] : scriptContext->GetLibrary()->GetUndefined();
         IntlDateTimeFormatState* state = IntlModern::RequireState<IntlDateTimeFormatState>(
             receiver, IntlModern::IntlModernKind::DateTimeFormat, scriptContext, _u("Intl.DateTimeFormat.prototype.formatToParts"));
+
+        if (args.Info.Count > 1 && !JavascriptOperators::IsUndefined(args[1]))
+        {
+            TemporalFormatInput tInput;
+            if (TryExtractTemporalFormatInput(args[1], &tInput))
+            {
+                if (tInput.kind == TemporalFormatKind::ZonedDateTime)
+                {
+                    JavascriptError::ThrowTypeError(
+                        scriptContext,
+                        JSERR_FunctionArgument_Invalid,
+                        _u("Intl.DateTimeFormat.prototype.formatToParts: Temporal.ZonedDateTime is not supported"));
+                }
+                if (!state->IsValidState() || state->GetDateFormat() == nullptr)
+                {
+                    IntlModern::ThrowInvalidReceiverTypeError(scriptContext, _u("Intl.DateTimeFormat.prototype.formatToParts"));
+                }
+                IntlModern::ScopedAsciiString baseLoc;
+                if (!baseLoc.Init(state->GetIcuLocaleStr()))
+                {
+                    if (baseLoc.IsOom()) JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                    IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DateTimeFormat: invalid internal locale"));
+                }
+                IntlModern::ScopedAsciiString baseTz;
+                if (!baseTz.Init(state->GetIcuTimeZoneStr()))
+                {
+                    if (baseTz.IsOom()) JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                    IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DateTimeFormat: invalid internal timeZone"));
+                }
+                return FormatTemporalSingle(
+                    state->GetRequestedOptions(),
+                    state->GetCalendar(),
+                    baseLoc.Data(),
+                    baseTz.Data(),
+                    tInput,
+                    true,
+                    scriptContext);
+            }
+        }
 
         double rawTime = 0.0;
         if (args.Info.Count <= 1 || JavascriptOperators::IsUndefined(args[1]))
@@ -2814,8 +4002,38 @@ namespace Js
             JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_Invalid, _u("Intl.DateTimeFormat.prototype.formatRange"));
         }
 
-        double rawX = JavascriptConversion::ToNumber(args[1], scriptContext);
-        double rawY = JavascriptConversion::ToNumber(args[2], scriptContext);
+        TemporalFormatInput xTemp;
+        TemporalFormatInput yTemp;
+        double rawX = 0.0;
+        double rawY = 0.0;
+        bool xIsTemporal = TryExtractTemporalFormatInput(args[1], &xTemp);
+        if (!xIsTemporal)
+        {
+            rawX = JavascriptConversion::ToNumber(args[1], scriptContext);
+        }
+        bool yIsTemporal = TryExtractTemporalFormatInput(args[2], &yTemp);
+        if (!yIsTemporal)
+        {
+            rawY = JavascriptConversion::ToNumber(args[2], scriptContext);
+        }
+
+        if (xIsTemporal || yIsTemporal)
+        {
+            if (!xIsTemporal || !yIsTemporal ||
+                xTemp.kind != yTemp.kind ||
+                xTemp.kind == TemporalFormatKind::ZonedDateTime)
+            {
+                JavascriptError::ThrowTypeError(
+                    scriptContext,
+                    JSERR_FunctionArgument_Invalid,
+                    _u("Intl.DateTimeFormat.prototype.formatRange: arguments must be compatible Temporal objects"));
+            }
+            if (!state->IsValidState() || state->GetDateFormat() == nullptr)
+            {
+                IntlModern::ThrowInvalidReceiverTypeError(scriptContext, _u("Intl.DateTimeFormat.prototype.formatRange"));
+            }
+            return FormatTemporalRange(state, xTemp, yTemp, false, scriptContext);
+        }
 
         double x = TimeClipDouble(rawX);
         if (JavascriptNumber::IsNan(x))
@@ -2854,8 +4072,38 @@ namespace Js
             JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_Invalid, _u("Intl.DateTimeFormat.prototype.formatRangeToParts"));
         }
 
-        double rawX = JavascriptConversion::ToNumber(args[1], scriptContext);
-        double rawY = JavascriptConversion::ToNumber(args[2], scriptContext);
+        TemporalFormatInput xTemp;
+        TemporalFormatInput yTemp;
+        double rawX = 0.0;
+        double rawY = 0.0;
+        bool xIsTemporal = TryExtractTemporalFormatInput(args[1], &xTemp);
+        if (!xIsTemporal)
+        {
+            rawX = JavascriptConversion::ToNumber(args[1], scriptContext);
+        }
+        bool yIsTemporal = TryExtractTemporalFormatInput(args[2], &yTemp);
+        if (!yIsTemporal)
+        {
+            rawY = JavascriptConversion::ToNumber(args[2], scriptContext);
+        }
+
+        if (xIsTemporal || yIsTemporal)
+        {
+            if (!xIsTemporal || !yIsTemporal ||
+                xTemp.kind != yTemp.kind ||
+                xTemp.kind == TemporalFormatKind::ZonedDateTime)
+            {
+                JavascriptError::ThrowTypeError(
+                    scriptContext,
+                    JSERR_FunctionArgument_Invalid,
+                    _u("Intl.DateTimeFormat.prototype.formatRangeToParts: arguments must be compatible Temporal objects"));
+            }
+            if (!state->IsValidState() || state->GetDateFormat() == nullptr)
+            {
+                IntlModern::ThrowInvalidReceiverTypeError(scriptContext, _u("Intl.DateTimeFormat.prototype.formatRangeToParts"));
+            }
+            return FormatTemporalRange(state, xTemp, yTemp, true, scriptContext);
+        }
 
         double x = TimeClipDouble(rawX);
         if (JavascriptNumber::IsNan(x))

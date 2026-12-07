@@ -79,7 +79,7 @@ SOURCE_TU = "lib/Runtime/Library/JavascriptArray.cpp"
 # Widely-included header for the header test (transitive fan-in
 # measured from test-profile .d files; see doc/b3-profiles.md §10).
 HEADER = "lib/Common/Common.h"
-HEADER_MIN, HEADER_MAX = 10, 542
+HEADER_MIN, HEADER_MAX = 10, 550
 FULL_MIN = 500
 JSCONTROLLER = "bin/ch/DbgController.js"
 ICU_REAL = "/opt/homebrew/opt/icu4c/include"

@@ -5,6 +5,8 @@
 //-------------------------------------------------------------------------------------------------------
 #pragma once
 
+#include "Library/HiddenObjectState.h"
+
 #ifdef INTL_ICU
 #include "PlatformAgnostic/ChakraICU.h"
 #endif
@@ -68,24 +70,16 @@ namespace Js
             BoundFunction
         };
 
-        class IntlModernState : public FinalizableObject
+        class IntlModernState : public HiddenObjectState
         {
-        private:
-            FieldNoBarrier(const void*) magic;
-            FieldNoBarrier(IntlModernKind) kind;
-
         protected:
-            IntlModernState(IntlModernKind kind);
+            explicit IntlModernState(IntlModernKind kind);
 
         public:
             bool IsValidState() const;
-            IntlModernKind GetKind() const { return kind; }
-            void InvalidateMagic();
+            IntlModernKind GetKind() const { return static_cast<IntlModernKind>(GetRawKind()); }
 
             virtual JavascriptString* GetLocaleTag() const { return nullptr; }
-            virtual void Finalize(bool isShutdown) override { Dispose(isShutdown); }
-            virtual void Dispose(bool isShutdown) override { InvalidateMagic(); }
-            virtual void Mark(Recycler* recycler) override { AssertMsg(false, "Mark not implemented"); }
         };
 
         bool SetState(DynamicObject* obj, IntlModernState* state);

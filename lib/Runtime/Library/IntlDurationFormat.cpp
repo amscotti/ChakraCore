@@ -5,6 +5,7 @@
 #include "RuntimeLibraryPch.h"
 #include "Library/IntlModernShared.h"
 #include "Library/IntlDurationFormat.h"
+#include "Library/TemporalDuration.h"
 
 #ifdef INTL_ICU
 
@@ -32,8 +33,11 @@
 //                             CanonicalizeLocaleList, GetOptionsObject, option getters, ToString, and
 //                             ToNumber) before ResolveLocale, ures_open, ulistfmt_openForType, and
 //                             SetState. EntryFormat/EntryFormatToParts validate the receiver first,
-//                             complete ToDurationRecord (property getters + ToNumber) before reacquiring
-//                             the live formatter, and execute all ICU calls in a non-reentrant window.
+//                             complete ToDurationRecord (direct Temporal::TryGetDuration slot read or
+//                             property getters + ToNumber) before reacquiring the live formatter, and
+//                             execute all ICU calls in a non-reentrant window. FormatDurationRecord
+//                             creates a call-local IntlDurationFormatState and disposes it via RAII
+//                             guard on scope exit so UListFormatter* is freed immediately.
 // Thread/context:             Owning ScriptContext thread; Dispose() is idempotent (nulls listFormatter,
 //                             calls InvalidateMagic()) for Recycler Finalize/Dispose and shutdown.
 // Bounds / exhaustion:        Fixed-size state; bounded per-call scratch (at most 10 unit groups);
@@ -814,8 +818,30 @@ namespace Js
             return record;
         }
 
+        DurationRecord FromTemporalDurationRecord(const Temporal::ParsedDurationRecord& src)
+        {
+            DurationRecord record = {};
+            record.isNegative = (Temporal::DurationSign(src) < 0);
+            record.absUnits[Unit_Years] = ExtractExactInteger128(fabs(src.years));
+            record.absUnits[Unit_Months] = ExtractExactInteger128(fabs(src.months));
+            record.absUnits[Unit_Weeks] = ExtractExactInteger128(fabs(src.weeks));
+            record.absUnits[Unit_Days] = ExtractExactInteger128(fabs(src.days));
+            record.absUnits[Unit_Hours] = ExtractExactInteger128(fabs(src.hours));
+            record.absUnits[Unit_Minutes] = ExtractExactInteger128(fabs(src.minutes));
+            record.absUnits[Unit_Seconds] = ExtractExactInteger128(fabs(src.seconds));
+            record.absUnits[Unit_Milliseconds] = ExtractExactInteger128(fabs(src.milliseconds));
+            record.absUnits[Unit_Microseconds] = ExtractExactInteger128(fabs(src.microseconds));
+            record.absUnits[Unit_Nanoseconds] = ExtractExactInteger128(fabs(src.nanoseconds));
+            return record;
+        }
+
         DurationRecord ToDurationRecord(Var durationArg, ScriptContext* scriptContext)
         {
+            Temporal::ParsedDurationRecord temporalDur;
+            if (Temporal::TryGetDuration(durationArg, &temporalDur))
+            {
+                return FromTemporalDurationRecord(temporalDur);
+            }
             if (VarIs<JavascriptString>(durationArg))
             {
                 return ParseIsoDurationString(VarTo<JavascriptString>(durationArg), scriptContext);
@@ -1623,6 +1649,263 @@ namespace Js
 
             return outParts;
         }
+        IntlDurationFormatState* CreateDurationFormatState(
+            Var locales,
+            Var optionsArg,
+            ScriptContext* scriptContext)
+        {
+            // 2-3. CanonicalizeLocaleList, GetOptionsObject.
+            JavascriptArray* requestedLocales = IntlModern::CanonicalizeLocaleList(locales, scriptContext);
+            RecyclableObject* options = IntlModern::GetOptionsObject(optionsArg, scriptContext);
+
+            // 4. Option reads in exact ECMA-402 spec order.
+            JavascriptString* matcher = IntlModern::GetStringOption(
+                options, _u("localeMatcher"), gLocaleMatcherValues, _countof(gLocaleMatcherValues), _u("best fit"), scriptContext);
+
+            JavascriptString* nuOptionStr = IntlModern::GetStringOption(
+                options, _u("numberingSystem"), nullptr, 0, nullptr, scriptContext);
+            char optionNu[32] = { 0 };
+            bool hasOptionNu = false;
+            if (nuOptionStr != nullptr)
+            {
+                IntlModern::ScopedAsciiString ascii;
+                if (!ascii.Init(nuOptionStr))
+                {
+                    if (ascii.IsOom())
+                    {
+                        JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                    }
+                    IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DurationFormat: invalid numberingSystem"));
+                }
+                if (!IntlModern::IsUnicodeTypeNonterminal(ascii.Data(), ascii.Length()))
+                {
+                    IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DurationFormat: invalid numberingSystem"));
+                }
+                bool allLower = ascii.Length() < sizeof(optionNu);
+                for (size_t i = 0; allLower && i < ascii.Length(); ++i)
+                {
+                    char ch = ascii.Data()[i];
+                    if (ch >= 'A' && ch <= 'Z')
+                    {
+                        allLower = false;
+                    }
+                    else
+                    {
+                        optionNu[i] = ch;
+                    }
+                }
+                if (allLower)
+                {
+                    optionNu[ascii.Length()] = '\0';
+                    hasOptionNu = true;
+                }
+            }
+
+            JavascriptString* styleStr = IntlModern::GetStringOption(
+                options, _u("style"), gStyleValues, _countof(gStyleValues), _u("short"), scriptContext);
+            DurationStyle baseStyle = ParseDurationStyle(styleStr);
+
+            DurationFormatConfig config = {};
+            config.style = baseStyle;
+
+            UnitStyle prevStyle = UnitStyle::Long;
+            bool hasPrevStyle = false;
+
+            for (int i = 0; i < Unit_Count; ++i)
+            {
+                JavascriptString* unitOpt = IntlModern::GetStringOption(
+                    options, gUnits[i].name, gUnits[i].allowedStyles, gUnits[i].allowedCount, nullptr, scriptContext);
+
+                UnitDisplay displayDefault = UnitDisplay::Always;
+                UnitStyle unitStyle = UnitStyle::Short;
+
+                if (unitOpt == nullptr)
+                {
+                    if (baseStyle == DurationStyle::Digital)
+                    {
+                        if (i < Unit_Hours || i > Unit_Seconds)
+                        {
+                            displayDefault = UnitDisplay::Auto;
+                        }
+                        unitStyle = gUnits[i].digitalBase;
+                    }
+                    else if (hasPrevStyle && IsNumericLike(prevStyle))
+                    {
+                        if (i != Unit_Minutes && i != Unit_Seconds)
+                        {
+                            displayDefault = UnitDisplay::Auto;
+                        }
+                        unitStyle = UnitStyle::Numeric;
+                    }
+                    else
+                    {
+                        displayDefault = UnitDisplay::Auto;
+                        unitStyle = BaseStyleToUnitStyle(baseStyle);
+                    }
+                }
+                else
+                {
+                    unitStyle = ParseUnitStyle(unitOpt);
+                }
+
+                if (unitStyle == UnitStyle::Numeric && i >= Unit_Milliseconds)
+                {
+                    unitStyle = UnitStyle::Fractional;
+                    displayDefault = UnitDisplay::Auto;
+                }
+
+                JavascriptString* displayOpt = IntlModern::GetStringOption(
+                    options, gUnits[i].displayName, gDisplayValues, _countof(gDisplayValues), UnitDisplayToWide(displayDefault), scriptContext);
+                UnitDisplay unitDisplay = ParseUnitDisplay(displayOpt);
+
+                if (unitDisplay == UnitDisplay::Always && unitStyle == UnitStyle::Fractional)
+                {
+                    IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DurationFormat: display cannot be always with numeric sub-second unit"));
+                }
+                if (hasPrevStyle && prevStyle == UnitStyle::Fractional && unitStyle != UnitStyle::Fractional)
+                {
+                    IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DurationFormat: conflicting unit styles"));
+                }
+                if (hasPrevStyle && (prevStyle == UnitStyle::Numeric || prevStyle == UnitStyle::TwoDigit))
+                {
+                    if (!IsNumericLike(unitStyle))
+                    {
+                        IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DurationFormat: conflicting unit styles"));
+                    }
+                    if (i == Unit_Minutes || i == Unit_Seconds)
+                    {
+                        unitStyle = UnitStyle::TwoDigit;
+                    }
+                }
+
+                config.unitStyles[i] = unitStyle;
+                config.unitDisplays[i] = unitDisplay;
+                prevStyle = unitStyle;
+                hasPrevStyle = true;
+            }
+
+            config.fractionalDigits = -1;
+            if (options != nullptr)
+            {
+                PropertyId fdPropId = scriptContext->GetOrAddPropertyIdTracked(_u("fractionalDigits"), 16);
+                Var fdVal = JavascriptOperators::GetProperty(options, fdPropId, scriptContext);
+                if (!JavascriptOperators::IsUndefined(fdVal))
+                {
+                    double d = JavascriptConversion::ToNumber(fdVal, scriptContext);
+                    if (NumberUtilities::IsNan(d) || d < 0.0 || d > 9.0)
+                    {
+                        IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DurationFormat: fractionalDigits out of range"));
+                    }
+                    config.fractionalDigits = static_cast<int8>(floor(d));
+                }
+            }
+
+            // ResolveLocale and reconcile numberingSystem option vs -u-nu- extension.
+            static const char16* const kNuKey[] = { _u("nu") };
+            IntlModern::ResolvedLocale resolved = IntlModern::ResolveLocale(
+                IntlModern::IntlModernKind::DurationFormat,
+                requestedLocales,
+                matcher->GetSz(),
+                kNuKey,
+                1,
+                nullptr,
+                scriptContext);
+
+            IntlModern::ScopedAsciiString dataAscii;
+            if (!dataAscii.Init(resolved.dataLocale))
+            {
+                JavascriptError::ThrowOutOfMemoryError(scriptContext);
+            }
+
+            char requestedNu[32] = { 0 };
+            bool hasRequestedNu = FindRequestedNu(requestedLocales, dataAscii.Data(), dataAscii.Length(), requestedNu, sizeof(requestedNu));
+            bool requestedNuSupported = hasRequestedNu && IntlModern::IsSupportedNumberingSystem(requestedNu, strlen(requestedNu));
+            bool optionNuSupported = hasOptionNu && IntlModern::IsSupportedNumberingSystem(optionNu, strlen(optionNu));
+
+            bool keepExtension = false;
+            if (optionNuSupported)
+            {
+                js_memcpy_s(config.chosenNu, sizeof(config.chosenNu), optionNu, strlen(optionNu) + 1);
+                keepExtension = requestedNuSupported && strcmp(requestedNu, optionNu) == 0;
+            }
+            else if (requestedNuSupported)
+            {
+                js_memcpy_s(config.chosenNu, sizeof(config.chosenNu), requestedNu, strlen(requestedNu) + 1);
+                keepExtension = true;
+            }
+
+            JavascriptString* numberingSystem = resolved.numberingSystem;
+            if (config.chosenNu[0] != '\0')
+            {
+                numberingSystem = IntlModern::CreateAsciiString(config.chosenNu, scriptContext);
+            }
+            else
+            {
+                IntlModern::ScopedAsciiString nuAscii;
+                if (numberingSystem == nullptr || !nuAscii.Init(numberingSystem) || nuAscii.Length() >= sizeof(config.chosenNu))
+                {
+                    JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                }
+                js_memcpy_s(config.chosenNu, sizeof(config.chosenNu), nuAscii.Data(), nuAscii.Length() + 1);
+            }
+
+            char localeTag[ULOC_FULLNAME_CAPACITY + 48] = { 0 };
+            JavascriptString* locale = resolved.dataLocale;
+            if (keepExtension)
+            {
+                snprintf(localeTag, sizeof(localeTag), "%s-u-nu-%s", dataAscii.Data(), config.chosenNu);
+                locale = IntlModern::CreateAsciiString(localeTag, scriptContext);
+            }
+
+            char icuBaseLocale[ULOC_FULLNAME_CAPACITY] = { 0 };
+            ToIcuLocaleId(dataAscii.Data(), icuBaseLocale, static_cast<int32_t>(sizeof(icuBaseLocale)), scriptContext);
+
+            snprintf(localeTag, sizeof(localeTag), "%s-u-nu-%s", dataAscii.Data(), config.chosenNu);
+            ToIcuLocaleId(localeTag, config.icuLocale, static_cast<int32_t>(sizeof(config.icuLocale)), scriptContext);
+
+            JavascriptString* timeSeparator = ResolveTimeSeparator(icuBaseLocale, config.chosenNu, scriptContext);
+
+            UListFormatterWidth icuWidth = ULISTFMT_WIDTH_SHORT;
+            if (baseStyle == DurationStyle::Long)
+            {
+                icuWidth = ULISTFMT_WIDTH_WIDE;
+            }
+            else if (baseStyle == DurationStyle::Narrow)
+            {
+                icuWidth = ULISTFMT_WIDTH_NARROW;
+            }
+
+            UErrorCode status = U_ZERO_ERROR;
+            UListFormatter* listFormatter = ulistfmt_openForType(config.icuLocale, ULISTFMT_TYPE_UNITS, icuWidth, &status);
+            if (ICU_FAILURE(status) || listFormatter == nullptr)
+            {
+                if (listFormatter != nullptr)
+                {
+                    ulistfmt_close(listFormatter);
+                }
+                ThrowIcuFailure(scriptContext, status);
+            }
+
+            // Ownership of `listFormatter` transfers to the state; close it explicitly if state allocation throws.
+            IntlDurationFormatState* state = nullptr;
+            try
+            {
+                state = IntlDurationFormatState::New(
+                    scriptContext->GetRecycler(),
+                    listFormatter,
+                    locale,
+                    numberingSystem,
+                    styleStr,
+                    timeSeparator,
+                    config);
+            }
+            catch (...)
+            {
+                ulistfmt_close(listFormatter);
+                throw;
+            }
+            return state;
+        }
     } // namespace
 
     void IntlDurationFormat::Initialize(JavascriptLibrary* library, DynamicObject* intlObject)
@@ -1645,6 +1928,31 @@ namespace Js
         library->AddFunctionToLibraryObject(proto, PropertyIds::format, &EntryInfo::Format, 1);
         library->AddFunctionToLibraryObject(proto, PropertyIds::formatToParts, &EntryInfo::FormatToParts, 1);
         library->AddFunctionToLibraryObject(proto, PropertyIds::resolvedOptions, &EntryInfo::ResolvedOptions, 0);
+    }
+
+    JavascriptString* IntlDurationFormat::FormatDurationRecord(
+        const Temporal::ParsedDurationRecord& duration,
+        Var locales,
+        Var options,
+        ScriptContext* scriptContext)
+    {
+        Assert(scriptContext != nullptr);
+        IntlDurationFormatState* state = CreateDurationFormatState(locales, options, scriptContext);
+        struct StateDisposeGuard
+        {
+            IntlDurationFormatState* s;
+            ~StateDisposeGuard()
+            {
+                if (s != nullptr)
+                {
+                    s->Dispose(false);
+                }
+            }
+        } guard{ state };
+
+        DurationRecord record = FromTemporalDurationRecord(duration);
+        Var formatted = FormatDurationImpl(state, record, false, scriptContext);
+        return VarTo<JavascriptString>(formatted);
     }
 
     Var IntlDurationFormat::EntryNewInstance(RecyclableObject* function, CallInfo callInfo, ...)
@@ -1670,259 +1978,10 @@ namespace Js
         DynamicObject* durationFormat = IntlModern::OrdinaryCreateFromConstructor(
             newTarget, scriptContext, &JavascriptLibrary::GetIntlDurationFormatPrototype);
 
-        // 2-3. CanonicalizeLocaleList, GetOptionsObject.
-        JavascriptArray* requestedLocales = IntlModern::CanonicalizeLocaleList(locales, scriptContext);
-        RecyclableObject* options = IntlModern::GetOptionsObject(optionsArg, scriptContext);
-
-        // 4. Option reads in exact ECMA-402 spec order.
-        JavascriptString* matcher = IntlModern::GetStringOption(
-            options, _u("localeMatcher"), gLocaleMatcherValues, _countof(gLocaleMatcherValues), _u("best fit"), scriptContext);
-
-        JavascriptString* nuOptionStr = IntlModern::GetStringOption(
-            options, _u("numberingSystem"), nullptr, 0, nullptr, scriptContext);
-        char optionNu[32] = { 0 };
-        bool hasOptionNu = false;
-        if (nuOptionStr != nullptr)
-        {
-            IntlModern::ScopedAsciiString ascii;
-            if (!ascii.Init(nuOptionStr))
-            {
-                if (ascii.IsOom())
-                {
-                    JavascriptError::ThrowOutOfMemoryError(scriptContext);
-                }
-                IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DurationFormat: invalid numberingSystem"));
-            }
-            if (!IntlModern::IsUnicodeTypeNonterminal(ascii.Data(), ascii.Length()))
-            {
-                IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DurationFormat: invalid numberingSystem"));
-            }
-            bool allLower = ascii.Length() < sizeof(optionNu);
-            for (size_t i = 0; allLower && i < ascii.Length(); ++i)
-            {
-                char ch = ascii.Data()[i];
-                if (ch >= 'A' && ch <= 'Z')
-                {
-                    allLower = false;
-                }
-                else
-                {
-                    optionNu[i] = ch;
-                }
-            }
-            if (allLower)
-            {
-                optionNu[ascii.Length()] = '\0';
-                hasOptionNu = true;
-            }
-        }
-
-        JavascriptString* styleStr = IntlModern::GetStringOption(
-            options, _u("style"), gStyleValues, _countof(gStyleValues), _u("short"), scriptContext);
-        DurationStyle baseStyle = ParseDurationStyle(styleStr);
-
-        DurationFormatConfig config = {};
-        config.style = baseStyle;
-
-        UnitStyle prevStyle = UnitStyle::Long;
-        bool hasPrevStyle = false;
-
-        for (int i = 0; i < Unit_Count; ++i)
-        {
-            JavascriptString* unitOpt = IntlModern::GetStringOption(
-                options, gUnits[i].name, gUnits[i].allowedStyles, gUnits[i].allowedCount, nullptr, scriptContext);
-
-            UnitDisplay displayDefault = UnitDisplay::Always;
-            UnitStyle unitStyle = UnitStyle::Short;
-
-            if (unitOpt == nullptr)
-            {
-                if (baseStyle == DurationStyle::Digital)
-                {
-                    if (i < Unit_Hours || i > Unit_Seconds)
-                    {
-                        displayDefault = UnitDisplay::Auto;
-                    }
-                    unitStyle = gUnits[i].digitalBase;
-                }
-                else if (hasPrevStyle && IsNumericLike(prevStyle))
-                {
-                    if (i != Unit_Minutes && i != Unit_Seconds)
-                    {
-                        displayDefault = UnitDisplay::Auto;
-                    }
-                    unitStyle = UnitStyle::Numeric;
-                }
-                else
-                {
-                    displayDefault = UnitDisplay::Auto;
-                    unitStyle = BaseStyleToUnitStyle(baseStyle);
-                }
-            }
-            else
-            {
-                unitStyle = ParseUnitStyle(unitOpt);
-            }
-
-            if (unitStyle == UnitStyle::Numeric && i >= Unit_Milliseconds)
-            {
-                unitStyle = UnitStyle::Fractional;
-                displayDefault = UnitDisplay::Auto;
-            }
-
-            JavascriptString* displayOpt = IntlModern::GetStringOption(
-                options, gUnits[i].displayName, gDisplayValues, _countof(gDisplayValues), UnitDisplayToWide(displayDefault), scriptContext);
-            UnitDisplay unitDisplay = ParseUnitDisplay(displayOpt);
-
-            if (unitDisplay == UnitDisplay::Always && unitStyle == UnitStyle::Fractional)
-            {
-                IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DurationFormat: display cannot be always with numeric sub-second unit"));
-            }
-            if (hasPrevStyle && prevStyle == UnitStyle::Fractional && unitStyle != UnitStyle::Fractional)
-            {
-                IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DurationFormat: conflicting unit styles"));
-            }
-            if (hasPrevStyle && (prevStyle == UnitStyle::Numeric || prevStyle == UnitStyle::TwoDigit))
-            {
-                if (!IsNumericLike(unitStyle))
-                {
-                    IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DurationFormat: conflicting unit styles"));
-                }
-                if (i == Unit_Minutes || i == Unit_Seconds)
-                {
-                    unitStyle = UnitStyle::TwoDigit;
-                }
-            }
-
-            config.unitStyles[i] = unitStyle;
-            config.unitDisplays[i] = unitDisplay;
-            prevStyle = unitStyle;
-            hasPrevStyle = true;
-        }
-
-        config.fractionalDigits = -1;
-        if (options != nullptr)
-        {
-            PropertyId fdPropId = scriptContext->GetOrAddPropertyIdTracked(_u("fractionalDigits"), 16);
-            Var fdVal = JavascriptOperators::GetProperty(options, fdPropId, scriptContext);
-            if (!JavascriptOperators::IsUndefined(fdVal))
-            {
-                double d = JavascriptConversion::ToNumber(fdVal, scriptContext);
-                if (NumberUtilities::IsNan(d) || d < 0.0 || d > 9.0)
-                {
-                    IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.DurationFormat: fractionalDigits out of range"));
-                }
-                config.fractionalDigits = static_cast<int8>(floor(d));
-            }
-        }
-
-        // ResolveLocale and reconcile numberingSystem option vs -u-nu- extension.
-        static const char16* const kNuKey[] = { _u("nu") };
-        IntlModern::ResolvedLocale resolved = IntlModern::ResolveLocale(
-            IntlModern::IntlModernKind::DurationFormat,
-            requestedLocales,
-            matcher->GetSz(),
-            kNuKey,
-            1,
-            nullptr,
-            scriptContext);
-
-        IntlModern::ScopedAsciiString dataAscii;
-        if (!dataAscii.Init(resolved.dataLocale))
-        {
-            JavascriptError::ThrowOutOfMemoryError(scriptContext);
-        }
-
-        char requestedNu[32] = { 0 };
-        bool hasRequestedNu = FindRequestedNu(requestedLocales, dataAscii.Data(), dataAscii.Length(), requestedNu, sizeof(requestedNu));
-        bool requestedNuSupported = hasRequestedNu && IntlModern::IsSupportedNumberingSystem(requestedNu, strlen(requestedNu));
-        bool optionNuSupported = hasOptionNu && IntlModern::IsSupportedNumberingSystem(optionNu, strlen(optionNu));
-
-        bool keepExtension = false;
-        if (optionNuSupported)
-        {
-            js_memcpy_s(config.chosenNu, sizeof(config.chosenNu), optionNu, strlen(optionNu) + 1);
-            keepExtension = requestedNuSupported && strcmp(requestedNu, optionNu) == 0;
-        }
-        else if (requestedNuSupported)
-        {
-            js_memcpy_s(config.chosenNu, sizeof(config.chosenNu), requestedNu, strlen(requestedNu) + 1);
-            keepExtension = true;
-        }
-
-        JavascriptString* numberingSystem = resolved.numberingSystem;
-        if (config.chosenNu[0] != '\0')
-        {
-            numberingSystem = IntlModern::CreateAsciiString(config.chosenNu, scriptContext);
-        }
-        else
-        {
-            IntlModern::ScopedAsciiString nuAscii;
-            if (numberingSystem == nullptr || !nuAscii.Init(numberingSystem) || nuAscii.Length() >= sizeof(config.chosenNu))
-            {
-                JavascriptError::ThrowOutOfMemoryError(scriptContext);
-            }
-            js_memcpy_s(config.chosenNu, sizeof(config.chosenNu), nuAscii.Data(), nuAscii.Length() + 1);
-        }
-
-        char localeTag[ULOC_FULLNAME_CAPACITY + 48] = { 0 };
-        JavascriptString* locale = resolved.dataLocale;
-        if (keepExtension)
-        {
-            snprintf(localeTag, sizeof(localeTag), "%s-u-nu-%s", dataAscii.Data(), config.chosenNu);
-            locale = IntlModern::CreateAsciiString(localeTag, scriptContext);
-        }
-
-        char icuBaseLocale[ULOC_FULLNAME_CAPACITY] = { 0 };
-        ToIcuLocaleId(dataAscii.Data(), icuBaseLocale, static_cast<int32_t>(sizeof(icuBaseLocale)), scriptContext);
-
-        snprintf(localeTag, sizeof(localeTag), "%s-u-nu-%s", dataAscii.Data(), config.chosenNu);
-        ToIcuLocaleId(localeTag, config.icuLocale, static_cast<int32_t>(sizeof(config.icuLocale)), scriptContext);
-
-        JavascriptString* timeSeparator = ResolveTimeSeparator(icuBaseLocale, config.chosenNu, scriptContext);
-
-        UListFormatterWidth icuWidth = ULISTFMT_WIDTH_SHORT;
-        if (baseStyle == DurationStyle::Long)
-        {
-            icuWidth = ULISTFMT_WIDTH_WIDE;
-        }
-        else if (baseStyle == DurationStyle::Narrow)
-        {
-            icuWidth = ULISTFMT_WIDTH_NARROW;
-        }
-
-        UErrorCode status = U_ZERO_ERROR;
-        UListFormatter* listFormatter = ulistfmt_openForType(config.icuLocale, ULISTFMT_TYPE_UNITS, icuWidth, &status);
-        if (ICU_FAILURE(status) || listFormatter == nullptr)
-        {
-            if (listFormatter != nullptr)
-            {
-                ulistfmt_close(listFormatter);
-            }
-            ThrowIcuFailure(scriptContext, status);
-        }
-
-        // Ownership of `listFormatter` transfers to the state; close it explicitly if state allocation throws.
-        IntlDurationFormatState* state = nullptr;
-        try
-        {
-            state = IntlDurationFormatState::New(
-                scriptContext->GetRecycler(),
-                listFormatter,
-                locale,
-                numberingSystem,
-                styleStr,
-                timeSeparator,
-                config);
-        }
-        catch (...)
-        {
-            ulistfmt_close(listFormatter);
-            throw;
-        }
-
+        IntlDurationFormatState* state = CreateDurationFormatState(locales, optionsArg, scriptContext);
         if (!IntlModern::SetState(durationFormat, state))
         {
+            state->Dispose(false);
             JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotExtensible, _u("Intl.DurationFormat"));
         }
         return durationFormat;

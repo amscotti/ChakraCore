@@ -71,6 +71,7 @@ namespace Js
             static FunctionInfo ToLocaleString;
             static FunctionInfo ToLocaleTimeString;
             static FunctionInfo ToString;
+            static FunctionInfo ToTemporalInstant;
             static FunctionInfo ToTimeString;
             static FunctionInfo ToUTCString;
             static FunctionInfo ToGMTString;
@@ -123,6 +124,7 @@ namespace Js
         static Var EntryToLocaleString(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryToLocaleTimeString(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryToString(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryToTemporalInstant(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryToTimeString(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryToUTCString(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryUTC(RecyclableObject* function, CallInfo callInfo, ...);

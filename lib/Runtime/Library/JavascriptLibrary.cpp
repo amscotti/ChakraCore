@@ -33,6 +33,7 @@
 #include "Library/IntlNumberFormat.h"
 #include "Library/IntlDateTimeFormat.h"
 #endif
+#include "Library/TemporalShared.h"
 #ifdef ENABLE_JS_BUILTINS
 #include "Library/JsBuiltInEngineInterfaceExtensionObject.h"
 #endif
@@ -1868,6 +1869,19 @@ namespace Js
         }
 #endif
 
+        if (CONFIG_FLAG(ESTemporal))
+        {
+            temporalObject = DynamicObject::New(recycler,
+                DynamicType::New(scriptContext, TypeIds_Object, objectPrototype, nullptr,
+                DeferredTypeHandler<InitializeTemporalObject>::GetDefaultInstance()));
+            PropertyId temporalPid = scriptContext->GetOrAddPropertyIdTracked(_u("Temporal"), 8);
+            AddMember(globalObject, temporalPid, temporalObject);
+        }
+        else
+        {
+            temporalObject = nullptr;
+        }
+
 #if defined(ENABLE_INTL_OBJECT) || defined(ENABLE_JS_BUILTINS)
         engineInterfaceObject = EngineInterfaceObject::New(recycler,
             DynamicType::New(scriptContext, TypeIds_EngineInterfaceObject, nullValue, nullptr,
@@ -3374,7 +3388,7 @@ namespace Js
 
     bool JavascriptLibrary::InitializeDatePrototype(DynamicObject* datePrototype, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode)
     {
-        typeHandler->Convert(datePrototype, mode, 48);
+        typeHandler->Convert(datePrototype, mode, 49);
         // Note: Any new function addition/deletion/modification should also be updated in JavascriptLibrary::ProfilerRegisterDate
         // so that the update is in sync with profiler
         ScriptContext* scriptContext = datePrototype->GetScriptContext();
@@ -3464,6 +3478,12 @@ namespace Js
             library->AddFunctionToLibraryObject(datePrototype, PropertyIds::toLocaleTimeString, &JavascriptDate::EntryInfo::ToLocaleTimeString, 0));
         scriptContext->SetBuiltInLibraryFunction(JavascriptDate::EntryInfo::ToString.GetOriginalEntryPoint(),
             library->AddFunctionToLibraryObject(datePrototype, PropertyIds::toString, &JavascriptDate::EntryInfo::ToString, 0));
+        if (CONFIG_FLAG(ESTemporal))
+        {
+            PropertyId toTemporalInstantPid = scriptContext->GetOrAddPropertyIdTracked(_u("toTemporalInstant"), 17);
+            scriptContext->SetBuiltInLibraryFunction(JavascriptDate::EntryInfo::ToTemporalInstant.GetOriginalEntryPoint(),
+                library->AddFunctionToLibraryObject(datePrototype, toTemporalInstantPid, &JavascriptDate::EntryInfo::ToTemporalInstant, 0));
+        }
         scriptContext->SetBuiltInLibraryFunction(JavascriptDate::EntryInfo::ToTimeString.GetOriginalEntryPoint(),
             library->AddFunctionToLibraryObject(datePrototype, PropertyIds::toTimeString, &JavascriptDate::EntryInfo::ToTimeString, 0));
 
@@ -6328,6 +6348,43 @@ namespace Js
     }
 #endif
 
+    void JavascriptLibrary::EnsureTemporalObjectReady()
+    {
+        if (this->temporalObject == nullptr)
+        {
+            return;
+        }
+
+        JavascriptExceptionObject * caughtExceptionObject = nullptr;
+        try
+        {
+            this->temporalObject->GetTypeHandler()->EnsureObjectReady(this->temporalObject);
+        }
+        catch (const JavascriptException& err)
+        {
+            caughtExceptionObject = err.GetAndClear();
+        }
+
+        if (caughtExceptionObject != nullptr &&
+            (caughtExceptionObject == ThreadContext::GetContextForCurrentThread()->GetPendingOOMErrorObject() ||
+            caughtExceptionObject == ThreadContext::GetContextForCurrentThread()->GetPendingSOErrorObject()))
+        {
+            caughtExceptionObject = caughtExceptionObject->CloneIfStaticExceptionObject(scriptContext);
+            JavascriptExceptionOperators::DoThrow(caughtExceptionObject, scriptContext);
+        }
+    }
+
+    bool JavascriptLibrary::InitializeTemporalObject(DynamicObject* temporalObject, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode)
+    {
+        typeHandler->Convert(temporalObject, mode, /*initSlotCapacity*/ 12);
+
+        JavascriptLibrary* library = temporalObject->GetLibrary();
+        TemporalBuiltIns::Initialize(library, temporalObject);
+        temporalObject->SetHasNoEnumerableProperties(true);
+
+        return true;
+    }
+
     void JavascriptLibrary::SetProfileMode(bool fSet)
     {
         inProfileMode = fSet;
@@ -8873,6 +8930,10 @@ namespace Js
         REG_OBJECTS_LIB_FUNC(toLocaleString, JavascriptDate::EntryToLocaleString);
         REG_OBJECTS_LIB_FUNC(toLocaleTimeString, JavascriptDate::EntryToLocaleTimeString);
         REG_OBJECTS_LIB_FUNC(toString, JavascriptDate::EntryToString);
+        if (CONFIG_FLAG(ESTemporal))
+        {
+            REG_OBJECTS_DYNAMIC_LIB_FUNC(_u("toTemporalInstant"), 17, JavascriptDate::EntryToTemporalInstant);
+        }
         REG_OBJECTS_LIB_FUNC(toTimeString, JavascriptDate::EntryToTimeString);
         REG_OBJECTS_LIB_FUNC(toUTCString, JavascriptDate::EntryToUTCString);
         REG_OBJECTS_LIB_FUNC(valueOf, JavascriptDate::EntryValueOf);

@@ -61,10 +61,10 @@ test "linux parameterized profile, glibc, ICU, and no-jit contracts" {
     try std.testing.expect(linux.uvernumMatchesMajor("#define U_ICU_VERSION_SHORT \"72\"\n", "72"));
     try std.testing.expect(!linux.uvernumMatchesMajor("#define U_ICU_VERSION_SHORT \"72\"\n", "74"));
 
-    try std.testing.expectEqual(@as(u32, 700), linux.expectedCompileCount(.@"test", true));
-    try std.testing.expectEqual(@as(u32, 609), linux.expectedCompileCount(.@"test", false));
-    try std.testing.expectEqual(@as(u32, 698), linux.expectedCompileCount(.debug_static, true));
-    try std.testing.expectEqual(@as(u32, 663), linux.expectedCompileCount(.release_shared, true));
+    try std.testing.expectEqual(@as(u32, 708), linux.expectedCompileCount(.@"test", true));
+    try std.testing.expectEqual(@as(u32, 617), linux.expectedCompileCount(.@"test", false));
+    try std.testing.expectEqual(@as(u32, 706), linux.expectedCompileCount(.debug_static, true));
+    try std.testing.expectEqual(@as(u32, 671), linux.expectedCompileCount(.release_shared, true));
 }
 
 test "linux sanitizer options, install prefixes, and gate applicability" {
@@ -160,6 +160,14 @@ test "Phase-4 TUs present in tables_linux.zig / linux.zig with zero duplicates a
         "lib/Runtime/Library/JavascriptError.cpp",
         "lib/Runtime/Library/JavascriptIteratorZip.cpp",
         "lib/Runtime/Library/JavascriptIteratorChunking.cpp",
+        "lib/Runtime/Library/TemporalCalendar.cpp",
+        "lib/Runtime/Library/TemporalDuration.cpp",
+        "lib/Runtime/Library/TemporalInstant.cpp",
+        "lib/Runtime/Library/TemporalPlainDate.cpp",
+        "lib/Runtime/Library/TemporalPlainDateTime.cpp",
+        "lib/Runtime/Library/TemporalZonedDateTime.cpp",
+        "lib/Runtime/Library/TemporalPlainTime.cpp",
+        "lib/Runtime/Library/TemporalShared.cpp",
     };
 
     for (phase4_library_tus) |tu| {

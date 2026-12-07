@@ -1199,10 +1199,10 @@ pub fn build(b: *std.Build) void {
             }
         }
     }
-    // Static: 555 - 3 dylib TUs + TestHooks in ch = 553.
-    // jit adds the 89 backend TUs on top of the shared 555 => 644.
-    // jit+wasm adds 57 more => 701.
-    const expect_base: u32 = if (is_static) 553 else 555;
+    // Static: 563 - 3 dylib TUs + TestHooks in ch = 561.
+    // jit adds the 89 backend TUs on top of the shared 563 => 652.
+    // jit+wasm adds 57 more => 709.
+    const expect_base: u32 = if (is_static) 561 else 563;
     const expect_total: u32 = expect_base + backend_expected + wasm_expected;
     std.debug.assert(n == expect_total);
     const expect_singular: usize = if (is_static) 0 else 3;

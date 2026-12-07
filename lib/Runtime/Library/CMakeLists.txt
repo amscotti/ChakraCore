@@ -135,6 +135,14 @@ set(CRLIB_SOURCE_CODES
     StackScriptFunction.cpp
     StringCopyInfo.cpp
     SubString.cpp
+    TemporalCalendar.cpp
+    TemporalDuration.cpp
+    TemporalInstant.cpp
+    TemporalPlainDate.cpp
+    TemporalPlainDateTime.cpp
+    TemporalPlainTime.cpp
+    TemporalShared.cpp
+    TemporalZonedDateTime.cpp
     ThrowErrorObject.cpp
     TypedArray.cpp
     TypedArrayIndexEnumerator.cpp

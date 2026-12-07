@@ -33,7 +33,7 @@ prefixes, doc/b3-profiles.md section 10):
      libChakraCore.dylib, with a sanity floor on the total
      exported-symbol count. Static profiles: no dylib beside ch or
      in lib/; libChakraCoreStatic.a present with the expected
-     member count (default 542 for debug-static; --static-members N for
+     member count (default 550 for debug-static; --static-members N for
      JIT static profiles) and the key JsRT text symbols (`nm -g`); ch links
      no libChakraCore (self-contained static executable).
   5. The `.profile` marker names this profile (B3.4 isolation pin:
@@ -96,8 +96,8 @@ def resolve_profile(profile):
 # Static archive member count, legacy-exact on both sides
 # (ar t: 524 members in build-legacy-debug and out/debug-static at the
 # B3 baseline; C2-S13 added 2 TUs; I1 added 6 TUs; I2 added 2 TUs; C3.1 added 1 TU;
-# Q3 added 2 TUs; I3.1 added IntlCollator.cpp; I3.2 added IntlPluralRules.cpp; I3.3 added IntlNumberFormat.cpp; I3.4 added IntlDateTimeFormat.cpp => 541 C/C++ + 1 Z1 Zig codec object = 542).
-WANT_STATIC_MEMBERS = 542
+# Q3 added 2 TUs; I3.1 added IntlCollator.cpp; I3.2 added IntlPluralRules.cpp; I3.3 added IntlNumberFormat.cpp; I3.4 added IntlDateTimeFormat.cpp; T1 added TemporalShared.cpp + TemporalInstant.cpp; T2 added TemporalDuration.cpp + TemporalPlainTime.cpp; T3 added TemporalCalendar.cpp + TemporalPlainDate.cpp; T4 added TemporalPlainDateTime.cpp; T5 added TemporalZonedDateTime.cpp => 549 C/C++ + 1 Z1 Zig codec object = 550).
+WANT_STATIC_MEMBERS = 550
 STATIC_ARCHIVE = "lib/libChakraCoreStatic.a"
 
 EXECUTABLES = ("bin/ch", "bin/GCStress")
@@ -407,8 +407,8 @@ def self_test():
                       "jit-debug" in STATIC_PROFILES)
         bad += report("release-jit wants stacksize 8388608",
                       WANT_STACK_BY_PROFILE.get("release-jit") == 8388608)
-        bad += report("static archive wants 542 members",
-                      WANT_STATIC_MEMBERS == 542)
+        bad += report("static archive wants 550 members",
+                      WANT_STATIC_MEMBERS == 550)
         if sys.platform == "darwin":
             bad += report("garbage victim fails static-archive gate with custom count",
                           check_static_archive(src, want_static_members=683) != [])

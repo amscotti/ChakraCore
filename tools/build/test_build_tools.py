@@ -155,7 +155,7 @@ class B1VerdictTests(unittest.TestCase):
                 [sys.executable, str(ROOT / "tools/build-contract/validate_contract.py"),
                  "--database", str(database)], capture_output=True, text=True,
                 timeout=30)
-            self.assertIn("MISSING from DB (555)", proc.stdout)
+            self.assertIn("MISSING from DB (563)", proc.stdout)
             self.assertEqual(proc.returncode, 1)
 
     @unittest.skipUnless(sys.platform == "darwin" and platform.machine() in ("arm64", "aarch64")
@@ -1448,21 +1448,21 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
         self.assertEqual(cml.want_icu_needed("76"),
                          ("libicuuc.so.76", "libicui18n.so.76"))
         self.assertEqual(cml.expected_archive_members("test", jit=True)[
-            "lib/libChakraCoreStatic.a"], 686)
+            "lib/libChakraCoreStatic.a"], 694)
         self.assertEqual(cml.expected_archive_members("test", jit=False)[
-            "lib/libChakraCoreStatic.a"], 595)
+            "lib/libChakraCoreStatic.a"], 603)
         self.assertEqual(
             cml.expected_archive_members("release-shared", jit=True)[
-                "lib/libChakraCoreStatic.a"], 649)
+                "lib/libChakraCoreStatic.a"], 657)
         self.assertEqual(
             cml.expected_archive_members("release-shared", jit=False)[
-                "lib/libChakraCoreStatic.a"], 558)
+                "lib/libChakraCoreStatic.a"], 566)
         self.assertEqual(
             cml.expected_archive_members("debug-static", jit=True),
-            {"lib/libChakraCoreStatic.a": 686})
+            {"lib/libChakraCoreStatic.a": 694})
         self.assertEqual(
             cml.expected_archive_members("debug-static", jit=False),
-            {"lib/libChakraCoreStatic.a": 595})
+            {"lib/libChakraCoreStatic.a": 603})
 
     def test_tables_linux_has_no_duplicate_sources_and_matches_compile_count(self):
         import re
@@ -1494,7 +1494,7 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
                                  f"duplicate source across groups: {src}")
                 seen.add(src)
                 total += 1
-        self.assertEqual(total, 700)
+        self.assertEqual(total, 708)
 
     def _render_wabt_config_bytes(self):
         tmpl = (ROOT / "lib/wabt/src/config.h.in").read_text(encoding="utf-8")
