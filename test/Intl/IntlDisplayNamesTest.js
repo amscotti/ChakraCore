@@ -237,9 +237,35 @@ var tests = [
             });
             assert.areEqual("$", make("currency", { style: "narrow" }).of("USD"));
             assert.areEqual("$", make("currency", { style: "short" }).of("USD"));
-            assert.areEqual("string", typeof make("region", { style: "short" }).of("US"));
-            assert.areEqual("string", typeof make("script", { style: "narrow" }).of("Latn"));
+
+            assert.areEqual("year", make("dateTimeField", { style: "long" }).of("year"));
+            var dtfYearNarrow = make("dateTimeField", { style: "narrow" }).of("year");
+            assert.areEqual("string", typeof dtfYearNarrow);
+            assert.isTrue(dtfYearNarrow.length > 0);
+            assert.areNotEqual("year", dtfYearNarrow, "dateTimeField narrow differs from long");
+
+            var regionLong = make("region", { style: "long" }).of("US");
+            var regionShort = make("region", { style: "short" }).of("US");
+            assert.areEqual("United States", regionLong);
+            assert.areEqual("string", typeof regionShort);
+            assert.isTrue(regionShort.length > 0);
+            assert.areNotEqual(regionLong, regionShort, "region short differs from long");
+
+            var langLong = make("language", { style: "long" }).of("en-US");
+            var langNarrow = make("language", { style: "narrow" }).of("en-US");
+            assert.areEqual("American English", langLong);
+            assert.areEqual("string", typeof langNarrow);
+            assert.isTrue(langNarrow.length > 0);
+            assert.areNotEqual(langLong, langNarrow, "language narrow differs from long");
             assert.areEqual("string", typeof make("language", { style: "narrow" }).of("en"));
+
+            var scriptLong = make("script", { style: "long" }).of("Cans");
+            var scriptNarrow = make("script", { style: "narrow" }).of("Cans");
+            assert.areEqual("string", typeof scriptLong);
+            assert.areEqual("string", typeof scriptNarrow);
+            assert.isTrue(scriptNarrow.length > 0);
+            assert.areNotEqual(scriptLong, scriptNarrow, "script narrow differs from long");
+            assert.areEqual("string", typeof make("script", { style: "narrow" }).of("Latn"));
         }
     },
     {

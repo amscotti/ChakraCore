@@ -113,6 +113,11 @@ void JsrtCallbackState::ObjectBeforeCallectCallbackWrapper(JsObjectBeforeCollect
     {
 #if !defined(_WIN32)
         pthread_key_create(&s_threadLocalDummy, DISPOSE_CHAKRA_CORE_THREAD);
+#else
+        if (!ThreadContextTLSEntry::InitializeProcess())
+        {
+            return false;
+        }
 #endif
 
     // setup the cleanup

@@ -25,6 +25,10 @@
 //     via chakra_nodeapi_get_pending_module returns c_str() pointers valid
 //     until the calling thread consumes registrations or exits.
 
+#ifndef CHAKRA_NODEAPI_BUILDING_PROVIDER
+#define CHAKRA_NODEAPI_BUILDING_PROVIDER 1
+#endif
+
 #include "NodeApiHost.h"
 
 #include "NodeApiEnv.h"

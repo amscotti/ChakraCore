@@ -124,6 +124,30 @@ assertThrows(RangeError, () => ZDT.from("2020-01-01T00:00:00-00:00[+05:00]", { o
 assertEq(ZDT.from("2020-01-01T00:00:00-00:00[+05:00]", { offset: "use" }).toString(),
     "2020-01-01T05:00:00+05:00[+05:00]", "-00:00 with offset:use");
 
+// ZDT.from & ZDT.prototype.with overflow and field mutation checks
+assertThrows(RangeError,
+    () => ZDT.from({ year: 2020, month: 2, day: 31, timeZone: "UTC" }, { overflow: "reject" }),
+    "ZDT.from overflow:reject rejects Feb 31");
+assertEq(
+    ZDT.from({ year: 2020, month: 2, day: 31, timeZone: "UTC" }, { overflow: "constrain" }).toString(),
+    "2020-02-29T00:00:00+00:00[UTC]",
+    "ZDT.from overflow:constrain clamps Feb 31 to leap day Feb 29");
+assertThrows(RangeError,
+    () => ZDT.from("2020-04-30T00:00:00+00:00[UTC]").with({ day: 31 }, { overflow: "reject" }),
+    "ZDT.prototype.with overflow:reject rejects Apr 31");
+assertEq(
+    ZDT.from("2020-04-30T00:00:00+00:00[UTC]").with({ day: 31 }, { overflow: "constrain" }).toString(),
+    "2020-04-30T00:00:00+00:00[UTC]",
+    "ZDT.prototype.with overflow:constrain clamps Apr 31 to Apr 30");
+assertEq(
+    ZDT.from("1970-01-01T00:00:00+00:00[UTC]").with({ second: 5 }).epochNanoseconds,
+    5_000_000_000n,
+    "ZDT.prototype.with({ second: 5 }) updates epochNanoseconds from epoch");
+assertEq(
+    ZDT.from("2020-01-01T00:00:00+00:00[UTC]").with({ second: 5 }).epochNanoseconds,
+    1577836805_000_000_000n,
+    "ZDT.prototype.with({ second: 5 }) updates epochNanoseconds on 2020-01-01");
+
 // Extreme epoch boundaries
 const maxZ = new ZDT(8640000000000000000000n, "UTC");
 const minZ = new ZDT(-8640000000000000000000n, "UTC");
@@ -163,6 +187,20 @@ if (hasIntl) {
     assertEq(ZDT.from(ovWall, { disambiguation: "earlier" }).toString(), "2020-11-01T01:30:00-04:00[America/New_York]", "ov earlier");
     assertEq(ZDT.from(ovWall, { disambiguation: "later" }).toString(), "2020-11-01T01:30:00-05:00[America/New_York]", "ov later");
     assertThrows(RangeError, () => ZDT.from(ovWall, { disambiguation: "reject" }), "ov reject");
+
+    // DST fall-back overlap offset option handling (prefer / ignore / reject)
+    const ovStrEst = "2020-11-01T01:30:00-05:00[America/New_York]";
+    const ovBagEst = { year: 2020, month: 11, day: 1, hour: 1, minute: 30, offset: "-05:00", timeZone: "America/New_York" };
+    const ovStrWrong = "2020-11-01T01:30:00+00:00[America/New_York]";
+    const ovBagWrong = { year: 2020, month: 11, day: 1, hour: 1, minute: 30, offset: "+00:00", timeZone: "America/New_York" };
+    assertEq(ZDT.from(ovStrEst, { offset: "prefer" }).toString(), "2020-11-01T01:30:00-05:00[America/New_York]", "ov string -05:00 prefer keeps -05:00");
+    assertEq(ZDT.from(ovBagEst, { offset: "prefer" }).toString(), "2020-11-01T01:30:00-05:00[America/New_York]", "ov bag -05:00 prefer keeps -05:00");
+    assertEq(ZDT.from(ovStrWrong, { offset: "prefer" }).toString(), "2020-11-01T01:30:00-04:00[America/New_York]", "ov string +00:00 prefer falls back to compatible -04:00");
+    assertEq(ZDT.from(ovBagWrong, { offset: "prefer" }).toString(), "2020-11-01T01:30:00-04:00[America/New_York]", "ov bag +00:00 prefer falls back to compatible -04:00");
+    assertEq(ZDT.from(ovStrEst, { offset: "ignore" }).toString(), "2020-11-01T01:30:00-04:00[America/New_York]", "ov string -05:00 ignore uses compatible -04:00");
+    assertEq(ZDT.from(ovBagEst, { offset: "ignore" }).toString(), "2020-11-01T01:30:00-04:00[America/New_York]", "ov bag -05:00 ignore uses compatible -04:00");
+    assertThrows(RangeError, () => ZDT.from(ovStrWrong, { offset: "reject" }), "ov string +00:00 reject throws RangeError");
+    assertThrows(RangeError, () => ZDT.from(ovBagWrong, { offset: "reject" }), "ov bag +00:00 reject throws RangeError");
 
     // Midnight gaps: America/Sao_Paulo 2018-11-04 & America/Toronto 1919-03-31
     assertEq(ZDT.from("2018-11-04[America/Sao_Paulo]").toString(), "2018-11-04T01:00:00-02:00[America/Sao_Paulo]", "Sao Paulo midnight gap");
@@ -314,7 +352,9 @@ if (typeof WScript !== "undefined" && typeof WScript.LoadScript === "function") 
     }
     for (const item of kept) {
         assertEq(item.z.timeZoneId, item.expectedTz, "retained ZDT timeZoneId survived GC");
-        assertEq(item.z.with({ second: 5 }).timeZoneId, item.expectedTz, "cloning ZDT after GC");
+        const cloned = item.z.with({ second: 5 });
+        assertEq(cloned.timeZoneId, item.expectedTz, "cloning ZDT after GC");
+        assertEq(cloned.second, 5, "cloning ZDT after GC applies second");
     }
 }
 

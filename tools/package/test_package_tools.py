@@ -909,20 +909,25 @@ class TestWave2RpathAndIcu(unittest.TestCase):
 
     def test_sdk_metadata_negative_controls_and_pkgconfig(self):
         with tempfile.TemporaryDirectory(prefix="chakra-sdk-meta-") as td:
-            repo_root, prefix = _make_fake_pkg_tree(td, profile="test", is_darwin=(sys.platform == "darwin"))
+            is_windows = (os.name == "nt")
+            is_darwin = (sys.platform == "darwin")
+            target = "windows-x64" if is_windows else ("darwin-arm64" if is_darwin else "linux-x64")
+            repo_root, prefix = _make_fake_pkg_tree(
+                td, profile="test", is_darwin=is_darwin, is_windows=is_windows
+            )
             # Removing a required .pc file fails staging loudly.
             pc_path = os.path.join(prefix, "lib", "pkgconfig", "chakracore-nodeapi.pc")
             with open(pc_path, "rb") as pf:
                 saved_pc = pf.read()
             os.remove(pc_path)
             with self.assertRaises(RuntimeError) as ctx:
-                build_package.stage_package(prefix, os.path.join(td, "fail_stage"), repo_root, "1.13.0", "darwin-arm64")
+                build_package.stage_package(prefix, os.path.join(td, "fail_stage"), repo_root, "1.13.0", target)
             self.assertIn("lib/pkgconfig/chakracore-nodeapi.pc", str(ctx.exception))
 
             # Restore and verify full roundtrip + relocatable pkg-config validation.
             make_dummy_file(pc_path, saved_pc, 0o644)
             staging = os.path.join(td, "ok_stage")
-            build_package.stage_package(prefix, staging, repo_root, "1.13.0", "darwin-arm64")
+            build_package.stage_package(prefix, staging, repo_root, "1.13.0", target)
             ok, errs = verify_package.verify_extracted_dir(staging)
             self.assertTrue(ok, errs)
 
@@ -960,7 +965,7 @@ class TestWave2RpathAndIcu(unittest.TestCase):
 
     def test_consumer_c11_smoke_mocked_flow(self):
         with tempfile.TemporaryDirectory(prefix="chakra-c11-mock-") as td:
-            repo_root, prefix = _make_fake_pkg_tree(td, profile="test", is_darwin=(sys.platform == "darwin"))
+            repo_root, prefix = _make_fake_pkg_tree(td, profile="test", is_darwin=True, is_windows=False)
             staging = os.path.join(td, "stage")
             build_package.stage_package(prefix, staging, repo_root, "1.13.0", "darwin-arm64")
 
@@ -969,7 +974,7 @@ class TestWave2RpathAndIcu(unittest.TestCase):
             def fake_run(cmd, **kwargs):
                 _ = kwargs
                 calls.append(cmd)
-                if os.path.basename(cmd[0]) == "pkg-config":
+                if os.path.basename(cmd[0]).lower().startswith("pkg-config"):
                     return mock.Mock(
                         returncode=0,
                         stdout="-DNAPI_VERSION=10 -I{0}/include -I{0}/include/nodeapi -L{0}/lib -lChakraNodeApi -lChakraCore\n".format(staging),

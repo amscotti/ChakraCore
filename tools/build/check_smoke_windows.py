@@ -10,11 +10,10 @@ asserting OUTPUT TEXT rather than exit code alone:
 
   1. `ch.exe -v` exits 0 and prints a `ch.exe version N.N...` line.
   2. `ch.exe --this-flag-does-not-exist <snippet>`: matches the Windows
-     profile flag-parser contract (test: nonzero + Invalid Flag + Usage:;
-     debug-static: rc 0 + Invalid Flag + Usage:; release-shared: nonzero
-     with `Error in opening file '--this-flag-does-not-exist'` and NO
-     `Invalid Flag`/`Usage:` text, because Release has no debug flaglist
-     and Windows ch.cpp returns E_FAIL rather than POSIX's silent exit(0)).
+     profile flag-parser contract (test & debug-static: nonzero + Invalid Flag +
+     Usage:, because Windows ch.cpp returns E_FAIL instead of POSIX's exit(0);
+     release-shared: nonzero with `Error in opening file '--this-flag-does-not-exist'`
+     and NO `Invalid Flag`/`Usage:` text, because Release has no debug flaglist).
   3. One-line JS snippet (`print("zig-smoke-ok " + (1+1));`) exits 0
      with stdout `zig-smoke-ok 2`.
   4. Core ES5/ES6/ES2025/ES2026 JS script exercising:
@@ -61,11 +60,12 @@ SNIPPET = 'print("zig-smoke-ok " + (1+1));\n'
 SNIPPET_WANT = "zig-smoke-ok 2"
 # Windows ch.exe invalid-flag contract per profile:
 #   test:           nonzero + Invalid Flag + Usage:
-#   debug-static:   rc 0 + Invalid Flag + Usage:
+#   debug-static:   nonzero + Invalid Flag + Usage: (Windows ch.cpp returns
+#                   E_FAIL instead of POSIX's silent exit(0))
 #   release-shared: nonzero + "Error in opening file '<flag>'" (no debug
 #                   flaglist; Windows Helpers.cpp logs fopen_s failure and
 #                   ch.cpp returns E_FAIL instead of POSIX's exit(0)).
-INVALID_FLAG_WANT_RC = {"test": None, "debug-static": 0,
+INVALID_FLAG_WANT_RC = {"test": None, "debug-static": None,
                         "release-shared": None}
 INVALID_FLAG_AS_FILE = frozenset({"release-shared"})
 HELLO_REL = os.path.join("test", "Basics", "hello.js")
@@ -342,8 +342,8 @@ def self_test():
         ):
             bad += report("rc-5 flag text passes test",
                           check_invalid_flag(ch_exe, snippet, "test") is None)
-            bad += report("rc-5 flag text fails debug-static",
-                          check_invalid_flag(ch_exe, snippet, "debug-static") is not None)
+            bad += report("rc-5 flag text passes debug-static",
+                          check_invalid_flag(ch_exe, snippet, "debug-static") is None)
             bad += report("rc-5 flag text fails release-shared",
                           check_invalid_flag(ch_exe, snippet, "release-shared") is not None)
 
@@ -351,8 +351,8 @@ def self_test():
             common, "run_capture",
             side_effect=fake_run([("ch.exe " + BOGUS_FLAG, (0, flag_text, ""))])
         ):
-            bad += report("rc-0 flag text passes debug-static",
-                          check_invalid_flag(ch_exe, snippet, "debug-static") is None)
+            bad += report("rc-0 flag text fails debug-static",
+                          check_invalid_flag(ch_exe, snippet, "debug-static") is not None)
             bad += report("rc-0 flag text fails test",
                           check_invalid_flag(ch_exe, snippet, "test") is not None)
             bad += report("rc-0 flag text fails release-shared",

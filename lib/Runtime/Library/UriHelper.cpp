@@ -113,6 +113,8 @@ namespace Js
             const charcount_t outCharCount = static_cast<charcount_t>(outputLen);
             const uint32 allocSize = UInt32Math::Add(outCharCount, 1);
             char16* outURI = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, allocSize);
+            // Re-read input after Recycler allocation (strURI is pinned).
+            input = strURI->GetString();
 
             size_t written = 0;
             st = zig_uri_encode(
@@ -194,6 +196,8 @@ namespace Js
             const charcount_t outCharCount = static_cast<charcount_t>(outputLen);
             const uint32 allocSize = UInt32Math::Add(outCharCount, 1);
             char16* outURI = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, allocSize);
+            // Re-read input after Recycler allocation (strURI is pinned).
+            input = strURI->GetString();
 
             size_t written = 0;
             st = zig_uri_decode(

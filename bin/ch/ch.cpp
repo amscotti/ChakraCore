@@ -986,7 +986,7 @@ Error:
 HRESULT ExecuteTestWithMemoryCheck(char* fileName)
 {
     HRESULT hr = E_FAIL;
-#ifdef _WIN32 // looks on linux it always leak ThreadContextTLSEntry since there's no DllMain
+#if defined(_WIN32) && !defined(CHAKRA_STATIC_LIBRARY) // looks on linux (and static lib) it always leak ThreadContextTLSEntry since there's no DllMain
 #ifdef CHECK_MEMORY_LEAK
     // Always check memory leak, unless user specified the flag already
     if (!ChakraRTInterface::IsEnabledCheckMemoryFlag())

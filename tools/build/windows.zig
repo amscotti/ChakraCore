@@ -1394,7 +1394,7 @@ pub fn build(b: *std.Build) void {
                 b.fmt("nodeapi-{s}.d", .{base}),
                 if (profile == .debug_static) "-O0" else "-O2",
                 profile != .release_shared,
-                &.{},
+                &.{"-DCHAKRA_NODEAPI_BUILDING_PROVIDER=1"},
                 true,
             );
             prov_objs.append(arena, out) catch @panic("OOM");

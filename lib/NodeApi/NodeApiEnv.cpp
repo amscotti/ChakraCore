@@ -39,6 +39,10 @@
 // across user code (hook/finalizer invocation) and never while emitting
 // log markers. Env-owned vectors are touched only on the owner thread.
 
+#ifndef CHAKRA_NODEAPI_BUILDING_PROVIDER
+#define CHAKRA_NODEAPI_BUILDING_PROVIDER 1
+#endif
+
 #include "NodeApiEnv.h"
 #include "NodeApiAsyncContext.h"
 #include "NodeApiBinary.h"
@@ -524,9 +528,13 @@ void SetLastError(napi_env env_value, napi_status status,
   if (env == nullptr || env->generation != it->second.generation) return;
   if (env->owner_thread != std::this_thread::get_id()) return;
   env->last_error.status = status;
-  std::strncpy(env->last_error.message, stored,
-               sizeof(env->last_error.message) - 1);
-  env->last_error.message[sizeof(env->last_error.message) - 1] = 0;
+  const size_t max_copy = sizeof(env->last_error.message) - 1;
+  size_t msg_len = std::strlen(stored);
+  if (msg_len > max_copy) msg_len = max_copy;
+  if (msg_len > 0) {
+    std::memcpy(env->last_error.message, stored, msg_len);
+  }
+  env->last_error.message[msg_len] = '\0';
   env->last_error.info.error_message = env->last_error.message;
   env->last_error.info.engine_reserved = nullptr;
   env->last_error.info.engine_error_code = 0;

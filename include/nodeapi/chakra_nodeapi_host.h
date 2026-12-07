@@ -31,6 +31,14 @@ struct uv_loop_s;
 
 #define CHAKRA_NODEAPI_HOST_ABI_VERSION 1u
 
+#ifndef CHAKRA_NODEAPI_HOST_EXPORT
+#if defined(_WIN32) && defined(CHAKRA_NODEAPI_BUILDING_PROVIDER)
+#define CHAKRA_NODEAPI_HOST_EXPORT __declspec(dllexport)
+#else
+#define CHAKRA_NODEAPI_HOST_EXPORT
+#endif
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -150,6 +158,7 @@ typedef struct chakra_nodeapi_pending_module_info {
  * Default `module_api_version` is 8; call chakra_nodeapi_set_module_api_version
  * after creation when the addon exports node_api_module_get_api_version_v1.
  * Returns NULL on failure. The runtime/context must outlive the env. */
+CHAKRA_NODEAPI_HOST_EXPORT
 napi_env chakra_nodeapi_create_env(JsRuntimeHandle runtime,
                                    JsContextRef context,
                                    const char* module_filename,
@@ -158,6 +167,7 @@ napi_env chakra_nodeapi_create_env(JsRuntimeHandle runtime,
 
 /* Record the negotiated Node-API module API version (1 <= version <= 10) on a
  * live Alive env on the owner thread. */
+CHAKRA_NODEAPI_HOST_EXPORT
 napi_status chakra_nodeapi_set_module_api_version(napi_env env,
                                                    int32_t version);
 
@@ -165,25 +175,30 @@ napi_status chakra_nodeapi_set_module_api_version(napi_env env,
  * drains, sync/async cleanup hooks, live wrap/external-ArrayBuffer backstops,
  * ref/scope/promise/script teardown, instance-data finalizer, and waiting for
  * any in-flight host post_task dispatches before freeing the env. */
+CHAKRA_NODEAPI_HOST_EXPORT
 void chakra_nodeapi_destroy_env(napi_env env);
 
 /* Drain all GC-enqueued wrap/external/Buffer AND external-ArrayBuffer
  * finalizers for `env` on the owner thread (entering env->context as needed).
  * Safe in Alive or Closing state; loops until both queues are empty. */
+CHAKRA_NODEAPI_HOST_EXPORT
 napi_status chakra_nodeapi_drain_finalizers(napi_env env);
 
 /* Count of unconsumed deprecated napi_module_register() records captured on
  * the calling thread. */
+CHAKRA_NODEAPI_HOST_EXPORT
 size_t chakra_nodeapi_pending_module_count(void);
 
 /* Inspect thread-local pending record `index` (0-based, registration order on
  * the calling thread). Pure read; does not consume registrations. */
+CHAKRA_NODEAPI_HOST_EXPORT
 napi_status chakra_nodeapi_get_pending_module(
     size_t index, chakra_nodeapi_pending_module_info* out);
 
 /* Consume and invoke all pending deprecated napi_module_register() records
  * captured on the calling thread for `env`, chaining non-NULL replacement
  * return values onto *result. Each env may call this at most once. */
+CHAKRA_NODEAPI_HOST_EXPORT
 napi_status chakra_nodeapi_run_pending_registrations(napi_env env,
                                                      napi_value exports,
                                                      napi_value* result);

@@ -13,8 +13,13 @@
 #include "Library/TemporalZonedDateTime.h"
 #ifdef INTL_ICU
 #include "PlatformAgnostic/ChakraICU.h"
+// Guard against ChakraCore SAL macro `#define __valid` colliding with
+// GCC 14 libstdc++ `<bits/parse_numbers.h>` pulled in by `<thread>`.
+#pragma push_macro("__valid")
+#undef __valid
 #include <atomic>
 #include <thread>
+#pragma pop_macro("__valid")
 #endif
 #ifndef _WIN32
 #include <time.h>

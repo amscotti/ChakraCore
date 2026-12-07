@@ -223,7 +223,11 @@ if (typeof Intl === "undefined") {
         assertThrows(TypeError, () => pt.toLocaleString("en", { dateStyle: "full", timeStyle: "full" }), "PT.toLocaleString rejects dateStyle+timeStyle");
         assertThrows(TypeError, () => pym.toLocaleString("en", { dateStyle: "full", timeStyle: "full" }), "PYM.toLocaleString rejects dateStyle+timeStyle");
         assertThrows(TypeError, () => pmd.toLocaleString("en", { dateStyle: "full", timeStyle: "full" }), "PMD.toLocaleString rejects dateStyle+timeStyle");
-        assert(pdt.toLocaleString("en", { dateStyle: "full", timeStyle: "full" }).includes(":"), "PDT.toLocaleString accepts dateStyle+timeStyle");
+        assertEq(
+            pdt.toLocaleString("en", { dateStyle: "full", timeStyle: "full" }),
+            new Intl.DateTimeFormat("en", { dateStyle: "full", timeStyle: "full" }).format(pdt),
+            "PDT.toLocaleString matches DTF for dateStyle+timeStyle"
+        );
 
         // Component overlap
         assertThrows(TypeError, () => pd.toLocaleString("en", { hour: "numeric" }), "PD.toLocaleString({hour}) -> TypeError");

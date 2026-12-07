@@ -12,6 +12,11 @@
 #include "Library/JavascriptGenerator.h"
 #include "Library/JavascriptPromise.h"
 
+// Guard against ChakraCore SAL macro `#define __valid` colliding with
+// GCC 14 libstdc++ `<bits/parse_numbers.h>` (`using __valid = true_type;`)
+// pulled in transitively by `<chrono>` / `<thread>`.
+#pragma push_macro("__valid")
+#undef __valid
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -23,6 +28,7 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+#pragma pop_macro("__valid")
 namespace Js
 {
     DebugManager::DebugManager(ThreadContext* _pThreadContext, AllocationPolicyManager * allocationPolicyManager) :

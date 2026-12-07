@@ -1290,7 +1290,7 @@ pub fn build(b: *std.Build) void {
                 src,
                 b.fmt("{s}.o", .{base}),
                 b.fmt("nodeapi-prov-{s}.d", .{base}),
-                &.{ "-fPIC", "-fvisibility=hidden" },
+                &.{ "-fPIC", "-fvisibility=hidden", "-DCHAKRA_NODEAPI_BUILDING_PROVIDER=1" },
                 true,
             );
             prov_objs.append(arena, out) catch @panic("OOM");
