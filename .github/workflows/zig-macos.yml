@@ -133,10 +133,13 @@ jobs:
 
   zig:
     name: zig ${{ matrix.profile }} (build + check + selftest)
+    needs: [style]
+    if: ${{ !cancelled() }}
     runs-on: macos-26
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         profile: [test, debug-static, release-shared]
     outputs:
@@ -296,6 +299,8 @@ jobs:
 
   jit-wasm:
     name: zig jit + wasm (build + fulljit + wasm + wasm-jit + gcstress)
+    needs: [zig]
+    if: ${{ !cancelled() }}
     runs-on: macos-26
     timeout-minutes: 90
     outputs:
@@ -359,6 +364,8 @@ jobs:
 
   jit-debug:
     name: zig jit-debug + wasm (static assert JIT + smoke/jit/bytecode/native/metadata)
+    needs: [jit-wasm]
+    if: ${{ !cancelled() }}
     runs-on: macos-26
     timeout-minutes: 90
     outputs:
@@ -422,10 +429,13 @@ jobs:
 
   sanitize:
     name: zig sanitize ${{ matrix.mode }} (jit + wasm + metadata)
+    needs: [jit-debug]
+    if: ${{ !cancelled() }}
     runs-on: macos-26
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         mode: [address, undefined]
     outputs:
@@ -477,6 +487,8 @@ jobs:
 
   b1-contract:
     name: B1 contract (verify_b1.py)
+    needs: [sanitize]
+    if: ${{ !cancelled() }}
     runs-on: macos-26
     timeout-minutes: 60
     outputs:
@@ -517,6 +529,8 @@ jobs:
 
   incremental:
     name: incremental proofs (test_incremental.py ${{ inputs.incremental || 'quick' }})
+    needs: [nodeapi]
+    if: ${{ !cancelled() }}
     runs-on: macos-26
     timeout-minutes: 150
     outputs:
@@ -565,6 +579,8 @@ jobs:
 
   nodeapi:
     name: nodeapi (provider + host + exports gate)
+    needs: [b1-contract]
+    if: ${{ !cancelled() }}
     runs-on: macos-26
     timeout-minutes: 90
     outputs:

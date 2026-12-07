@@ -1,1 +1,2 @@
 SyntaxError: Let/Const redeclaration
+	at code (bug565705.js:11:5)
