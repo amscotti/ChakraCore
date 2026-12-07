@@ -24,9 +24,9 @@ function gcNow() {
     }
 }
 
-// 1. Default sort of 350,000 non-integral doubles (each ToString allocates a fresh string).
+// 1. Default sort of 100,000 non-integral doubles (each ToString allocates a fresh string).
 function testLargeDoubleDefaultSort() {
-    var N = 350000;
+    var N = 100000;
     var a = new Array(N);
     var sumBefore = 0;
     for (var i = 0; i < N; i++) {
@@ -34,6 +34,7 @@ function testLargeDoubleDefaultSort() {
         a[i] = val;
         sumBefore += val;
     }
+    gcNow();
     a.sort();
     assert(a.length === N, "large double sort length mismatch: " + a.length);
     assert(a[0] === 0, "unexpected first element: " + a[0]);

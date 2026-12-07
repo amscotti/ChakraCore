@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #include "CommonMemoryPch.h"
@@ -114,6 +115,7 @@ RecyclerSweep::ShutdownCleanup()
         SmallNormalHeapBucket::DeleteHeapBlockList(this->normalData.bucketData[i].pendingSweepList, recycler);
         SmallFinalizableHeapBucket::DeleteHeapBlockList(this->finalizableData.bucketData[i].pendingSweepList, recycler);
 #ifdef RECYCLER_WRITE_BARRIER
+        SmallNormalWithBarrierHeapBucket::DeleteHeapBlockList(this->withBarrierData.bucketData[i].pendingSweepList, recycler);
         SmallFinalizableWithBarrierHeapBucket::DeleteHeapBlockList(this->finalizableWithBarrierData.bucketData[i].pendingSweepList, recycler);
 #endif
 
@@ -141,6 +143,7 @@ RecyclerSweep::ShutdownCleanup()
         MediumNormalHeapBucket::DeleteHeapBlockList(this->mediumNormalData.bucketData[i].pendingSweepList, recycler);
         MediumFinalizableHeapBucket::DeleteHeapBlockList(this->mediumFinalizableData.bucketData[i].pendingSweepList, recycler);
 #ifdef RECYCLER_WRITE_BARRIER
+        MediumNormalWithBarrierHeapBucket::DeleteHeapBlockList(this->mediumWithBarrierData.bucketData[i].pendingSweepList, recycler);
         MediumFinalizableWithBarrierHeapBucket::DeleteHeapBlockList(this->mediumFinalizableWithBarrierData.bucketData[i].pendingSweepList, recycler);
 #endif
 
