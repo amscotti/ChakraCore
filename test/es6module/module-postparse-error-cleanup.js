@@ -39,7 +39,7 @@ let passed = 0;
 
 function checkDynamicFail(specifier, expectedErrName) {
     asyncEntered++;
-    import(specifier).then(
+    return import(specifier).then(
         () => {
             throw new Error("Expected dynamic import to reject for " + specifier);
         },
@@ -56,9 +56,11 @@ function checkDynamicFail(specifier, expectedErrName) {
 
 // Nested child resolution/export link errors via dynamic import (triggers ParseSource + PostParseProcess
 // cleanup + ResolveOrRejectDynamicImportPromise + NotifyParentsAsNeeded).
-checkDynamicFail("mod_missing_dep_parent.js", "URIError");
-checkDynamicFail("mod_bad_export_parent.js", "SyntaxError");
-checkDynamicFail("mod_multi_parent2.js", "SyntaxError");
+const pending = [
+    checkDynamicFail("mod_missing_dep_parent.js", "URIError"),
+    checkDynamicFail("mod_bad_export_parent.js", "SyntaxError"),
+    checkDynamicFail("mod_multi_parent2.js", "SyntaxError"),
+];
 
 // Also verify nested samethread LoadModule when child has link error does not corrupt caller realm.
 WScript.RegisterModuleSource("mod_bad_export_parent_st.js", `
@@ -67,11 +69,11 @@ WScript.RegisterModuleSource("mod_bad_export_parent_st.js", `
 `);
 WScript.LoadModuleFile("mod_bad_export_parent_st.js", "samethread");
 
-WScript.SetTimeout(() => {
+Promise.all(pending).then(() => {
     assert.areEqual(asyncEntered, asyncExited, "all dynamic import failure promises settled");
     assert.areEqual(3, passed, "all 3 failing dynamic imports rejected cleanly");
     if (typeof CollectGarbage === "function") {
         CollectGarbage();
     }
     print("PASS");
-}, 50);
+});

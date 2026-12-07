@@ -257,6 +257,14 @@ namespace JsUtil
             return Insert<Insert_AddNew>(key, value);
         }
 
+        // Returns -1 if the key is already in the dictionary; zeroes abandoned
+        // backing entries after publishing newEntries on resize so conservative
+        // GC scanning cannot retain stale pointers in abandoned Recycler blocks.
+        int AddNewZeroOldOnResize(const TKey& key, const TValue& value)
+        {
+            return Insert<Insert_AddNew, true>(key, value);
+        }
+
         int Item(const TKey& key, const TValue& value)
         {
             return Insert<Insert_Item>(key, value);
@@ -912,7 +920,7 @@ namespace JsUtil
 #endif
         }
 
-        template <InsertOperations op>
+        template <InsertOperations op, bool zeroOldEntriesOnResize = false>
         int Insert(const TKey& key, const TValue& value)
         {
             int * localBuckets = buckets;
@@ -996,7 +1004,7 @@ namespace JsUtil
                 // if something got freed, and if it did, reuse that index
                 if (count == size)
                 {
-                    Resize();
+                    Resize(zeroOldEntriesOnResize);
                     targetBucket = this->GetBucket(hashCode);
                     index = count;
                     count++;
@@ -1029,7 +1037,7 @@ namespace JsUtil
             return index;
         }
 
-        void Resize()
+        void Resize(bool zeroOldEntries = false)
         {
             AutoDoResize autoDoResize(*this);
 
@@ -1047,11 +1055,18 @@ namespace JsUtil
                 CopyArray<EntryType, Field(ValueType, TAllocator), TAllocator>(
                     newEntries, newSize, entries, count);
 
-                DeleteEntries(entries, size);
+                EntryType* oldEntries = this->entries;
+                int oldSize = this->size;
 
                 this->entries = newEntries;
                 this->size = newSize;
                 this->modFunctionIndex = modIndex;
+
+                if (zeroOldEntries && oldEntries != nullptr && oldSize > 0)
+                {
+                    memset((void*)oldEntries, 0, sizeof(EntryType) * oldSize);
+                }
+                DeleteEntries(oldEntries, oldSize);
                 return;
             }
 
@@ -1076,8 +1091,10 @@ namespace JsUtil
                 }
             }
 
-            DeleteBuckets(buckets, bucketCount);
-            DeleteEntries(entries, size);
+            int* oldBuckets = this->buckets;
+            uint oldBucketCount = this->bucketCount;
+            EntryType* oldEntries = this->entries;
+            int oldSize = this->size;
 
 #if PROFILE_DICTIONARY
             if (stats)
@@ -1087,6 +1104,13 @@ namespace JsUtil
             this->entries = newEntries;
             bucketCount = newBucketCount;
             size = newSize;
+
+            if (zeroOldEntries && oldEntries != nullptr && oldSize > 0)
+            {
+                memset((void*)oldEntries, 0, sizeof(EntryType) * oldSize);
+            }
+            DeleteBuckets(oldBuckets, oldBucketCount);
+            DeleteEntries(oldEntries, oldSize);
         }
 
         __ecount(bucketCount) int *AllocateBuckets(DECLSPEC_GUARD_OVERFLOW const uint bucketCount)
@@ -1457,6 +1481,11 @@ namespace JsUtil
         int AddNew(TElement const& element)
         {
             return __super::AddNew(ValueToKey<TKey, TElement>::ToKey(element), element);
+        }
+
+        int AddNewZeroOldOnResize(TElement const& element)
+        {
+            return __super::AddNewZeroOldOnResize(ValueToKey<TKey, TElement>::ToKey(element), element);
         }
 
         int Item(TElement const& element)

@@ -1475,9 +1475,11 @@ ThreadContext::KeepDuringJob(Js::RecyclableObject* object)
     // through the Recycler, whose OOM policy throws OutOfMemoryException
     // (or the configured fatal handler) out of the deref/constructor,
     // leaving the already-kept prefix intact for the boundary clear.
-    // AddNew deduplicates in O(1) expected time and stores entries as
-    // Field(T, Recycler), publishing through WriteBarrierPtr on barrier builds.
-    keptObjects->AddNew(object);
+    // AddNewZeroOldOnResize deduplicates in O(1) expected time, stores entries as
+    // Field(T, Recycler) (publishing through WriteBarrierPtr on barrier builds),
+    // and zeroes abandoned pre-resize entry arrays so conservative GC scanning
+    // cannot pin pre-resize WeakRef targets across job boundaries.
+    keptObjects->AddNewZeroOldOnResize(object);
 }
 
 void
