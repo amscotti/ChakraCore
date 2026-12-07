@@ -363,7 +363,7 @@ runGlobalLayoutTest(1, true,  "even-offset-mixed");      // 6 funcs -> GetGlobal
     assertThrows(() => new WebAssembly.Module(truncatedV128), WebAssembly.CompileError, "truncated v128.const init_expr");
 
     // 2h. JS WebAssembly.Global({value: "v128"}) throws TypeError; imported
-    //     immutable v128 global with raw JS value throws TypeError.
+    //     immutable v128 global with raw JS value throws LinkError.
     assertThrows(() => new WebAssembly.Global({ value: "v128" }), TypeError, "new WebAssembly.Global(v128) throws TypeError");
     assertThrows(() => new WebAssembly.Global({ value: "v128", mutable: true }), TypeError, "new WebAssembly.Global(mutable v128) throws TypeError");
 
@@ -383,7 +383,7 @@ runGlobalLayoutTest(1, true,  "even-offset-mixed");      // 6 funcs -> GetGlobal
     ]);
     assertEq(WebAssembly.validate(importV128Global), true, "imported v128 global.get init_expr validates");
     const importMod = new WebAssembly.Module(importV128Global);
-    assertThrows(() => new WebAssembly.Instance(importMod, { m: { g: 0 } }), TypeError, "JS import of non-Global for v128 global throws TypeError");
+    assertThrows(() => new WebAssembly.Instance(importMod, { m: { g: 0 } }), WebAssembly.LinkError, "JS import of non-Global for v128 global throws LinkError");
 
     // 2i. Exported immutable & mutable v128 globals return WebAssembly.Global objects:
     //     JS .value read/write and .valueOf() throw TypeError, while WASM-to-WASM

@@ -3,35 +3,32 @@
 // Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
+// Option D2.3 Pattern A freestanding Zig SIMD URI codec wrapper.
+//
+// Ownership & lifetime record (doc/memory-management.md section 3):
+//   - Allocation domain: None in Zig (0 heap/arena/recycler allocations, 0 syscalls).
+//     Output UTF-16 buffer is allocated exclusively by C++ in the Recycler leaf heap
+//     (`RecyclerNewArrayLeaf`).
+//   - Owner / transfer point: `strURI` is pinned via `ENTER_PINNED_SCOPE(JavascriptString, strURI)`
+//     across `GetString()`, Pass 1 (`zig_uri_*_measure`), `RecyclerNewArrayLeaf`, and Pass 2
+//     (`zig_uri_*`). Ownership of `outURI` transfers immediately to `JavascriptString::NewWithBuffer`.
+//   - Invalidation / GC / reentrancy: GC can only trigger at `RecyclerNewArrayLeaf` between Pass 1
+//     and Pass 2; pinning `strURI` keeps `input` live and non-moving across that allocation. Zero
+//     GC, callbacks, or C++ exceptions occur inside Zig.
+//   - Failure / OOM cleanup: Pass 1 errors throw `URIError` or `Js::Throw::OutOfMemory()` BEFORE
+//     any output buffer is allocated; OOM in `RecyclerNewArrayLeaf` throws before Pass 2 with no
+//     leaked resources.
+//   - Thread / context rules: Zig functions are pure and thread-safe; `UriHelper::Encode` and
+//     `UriHelper::Decode` execute on the owning `ScriptContext` thread only.
+//-------------------------------------------------------------------------------------------------------
 #include "RuntimeLibraryPch.h"
+#include "../../ZigCodec/uri_codec.h"
 
 namespace Js
 {
-    Var UriHelper::EncodeCoreURI(ScriptContext* scriptContext, Arguments& args, unsigned char flags )
-    {
-        AssertMsg(args.Info.Count > 0, "Should always have implicit 'this'");
-
-        JavascriptString * strURI;
-        //TODO make sure this string is pinned when the memory recycler is in
-        if(args.Info.Count < 2)
-        {
-            strURI = scriptContext->GetLibrary()->GetUndefinedDisplayString();
-        }
-        else
-        {
-
-            if (VarIs<JavascriptString>(args[1]))
-            {
-                strURI = VarTo<JavascriptString>(args[1]);
-            }
-            else
-            {
-                strURI = JavascriptConversion::ToString(args[1], scriptContext);
-            }
-        }
-
-        return Encode(strURI, flags, scriptContext);
-    }
+    static_assert(UriHelper::URINone == ZIG_URI_PROP_NONE, "URINone mismatch");
+    static_assert(UriHelper::URIReserved == ZIG_URI_PROP_RESERVED, "URIReserved mismatch");
+    static_assert(UriHelper::URIUnescaped == ZIG_URI_PROP_UNESCAPED, "URIUnescaped mismatch");
 
     unsigned char UriHelper::s_uriProps[128] =
     {
@@ -53,543 +50,165 @@ namespace Js
         0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02,    0,    0,    0, 0x02,    0,
     };
 
-    // Convert 'uVal' to it's UTF-8 encoding in the array 'bUTF8'. Returns
-    // the number of characters in the output array.
-    // This routine assumes that it's input 'uVal' is a valid Unicode code-point value
-    // and does no error checking.
-    uint32 UriHelper::ToUTF8( uint32 uVal, BYTE bUTF8[MaxUTF8Len])
-    {
-        uint32 uRet;
-        if( uVal <= 0x007F )
-        {
-            bUTF8[0] = (BYTE)uVal;
-            uRet = 1;
-        }
-        else if( uVal <= 0x07FF )
-        {
-            uint32 z = uVal & 0x3F;
-            uint32 y = uVal >> 6;
-            bUTF8[0] = (BYTE) (0xC0 | y);
-            bUTF8[1] = (BYTE) (0x80 | z);
-            uRet = 2;
-        }
-        else if( uVal <= 0xFFFF )
-        {
-            Assert( uVal <= 0xD7FF || uVal >= 0xE000 );
-            uint32 z = uVal & 0x3F;
-            uint32 y = (uVal >> 6) & 0x3F;
-            uint32 x = (uVal >> 12);
-            bUTF8[0] = (BYTE) (0xE0 | x);
-            bUTF8[1] = (BYTE) (0x80 | y);
-            bUTF8[2] = (BYTE) (0x80 | z);
-            uRet = 3;
-        }
-        else
-        {
-            uint32 z = uVal & 0x3F;
-            uint32 y = (uVal >> 6) &0x3F;
-            uint32 x = (uVal >> 12) &0x3F;
-            uint32 w = (uVal >> 18);
-            bUTF8[0] = (BYTE) (0xF0 | w);
-            bUTF8[1] = (BYTE) (0x80 | x);
-            bUTF8[2] = (BYTE) (0x80 | y);
-            bUTF8[3] = (BYTE) (0x80 | z);
-            uRet = 4;
-        }
-
-        return uRet;
-    }
-
-    // Return the Unicode code-point value of the UTF-8 encoding passed in as the
-    // array 'bUTF8'. uLen is the number of characters in the UTF-8 encoding.
-    // This routine assumes that a valid UTF-8 encoding of a character is passed in
-    // and does no error checking.
-    uint32 UriHelper::FromUTF8( BYTE bUTF8[MaxUTF8Len], uint32 uLen )
-    {
-        Assert( 1 <= uLen && uLen <= MaxUTF8Len );
-        if( uLen == 1 )
-        {
-            return bUTF8[0];
-        }
-        else if( uLen == 2 )
-        {
-            return ((bUTF8[0] & 0x1F) << 6 ) | (bUTF8[1] & 0x3F);
-        }
-        else if( uLen == 3 )
-        {
-            return ((bUTF8[0] & 0x0F) << 12) | ((bUTF8[1] & 0x3F) << 6) | (bUTF8[2] & 0x3F);
-        }
-        else
-        {
-            Assert( uLen == 4 );
-            return ((bUTF8[0] & 0x07) << 18) | ((bUTF8[1] & 0x3F) << 12) | ((bUTF8[2] & 0x3F) << 6 ) | (bUTF8[3] & 0x3F) ;
-        }
-    }
-
-    // The Encode algorithm described in sec. 15.1.3 of the spec. The input string is
-    // 'strURI' and the Unescaped set is described by the flags 'unescapedFlags'. The
-    // output is a string var.
-    Var UriHelper::Encode(JavascriptString* strURI, unsigned char unescapedFlags, ScriptContext* scriptContext )
-    {
-        charcount_t len = strURI->GetLength();
-        __in_ecount(len) const char16* input = strURI->GetString();
-        bool needsChanges = false;
-        BYTE bUTF8[MaxUTF8Len];
-
-        // pass 1 calculate output length and error check
-        uint32 outputLen = 0;
-        for( uint32 k = 0; k < len; k++ )
-        {
-            char16 c = input[k];
-            uint32 uVal;
-            if( InURISet(c, unescapedFlags) )
-            {
-                outputLen = UInt32Math::Add(outputLen, 1);
-            }
-            else
-            {
-                needsChanges = true;
-
-                if( c >= 0xDC00 && c <= 0xDFFF )
-                {
-                    JavascriptError::ThrowURIError(scriptContext, JSERR_URIEncodeError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                }
-                else if( c < 0xD800 || c > 0xDBFF )
-                {
-                    uVal = (uint32)c;
-                }
-                else
-                {
-                    ++k;
-                    if(k == len)
-                    {
-                        JavascriptError::ThrowURIError(scriptContext, JSERR_URIEncodeError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                    }
-                    __analysis_assume(k < len); // because we throw exception if k==len
-                    char16 c1 = input[k];
-                    if( c1 < 0xDC00 || c1 > 0xDFFF )
-                    {
-                        JavascriptError::ThrowURIError(scriptContext, JSERR_URIEncodeError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                    }
-                    uVal = (c - 0xD800) * 0x400 + (c1 - 0xDC00) + 0x10000;
-                }
-                uint32 utfLen = ToUTF8(uVal, bUTF8);
-                utfLen = UInt32Math::Mul(utfLen, 3);
-                outputLen = UInt32Math::Add(outputLen, utfLen);
-            }
-        }
-
-        // If nothing needs encoding, then avoid extra work
-        if (!needsChanges)
-        {
-            AssertMsg(scriptContext == strURI->GetScriptContext(), "Should have already marshaled the string in cross site thunk");
-            return strURI;
-        }
-
-        //pass 2 generate the encoded URI
-
-        uint32 allocSize = UInt32Math::Add(outputLen, 1);
-        char16* outURI = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, allocSize);
-        char16* outCurrent = outURI;
-        const char16 *hexStream = _u("0123456789ABCDEF");
-
-        for( uint32 k = 0; k < len; k++ )
-        {
-            char16 c = input[k];
-            uint32 uVal;
-            if( InURISet(c, unescapedFlags) )
-            {
-                __analysis_assume(outCurrent < outURI + allocSize);
-                *outCurrent++ = c;
-            }
-            else
-            {
-#if DBG
-                if( c >= 0xDC00 && c <= 0xDFFF )
-                {
-                    JavascriptError::ThrowURIError(scriptContext, VBSERR_InternalError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                }
-#endif
-                if( c < 0xD800 || c > 0xDBFF )
-                {
-                    uVal = (uint32)c;
-                }
-                else
-                {
-                    ++k;
-#if DBG
-                    if(k == len)
-                    {
-                        JavascriptError::ThrowURIError(scriptContext, VBSERR_InternalError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                    }
-#endif
-                    __analysis_assume(k < len);// because we throw exception if k==len
-                    char16 c1 = input[k];
-
-#if DBG
-                    if( c1 < 0xDC00 || c1 > 0xDFFF )
-                    {
-                        JavascriptError::ThrowURIError(scriptContext, VBSERR_InternalError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                    }
-#endif
-                    uVal = (c - 0xD800) * 0x400 + (c1 - 0xDC00) + 0x10000;
-                }
-
-                uint32 utfLen = ToUTF8(uVal, bUTF8);
-                for( uint32 j = 0; j < utfLen; j++ )
-                {
-#pragma prefast(disable: 26014, "buffer length was calculated earlier");
-                    BYTE val = bUTF8[j];
-                    *outCurrent++ = _u('%');
-                    *outCurrent++ = hexStream[(val >> 4)];
-                    *outCurrent++ = hexStream[(val & 0xF)];
-#pragma prefast(default: 26014);
-                }
-            }
-        }
-        AssertMsg(outURI + outputLen == outCurrent, " URI out buffer out of sync");
-        __analysis_assume(outputLen + 1 == allocSize);
-        outURI[outputLen] = _u('\0');
-
-        return JavascriptString::NewWithBuffer(outURI, outputLen, scriptContext);
-    }
-
-    Var UriHelper::DecodeCoreURI(ScriptContext* scriptContext, Arguments& args, unsigned char reservedFlags )
+    Var UriHelper::EncodeCoreURI(ScriptContext* scriptContext, Arguments& args, unsigned char flags)
     {
         AssertMsg(args.Info.Count > 0, "Should always have implicit 'this'");
 
-        JavascriptString * strURI;
-
-        //TODO make sure this string is pinned when the memory recycler is in
-        if(args.Info.Count < 2)
+        Var result = nullptr;
+        ENTER_PINNED_SCOPE(JavascriptString, strURI);
+        if (args.Info.Count < 2)
         {
             strURI = scriptContext->GetLibrary()->GetUndefinedDisplayString();
         }
+        else if (VarIs<JavascriptString>(args[1]))
+        {
+            strURI = VarTo<JavascriptString>(args[1]);
+        }
         else
         {
-
-            if (VarIs<JavascriptString>(args[1]))
-            {
-                strURI = VarTo<JavascriptString>(args[1]);
-            }
-            else
-            {
-                strURI = JavascriptConversion::ToString(args[1], scriptContext);
-            }
+            strURI = JavascriptConversion::ToString(args[1], scriptContext);
         }
 
-        return Decode(strURI, reservedFlags, scriptContext);
+        result = Encode(strURI, flags, scriptContext);
+        LEAVE_PINNED_SCOPE();
+        return result;
     }
 
-    // The Decode algorithm described in sec. 15.1.3 of the spec. The input string is
-    // 'strURI' and the Reserved set is described by the flags 'reservedFlags'. The
-    // output is a string var.
-    Var UriHelper::Decode(JavascriptString* strURI, unsigned char reservedFlags, ScriptContext* scriptContext)
+    Var UriHelper::Encode(JavascriptString* strURIArg, unsigned char unescapedFlags, ScriptContext* scriptContext)
     {
-        charcount_t len = strURI->GetLength();
-        __in_ecount(len) const char16* input = strURI->GetString();
-        bool needsChanges = false;
-        char16 c1;
-        char16 c;
-        // pass 1 calculate output length and error check
-        uint32 outputLen = 0;
-        for( uint32 k = 0; k < len; k++ )
+        Var result = nullptr;
+        ENTER_PINNED_SCOPE(JavascriptString, strURI);
+        strURI = strURIArg;
+
+        const charcount_t len = strURI->GetLength();
+        const char16* input = strURI->GetString();
+
+        size_t outputLen = 0;
+        uint8_t needsChanges = 0;
+        zig_uri_status_t st = zig_uri_encode_measure(
+            reinterpret_cast<const uint16_t *>(input),
+            static_cast<size_t>(len),
+            static_cast<uint8_t>(unescapedFlags),
+            static_cast<size_t>(INT_MAX - 1),
+            &outputLen,
+            &needsChanges);
+
+        if (st == ZIG_URI_ERR_INVALID_SURROGATE)
         {
-            c = input[k];
-
-            if( c == '%')
-            {
-                needsChanges = true;
-
-                uint32 start = k;
-                if( k + 2 >= len )
-                {
-                    JavascriptError::ThrowURIError(scriptContext, JSERR_URIDecodeError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                }
-
-                // %-encoded components in a URI may only contain hexadecimal digits from the ASCII character set. 'swscanf_s'
-                // only supports those characters when decoding hexadecimal integers. 'iswxdigit' on the other hand, uses the
-                // current locale to see if the specified character maps to a hexadecimal digit, which causes it to consider some
-                // characters outside the ASCII character set to be hexadecimal digits, so we can't use that. 'swscanf_s' seems
-                // to be overkill for this, so using a simple function that parses two hex digits and produces their value.
-                BYTE b;
-                if(!DecodeByteFromHex(input[k + 1], input[k + 2], b))
-                {
-                    JavascriptError::ThrowURIError(scriptContext, JSERR_URIDecodeError);
-                }
-
-                k += 2;
-
-                if( (b & 0x80) ==  0)
-                {
-                    c1 = b;
-                }
-                else
-                {
-                    int n;
-                    for( n = 1; ((b << n) & 0x80) != 0; n++ )
-                        ;
-
-                    if( n == 1 || n > UriHelper::MaxUTF8Len )
-                    {
-                        JavascriptError::ThrowURIError(scriptContext, JSERR_URIDecodeError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                    }
-
-                    BYTE bOctets[UriHelper::MaxUTF8Len];
-                    bOctets[0] = b;
-
-                    if( k + 3 * (n-1) >= len )
-                    {
-                        JavascriptError::ThrowURIError(scriptContext, JSERR_URIDecodeError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                    }
-
-                    for( int j = 1; j < n; j++ )
-                    {
-                        if( input[++k] != '%' )
-                        {
-                            JavascriptError::ThrowURIError(scriptContext, JSERR_URIDecodeError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                        }
-
-                        if(!DecodeByteFromHex(input[k + 1], input[k + 2], b))
-                        {
-                            JavascriptError::ThrowURIError(scriptContext, JSERR_URIDecodeError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                        }
-
-                        // The two leading bits should be 10 for a valid UTF-8 encoding
-                        if( (b & 0xC0) != 0x80)
-                        {
-                            JavascriptError::ThrowURIError(scriptContext, JSERR_URIDecodeError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                        }
-                        k += 2;
-
-                        bOctets[j] = b;
-                    }
-
-                    uint32 uVal = UriHelper::FromUTF8( bOctets, n );
-
-                    // ES2025 Decode: reject overlong UTF-8 encodings, surrogates, and out-of-range code points.
-                    static const uint32 minCodePoint[] = { 0, 0, 0x80, 0x800, 0x10000 };
-                    Assert(n >= 2 && n <= static_cast<int>(UriHelper::MaxUTF8Len));
-                    if (uVal < minCodePoint[n] || (uVal >= 0xD800 && uVal <= 0xDFFF))
-                    {
-                        JavascriptError::ThrowURIError(scriptContext, JSERR_URIDecodeError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                    }
-                    if( uVal < 0x10000 )
-                    {
-                        c1 = (char16)uVal;
-                    }
-                    else if( uVal > 0x10ffff )
-                    {
-                        JavascriptError::ThrowURIError(scriptContext, JSERR_URIDecodeError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                    }
-                    else
-                    {
-                        outputLen +=2;
-                        continue;
-                    }
-                }
-
-                if( ! UriHelper::InURISet( c1, reservedFlags ))
-                {
-                    outputLen++;
-                }
-                else
-                {
-                    outputLen += k - start + 1;
-                }
-            }
-            else // c is not '%'
-            {
-                outputLen++;
-            }
+            JavascriptError::ThrowURIError(scriptContext, JSERR_URIEncodeError);
         }
+        else if (st == ZIG_URI_ERR_OVERFLOW)
+        {
+            Js::Throw::OutOfMemory();
+        }
+        AssertOrFailFast(st == ZIG_URI_OK);
 
-        // If nothing needs decoding, then avoid extra work
-        if (!needsChanges)
+        if (needsChanges == 0)
         {
             AssertMsg(scriptContext == strURI->GetScriptContext(), "Should have already marshaled the string in cross site thunk");
-            return strURI;
+            result = strURI;
         }
-
-        //pass 2 generate the decoded URI
-        uint32 allocSize = UInt32Math::Add(outputLen, 1);
-        char16* outURI = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, allocSize);
-        char16* outCurrent = outURI;
-
-
-        for( uint32 k = 0; k < len; k++ )
+        else
         {
-            c = input[k];
-            if( c == '%')
-            {
-                uint32 start = k;
-#if DBG
-                Assert(!(k + 2 >= len));
-                if( k + 2 >= len )
-                {
-                    JavascriptError::ThrowURIError(scriptContext, VBSERR_InternalError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                }
-#endif
-                // Let OACR know some things about 'k' that we checked just above, to let it know that we are not going to
-                // overflow later. The same checks are done in the first pass in non-debug builds, and the conditions
-                // checked upon in the first and second pass are the same.
-                __analysis_assume(!(k + 2 >= len));
+            const charcount_t outCharCount = static_cast<charcount_t>(outputLen);
+            const uint32 allocSize = UInt32Math::Add(outCharCount, 1);
+            char16* outURI = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, allocSize);
 
-                BYTE b;
-                if(!DecodeByteFromHex(input[k + 1], input[k + 2], b))
-                {
-#if DBG
-                    AssertMsg(false, "!DecodeByteFromHex(input[k + 1], input[k + 2], b)");
-                    JavascriptError::ThrowURIError(scriptContext, VBSERR_InternalError /* TODO-ERROR: _u("NEED MESSAGE") */);
-#endif
-                }
+            size_t written = 0;
+            st = zig_uri_encode(
+                reinterpret_cast<const uint16_t *>(input),
+                static_cast<size_t>(len),
+                static_cast<uint8_t>(unescapedFlags),
+                reinterpret_cast<uint16_t *>(outURI),
+                outputLen,
+                &written);
+            AssertOrFailFast(st == ZIG_URI_OK && written == outputLen);
+            outURI[outCharCount] = _u('\0');
 
-                k += 2;
-
-                if( (b & 0x80) ==  0)
-                {
-                    c1 = b;
-                }
-                else
-                {
-                    int n;
-                    for( n = 1; ((b << n) & 0x80) != 0; n++ )
-                        ;
-
-                    if( n == 1 || n > UriHelper::MaxUTF8Len )
-                    {
-                        JavascriptError::ThrowURIError(scriptContext, VBSERR_InternalError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                    }
-
-                    BYTE bOctets[UriHelper::MaxUTF8Len];
-                    bOctets[0] = b;
-
-#if DBG
-                    Assert(!(k + 3 * (n-1) >= len));
-                    if( k + 3 * (n-1) >= len )
-                    {
-                        JavascriptError::ThrowURIError(scriptContext, VBSERR_InternalError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                    }
-#endif
-                    // Let OACR know some things about 'k' that we checked just above, to let it know that we are not going to
-                    // overflow later. The same checks are done in the first pass in non-debug builds, and the conditions
-                    // checked upon in the first and second pass are the same.
-                    __analysis_assume(!(k + 3 * (n-1) >= len));
-
-                    for( int j = 1; j < n; j++ )
-                    {
-                        ++k;
-
-#if DBG
-                        Assert(!(input[k] != '%'));
-                        if( input[k] != '%' )
-                        {
-                            JavascriptError::ThrowURIError(scriptContext, VBSERR_InternalError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                        }
-#endif
-
-                        if(!DecodeByteFromHex(input[k + 1], input[k + 2], b))
-                        {
-#if DBG
-                            AssertMsg(false, "!DecodeByteFromHex(input[k + 1], input[k + 2], b)");
-                            JavascriptError::ThrowURIError(scriptContext, VBSERR_InternalError /* TODO-ERROR: _u("NEED MESSAGE") */);
-#endif
-                        }
-
-#if DBG
-                        // The two leading bits should be 10 for a valid UTF-8 encoding
-                        Assert(!((b & 0xC0) != 0x80));
-                        if( (b & 0xC0) != 0x80)
-                        {
-                            JavascriptError::ThrowURIError(scriptContext, VBSERR_InternalError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                        }
-#endif
-
-                        k += 2;
-
-                        bOctets[j] = b;
-                    }
-
-                    uint32 uVal = UriHelper::FromUTF8( bOctets, n );
-
-#if DBG
-                    static const uint32 minCodePoint[] = { 0, 0, 0x80, 0x800, 0x10000 };
-                    Assert(n >= 2 && n <= static_cast<int>(UriHelper::MaxUTF8Len));
-                    Assert(uVal >= minCodePoint[n]);
-                    Assert(!(uVal >= 0xD800 && uVal <= 0xDFFF));
-                    if( uVal < minCodePoint[n] || (uVal >= 0xD800 && uVal <= 0xDFFF) )
-                    {
-                        JavascriptError::ThrowURIError(scriptContext, VBSERR_InternalError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                    }
-#endif
-
-                    if( uVal < 0x10000 )
-                    {
-                        c1 = (char16)uVal;
-                    }
-
-#if DBG
-                    else if( uVal > 0x10ffff )
-                    {
-                        AssertMsg(false, "uVal > 0x10ffff");
-                        JavascriptError::ThrowURIError(scriptContext, VBSERR_InternalError /* TODO-ERROR: _u("NEED MESSAGE") */);
-                    }
-#endif
-                    else
-                    {
-                        uint32 l = (( uVal - 0x10000) & 0x3ff) + 0xdc00;
-                        uint32 h = ((( uVal - 0x10000) >> 10) & 0x3ff) + 0xd800;
-
-                        __analysis_assume(outCurrent + 2 <= outURI + allocSize);
-                        *outCurrent++ = (char16)h;
-                        *outCurrent++ = (char16)l;
-                        continue;
-                    }
-                }
-
-                if( !UriHelper::InURISet( c1, reservedFlags ))
-                {
-                    __analysis_assume(outCurrent < outURI + allocSize);
-                    *outCurrent++ = c1;
-                }
-                else
-                {
-                    js_memcpy_s(outCurrent, (allocSize - (outCurrent - outURI)) * sizeof(char16), &input[start], (k - start + 1)*sizeof(char16));
-                    outCurrent += k - start + 1;
-                }
-            }
-            else // c is not '%'
-            {
-                __analysis_assume(outCurrent < outURI + allocSize);
-                *outCurrent++ = c;
-            }
+            result = JavascriptString::NewWithBuffer(outURI, outCharCount, scriptContext);
         }
-
-        AssertMsg(outURI + outputLen == outCurrent, " URI out buffer out of sync");
-        __analysis_assume(outputLen + 1 == allocSize);
-        outURI[outputLen] = _u('\0');
-
-        return JavascriptString::NewWithBuffer(outURI, outputLen, scriptContext);
+        LEAVE_PINNED_SCOPE();
+        return result;
     }
 
-    // Decodes a two-hexadecimal-digit wide character pair into the byte value it represents
-    bool UriHelper::DecodeByteFromHex(const char16 digit1, const char16 digit2, unsigned char &value)
+    Var UriHelper::DecodeCoreURI(ScriptContext* scriptContext, Arguments& args, unsigned char reservedFlags)
     {
-        int x;
-        if(!Js::NumberUtilities::FHexDigit(digit1, &x))
-        {
-            return false;
-        }
-        Assert(static_cast<unsigned int>(x) <= 0xfU);
-        value = static_cast<unsigned char>(x) << 4;
+        AssertMsg(args.Info.Count > 0, "Should always have implicit 'this'");
 
-        if(!Js::NumberUtilities::FHexDigit(digit2, &x))
+        Var result = nullptr;
+        ENTER_PINNED_SCOPE(JavascriptString, strURI);
+        if (args.Info.Count < 2)
         {
-            return false;
+            strURI = scriptContext->GetLibrary()->GetUndefinedDisplayString();
         }
-        Assert(static_cast<unsigned int>(x) <= 0xfU);
-        value += static_cast<unsigned char>(x);
+        else if (VarIs<JavascriptString>(args[1]))
+        {
+            strURI = VarTo<JavascriptString>(args[1]);
+        }
+        else
+        {
+            strURI = JavascriptConversion::ToString(args[1], scriptContext);
+        }
 
-        return true;
+        result = Decode(strURI, reservedFlags, scriptContext);
+        LEAVE_PINNED_SCOPE();
+        return result;
+    }
+
+    Var UriHelper::Decode(JavascriptString* strURIArg, unsigned char reservedFlags, ScriptContext* scriptContext)
+    {
+        Var result = nullptr;
+        ENTER_PINNED_SCOPE(JavascriptString, strURI);
+        strURI = strURIArg;
+
+        const charcount_t len = strURI->GetLength();
+        const char16* input = strURI->GetString();
+
+        size_t outputLen = 0;
+        uint8_t needsChanges = 0;
+        zig_uri_status_t st = zig_uri_decode_measure(
+            reinterpret_cast<const uint16_t *>(input),
+            static_cast<size_t>(len),
+            static_cast<uint8_t>(reservedFlags),
+            static_cast<size_t>(INT_MAX - 1),
+            &outputLen,
+            &needsChanges);
+
+        if (st == ZIG_URI_ERR_INVALID_HEX || st == ZIG_URI_ERR_INVALID_UTF8)
+        {
+            JavascriptError::ThrowURIError(scriptContext, JSERR_URIDecodeError);
+        }
+        else if (st == ZIG_URI_ERR_OVERFLOW)
+        {
+            Js::Throw::OutOfMemory();
+        }
+        AssertOrFailFast(st == ZIG_URI_OK);
+
+        if (needsChanges == 0)
+        {
+            AssertMsg(scriptContext == strURI->GetScriptContext(), "Should have already marshaled the string in cross site thunk");
+            result = strURI;
+        }
+        else
+        {
+            const charcount_t outCharCount = static_cast<charcount_t>(outputLen);
+            const uint32 allocSize = UInt32Math::Add(outCharCount, 1);
+            char16* outURI = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, allocSize);
+
+            size_t written = 0;
+            st = zig_uri_decode(
+                reinterpret_cast<const uint16_t *>(input),
+                static_cast<size_t>(len),
+                static_cast<uint8_t>(reservedFlags),
+                reinterpret_cast<uint16_t *>(outURI),
+                outputLen,
+                &written);
+            AssertOrFailFast(st == ZIG_URI_OK && written == outputLen);
+            outURI[outCharCount] = _u('\0');
+
+            result = JavascriptString::NewWithBuffer(outURI, outCharCount, scriptContext);
+        }
+        LEAVE_PINNED_SCOPE();
+        return result;
     }
 }

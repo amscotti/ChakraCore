@@ -109,9 +109,9 @@ HELPERCALLCHK(Op_WasmTableSize, Js::WebAssemblyInstanceState::TableSizeHelper, A
 HELPERCALLCHK(Op_WasmTableGrow, Js::WebAssemblyInstanceState::TableGrowHelper, AttrCanNotBeReentrant)
 HELPERCALLCHK(Op_WasmTableFill, Js::WebAssemblyInstanceState::TableFillHelper, AttrCanThrow | AttrCanNotBeReentrant)
 HELPERCALLCHK(Op_WasmFromVarFuncRef, Js::WebAssembly::FromVarFuncRefHelper, AttrCanThrow | AttrCanNotBeReentrant)
-HELPERCALLCHK(Op_WasmFromVarExternRef, Js::WebAssembly::FromVarExternRefHelper, AttrCanNotBeReentrant)
-HELPERCALLCHK(Op_WasmRefToVar, Js::WebAssembly::RefToVarHelper, AttrCanNotBeReentrant)
-HELPERCALLCHK(Op_WasmInt64ToBigInt, Js::WebAssembly::Int64ToBigIntHelper, AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmFromVarExternRef, Js::WebAssembly::FromVarExternRefHelper, AttrCanThrow | AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmRefToVar, Js::WebAssembly::RefToVarHelper, AttrCanThrow | AttrCanNotBeReentrant)
+HELPERCALLCHK(Op_WasmInt64ToBigInt, Js::WebAssembly::Int64ToBigIntHelper, AttrCanThrow | AttrCanNotBeReentrant)
 HELPERCALLCHK(Op_WasmBigIntToInt64, Js::WebAssembly::BigIntToInt64Helper, AttrCanThrow)
 HELPERCALLCHK(Op_GetAsmJsEntryPoint, Js::AsmJsGetEntryPoint, AttrCanNotBeReentrant)
 #if DBG

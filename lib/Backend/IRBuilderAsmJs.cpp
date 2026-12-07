@@ -7502,7 +7502,7 @@ IRBuilderAsmJs::BuildAsmSimdTypedArr(Js::OpCodeAsmJs newOpcode, uint32 offset, u
     {
 
         Js::RegSlot indexRegSlot = GetRegSlotFromIntReg(slotIndex);
-        addrOpnd = BuildSrcOpnd(indexRegSlot, TyInt32);
+        addrOpnd = BuildSrcOpnd(indexRegSlot, m_func->GetJITFunctionBody()->IsWasmFunction() ? TyUint32 : TyInt32);
     }
 
     IR::Instr * instr = nullptr;

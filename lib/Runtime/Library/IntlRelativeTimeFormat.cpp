@@ -8,7 +8,6 @@
 #include "Library/IntlRelativeTimeFormat.h"
 
 #ifdef INTL_ICU
-#include "unicode/unumberformatter.h"
 
 // Ownership record (doc/memory-management.md section 3):
 //

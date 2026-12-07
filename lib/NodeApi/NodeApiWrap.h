@@ -121,6 +121,11 @@ void nodeapi_wrap_teardown(napi_env env);
  * dead. No-op if env has no wrap state or ref is absent from by_ref. */
 void nodeapi_wrap_cancel_by_ref(napi_env env, napi_ref ref);
 
+/* Mark a wrap/finalizer record attached to an external ArrayBuffer so
+ * nodeapi_wrap_teardown detaches the surviving ArrayBuffer on shared
+ * JsContextRef BEFORE invoking the user finalizer (prevents UAF). */
+void nodeapi_wrap_mark_detach_ab_on_teardown(napi_env env, napi_value ab);
+
 /* Test-hook helpers (semantics P7-*). Declared only when
  * CHAKRA_NODEAPI_TEST_HOOKS is defined (probe runners define it),
  * mirroring NodeApiScopes/Refs so release libChakraNodeApi never

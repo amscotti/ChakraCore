@@ -89,6 +89,7 @@ public:
         Wasm::WasmTypes::WasmType elementType;
         uint32 initial;
         uint32 maximum;
+        bool hasMaximum;
         bool isImported;
     };
 

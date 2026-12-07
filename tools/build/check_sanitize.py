@@ -82,6 +82,9 @@ CORE_LEG_NAMES = (
     "es2025:number-formatting-exact",
     "es2025:tagged-template-cooked",
     "es2025:module-cycletdz",
+    "temporal:t1-instant",
+    "temporal:t6-intl-dtf",
+    "zigcodec:d2-codecs",
 )
 WASM_LEG_NAMES = ("wasm:smoke", "wasm:polyinline")
 NODEAPI_RUNTIME_LEG_NAMES = ("nodeapi:version", "nodeapi:help")
@@ -654,6 +657,22 @@ def run_all(prefix_or_ch, mode="address", cxx=None, sdk_path=None,
               os.path.join(root, "test", "es6module", "module-cycletdz.baseline")],
              lambda txt: check_baseline(
                  txt, os.path.join(root, "test", "es6module", "module-cycletdz.baseline"))),
+            # 5b. Temporal + ZigCodec (Option D1 & D2)
+            ("temporal:t1-instant",
+             [ch, "-CollectGarbage", "temporal_t1_instant.js"],
+             os.path.join(root, "test", "Temporal"),
+             [os.path.join(root, "test", "Temporal", "temporal_t1_instant.js")],
+             check_pass_lines),
+            ("temporal:t6-intl-dtf",
+             [ch, "-CollectGarbage", "temporal_t6_intl_dtf.js"],
+             os.path.join(root, "test", "Temporal"),
+             [os.path.join(root, "test", "Temporal", "temporal_t6_intl_dtf.js")],
+             check_pass_lines),
+            ("zigcodec:d2-codecs",
+             [ch, "-CollectGarbage", "d2_codecs.js"],
+             os.path.join(root, "test", "ZigCodec"),
+             [os.path.join(root, "test", "ZigCodec", "d2_codecs.js")],
+             check_pass_lines),
         ]
 
         # 6. WASM
@@ -920,18 +939,18 @@ def self_test():
             # 5. Expected-leg planning & verdict controls (B-3).
             bad += report(
                 "expected_leg_names deterministic counts",
-                len(expected_leg_names("debug-static", False, True)) == 21
-                and len(expected_leg_names("test", False, False)) == 29
-                and len(expected_leg_names("test", False, True)) == 32
-                and len(expected_leg_names("jit-sanitize-address", True, True)) == 34,
+                len(expected_leg_names("debug-static", False, True)) == 24
+                and len(expected_leg_names("test", False, False)) == 32
+                and len(expected_leg_names("test", False, True)) == 35
+                and len(expected_leg_names("jit-sanitize-address", True, True)) == 37,
             )
             bad += report(
-                "truncated leg list cannot pass (21/29)",
-                grade_verdict(21, 29, [], [], "address") == 1,
+                "truncated leg list cannot pass (24/32)",
+                grade_verdict(24, 32, [], [], "address") == 1,
             )
             bad += report(
-                "missing_legs cannot pass (28/29)",
-                grade_verdict(28, 29, [], ["nodeapi:stub_provider"], "address") == 1,
+                "missing_legs cannot pass (31/32)",
+                grade_verdict(31, 32, [], ["nodeapi:stub_provider"], "address") == 1,
             )
 
             # 6. End-to-end hermetic run_all negative & positive controls.
@@ -958,6 +977,9 @@ def self_test():
                 "test/es6/taggedTemplateCookedUndefined.js",
                 "test/es6module/module-cycletdz.js",
                 "test/es6module/module-cycletdz.baseline",
+                "test/Temporal/temporal_t1_instant.js",
+                "test/Temporal/temporal_t6_intl_dtf.js",
+                "test/ZigCodec/d2_codecs.js",
                 "test/wasm/polyinline.js",
                 "test/nodeapi/probes/refs_probe.cpp",
                 "test/nodeapi/probes/wrap_probe.cpp",
@@ -1047,18 +1069,18 @@ def self_test():
                     f.write(b"stub")
 
             bad += report(
-                "run_all debug-static passes 21/21",
+                "run_all debug-static passes 24/24",
                 run_all(fake_pfx, mode="address", profile="debug-static", root=fake_root) == 0,
             )
             bad += report(
-                "run_all shared test passes 29/29",
+                "run_all shared test passes 32/32",
                 run_all(fake_pfx, mode="address", profile="test", root=fake_root) == 0,
             )
             old_wasm = os.environ.get("FAKE_WASM_MODE")
             try:
                 os.environ["FAKE_WASM_MODE"] = "enabled"
                 bad += report(
-                    "run_all jit --expect-wasm passes 31/31",
+                    "run_all jit --expect-wasm passes 34/34",
                     run_all(fake_pfx, mode="address", profile="jit",
                             expect_wasm=True, root=fake_root) == 0,
                 )
@@ -1090,7 +1112,7 @@ def self_test():
             neg_path = os.path.join(fake_pfx, "lib", "nodeapi-addons", "version_reject.node")
             os.remove(neg_path)
             bad += report(
-                "run_all fails when expected addon missing (28/29)",
+                "run_all fails when expected addon missing (31/32)",
                 run_all(fake_pfx, mode="address", profile="test", root=fake_root) == 1,
             )
 

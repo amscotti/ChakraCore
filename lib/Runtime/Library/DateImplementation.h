@@ -162,6 +162,12 @@ namespace Js {
         template <class ScriptContext>
         inline void EnsureTvLcl(ScriptContext* scriptContext)
         {
+            const uint64_t tzGen = DateUtilities::GetTimeZoneCacheGeneration();
+            if (m_tzGeneration != tzGen)
+            {
+                m_grfval &= ~(DateValueType::Local | DateValueType::YearMonthDayLocal);
+                m_tzGeneration = tzGen;
+            }
             if (!(m_grfval & DateValueType::Local))
             {
                 m_tvLcl = GetTvLcl(m_tvUtc, scriptContext, &m_tzd);
@@ -175,6 +181,12 @@ namespace Js {
         template <class ScriptContext>
         inline void EnsureYmdLcl(ScriptContext* scriptContext)
         {
+            const uint64_t tzGen = DateUtilities::GetTimeZoneCacheGeneration();
+            if (m_tzGeneration != tzGen)
+            {
+                m_grfval &= ~(DateValueType::Local | DateValueType::YearMonthDayLocal);
+                m_tzGeneration = tzGen;
+            }
             if (m_grfval & DateValueType::YearMonthDayLocal)
             {
                 return;
@@ -269,6 +281,7 @@ namespace Js {
         Field(TZD)                      m_tzd;
         Field(uint32)                   m_grfval; // Which fields are valid. m_tvUtc is always valid.
         Field(bool)                     m_modified : 1; // Whether SetDateData was called on this class
+        Field(uint64_t)                 m_tzGeneration; // Matches DateUtilities::GetTimeZoneCacheGeneration() when local cache is valid
 
         friend JavascriptDate;
     };

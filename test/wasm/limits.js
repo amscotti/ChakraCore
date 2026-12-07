@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -147,7 +148,8 @@ const tests = [
       assert.doesNotThrow(() => compile(`(module (table 0 ${MaxTableSize} anyfunc))`));
       assert.throws(() => compile(`(module (table ${MaxTableSize + 1} anyfunc))`), WebAssembly.CompileError, "table too big");
       assert.throws(() => compile(`(module (table ${MaxTableSize + 1} ${MaxTableSize + 1} anyfunc))`), WebAssembly.CompileError, "table too big");
-      assert.throws(() => compile(`(module (table 0 ${MaxTableSize + 1} anyfunc))`), WebAssembly.CompileError, "table too big");
+      // WebAssembly 2.0 permits declared table maximum up to UINT32_MAX (runtime growth stays capped at MaxTableSize).
+      assert.doesNotThrow(() => compile(`(module (table 0 ${MaxTableSize + 1} anyfunc))`));
     }
   },
   // Test 15

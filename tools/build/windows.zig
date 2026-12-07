@@ -5,7 +5,7 @@
 //! Native Windows x86_64 (x86_64-windows-msvc) build graph.
 //!
 //! Compiles ChakraCore using Zig's bundled Clang-MSVC toolchain (`zig c++`,
-//! `zig cc`, `zig rc`, `zig lib`, `u8a_codec.zig`) plus MSVC `ml64.exe` for
+//! `zig cc`, `zig rc`, `zig lib`, `zig_codec.zig`) plus MSVC `ml64.exe` for
 //! the 5 core and 2 backend MASM `.asm` files, with OOP-JIT opted out via
 //! `-DENABLE_OOP_NATIVE_CODEGEN=0` and ETW opted out via `-DDISABLE_JS_ETW`.
 //!
@@ -616,12 +616,12 @@ pub fn resolveDebugCrtPaths(b: *std.Build, win_sdk_um: []const u8) DebugCrtPaths
 
 pub fn debugStaticLinkFlags(arena: std.mem.Allocator, paths: DebugCrtPaths) []const []const u8 {
     // Zig 0.17.0's `zig c++` translates `-nostdlib` -> `-NODEFAULTLIB`,
-    // `-rtlib=compiler-rt` -> links compiler_rt.lib (__divti3/__udivti3 for u8a_codec.o),
+    // `-rtlib=compiler-rt` -> links compiler_rt.lib (__divti3/__udivti3 for zig_codec.o),
     // `-Wl,--subsystem,console` -> `-SUBSYSTEM:console,6.0`, and
     // `-Wl,--entry,wmainCRTStartup` -> `-ENTRY:wmainCRTStartup` for lld-link.
     // Because `-NODEFAULTLIB` suppresses `#pragma comment(lib, ...)` directives,
     // pass libcpmtd.lib (wabt C++ STL), uuid.lib (COM GUIDs), and ntdll.lib
-    // (Zig debug runtime in u8a_codec.o) explicitly alongside the debug CRT libs.
+    // (Zig debug runtime in zig_codec.o) explicitly alongside the debug CRT libs.
     return arena.dupe([]const u8, &.{
         "-nostdlib",
         "-rtlib=compiler-rt",
@@ -1147,13 +1147,15 @@ pub fn build(b: *std.Build) void {
     const heap_op_obj = heap_op_obj_opt orelse fail("missing {s} object", .{tables.heap_allocator_operators_tu});
     const common_codex_lib = common_codex_lib_opt orelse fail("missing common_codex_group archive", .{});
 
-    // Z1 leaf Zig SIMD codec compiled directly to x86_64-windows-msvc COFF.
-    const u8a_codec_obj = b.addObject(.{
-        .name = "u8a_codec",
+    // Unified Pattern A freestanding leaf Zig codec compiled directly to x86_64-windows-msvc COFF.
+    const zig_codec_obj = b.addObject(.{
+        .name = "zig_codec",
+        .use_llvm = true,
         .root_module = b.createModule(.{
             .root_source_file = b.path(tables.zig_codec_source),
             .target = target,
             .optimize = if (is_static) .debug else .fast,
+            .pic = true,
             .link_libc = false,
             .link_libcpp = false,
         }),
@@ -1182,7 +1184,7 @@ pub fn build(b: *std.Build) void {
     var static_chakracore_lib: ?std.Build.LazyPath = null;
 
     if (is_static) {
-        static_engine_items.append(arena, u8a_codec_obj.getEmittedBin()) catch @panic("OOM");
+        static_engine_items.append(arena, zig_codec_obj.getEmittedBin()) catch @panic("OOM");
         static_chakracore_lib = archiveWithLib(b, b.graph.zig_exe, "ChakraCore.lib", static_engine_items.items);
     } else {
         var dll_objs: std.ArrayList(std.Build.LazyPath) = .empty;
@@ -1198,7 +1200,7 @@ pub fn build(b: *std.Build) void {
         dll_link.addFileArg(heap_op_obj);
         dll_link.addFileArg(chakracore_res_obj);
         for (dll_objs.items) |o| dll_link.addFileArg(o);
-        dll_link.addFileArg(u8a_codec_obj.getEmittedBin());
+        dll_link.addFileArg(zig_codec_obj.getEmittedBin());
         dll_link.addFileArg(chakracore_def);
         const dll_out = dll_link.addPrefixedOutputFileArg("-o", "ChakraCore.dll");
         const implib_out = dll_link.addOutputFileArg2("ChakraCore.lib", .{ .prefix = "-Wl,--out-implib=" });
@@ -1229,6 +1231,7 @@ pub fn build(b: *std.Build) void {
         ch_link.addFileArg(b.path("bin/ch/ch.def"));
         ch_link.addFileArg(dll_res.?.implib);
         ch_link.addFileArg(common_codex_lib);
+        ch_link.addFileArg(zig_codec_obj.getEmittedBin());
         addWinLibs(ch_link, tables.ch_win_libs);
         addIcuLinkFlags(&ctx, ch_link);
     }
@@ -1241,6 +1244,7 @@ pub fn build(b: *std.Build) void {
     if (profile != .release_shared) gs_link.addArg("-g");
     for (gcstress_objs.items) |o| gs_link.addFileArg(o);
     for (gcstress_dep_libs.items) |dl| gs_link.addFileArg(dl);
+    gs_link.addFileArg(zig_codec_obj.getEmittedBin());
     gs_link.addFileArg(gcstress_res_obj);
     addWinLibs(gs_link, tables.gcstress_win_libs);
     addIcuLinkFlags(&ctx, gs_link);
@@ -1496,7 +1500,7 @@ pub fn build(b: *std.Build) void {
         nodeapi_stub.addFileArg(nodeapi_stub_obj);
         // Stub provider exports only its minimal subset (via NAPI_EXTERN and
         // STUB_HOST_EXPORT) and resolves Js* symbols against ChakraCore.lib;
-        // never link the full 161-symbol libChakraNodeApi.def here.
+        // never link the full 162-symbol libChakraNodeApi.def here.
         nodeapi_stub.addFileArg(dr.implib);
         addWinLibs(nodeapi_stub, tables.nodeapi_win_libs);
         const nodeapi_stub_bin = nodeapi_stub.addPrefixedOutputFileArg("-o", "libChakraNodeApiStub.dll");
@@ -1573,6 +1577,7 @@ pub fn build(b: *std.Build) void {
         "check_wasm_p1.py",
         "check_gcstress.py",
         "check_fulljit.py",
+        "check_feature_suites.py",
     }) |script| {
         const st = b.addSystemCommand(&.{python});
         st.addFileArg(b.path(b.fmt("tools/build/{s}", .{script})));
@@ -1597,14 +1602,14 @@ pub fn build(b: *std.Build) void {
         }),
     });
     selftest_top.dependOn(&b.addRunArtifact(owned_bytes_tests).step);
-    const u8a_codec_tests = b.addTest(.{
+    const zig_codec_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path(tables.zig_codec_source),
             .target = b.graph.host,
             .optimize = .debug,
         }),
     });
-    selftest_top.dependOn(&b.addRunArtifact(u8a_codec_tests).step);
+    selftest_top.dependOn(&b.addRunArtifact(zig_codec_tests).step);
 
     const icu_bin_prefix = b.fmt("{s}/bin", .{prefix_dir});
 
@@ -1720,6 +1725,19 @@ pub fn build(b: *std.Build) void {
         registerFailStep(b, python, "check-fulljit", "Not applicable without -Djit=true on test/debug-static", "check-fulljit requires -Djit=true and non-release profile");
     }
 
+    // (7b) Standalone feature suites (Temporal, ZigCodec, and WASM review when enabled).
+    const feature_suites = b.addSystemCommand(&.{python});
+    feature_suites.addFileArg(b.path("tools/build/check_feature_suites.py"));
+    addBinArg(b, feature_suites, side_name, prefix_dir, "bin/ch.exe", ch_bin, artifacts_ready, null);
+    if (jit) feature_suites.addArg("--jit");
+    if (supportsWasmGate(profile, jit)) feature_suites.addArg("--wasm");
+    if (is_release) feature_suites.addArg("--release");
+    if (icu == .none) feature_suites.addArg("--no-icu");
+    addIcuRuntimePath(&ctx, feature_suites, icu_bin_prefix);
+    feature_suites.stdio = .inherit;
+    const feature_suites_top = b.step("check-feature-suites", "Run standalone Temporal/ZigCodec/WASM feature suites against ch.exe");
+    feature_suites_top.dependOn(&feature_suites.step);
+
     // (8) PE/COFF Metadata gate.
     const metadata = b.addSystemCommand(&.{python});
     metadata.addFileArg(b.path("tools/build/check_metadata_windows.py"));
@@ -1747,6 +1765,7 @@ pub fn build(b: *std.Build) void {
     check_top.dependOn(&smoke.step);
     if (jit_smoke_step) |s| check_top.dependOn(s);
     if (check_nodeapi_step_opt) |s| check_top.dependOn(s);
+    check_top.dependOn(&feature_suites.step);
     check_top.dependOn(&gc_step.step);
     check_top.dependOn(&metadata.step);
 

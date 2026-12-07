@@ -326,14 +326,14 @@
     <default>
       <files>spec.js</files>
       <baseline>baselines/testsuite/core/data.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/core/data.wast -endargs</compile-flags>
+      <compile-flags>-wasm -WasmBulkMemory- -args testsuite/core/data.wast -endargs</compile-flags>
     </default>
   </test>
   <test>
     <default>
       <files>spec.js</files>
       <baseline>baselines/testsuite/core/data.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/core/data.wast -endargs -nonative</compile-flags>
+      <compile-flags>-wasm -WasmBulkMemory- -args testsuite/core/data.wast -endargs -nonative</compile-flags>
       <tags>exclude_dynapogo</tags>
     </default>
   </test>
@@ -341,14 +341,14 @@
     <default>
       <files>spec.js</files>
       <baseline>baselines/testsuite/core/elem.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/core/elem.wast -endargs</compile-flags>
+      <compile-flags>-wasm -WasmBulkMemory- -args testsuite/core/elem.wast -endargs</compile-flags>
     </default>
   </test>
   <test>
     <default>
       <files>spec.js</files>
       <baseline>baselines/testsuite/core/elem.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/core/elem.wast -endargs -nonative</compile-flags>
+      <compile-flags>-wasm -WasmBulkMemory- -args testsuite/core/elem.wast -endargs -nonative</compile-flags>
       <tags>exclude_dynapogo</tags>
     </default>
   </test>
@@ -790,14 +790,14 @@
     <default>
       <files>spec.js</files>
       <baseline>baselines/testsuite/core/linking.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/core/linking.wast -endargs</compile-flags>
+      <compile-flags>-wasm -WasmBulkMemory- -args testsuite/core/linking.wast -endargs</compile-flags>
     </default>
   </test>
   <test>
     <default>
       <files>spec.js</files>
       <baseline>baselines/testsuite/core/linking.baseline</baseline>
-      <compile-flags>-wasm -args testsuite/core/linking.wast -endargs -nonative</compile-flags>
+      <compile-flags>-wasm -WasmBulkMemory- -args testsuite/core/linking.wast -endargs -nonative</compile-flags>
       <tags>exclude_dynapogo</tags>
     </default>
   </test>

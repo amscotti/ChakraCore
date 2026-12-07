@@ -81,6 +81,7 @@ ThreadContext::RecyclableData::RecyclableData(Recycler *const recycler) :
     propertyGuards(recycler, 128),
 #endif
     oldEntryPointInfo(nullptr),
+    continuationPreservedEmbedderData(nullptr),
 #ifdef ENABLE_SCRIPT_DEBUGGING
     returnedValueList(nullptr),
     currentAsyncStackTrace(nullptr),
@@ -501,6 +502,7 @@ ThreadContext::~ThreadContext()
             this->recyclableData->symbolRegistrationMap->Clear();
             this->recyclableData->symbolRegistrationMap = nullptr;
         }
+        this->recyclableData->continuationPreservedEmbedderData = nullptr;
 
 #ifdef ENABLE_SCRIPT_DEBUGGING
         if (this->recyclableData->returnedValueList != nullptr)

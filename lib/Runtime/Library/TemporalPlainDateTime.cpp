@@ -733,6 +733,24 @@ namespace Js
                                 endIso,
                                 settings.largestUnit,
                                 scriptContext);
+                            int bSign = (extraDays > 0) ? 1 : ((extraDays < 0) ? -1 : 0);
+                            if (bSign == 0)
+                            {
+                                bSign = (balanced.years > 0 || balanced.months > 0 || balanced.weeks > 0 || balanced.days > 0) ? 1 :
+                                    ((balanced.years < 0 || balanced.months < 0 || balanced.weeks < 0 || balanced.days < 0) ? -1 : 0);
+                            }
+                            BubblePlainDateDuration(
+                                dt1.calendarId,
+                                dt1.date,
+                                bSign,
+                                settings.largestUnit,
+                                TemporalUnit::Day,
+                                true,
+                                balanced.years,
+                                balanced.months,
+                                balanced.weeks,
+                                balanced.days,
+                                scriptContext);
                             result = MakeDurationFromDateAndTime(
                                 balanced.years, balanced.months, balanced.weeks, balanced.days,
                                 remTime, settings.largestUnit, scriptContext);
@@ -1012,10 +1030,17 @@ namespace Js
                 AUTO_TAG_NATIVE_LIBRARY_ENTRY(function, callInfo, _u("get Temporal.PlainDateTime.prototype.year"));
                 Assert(!(callInfo.Flags & CallFlags_New));
 
-                CalendarDateRecord cd = GetPlainDateTimeCalendarDate(
+                TemporalPlainDateTimeState* state = RequireState<TemporalPlainDateTimeState>(
                     args.Info.Count > 0 ? args[0] : scriptContext->GetLibrary()->GetUndefined(),
+                    TemporalKind::PlainDateTime,
                     scriptContext,
                     _u("get Temporal.PlainDateTime.prototype.year"));
+                if (state->GetCalendarId() == TemporalCalendarId::Iso8601)
+                {
+                    return JavascriptNumber::ToVar(state->ToIsoDate().year, scriptContext);
+                }
+                CalendarDateRecord cd;
+                CalendarIsoToDate(state->GetCalendarId(), state->ToIsoDate(), &cd, scriptContext);
                 return JavascriptNumber::ToVar(cd.year, scriptContext);
             }
 
@@ -1027,10 +1052,17 @@ namespace Js
                 AUTO_TAG_NATIVE_LIBRARY_ENTRY(function, callInfo, _u("get Temporal.PlainDateTime.prototype.month"));
                 Assert(!(callInfo.Flags & CallFlags_New));
 
-                CalendarDateRecord cd = GetPlainDateTimeCalendarDate(
+                TemporalPlainDateTimeState* state = RequireState<TemporalPlainDateTimeState>(
                     args.Info.Count > 0 ? args[0] : scriptContext->GetLibrary()->GetUndefined(),
+                    TemporalKind::PlainDateTime,
                     scriptContext,
                     _u("get Temporal.PlainDateTime.prototype.month"));
+                if (state->GetCalendarId() == TemporalCalendarId::Iso8601)
+                {
+                    return TaggedInt::ToVarUnchecked(state->ToIsoDate().month);
+                }
+                CalendarDateRecord cd;
+                CalendarIsoToDate(state->GetCalendarId(), state->ToIsoDate(), &cd, scriptContext);
                 return TaggedInt::ToVarUnchecked(cd.month);
             }
 
@@ -1057,10 +1089,17 @@ namespace Js
                 AUTO_TAG_NATIVE_LIBRARY_ENTRY(function, callInfo, _u("get Temporal.PlainDateTime.prototype.day"));
                 Assert(!(callInfo.Flags & CallFlags_New));
 
-                CalendarDateRecord cd = GetPlainDateTimeCalendarDate(
+                TemporalPlainDateTimeState* state = RequireState<TemporalPlainDateTimeState>(
                     args.Info.Count > 0 ? args[0] : scriptContext->GetLibrary()->GetUndefined(),
+                    TemporalKind::PlainDateTime,
                     scriptContext,
                     _u("get Temporal.PlainDateTime.prototype.day"));
+                if (state->GetCalendarId() == TemporalCalendarId::Iso8601)
+                {
+                    return TaggedInt::ToVarUnchecked(state->ToIsoDate().day);
+                }
+                CalendarDateRecord cd;
+                CalendarIsoToDate(state->GetCalendarId(), state->ToIsoDate(), &cd, scriptContext);
                 return TaggedInt::ToVarUnchecked(cd.day);
             }
 

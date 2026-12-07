@@ -798,6 +798,26 @@ private:
         DateTime::DaylightTimeHelper daylightTimeHelper;
         DateTime::Utility dateTimeUtility;
 
+#ifdef INTL_ICU
+    public:
+        struct TemporalTzCalendarEntry
+        {
+            char tzId[128];
+            void* cal; // Owned ICU UCalendar* (closed in ClearTemporalTzCalendarCache)
+        };
+        static const uint kTemporalTzCalendarCacheSize = 4;
+
+    private:
+        TemporalTzCalendarEntry temporalTzCalCache[kTemporalTzCalendarCacheSize];
+        uint64_t temporalTzCalCacheGen;
+
+    public:
+        void ClearTemporalTzCalendarCache();
+        void* GetOrOpenTemporalTzCalendar(
+            const char* tzId,
+            void* (*openFn)(const char*, ScriptContext*));
+#endif
+
 public:
         inline const WCHAR *GetStandardName(size_t *nameLength, DateTime::YMD *ymd = NULL)
         {
@@ -1382,19 +1402,20 @@ private:
         void ClearKeptObjects();
         void RegisterFinalizationRegistry(Js::JavascriptFinalizationRegistry* registry);
 
-        // Per-ScriptContext continuation-preserved embedder data (backed by a
-        // Recycler-traced write-barriered Field(Var) slot on JavascriptLibrary).
+        // Per-ThreadContext continuation-preserved embedder data (backed by a
+        // Recycler-traced write-barriered Field(Var) slot on ThreadContext::RecyclableData
+        // so cross-context Promise reactions within the same runtime preserve CPED).
         Var GetContinuationPreservedEmbedderData() const
         {
-            return this->javascriptLibrary != nullptr
-                ? this->javascriptLibrary->GetContinuationPreservedEmbedderData()
+            return this->threadContext != nullptr
+                ? this->threadContext->GetContinuationPreservedEmbedderData()
                 : nullptr;
         }
         void SetContinuationPreservedEmbedderData(Var data)
         {
-            if (this->javascriptLibrary != nullptr)
+            if (this->threadContext != nullptr)
             {
-                this->javascriptLibrary->SetContinuationPreservedEmbedderData(data);
+                this->threadContext->SetContinuationPreservedEmbedderData(data);
             }
         }
 

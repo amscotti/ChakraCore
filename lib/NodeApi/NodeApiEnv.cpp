@@ -1397,8 +1397,8 @@ void chakra_nodeapi_destroy_env(napi_env env_value) {
     NodeApiBinary_TeardownForEnv(env_value, live_generation);
     nodeapi::TeardownRefs(env);
     nodeapi::TeardownScopes(env);
-    nodeapi::TeardownPromiseScript(env);
     nodeapi::Lifetime_RunInstanceFinalizer(env);
+    nodeapi::TeardownPromiseScript(env);
   }
 
   // Step 7: Dead + free.

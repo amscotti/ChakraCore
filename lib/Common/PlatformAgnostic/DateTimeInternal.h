@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #pragma once
@@ -33,6 +34,7 @@ namespace DateTime
         int32 standardBias;
         int32 bias;
         uint32 lastUpdateTickCount;
+        uint64_t lastTimeZoneGeneration;
 
         bool isDaylightTimeApplicable;
         bool isJanuary1Critical;
@@ -58,9 +60,11 @@ namespace DateTime
             cache1.january1 = 1.0;
             cache1.nextJanuary1 = 0.0;
             cache1.lastUpdateTickCount = 0;
+            cache1.lastTimeZoneGeneration = 0;
             cache2.january1 = 1.0;
             cache2.nextJanuary1 = 0.0;
             cache2.lastUpdateTickCount = 0;
+            cache2.lastTimeZoneGeneration = 0;
             useFirstCache = true;
         }
     };
@@ -70,10 +74,11 @@ namespace DateTime
     public:
         TIME_ZONE_INFORMATION timeZoneInfo;
         uint32 lastTimeZoneUpdateTickCount;
+        uint64_t lastTimeZoneGeneration;
 
         void UpdateTimeZoneInfo();
-        void Reset() { lastTimeZoneUpdateTickCount = 0; }
-        UtilityPlatformData() : lastTimeZoneUpdateTickCount(0) { GetTimeZoneInformation(&timeZoneInfo); }
+        void Reset() { lastTimeZoneUpdateTickCount = 0; lastTimeZoneGeneration = 0; }
+        UtilityPlatformData() : lastTimeZoneUpdateTickCount(0), lastTimeZoneGeneration(0) { GetTimeZoneInformation(&timeZoneInfo); }
     };
 
     class HiresTimerPlatformData

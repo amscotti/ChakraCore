@@ -928,6 +928,12 @@ void WasmBinaryReader::BrTableNode()
     {
         ThrowDecodingError(_u("br_table too big"));
     }
+    uint32 minBrTableBytes = 0;
+    if (UInt32Math::Add(m_currentNode.brTable.numTargets, 1u, &minBrTableBytes))
+    {
+        ThrowDecodingError(_u("br_table too big"));
+    }
+    CheckBytesLeft(minBrTableBytes);
     m_funcState.count += len;
     m_currentNode.brTable.targetTable = AnewArray(m_alloc, uint32, m_currentNode.brTable.numTargets);
 
@@ -1074,6 +1080,12 @@ void WasmBinaryReader::ReadSignatureTypeSection()
     {
         ThrowDecodingError(_u("Too many signatures"));
     }
+    uint32 minTypeBytes = 0;
+    if (UInt32Math::Mul(numTypes, 3u, &minTypeBytes))
+    {
+        ThrowDecodingError(_u("Too many signatures"));
+    }
+    CheckBytesLeft(minTypeBytes);
 
     m_module->SetSignatureCount(numTypes);
     // signatures table
@@ -1092,6 +1104,7 @@ void WasmBinaryReader::ReadSignatureTypeSection()
         {
             ThrowDecodingError(_u("Too many arguments in signature"));
         }
+        CheckBytesLeft(paramCount32);
 
         Js::ArgSlot paramCount = (Js::ArgSlot)paramCount32;
         sig->AllocateParams(paramCount, m_module->GetRecycler());
@@ -1106,6 +1119,7 @@ void WasmBinaryReader::ReadSignatureTypeSection()
         {
             ThrowDecodingError(_u("Too many returns in signature: %u. Maximum allowed: %u"), resultCount, Limits::GetMaxFunctionReturns());
         }
+        CheckBytesLeft(resultCount);
         sig->AllocateResults(resultCount, m_module->GetRecycler());
         for (uint32 iResult = 0; iResult < resultCount; ++iResult)
         {
@@ -1156,6 +1170,12 @@ void WasmBinaryReader::ReadExportSection()
     {
         ThrowDecodingError(_u("Too many exports"));
     }
+    uint32 minExportBytes = 0;
+    if (UInt32Math::Mul(numExports, 3u, &minExportBytes))
+    {
+        ThrowDecodingError(_u("Too many exports"));
+    }
+    CheckBytesLeft(minExportBytes);
 
     m_module->AllocateFunctionExports(numExports);
 
@@ -1275,7 +1295,7 @@ void WasmBinaryReader::ReadTableSection(bool isImportSection)
     for (uint32 i = 0; i < entries; ++i)
     {
         WasmTypes::WasmType elementType = ReadRefType(length);
-        TableSectionLimits limits = ReadSectionLimitsBase<TableSectionLimits>(Limits::GetMaxTableSize(), Limits::GetMaxTableSize(), _u("table too big"));
+        TableSectionLimits limits = ReadSectionLimitsBase<TableSectionLimits>(Limits::GetMaxTableSize(), UINT32_MAX, _u("table too big"));
         m_module->AddTable(elementType, &limits, isImportSection);
         TRACE_WASM_DECODER(_u("Table #%u (%s): %u to %u entries"), m_module->GetTableCount() - 1, WasmTypes::GetTypeName(elementType), limits.initial, limits.maximum);
     }
@@ -1289,6 +1309,12 @@ void WasmBinaryReader::ReadElementSection()
     {
         ThrowDecodingError(_u("Too many element segments"));
     }
+    uint32 minElemSegBytes = 0;
+    if (UInt32Math::Mul(numSegments, 3u, &minElemSegBytes))
+    {
+        ThrowDecodingError(_u("Too many element segments"));
+    }
+    CheckBytesLeft(minElemSegBytes);
 
     if (numSegments > 0)
     {
@@ -1318,6 +1344,7 @@ void WasmBinaryReader::ReadElementSection()
             {
                 ThrowDecodingError(_u("Too many table element"));
             }
+            CheckBytesLeft(numElem);
             eSeg = Anew(m_alloc, WasmElementSegment, m_alloc, 0, initExpr, numElem, ElemSegmentMode::Active, WasmTypes::FuncRef, false);
         }
         else if (Wasm::BulkMemory::IsEnabled() && (flags == 1 || flags == 2 || flags == 3))
@@ -1356,6 +1383,7 @@ void WasmBinaryReader::ReadElementSection()
             {
                 ThrowDecodingError(_u("Too many table element"));
             }
+            CheckBytesLeft(numElem);
 
             if (mode == ElemSegmentMode::Active)
             {
@@ -1413,6 +1441,12 @@ void WasmBinaryReader::ReadElementSection()
             {
                 ThrowDecodingError(_u("Too many table element"));
             }
+            uint32 minExprBytes = 0;
+            if (UInt32Math::Mul(numElem, 2u, &minExprBytes))
+            {
+                ThrowDecodingError(_u("Too many table element"));
+            }
+            CheckBytesLeft(minExprBytes);
 
             if (mode == ElemSegmentMode::Active)
             {
@@ -1475,6 +1509,12 @@ void WasmBinaryReader::ReadDataSection()
     {
         ThrowDecodingError(_u("Too many data segments"));
     }
+    uint32 minDataSegBytes = 0;
+    if (UInt32Math::Mul(numSegments, 2u, &minDataSegBytes))
+    {
+        ThrowDecodingError(_u("Too many data segments"));
+    }
+    CheckBytesLeft(minDataSegBytes);
 
     if (numSegments > 0)
     {

@@ -416,84 +416,6 @@ namespace Js
                 return DateDiffNanoseconds(relIso, endIso) + remTimeNs;
             }
 
-            // ES2026 BubbleRelativeDuration for PlainDate
-            void BubblePlainDateDuration(
-                TemporalCalendarId cal,
-                const IsoDateRecord& relIso,
-                int sign,
-                TemporalUnit largestUnit,
-                TemporalUnit smallestUnit,
-                bool allowRelaxedIsoBounds,
-                int64& years,
-                int64& months,
-                int64& weeks,
-                int64& days,
-                ScriptContext* scriptContext)
-            {
-                if (sign == 0)
-                {
-                    return;
-                }
-                if (smallestUnit == TemporalUnit::Day &&
-                    (largestUnit == TemporalUnit::Month || largestUnit == TemporalUnit::Year))
-                {
-                    CalendarDateDuration cur = { years, months, weeks, days };
-                    IsoDateRecord endIso;
-                    if (!TryCalendarDateAdd(cal, relIso, cur, TemporalOverflow::Constrain, !allowRelaxedIsoBounds, &endIso, scriptContext))
-                    {
-                        ThrowRangeErrorMessage(scriptContext, _u("Rounded duration exceeds representable date range"));
-                    }
-                    while (true)
-                    {
-                        CalendarDateDuration nextM = { years, months + sign, 0, 0 };
-                        IsoDateRecord nextMonthIso;
-                        if (!TryCalendarDateAdd(cal, relIso, nextM, TemporalOverflow::Constrain, !allowRelaxedIsoBounds, &nextMonthIso, scriptContext))
-                        {
-                            break;
-                        }
-                        if (CompareIsoDates(endIso, nextMonthIso) * sign >= 0)
-                        {
-                            months += sign;
-                            days = 0;
-                            weeks = 0;
-                        }
-                        else
-                        {
-                            break;
-                        }
-                    }
-                }
-
-                if ((smallestUnit == TemporalUnit::Day || smallestUnit == TemporalUnit::Month) &&
-                    largestUnit == TemporalUnit::Year && months != 0)
-                {
-                    CalendarDateDuration cur = { years, months, 0, 0 };
-                    IsoDateRecord endIso;
-                    if (!TryCalendarDateAdd(cal, relIso, cur, TemporalOverflow::Constrain, !allowRelaxedIsoBounds, &endIso, scriptContext))
-                    {
-                        ThrowRangeErrorMessage(scriptContext, _u("Rounded duration exceeds representable date range"));
-                    }
-                    while (true)
-                    {
-                        CalendarDateDuration nextY = { years + sign, 0, 0, 0 };
-                        IsoDateRecord nextYearIso;
-                        if (!TryCalendarDateAdd(cal, relIso, nextY, TemporalOverflow::Constrain, !allowRelaxedIsoBounds, &nextYearIso, scriptContext))
-                        {
-                            break;
-                        }
-                        if (CompareIsoDates(endIso, nextYearIso) * sign >= 0)
-                        {
-                            years += sign;
-                            months = 0;
-                        }
-                        else
-                        {
-                            break;
-                        }
-                    }
-                }
-            }
-
             // -----------------------------------------------------------------
             // Shared PlainDate / PlainYearMonth / PlainMonthDay Method Helpers
             // -----------------------------------------------------------------
@@ -937,6 +859,10 @@ namespace Js
                 TemporalPlainDateState* state = RequireState<TemporalPlainDateState>(
                     args.Info.Count > 0 ? args[0] : scriptContext->GetLibrary()->GetUndefined(),
                     TemporalKind::PlainDate, scriptContext, _u("get Temporal.PlainDate.prototype.year"));
+                if (state->GetCalendarId() == TemporalCalendarId::Iso8601)
+                {
+                    return Int32ToVar(state->ToIsoDate().year, scriptContext);
+                }
                 CalendarDateRecord cd;
                 CalendarIsoToDate(state->GetCalendarId(), state->ToIsoDate(), &cd, scriptContext);
                 return Int32ToVar(cd.year, scriptContext);
@@ -952,6 +878,10 @@ namespace Js
                 TemporalPlainDateState* state = RequireState<TemporalPlainDateState>(
                     args.Info.Count > 0 ? args[0] : scriptContext->GetLibrary()->GetUndefined(),
                     TemporalKind::PlainDate, scriptContext, _u("get Temporal.PlainDate.prototype.month"));
+                if (state->GetCalendarId() == TemporalCalendarId::Iso8601)
+                {
+                    return TaggedInt::ToVarUnchecked(state->ToIsoDate().month);
+                }
                 CalendarDateRecord cd;
                 CalendarIsoToDate(state->GetCalendarId(), state->ToIsoDate(), &cd, scriptContext);
                 return TaggedInt::ToVarUnchecked(cd.month);
@@ -982,6 +912,10 @@ namespace Js
                 TemporalPlainDateState* state = RequireState<TemporalPlainDateState>(
                     args.Info.Count > 0 ? args[0] : scriptContext->GetLibrary()->GetUndefined(),
                     TemporalKind::PlainDate, scriptContext, _u("get Temporal.PlainDate.prototype.day"));
+                if (state->GetCalendarId() == TemporalCalendarId::Iso8601)
+                {
+                    return TaggedInt::ToVarUnchecked(state->ToIsoDate().day);
+                }
                 CalendarDateRecord cd;
                 CalendarIsoToDate(state->GetCalendarId(), state->ToIsoDate(), &cd, scriptContext);
                 return TaggedInt::ToVarUnchecked(cd.day);
@@ -3140,6 +3074,84 @@ namespace Js
             return res;
         }
 
+        // ES2026 BubbleRelativeDuration for PlainDate
+        void BubblePlainDateDuration(
+            TemporalCalendarId cal,
+            const IsoDateRecord& relIso,
+            int sign,
+            TemporalUnit largestUnit,
+            TemporalUnit smallestUnit,
+            bool allowRelaxedIsoBounds,
+            int64& years,
+            int64& months,
+            int64& weeks,
+            int64& days,
+            ScriptContext* scriptContext)
+        {
+            if (sign == 0)
+            {
+                return;
+            }
+            if (smallestUnit == TemporalUnit::Day &&
+                (largestUnit == TemporalUnit::Month || largestUnit == TemporalUnit::Year))
+            {
+                CalendarDateDuration cur = { years, months, weeks, days };
+                IsoDateRecord endIso;
+                if (!TryCalendarDateAdd(cal, relIso, cur, TemporalOverflow::Constrain, !allowRelaxedIsoBounds, &endIso, scriptContext))
+                {
+                    ThrowRangeErrorMessage(scriptContext, _u("Rounded duration exceeds representable date range"));
+                }
+                while (true)
+                {
+                    CalendarDateDuration nextM = { years, months + sign, 0, 0 };
+                    IsoDateRecord nextMonthIso;
+                    if (!TryCalendarDateAdd(cal, relIso, nextM, TemporalOverflow::Constrain, !allowRelaxedIsoBounds, &nextMonthIso, scriptContext))
+                    {
+                        break;
+                    }
+                    if (CompareIsoDates(endIso, nextMonthIso) * sign >= 0)
+                    {
+                        months += sign;
+                        days = 0;
+                        weeks = 0;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if ((smallestUnit == TemporalUnit::Day || smallestUnit == TemporalUnit::Month) &&
+                largestUnit == TemporalUnit::Year && months != 0)
+            {
+                CalendarDateDuration cur = { years, months, 0, 0 };
+                IsoDateRecord endIso;
+                if (!TryCalendarDateAdd(cal, relIso, cur, TemporalOverflow::Constrain, !allowRelaxedIsoBounds, &endIso, scriptContext))
+                {
+                    ThrowRangeErrorMessage(scriptContext, _u("Rounded duration exceeds representable date range"));
+                }
+                while (true)
+                {
+                    CalendarDateDuration nextY = { years + sign, 0, 0, 0 };
+                    IsoDateRecord nextYearIso;
+                    if (!TryCalendarDateAdd(cal, relIso, nextY, TemporalOverflow::Constrain, !allowRelaxedIsoBounds, &nextYearIso, scriptContext))
+                    {
+                        break;
+                    }
+                    if (CompareIsoDates(endIso, nextYearIso) * sign >= 0)
+                    {
+                        years += sign;
+                        months = 0;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+
         int32 CompareRelativeDurationsPlainDate(
             const ParsedDurationRecord& d1,
             const ParsedDurationRecord& d2,
@@ -3198,6 +3210,7 @@ namespace Js
                 }
 
                 // largestUnit is Year, Month, or Week
+                Int128 origWholeDays = targetTotalNs / kNsPerDay;
                 Int128 wholeDays = roundedTotalNs / kNsPerDay;
                 Int128 remTimeNs = roundedTotalNs % kNsPerDay;
                 if (wholeDays < -300000000 || wholeDays > 300000000)
@@ -3211,6 +3224,22 @@ namespace Js
                     ThrowRangeErrorMessage(scriptContext, _u("Rounded Temporal.Duration is out of range"));
                 }
                 CalendarDateDuration balanced = CalendarDateUntil(cal, relIso, targetIso, largestUnit, scriptContext);
+                if (AbsInt128(wholeDays) > AbsInt128(origWholeDays))
+                {
+                    int rSign = (roundedTotalNs > 0) ? 1 : ((roundedTotalNs < 0) ? -1 : 0);
+                    BubblePlainDateDuration(
+                        cal,
+                        relIso,
+                        rSign,
+                        largestUnit,
+                        TemporalUnit::Day,
+                        allowRelaxedIsoBounds,
+                        balanced.years,
+                        balanced.months,
+                        balanced.weeks,
+                        balanced.days,
+                        scriptContext);
+                }
                 return MakeDurationFromDateAndTime(
                     balanced.years, balanced.months, balanced.weeks, balanced.days, remTimeNs, largestUnit, scriptContext);
             }

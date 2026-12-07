@@ -4277,14 +4277,9 @@ LowererMD::Simd128LowerShift(IR::Instr *instr)
 // (min) or +0 (max), while NEON FMIN/FMAX produce a default NaN whenever
 // either lane is NaN. So the lowerer computes the numeric min/max
 // (FMINNMV/FMAXNMV, which agree with the interpreter on all non-NaN lanes)
-// and blends the original NaN lanes back explicitly:
-//   result = (a & aNaN) | (b & bNaN & ~aNaN) | (numeric & ~aNaN & ~bNaN).
-// FCMEQV yields all-ones exactly where a lane is NOT NaN (sNaN compares
-// false too, and cannot trap: FP traps stay off), so PMVN gives the NaN
-// masks. PAND/POR are bitwise and preserve payloads and sNaN bits, unlike
-// a bare FMIN/FMAX. (x64's MINPS/MAXPS sequences differ from the
-// interpreter when both lanes are NaN with different payloads; this
-// sequence matches the interpreter in every case.)
+// Wasm 2.0 f32x4.min/max: NEON FMIN/FMAX propagate NaN (quieting sNaN) and
+// order -0.0 < +0.0, matching SIMDFloat32x4Operation::OpMin/OpMax and the
+// Wasm 2.0 Fixed-Width SIMD specification in one instruction.
 IR::Instr *
 LowererMD::Simd128LowerMinMax_F4(IR::Instr *instr)
 {
@@ -4297,59 +4292,13 @@ LowererMD::Simd128LowerMinMax_F4(IR::Instr *instr)
     Assert(src2 && src2->IsRegOpnd() && src2->IsSimd128());
     Assert(instr->m_opcode == Js::OpCode::Simd128_Min_F4 || instr->m_opcode == Js::OpCode::Simd128_Max_F4);
 
-    Js::OpCode minmaxOpcode = (instr->m_opcode == Js::OpCode::Simd128_Min_F4) ? Js::OpCode::FMINNMV : Js::OpCode::FMAXNMV;
-    IR::RegOpnd *numeric = IR::RegOpnd::New(TySimd128F4, m_func);
-    IR::Instr *minmax = IR::Instr::New(minmaxOpcode, numeric, src1, src2, m_func);
-    instr->InsertBefore(minmax);
-    LegalizeMD::LegalizeInstr(minmax);
-
-    IR::RegOpnd *eqA = IR::RegOpnd::New(TySimd128I4, m_func);
-    IR::Instr *cmpA = IR::Instr::New(Js::OpCode::FCMEQV, eqA, src1, src1, m_func);
-    instr->InsertBefore(cmpA);
-    LegalizeMD::LegalizeInstr(cmpA);
-    IR::RegOpnd *nanA = IR::RegOpnd::New(TySimd128I4, m_func);
-    IR::Instr *notA = IR::Instr::New(Js::OpCode::PMVN, nanA, eqA, m_func);
-    instr->InsertBefore(notA);
-    LegalizeMD::LegalizeInstr(notA);
-
-    IR::RegOpnd *eqB = IR::RegOpnd::New(TySimd128I4, m_func);
-    IR::Instr *cmpB = IR::Instr::New(Js::OpCode::FCMEQV, eqB, src2, src2, m_func);
-    instr->InsertBefore(cmpB);
-    LegalizeMD::LegalizeInstr(cmpB);
-    IR::RegOpnd *nanB = IR::RegOpnd::New(TySimd128I4, m_func);
-    IR::Instr *notB = IR::Instr::New(Js::OpCode::PMVN, nanB, eqB, m_func);
-    instr->InsertBefore(notB);
-    LegalizeMD::LegalizeInstr(notB);
-
-    IR::RegOpnd *bOnly = IR::RegOpnd::New(TySimd128I4, m_func);
-    IR::Instr *bOnlyInstr = IR::Instr::New(Js::OpCode::PAND, bOnly, nanB, eqA, m_func);
-    instr->InsertBefore(bOnlyInstr);
-    LegalizeMD::LegalizeInstr(bOnlyInstr);
-    IR::RegOpnd *neither = IR::RegOpnd::New(TySimd128I4, m_func);
-    IR::Instr *neitherInstr = IR::Instr::New(Js::OpCode::PAND, neither, eqA, eqB, m_func);
-    instr->InsertBefore(neitherInstr);
-    LegalizeMD::LegalizeInstr(neitherInstr);
-
-    IR::RegOpnd *t1 = IR::RegOpnd::New(TySimd128I4, m_func);
-    IR::Instr *t1Instr = IR::Instr::New(Js::OpCode::PAND, t1, src1, nanA, m_func);
-    instr->InsertBefore(t1Instr);
-    LegalizeMD::LegalizeInstr(t1Instr);
-    IR::RegOpnd *t2 = IR::RegOpnd::New(TySimd128I4, m_func);
-    IR::Instr *t2Instr = IR::Instr::New(Js::OpCode::PAND, t2, src2, bOnly, m_func);
-    instr->InsertBefore(t2Instr);
-    LegalizeMD::LegalizeInstr(t2Instr);
-    IR::RegOpnd *t3 = IR::RegOpnd::New(TySimd128I4, m_func);
-    IR::Instr *t3Instr = IR::Instr::New(Js::OpCode::PAND, t3, numeric, neither, m_func);
-    instr->InsertBefore(t3Instr);
-    LegalizeMD::LegalizeInstr(t3Instr);
-
-    IR::RegOpnd *t12 = IR::RegOpnd::New(TySimd128I4, m_func);
-    IR::Instr *or12 = IR::Instr::New(Js::OpCode::POR, t12, t1, t2, m_func);
-    instr->InsertBefore(or12);
-    LegalizeMD::LegalizeInstr(or12);
-    IR::Instr *blend = IR::Instr::New(Js::OpCode::POR, dst, t12, t3, m_func);
-    instr->InsertBefore(blend);
-    LegalizeMD::LegalizeInstr(blend);
+    Js::OpCode mdOp = (instr->m_opcode == Js::OpCode::Simd128_Min_F4) ? Js::OpCode::FMINV : Js::OpCode::FMAXV;
+    IR::Instr *mm = IR::Instr::New(mdOp,
+        dst->UseWithNewType(TySimd128F4, m_func),
+        src1->UseWithNewType(TySimd128F4, m_func),
+        src2->UseWithNewType(TySimd128F4, m_func), m_func);
+    instr->InsertBefore(mm);
+    LegalizeMD::LegalizeInstr(mm);
 
     instr->Remove();
     return instrPrev;
@@ -4425,15 +4374,22 @@ LowererMD::Simd128AsmJsLowerLoadElem(IR::Instr * instr)
     // SIMD OOB is a trap like x64's isSimdLoad path.
     IR::IndirOpnd *indirOpnd = src1->AsIndirOpnd();
     IR::RegOpnd *indexOpnd = indirOpnd->GetIndexOpnd();
-    int32 offset = indirOpnd->GetOffset();
+    const uint32 offset = (uint32)indirOpnd->GetOffset();
+    const bool isWasm = m_func->GetJITFunctionBody()->IsWasmFunction();
+    if (isWasm && ((int64)16 + (int64)offset) >= Js::ArrayBuffer::MaxArrayBufferLength)
+    {
+        m_lowerer->GenerateRuntimeError(instr, WASMERR_ArrayIndexOutOfRange, IR::HelperOp_WebAssemblyRuntimeError);
+        instr->Remove();
+        return instrPrev;
+    }
 #if ENABLE_FAST_ARRAYBUFFER
-    const bool isWasmFast = CONFIG_FLAG(WasmFastArray) && m_func->GetJITFunctionBody()->IsWasmFunction();
+    const bool isWasmFast = CONFIG_FLAG(WasmFastArray) && isWasm;
 #else
     const bool isWasmFast = false;
 #endif
     // The ARM64 encoder emits a single DWORD per instruction, so a
     // base+index MOVQ would lose its address word. Materialize
-    // EA = base + index in IR (zero-extended) and use the direct form.
+    // EA = base + index + offset in IR (zero-extended) and use the direct form.
     IR::RegOpnd *extIndex = nullptr;
     if (!isWasmFast)
     {
@@ -4463,10 +4419,16 @@ LowererMD::Simd128AsmJsLowerLoadElem(IR::Instr * instr)
         IR::Opnd *arrayLenOpnd = ZeroExtendToInt64(instr->UnlinkSrc2(), helperLabel, m_func);
         m_lowerer->InsertCompareBranch(cmpOpnd, arrayLenOpnd, Js::OpCode::BrGt_A, true, helperLabel, helperLabel);
         Lowerer::InsertBranch(Js::OpCode::Br, loadLabel, helperLabel);
-        // SIMD OOB load is a trap (mirrors x64 LowerAsmJsLdElemHelper
-        // isSimdLoad). Insert at loadLabel so the call lands at the end of
-        // the helper block, before the in-bounds load.
-        m_lowerer->GenerateRuntimeError(loadLabel, JSERR_ArgumentOutOfRange, IR::HelperOp_RuntimeRangeError);
+        // SIMD OOB load is a trap. Insert at loadLabel so the call lands at
+        // the end of the helper block, before the in-bounds load.
+        if (isWasm)
+        {
+            m_lowerer->GenerateRuntimeError(loadLabel, WASMERR_ArrayIndexOutOfRange, IR::HelperOp_WebAssemblyRuntimeError);
+        }
+        else
+        {
+            m_lowerer->GenerateRuntimeError(loadLabel, JSERR_ArgumentOutOfRange, IR::HelperOp_RuntimeRangeError);
+        }
         Lowerer::InsertBranch(Js::OpCode::Br, doneLabel, loadLabel);
         (void)doneLabel;
     }
@@ -4491,6 +4453,18 @@ LowererMD::Simd128AsmJsLowerLoadElem(IR::Instr * instr)
         indirOpnd->ReplaceBaseOpnd(eaBase);
         indirOpnd->SetIndexOpnd(nullptr);
     }
+    if (offset != 0)
+    {
+        IR::RegOpnd *eaBase = IR::RegOpnd::New(TyMachPtr, m_func);
+        IR::Instr *eaOffAdd = IR::Instr::New(Js::OpCode::Add_A, eaBase,
+            indirOpnd->GetBaseOpnd(),
+            IR::Int64ConstOpnd::New((int64)(uint64)offset, TyMachReg, m_func), m_func);
+        LowererMD::ChangeToAdd(eaOffAdd, false);
+        instr->InsertBefore(eaOffAdd);
+        LegalizeMD::LegalizeInstr(eaOffAdd);
+        indirOpnd->ReplaceBaseOpnd(eaBase);
+        indirOpnd->SetOffset(0);
+    }
     return Simd128ConvertToLoad(dst, src1, instr);
 }
 
@@ -4508,9 +4482,16 @@ LowererMD::Simd128AsmJsLowerStoreElem(IR::Instr * instr)
     // the direct form here too.
     IR::IndirOpnd *indirOpnd = dst->AsIndirOpnd();
     IR::RegOpnd *indexOpnd = indirOpnd->GetIndexOpnd();
-    int32 offset = indirOpnd->GetOffset();
+    const uint32 offset = (uint32)indirOpnd->GetOffset();
+    const bool isWasm = m_func->GetJITFunctionBody()->IsWasmFunction();
+    if (isWasm && ((int64)16 + (int64)offset) >= Js::ArrayBuffer::MaxArrayBufferLength)
+    {
+        m_lowerer->GenerateRuntimeError(instr, WASMERR_ArrayIndexOutOfRange, IR::HelperOp_WebAssemblyRuntimeError);
+        instr->Remove();
+        return instrPrev;
+    }
 #if ENABLE_FAST_ARRAYBUFFER
-    const bool isWasmFast = CONFIG_FLAG(WasmFastArray) && m_func->GetJITFunctionBody()->IsWasmFunction();
+    const bool isWasmFast = CONFIG_FLAG(WasmFastArray) && isWasm;
 #else
     const bool isWasmFast = false;
 #endif
@@ -4541,10 +4522,16 @@ LowererMD::Simd128AsmJsLowerStoreElem(IR::Instr * instr)
         IR::Opnd *arrayLenOpnd = ZeroExtendToInt64(instr->UnlinkSrc2(), helperLabel, m_func);
         m_lowerer->InsertCompareBranch(cmpOpnd, arrayLenOpnd, Js::OpCode::BrGt_A, true, helperLabel, helperLabel);
         Lowerer::InsertBranch(Js::OpCode::Br, storeLabel, helperLabel);
-        // SIMD OOB store is a trap (mirrors x64 LowerAsmJsStElemHelper
-        // isSimdStore). Insert at storeLabel so the call lands at the end
-        // of the helper block, before the in-bounds store.
-        m_lowerer->GenerateRuntimeError(storeLabel, JSERR_ArgumentOutOfRange, IR::HelperOp_RuntimeRangeError);
+        // SIMD OOB store is a trap. Insert at storeLabel so the call lands
+        // at the end of the helper block, before the in-bounds store.
+        if (isWasm)
+        {
+            m_lowerer->GenerateRuntimeError(storeLabel, WASMERR_ArrayIndexOutOfRange, IR::HelperOp_WebAssemblyRuntimeError);
+        }
+        else
+        {
+            m_lowerer->GenerateRuntimeError(storeLabel, JSERR_ArgumentOutOfRange, IR::HelperOp_RuntimeRangeError);
+        }
         Lowerer::InsertBranch(Js::OpCode::Br, doneLabel, storeLabel);
         (void)doneLabel;
     }
@@ -4568,6 +4555,18 @@ LowererMD::Simd128AsmJsLowerStoreElem(IR::Instr * instr)
         LegalizeMD::LegalizeInstr(eaAdd);
         indirOpnd->ReplaceBaseOpnd(eaBase);
         indirOpnd->SetIndexOpnd(nullptr);
+    }
+    if (offset != 0)
+    {
+        IR::RegOpnd *eaBase = IR::RegOpnd::New(TyMachPtr, m_func);
+        IR::Instr *eaOffAdd = IR::Instr::New(Js::OpCode::Add_A, eaBase,
+            indirOpnd->GetBaseOpnd(),
+            IR::Int64ConstOpnd::New((int64)(uint64)offset, TyMachReg, m_func), m_func);
+        LowererMD::ChangeToAdd(eaOffAdd, false);
+        instr->InsertBefore(eaOffAdd);
+        LegalizeMD::LegalizeInstr(eaOffAdd);
+        indirOpnd->ReplaceBaseOpnd(eaBase);
+        indirOpnd->SetOffset(0);
     }
     return Simd128ConvertToStore(dst, src1, instr);
 }

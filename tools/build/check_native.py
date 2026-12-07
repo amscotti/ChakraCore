@@ -72,6 +72,17 @@ import common
 EXPECTED_IGNORES = 8
 SHARED_PASS = "test-shared-basic : PASS"
 SHARED_IGNORE = "Ignoring test-shared-basic"
+# All 7 shared suites executed by test/native-tests/test_native.sh:
+# test-shared-basic plus the 6 RUN_SHARED_SINGLE_CPP embedding suites.
+SHARED_EXTRA_SUITES = (
+    "test-timer-cancel",
+    "test-detach-arraybuffer",
+    "test-h1-jsrt-fixes",
+    "test-h1b-jsrt-apis",
+    "test-async-context",
+    "test-inspector-profiler",
+)
+SHARED_SUITES = ("test-shared-basic",) + SHARED_EXTRA_SUITES
 # The 8 static suites (test/native-tests/test-static-*), each required
 # to print `<name> : PASS` in static mode.
 STATIC_SUITES = (
@@ -117,9 +128,11 @@ def check_output(text):
     ignores = Counter({line: count for line, count in lines.items()
                        if line.startswith("Ignoring test-static-")})
     want_ignores = Counter("Ignoring " + suite for suite in STATIC_SUITES)
-    if lines[SHARED_PASS] != 1:
-        failures.append("got %d exact %r lines, require 1"
-                        % (lines[SHARED_PASS], SHARED_PASS))
+    for suite in SHARED_SUITES:
+        passed = suite + " : PASS"
+        if lines[passed] != 1:
+            failures.append("got %d exact %r lines, require 1"
+                            % (lines[passed], passed))
     if ignores != want_ignores:
         failures.append("static-test ignores differ: got %r, require %r"
                         % (dict(ignores), dict(want_ignores)))
@@ -147,9 +160,11 @@ def check_output_static(text):
     if lines[SHARED_IGNORE] != 1:
         failures.append("got %d exact %r lines, require 1"
                         % (lines[SHARED_IGNORE], SHARED_IGNORE))
-    if lines[SHARED_PASS]:
-        failures.append("shared suite ran PASS in a static build (want %r)"
-                        % SHARED_IGNORE)
+    for suite in SHARED_SUITES:
+        passed = suite + " : PASS"
+        if lines[passed]:
+            failures.append("shared suite %s ran PASS in a static build (want %r)"
+                            % (suite, SHARED_IGNORE))
     for line in sorted(ASSERTION_FAILURES & lines.keys()):
         failures.append("native assertion failed: %s" % line)
     failed_lines = [line.strip() for line in text.splitlines()
@@ -217,22 +232,28 @@ def self_test():
         return 0 if nonlocal_bad else 1
 
     good_ignores = "\n".join("Ignoring " + suite for suite in STATIC_SUITES)
-    good = good_ignores + "\nTesting test-shared-basic\n" + SHARED_PASS + "\n"
-    bad += report("8 ignores + PASS accepted",
+    good_shared_passes = "\n".join(suite + " : PASS" for suite in SHARED_SUITES)
+    good = good_ignores + "\nTesting test-shared-basic\n" + good_shared_passes + "\n"
+    bad += report("8 ignores + 7 shared PASS accepted",
                   check_output(good) == [])
+    bad += report("missing shared extra suite rejected",
+                  check_output(good_ignores + "\n" + SHARED_PASS + "\n") != [])
+    bad += report("missing one extra shared suite rejected",
+                  check_output(good_ignores + "\n" + "\n".join(
+                      s + " : PASS" for s in SHARED_SUITES[:-1]) + "\n") != [])
     bad += report("missing PASS line rejected",
                   check_output("Ignoring test-static-x\n") != [])
     bad += report("7 ignores rejected",
                   check_output("\n".join("Ignoring " + suite
                                          for suite in STATIC_SUITES[:-1])
-                               + "\n" + SHARED_PASS + "\n") != [])
+                               + "\n" + good_shared_passes + "\n") != [])
     bad += report("FAILED line rejected",
-                  check_output(SHARED_PASS + "\nsomething FAILED\n") != [])
+                  check_output(good_shared_passes + "\nsomething FAILED\n") != [])
     bad += report("exact-format FAILED rejected",
-                  check_output(SHARED_PASS + "\ntest-shared-basic FAILED\n"
+                  check_output(good_shared_passes + "\ntest-shared-basic FAILED\n"
                                ) != [])
     bad += report("mid-line FAILED substring accepted",
-                  check_output(good_ignores + "\n" + SHARED_PASS + "\n"
+                  check_output(good_ignores + "\n" + good_shared_passes + "\n"
                                "note: 0 XFAILED suites seen\n") == [])
 
     # Static-mode doctored logs.

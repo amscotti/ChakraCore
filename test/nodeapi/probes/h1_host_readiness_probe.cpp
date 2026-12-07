@@ -1341,6 +1341,147 @@ int main() {
           "11: smaller struct_size zero-fills tail async_context hooks");
   }
 
+  /* --------------------------------------------------------------------
+   * 12. Wave R1: external AB/Buffer detach on env teardown (shared ctx),
+   *     instance finalizer external memory accounting (no double-sub),
+   *     and RAB OOB / length-tracking DataView info.
+   * -------------------------------------------------------------------- */
+  {
+    /* 12a: External ArrayBuffer & External Buffer survive on shared JsContextRef
+     * across destroy_env(envA): must be detached BEFORE finalize_cb frees bytes! */
+    struct FreeCounter {
+      int ab_freed = 0;
+      int buf_freed = 0;
+    } fc;
+    auto free_ab_cb = [](node_api_basic_env /*env*/, void* data, void* hint) {
+      delete[] static_cast<uint8_t*>(data);
+      static_cast<FreeCounter*>(hint)->ab_freed++;
+    };
+    auto free_buf_cb = [](node_api_basic_env /*env*/, void* data, void* hint) {
+      delete[] static_cast<uint8_t*>(data);
+      static_cast<FreeCounter*>(hint)->buf_freed++;
+    };
+
+    napi_env envA = chakra_nodeapi_create_env(rt, ctx, "r1-ext-detach", nullptr, nullptr);
+    Check(envA != nullptr, "12a: create envA");
+    napi_handle_scope sc = nullptr;
+    CheckStatus(napi_open_handle_scope(envA, &sc), napi_ok, "12a: open scope");
+
+    uint8_t* abMem = new uint8_t[32];
+    std::memset(abMem, 0xAB, 32);
+    napi_value extAb = nullptr;
+    CheckStatus(napi_create_external_arraybuffer(envA, abMem, 32, free_ab_cb, &fc, &extAb),
+                napi_ok, "12a: create_external_arraybuffer");
+
+    uint8_t* bufMem = new uint8_t[24];
+    std::memset(bufMem, 0xCD, 24);
+    napi_value extBuf = nullptr;
+    CheckStatus(napi_create_external_buffer(envA, 24, bufMem, free_buf_cb, &fc, &extBuf),
+                napi_ok, "12a: create_external_buffer");
+
+    napi_value global = nullptr;
+    CheckStatus(napi_get_global(envA, &global), napi_ok, "12a: get global");
+    CheckStatus(napi_set_named_property(envA, global, "__r1SurvivingExtAb", extAb),
+                napi_ok, "12a: publish extAb on shared ctx");
+    CheckStatus(napi_set_named_property(envA, global, "__r1SurvivingExtBuf", extBuf),
+                napi_ok, "12a: publish extBuf on shared ctx");
+    CheckStatus(napi_close_handle_scope(envA, sc), napi_ok, "12a: close scope");
+
+    chakra_nodeapi_destroy_env(envA);
+    Check(fc.ab_freed == 1, "12a: external AB finalizer ran once on teardown");
+    Check(fc.buf_freed == 1, "12a: external Buffer finalizer ran once on teardown");
+
+    /* Surviving shared JS context MUST see both buffers cleanly detached (byteLength === 0)! */
+    (void)EvalRaw(
+        "globalThis.__r1AbLen = __r1SurvivingExtAb.byteLength;\n"
+        "globalThis.__r1BufLen = __r1SurvivingExtBuf.byteLength;\n"
+        "globalThis.__r1BufBackingLen = __r1SurvivingExtBuf.buffer.byteLength;\n");
+    double abLen = -1.0, bufLen = -1.0, bufBackingLen = -1.0;
+    Check(GetGlobalDouble("__r1AbLen", &abLen) && abLen == 0.0,
+          "12a: surviving external AB detached before free (byteLength == 0)");
+    Check(GetGlobalDouble("__r1BufLen", &bufLen) && bufLen == 0.0,
+          "12a: surviving external Buffer detached before free (byteLength == 0)");
+    Check(GetGlobalDouble("__r1BufBackingLen", &bufBackingLen) && bufBackingLen == 0.0,
+          "12a: surviving external Buffer backing AB detached (byteLength == 0)");
+
+    napi_env envB = chakra_nodeapi_create_env(rt, ctx, "r1-ext-verify", nullptr, nullptr);
+    Check(envB != nullptr, "12a: create envB");
+    napi_handle_scope scB = nullptr;
+    CheckStatus(napi_open_handle_scope(envB, &scB), napi_ok, "12a: open scB");
+    napi_value globalB = nullptr, survivingAb = nullptr;
+    CheckStatus(napi_get_global(envB, &globalB), napi_ok, "12a: get globalB");
+    CheckStatus(napi_get_named_property(envB, globalB, "__r1SurvivingExtAb", &survivingAb),
+                napi_ok, "12a: fetch survivingAb");
+    bool isDet = false;
+    CheckStatus(napi_is_detached_arraybuffer(envB, survivingAb, &isDet), napi_ok,
+                "12a: is_detached_arraybuffer");
+    Check(isDet, "12a: surviving external AB reports detached to envB");
+
+    /* 12b: RAB OOB & length-tracking DataView via napi_get_dataview_info */
+    (void)EvalRaw(
+        "globalThis.__r1Rab = new ArrayBuffer(16, { maxByteLength: 32 });\n"
+        "globalThis.__r1FixedDv = new DataView(__r1Rab, 8, 4);\n"
+        "globalThis.__r1TrackDv = new DataView(__r1Rab, 4);\n"
+        "__r1Rab.resize(24);\n");
+    napi_value fixedDvVal = nullptr, trackDvVal = nullptr;
+    CheckStatus(napi_get_named_property(envB, globalB, "__r1FixedDv", &fixedDvVal),
+                napi_ok, "12b: get __r1FixedDv");
+    CheckStatus(napi_get_named_property(envB, globalB, "__r1TrackDv", &trackDvVal),
+                napi_ok, "12b: get __r1TrackDv");
+    size_t dvLen = 0, dvOff = 999;
+    void* dvPtr = nullptr;
+    CheckStatus(napi_get_dataview_info(envB, trackDvVal, &dvLen, &dvPtr, nullptr, &dvOff),
+                napi_ok, "12b: get_dataview_info grown length-tracking");
+    Check(dvLen == 20 && dvPtr != nullptr && dvOff == 4,
+          "12b: grown length-tracking DataView reports len=20, off=4");
+    (void)EvalRaw("__r1Rab.resize(4);");
+    dvLen = 999;
+    dvPtr = reinterpret_cast<void*>(0x1);
+    dvOff = 999;
+    CheckStatus(napi_get_dataview_info(envB, fixedDvVal, &dvLen, &dvPtr, nullptr, &dvOff),
+                napi_ok, "12b: get_dataview_info OOB fixed DataView ok (no throw)");
+    Check(dvLen == 0 && dvPtr == nullptr && dvOff == 0,
+          "12b: OOB fixed DataView reports len=0, data=NULL, off=0");
+    bool hasPending = true;
+    CheckStatus(napi_is_exception_pending(envB, &hasPending), napi_ok, "12b: check pending");
+    Check(!hasPending, "12b: OOB get_dataview_info leaves no pending exception");
+
+    CheckStatus(napi_close_handle_scope(envB, scB), napi_ok, "12a/b: close scB");
+    chakra_nodeapi_destroy_env(envB);
+
+    /* 12c: Instance finalizer calling napi_adjust_external_memory(-N) during Closing
+     * must NOT be double-subtracted by TeardownPromiseScript! */
+    int64_t baseExt = 0;
+    Check(JsAdjustExternalMemory(rt, 0, &baseExt) == JsNoError, "12c: read base external memory");
+
+    struct MemInstData {
+      int64_t bytes = 4096;
+      int finalized = 0;
+    } memInst;
+    auto mem_inst_fin = [](napi_env env, void* data, void* /*hint*/) {
+      auto* mi = static_cast<MemInstData*>(data);
+      int64_t adj = 0;
+      (void)napi_adjust_external_memory(env, -mi->bytes, &adj);
+      mi->finalized++;
+    };
+
+    napi_env envMem = chakra_nodeapi_create_env(rt, ctx, "r1-inst-extmem", nullptr, nullptr);
+    Check(envMem != nullptr, "12c: create envMem");
+    int64_t afterAdd = 0;
+    CheckStatus(napi_adjust_external_memory(envMem, memInst.bytes, &afterAdd),
+                napi_ok, "12c: adjust +4096");
+    Check(afterAdd == baseExt + memInst.bytes, "12c: runtime reflects +4096");
+    CheckStatus(napi_set_instance_data(envMem, &memInst, mem_inst_fin, nullptr),
+                napi_ok, "12c: set_instance_data");
+    chakra_nodeapi_destroy_env(envMem);
+    Check(memInst.finalized == 1, "12c: instance finalizer ran once");
+
+    int64_t afterDestroy = 0;
+    Check(JsAdjustExternalMemory(rt, 0, &afterDestroy) == JsNoError, "12c: read post-destroy external memory");
+    Check(afterDestroy == baseExt,
+          "12c: runtime external memory equals baseline (no double-subtraction!)");
+  }
+
   std::fprintf(stdout, "H1_HOST_READINESS_PROBE: %s (%d/%d)\n",
                (g_pass == g_total) ? "PASS" : "FAIL", g_pass, g_total);
   std::fflush(stdout);

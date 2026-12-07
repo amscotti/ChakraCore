@@ -1180,6 +1180,8 @@ namespace Js
         case Js::OpCode::Simd128_PMax_F4: *dst = OpPMaxF4(a, b); return;
         case Js::OpCode::Simd128_PMin_D2: *dst = OpPMinD2(a, b); return;
         case Js::OpCode::Simd128_PMax_D2: *dst = OpPMaxD2(a, b); return;
+        case Js::OpCode::Simd128_Min_F4: *dst = SIMDFloat32x4Operation::OpMin(a, b); return;
+        case Js::OpCode::Simd128_Max_F4: *dst = SIMDFloat32x4Operation::OpMax(a, b); return;
         case Js::OpCode::Simd128_Min_D2: *dst = SIMDFloat64x2Operation::OpMin(a, b); return;
         case Js::OpCode::Simd128_Max_D2: *dst = SIMDFloat64x2Operation::OpMax(a, b); return;
         default:

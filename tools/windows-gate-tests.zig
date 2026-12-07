@@ -93,7 +93,7 @@ test "zero duplicate TUs and no forbidden cross-platform directories" {
     );
 }
 
-test "all Phase-4 TUs, u8a_codec, 7 MASM files, 16 NodeApi TUs, and bin targets present" {
+test "all Phase-4 TUs, zig_codec, 7 MASM files, 16 NodeApi TUs, and bin targets present" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const files = allTableFiles(arena_state.allocator());
@@ -134,7 +134,7 @@ test "all Phase-4 TUs, u8a_codec, 7 MASM files, 16 NodeApi TUs, and bin targets 
         "lib/Runtime/Language/AsmJsLink.cpp",
         "lib/Runtime/PlatformAgnostic/Platform/Windows/UnicodeText.cpp",
         "lib/Runtime/PlatformAgnostic/Platform/Common/UnicodeText.ICU.cpp",
-        "lib/ZigCodec/u8a_codec.zig",
+        "lib/ZigCodec/zig_codec.zig",
         // 5 core + 2 backend MASM .asm files
         "lib/Common/Memory/amd64/amd64_SAVE_REGISTERS.asm",
         "lib/Runtime/Language/amd64/JavascriptConversionA.asm",
@@ -379,13 +379,20 @@ test "Windows B6 first-contact compile fixes: unused-command-line-argument and N
     try std.testing.expect(std.mem.indexOf(u8, win_src[pkg_block_start..pkg_block_end], "addIcuRuntimePath") == null);
 }
 
-test "libChakraNodeApiStub links ChakraCore.lib without full 161-export .def" {
+test "libChakraNodeApiStub links ChakraCore.lib without full 162-export .def" {
     const win_src = @embedFile("build/windows.zig");
     const stub_idx = std.mem.indexOf(u8, win_src, "\"tools/nodeapi/stub/stub_provider.cpp\",") orelse return error.MissingStubLink;
     const out_idx = std.mem.indexOfPos(u8, win_src, stub_idx, "libChakraNodeApiStub.dll") orelse return error.MissingStubOutput;
     const stub_block = win_src[stub_idx..out_idx];
     try std.testing.expect(std.mem.indexOf(u8, stub_block, "dr.implib") != null);
     try std.testing.expect(std.mem.indexOf(u8, stub_block, "nodeapi_def") == null);
+
+    // Feature-suite gate wiring and complete Windows static SDK system libs.
+    try std.testing.expect(std.mem.indexOf(u8, win_src, "\"check_feature_suites.py\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, win_src, "\"check-feature-suites\"") != null);
+    const sdk_src = @embedFile("build/sdk_metadata.zig");
+    try std.testing.expect(std.mem.indexOf(u8, sdk_src, "-lversion -ldbghelp -lcabinet") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sdk_src, "version;dbghelp;cabinet") != null);
 
     const stub_src = @embedFile("nodeapi/stub/stub_provider.cpp");
     try std.testing.expect(std.mem.indexOf(u8, stub_src, "STUB_HOST_EXPORT") != null);

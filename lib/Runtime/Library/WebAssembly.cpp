@@ -398,7 +398,12 @@ WebAssembly::ToWebAssemblyRefValue(Var val, Wasm::WasmTypes::WasmType type, Scri
         }
         if (VarIs<WasmScriptFunction>(val))
         {
-            return CrossSite::MarshalVar(scriptContext, val);
+            Var marshaled = CrossSite::MarshalVar(scriptContext, val);
+            if (!VarIs<WasmScriptFunction>(marshaled))
+            {
+                JavascriptError::ThrowTypeError(scriptContext, WASMERR_NeedWebAssemblyFunc);
+            }
+            return marshaled;
         }
         JavascriptError::ThrowTypeError(scriptContext, WASMERR_NeedWebAssemblyFunc);
     }

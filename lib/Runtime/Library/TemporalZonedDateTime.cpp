@@ -22,40 +22,50 @@
 // Resource / creation call:   TemporalZonedDateTimeState allocated via RecyclerNewWithBarrier
 //                             inside CreateZonedDateTime / CreateZonedDateTimeWithNewTarget;
 //                             immutable ASCII JavascriptString* timeZoneId via CreateAsciiString;
-//                             call-local PlatformAgnostic::ICUHelpers::ScopedUCalendar handles
-//                             under INTL_ICU for IANA time zone offset/local/transition queries.
+//                             bounded 4-entry MRU (tzId[128], UCalendar*) cache owned by
+//                             ScriptContext under INTL_ICU for IANA time zone offset/local/
+//                             transition queries (opened via ucal_open + ucal_setGregorianChange).
 // Domain / allocator:         Recycler traced heap with write barrier (NOT leaf, NOT finalized):
 //                             TemporalZonedDateTimeState stores Field(JavascriptString*) timeZoneId
 //                             alongside FieldNoBarrier POD scalars (epochNsHi, epochNsLo,
-//                             calendarId). No native handles are stored on the Recycler object, so
-//                             no Dispose/finalizer is needed. ICU UCalendar handles live in the
-//                             ICU heap and are strictly call-local stack-RAII.
+//                             calendarId, cachedOffsetNs). No native handles are stored on the
+//                             Recycler object, so no Dispose/finalizer is needed. ICU UCalendar*
+//                             handles live in the ICU heap and are owned by ScriptContext's fixed
+//                             4-entry MRU array (zero dynamic container allocations).
 // Physical base / release:    TemporalZonedDateTimeState is traced and reclaimed directly by the
 //                             Recycler; Field(JavascriptString*) maintains software/card-table
-//                             write-barrier invariants. ScopedUCalendar closes deterministically in
-//                             ~ScopedICUObject() on every normal and exception exit.
-// Logical / borrowed views:   Every entry point copies (epochNs, calendarId, timeZoneId[128]) onto
-//                             the C++ stack via TryGetZonedDateTime / CopyZonedDateTimeRecord
-//                             before any JS option read, coercion, calendar projection, or ICU call.
-//                             Cross-realm getters and cloning methods materialize a local-realm
-//                             JavascriptString copy when tzStr->GetScriptContext() != scriptContext.
+//                             write-barrier invariants. Cached UCalendar* handles are closed via
+//                             ucal_close on LRU eviction, on DateUtilities::GetTimeZoneCacheGeneration()
+//                             change (JsResetTimeZoneCache), and idempotently in
+//                             ScriptContext::InternalClose() / ~ScriptContext().
+// Logical / borrowed views:   Every entry point copies (epochNs, calendarId, knownOffsetNs,
+//                             timeZoneId[128]) onto the C++ stack via TryGetZonedDateTime /
+//                             CopyZonedDateTimeRecord before any JS option read, coercion, calendar
+//                             projection, or ICU call. Cross-realm getters and cloning methods
+//                             materialize a local-realm JavascriptString copy when
+//                             tzStr->GetScriptContext() != scriptContext.
 // Owner / transfer point:     State transfers to owning DynamicObject via SetState()
 //                             (InternalPropertyIds::HiddenObject, TemporalKind::ZonedDateTime)
-//                             checked with AssertOrFailFast(attached != FALSE).
+//                             checked with AssertOrFailFast(attached != FALSE). UCalendar* ownership
+//                             transfers immediately to ScriptContext in GetOrOpenTemporalTzCalendar.
 // Borrow invalidation:        No TemporalZonedDateTimeState*, raw JavascriptString* buffer, or
-//                             UCalendar* survives across user-code reentrancy or GC allocations.
+//                             borrowed UCalendar* survives across user-code reentrancy or GC
+//                             allocations. Leaf ICU helpers never execute JS or re-enter the MRU
+//                             cache while borrowing a UCalendar*.
 // Reentrancy:                 Constructor, from, compare, with, withPlainTime, withTimeZone,
 //                             withCalendar, add, subtract, until, since, round, equals, toString,
 //                             getTimeZoneTransition, Now.zonedDateTimeISO, and Duration ZDT
 //                             relativeTo complete all JS getters/coercions while holding zero ICU
 //                             handles and zero raw GC pointers.
 // Thread / context:           Owning ScriptContext thread only.
-// Bounds / exhaustion:        epochNs is strictly validated within [-8.64e21, +8.64e21]; all ICU
-//                             calls use @stable <= 73 C APIs (ucal_open, ucal_setGregorianChange,
-//                             ucal_setMillis, ucal_get, ucal_getTimeZoneOffsetFromLocal,
-//                             ucal_getTimeZoneTransitionDate) and map U_MEMORY_ALLOCATION_ERROR to
-//                             ThrowOutOfMemoryError. Under !INTL_ICU or -intl-, "UTC" and +/-HH:MM
-//                             offset time zones remain fully functional.
+// Bounds / exhaustion:        epochNs is strictly validated within [-8.64e21, +8.64e21]; cached
+//                             offset fits in int64 (+/-8.64e13 ns, INT64_MIN sentinel); ScriptContext
+//                             calendar cache is fixed at 4 entries; all ICU calls use @stable <= 73
+//                             C APIs (ucal_open, ucal_setGregorianChange, ucal_setMillis, ucal_get,
+//                             ucal_getTimeZoneOffsetFromLocal, ucal_getTimeZoneTransitionDate) and
+//                             map U_MEMORY_ALLOCATION_ERROR to ThrowOutOfMemoryError. Under
+//                             !INTL_ICU or -intl-, "UTC" and +/-HH:MM offset time zones remain
+//                             fully functional.
 // Tests:                      test/Temporal/temporal_t5_zoned_datetime.js under default,
 //                             -CollectGarbage, -intl-, -ForceNative, cross-realm, cross-domain
 //                             HiddenObjectState, -ForceSoftwareWriteBarrier -VerifyBarrierBit,
@@ -100,6 +110,7 @@ namespace Js
                 Assert(state != nullptr && outRec != nullptr);
                 outRec->epochNs = state->GetEpochNanoseconds();
                 outRec->calendarId = state->GetCalendarId();
+                outRec->knownOffsetNs = state->GetCachedOffsetNanoseconds();
                 JavascriptString* tzStr = state->GetTimeZoneIdString();
                 Assert(tzStr != nullptr);
                 charcount_t len = tzStr->GetLength();
@@ -245,6 +256,24 @@ namespace Js
                 return raw;
             }
 
+            void* OpenIcuCalendarForTimeZoneVoid(
+                const char* tzId,
+                ScriptContext* scriptContext)
+            {
+                return static_cast<void*>(OpenIcuCalendarForTimeZone(tzId, scriptContext));
+            }
+
+            // Borrows a cached UCalendar* owned by ScriptContext's 4-entry MRU cache.
+            // Caller MUST NOT close it and MUST NOT invoke JS or re-enter the cache while borrowing.
+            UCalendar* BorrowIcuCalendarForTimeZone(
+                const char* tzId,
+                ScriptContext* scriptContext)
+            {
+                Assert(scriptContext != nullptr);
+                return reinterpret_cast<UCalendar*>(
+                    scriptContext->GetOrOpenTemporalTzCalendar(tzId, &OpenIcuCalendarForTimeZoneVoid));
+            }
+
             bool GetIcuOffsetAtEpochMs(
                 UCalendar* cal,
                 double epochMs,
@@ -278,7 +307,8 @@ namespace Js
                 int* outCount,
                 Int128* outOffF,
                 Int128* outOffL,
-                ScriptContext* scriptContext)
+                ScriptContext* scriptContext,
+                Int128 outCandOffsets[2] = nullptr)
             {
                 Int128 wallUtcNs = GetUTCEpochNanoseconds(
                     date.year, date.month, date.day,
@@ -290,6 +320,10 @@ namespace Js
                     Int128 off = 0;
                     (void)ParseUtcOffsetNanoseconds(tzId, strlen(tzId), false, &off, nullptr);
                     outCandidates[0] = wallUtcNs - off;
+                    if (outCandOffsets != nullptr)
+                    {
+                        outCandOffsets[0] = off;
+                    }
                     *outCount = 1;
                     *outOffF = off;
                     *outOffL = off;
@@ -299,6 +333,10 @@ namespace Js
                 if (IsUtcAlias(tzId, strlen(tzId)))
                 {
                     outCandidates[0] = wallUtcNs;
+                    if (outCandOffsets != nullptr)
+                    {
+                        outCandOffsets[0] = 0;
+                    }
                     *outCount = 1;
                     *outOffF = 0;
                     *outOffL = 0;
@@ -308,7 +346,7 @@ namespace Js
 #ifdef INTL_ICU
                 if (scriptContext != nullptr && scriptContext->IsIntlEnabled())
                 {
-                    PlatformAgnostic::ICUHelpers::ScopedUCalendar cal(OpenIcuCalendarForTimeZone(tzId, scriptContext));
+                    UCalendar* cal = BorrowIcuCalendarForTimeZone(tzId, scriptContext);
                     if (cal != nullptr)
                     {
                         double wallUtcMs = static_cast<double>(FloorDiv128(wallUtcNs, kNsPerMillisecond));
@@ -357,22 +395,40 @@ namespace Js
                                 {
                                     outCandidates[0] = c1;
                                     outCandidates[1] = c2;
+                                    if (outCandOffsets != nullptr)
+                                    {
+                                        outCandOffsets[0] = offF;
+                                        outCandOffsets[1] = offL;
+                                    }
                                 }
                                 else
                                 {
                                     outCandidates[0] = c2;
                                     outCandidates[1] = c1;
+                                    if (outCandOffsets != nullptr)
+                                    {
+                                        outCandOffsets[0] = offL;
+                                        outCandOffsets[1] = offF;
+                                    }
                                 }
                             }
                             else if (valid1)
                             {
                                 *outCount = 1;
                                 outCandidates[0] = c1;
+                                if (outCandOffsets != nullptr)
+                                {
+                                    outCandOffsets[0] = offF;
+                                }
                             }
                             else if (valid2)
                             {
                                 *outCount = 1;
                                 outCandidates[0] = c2;
+                                if (outCandOffsets != nullptr)
+                                {
+                                    outCandOffsets[0] = offL;
+                                }
                             }
                             else
                             {
@@ -386,6 +442,10 @@ namespace Js
                 (void)scriptContext;
 #endif
                 outCandidates[0] = wallUtcNs;
+                if (outCandOffsets != nullptr)
+                {
+                    outCandOffsets[0] = 0;
+                }
                 *outCount = 1;
                 *outOffF = 0;
                 *outOffL = 0;
@@ -406,7 +466,7 @@ namespace Js
 #ifdef INTL_ICU
                 if (scriptContext != nullptr && scriptContext->IsIntlEnabled())
                 {
-                    PlatformAgnostic::ICUHelpers::ScopedUCalendar cal(OpenIcuCalendarForTimeZone(tzId, scriptContext));
+                    UCalendar* cal = BorrowIcuCalendarForTimeZone(tzId, scriptContext);
                     if (cal == nullptr)
                     {
                         return false;
@@ -1362,6 +1422,270 @@ namespace Js
             FunctionInfo gZdtToPlainTimeInfo(FORCE_NO_WRITE_BARRIER_TAG(EntryZdtToPlainTime), FunctionInfo::ErrorOnNew);
             FunctionInfo gZdtToPlainDateTimeInfo(FORCE_NO_WRITE_BARRIER_TAG(EntryZdtToPlainDateTime), FunctionInfo::ErrorOnNew);
 
+            JavascriptString* FormatZonedDateTimeISOStringWithOffset(
+                Int128 epochNs,
+                Int128 offsetNs,
+                const char* tzId,
+                TemporalCalendarId cal,
+                int32 precision,
+                TemporalShowOffset showOffset,
+                TemporalShowTimeZoneName showTimeZoneName,
+                CalendarDisplayMode calendarDisplayMode,
+                ScriptContext* scriptContext)
+            {
+                int32 y = 0, m = 0, d = 0, h = 0, mi = 0, s = 0, ms = 0, us = 0, ns = 0;
+                EpochNanosecondsToIsoDateTime(epochNs + offsetNs, &y, &m, &d, &h, &mi, &s, &ms, &us, &ns);
+
+                char buf[256];
+                int pos = 0;
+                if (y < 0)
+                {
+                    pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "-%06d", -y);
+                }
+                else if (y > 9999)
+                {
+                    pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "+%06d", y);
+                }
+                else
+                {
+                    pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "%04d", y);
+                }
+
+                pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "-%02d-%02dT%02d:%02d", m, d, h, mi);
+
+                if (precision != kPrecisionMinute)
+                {
+                    pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), ":%02d", s);
+                    int32 fracNs = ms * 1000000 + us * 1000 + ns;
+                    if (precision == kPrecisionAuto)
+                    {
+                        if (fracNs > 0)
+                        {
+                            char frac[10];
+                            snprintf(frac, sizeof(frac), "%09d", fracNs);
+                            int end = 8;
+                            while (end > 0 && frac[end] == '0')
+                            {
+                                frac[end] = '\0';
+                                --end;
+                            }
+                            pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), ".%s", frac);
+                        }
+                    }
+                    else if (precision > 0)
+                    {
+                        char frac[10];
+                        snprintf(frac, sizeof(frac), "%09d", fracNs);
+                        frac[precision] = '\0';
+                        pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), ".%s", frac);
+                    }
+                }
+
+                if (showOffset == TemporalShowOffset::Auto)
+                {
+                    char offBuf[16];
+                    FormatMinuteOffsetString(offsetNs, offBuf, sizeof(offBuf));
+                    pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "%s", offBuf);
+                }
+
+                if (showTimeZoneName == TemporalShowTimeZoneName::Auto)
+                {
+                    pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "[%s]", tzId);
+                }
+                else if (showTimeZoneName == TemporalShowTimeZoneName::Critical)
+                {
+                    pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "[!%s]", tzId);
+                }
+
+                if (calendarDisplayMode == CalendarDisplayMode::Always ||
+                    (calendarDisplayMode == CalendarDisplayMode::Auto && cal != TemporalCalendarId::Iso8601))
+                {
+                    pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "[u-ca=%s]", CalendarIdToAscii(cal));
+                }
+                else if (calendarDisplayMode == CalendarDisplayMode::Critical)
+                {
+                    pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "[!u-ca=%s]", CalendarIdToAscii(cal));
+                }
+
+                return CreateAsciiString(buf, static_cast<size_t>(pos), scriptContext);
+            }
+
+            Int128 InterpretISODateTimeOffsetWithKnownOffset(
+                const char* tzId,
+                const IsoDateRecord& date,
+                const PlainTimeRecord& time,
+                OffsetBehaviour offsetBehaviour,
+                Int128 offsetNs,
+                TemporalOffsetOption offsetOption,
+                TemporalDisambiguation disambiguation,
+                MatchBehaviour matchBehaviour,
+                int64* outKnownOffsetNs,
+                ScriptContext* scriptContext)
+            {
+                if (outKnownOffsetNs != nullptr)
+                {
+                    *outKnownOffsetNs = TemporalZonedDateTimeState::kUncachedOffsetNs;
+                }
+                if (offsetBehaviour == OffsetBehaviour::Exact)
+                {
+                    Int128 epochNs = GetUTCEpochNanoseconds(
+                        date.year, date.month, date.day,
+                        time.hour, time.minute, time.second,
+                        time.millisecond, time.microsecond, time.nanosecond);
+                    if (!IsValidEpochNanoseconds(epochNs))
+                    {
+                        ThrowRangeErrorMessage(scriptContext, _u("ZonedDateTime epochNanoseconds out of range"));
+                    }
+                    return epochNs;
+                }
+
+                if (offsetBehaviour == OffsetBehaviour::Wall || offsetOption == TemporalOffsetOption::Ignore)
+                {
+                    if (!IsIsoDateTimeWithinLimits(date, time))
+                    {
+                        ThrowRangeErrorMessage(scriptContext, _u("ISO date-time is outside representable Temporal limits"));
+                    }
+                    Int128 cands[2];
+                    Int128 candOffsets[2] = { 0, 0 };
+                    int count = 0;
+                    Int128 offF = 0, offL = 0;
+                    GetPossibleEpochNanoseconds(tzId, date, time, cands, &count, &offF, &offL, scriptContext, candOffsets);
+                    Int128 res = DisambiguatePossibleEpochNanoseconds(
+                        tzId, date, time, cands, count, offF, offL, disambiguation, scriptContext);
+                    if (outKnownOffsetNs != nullptr && count > 0)
+                    {
+                        for (int i = 0; i < count; ++i)
+                        {
+                            if (cands[i] == res)
+                            {
+                                *outKnownOffsetNs = static_cast<int64>(candOffsets[i]);
+                                break;
+                            }
+                        }
+                    }
+                    return res;
+                }
+
+                if (offsetOption == TemporalOffsetOption::Use)
+                {
+                    Int128 epochNs = GetUTCEpochNanoseconds(
+                        date.year, date.month, date.day,
+                        time.hour, time.minute, time.second,
+                        time.millisecond, time.microsecond, time.nanosecond) - offsetNs;
+                    if (!IsValidEpochNanoseconds(epochNs))
+                    {
+                        ThrowRangeErrorMessage(scriptContext, _u("ZonedDateTime epochNanoseconds out of range"));
+                    }
+                    return epochNs;
+                }
+
+                // offsetOption is Prefer or Reject: per ES2026 InterpretISODateTimeOffset,
+                // CheckISODaysRange(date) (|epochDays| <= 10^8) is enforced before wall-clock resolution.
+                int64 epochDays = IsoDateToEpochDays(date.year, date.month, date.day);
+                if (epochDays < -100000000LL || epochDays > 100000000LL ||
+                    !IsIsoDateTimeWithinLimits(date, time))
+                {
+                    ThrowRangeErrorMessage(scriptContext, _u("ISO date-time is outside representable Temporal limits"));
+                }
+
+                Int128 cands[2];
+                Int128 candOffsets[2] = { 0, 0 };
+                int count = 0;
+                Int128 offF = 0, offL = 0;
+                GetPossibleEpochNanoseconds(tzId, date, time, cands, &count, &offF, &offL, scriptContext, candOffsets);
+
+                for (int i = 0; i < count; ++i)
+                {
+                    // Reuse verified candidate offset directly from GetPossibleEpochNanoseconds.
+                    Int128 candOff = candOffsets[i];
+                    bool matched = false;
+                    if (matchBehaviour == MatchBehaviour::Exact)
+                    {
+                        matched = (candOff == offsetNs);
+                    }
+                    else
+                    {
+                        Int128 roundedCand = RoundNumberToIncrement(
+                            candOff, static_cast<UInt128>(kNsPerMinute), TemporalRoundingMode::HalfExpand);
+                        matched = (roundedCand == offsetNs);
+                    }
+                    if (matched)
+                    {
+                        if (!IsValidEpochNanoseconds(cands[i]))
+                        {
+                            ThrowRangeErrorMessage(scriptContext, _u("ZonedDateTime epochNanoseconds out of range"));
+                        }
+                        if (outKnownOffsetNs != nullptr)
+                        {
+                            *outKnownOffsetNs = static_cast<int64>(candOff);
+                        }
+                        return cands[i];
+                    }
+                }
+
+                if (offsetOption == TemporalOffsetOption::Reject)
+                {
+                    ThrowRangeErrorMessage(scriptContext, _u("UTC offset does not match time zone"));
+                }
+
+                Int128 res = DisambiguatePossibleEpochNanoseconds(
+                    tzId, date, time, cands, count, offF, offL, disambiguation, scriptContext);
+                if (outKnownOffsetNs != nullptr && count > 0)
+                {
+                    for (int i = 0; i < count; ++i)
+                    {
+                        if (cands[i] == res)
+                        {
+                            *outKnownOffsetNs = static_cast<int64>(candOffsets[i]);
+                            break;
+                        }
+                    }
+                }
+                return res;
+            }
+
+            Int128 ResolveZonedDateTimeFromParsedStringWithOffset(
+                const ParsedISODateTime& parsed,
+                const char* resolvedTzId,
+                TemporalOffsetOption offsetOption,
+                TemporalDisambiguation disambiguation,
+                int64* outKnownOffsetNs,
+                ScriptContext* scriptContext)
+            {
+                if (outKnownOffsetNs != nullptr)
+                {
+                    *outKnownOffsetNs = TemporalZonedDateTimeState::kUncachedOffsetNs;
+                }
+                IsoDateRecord date = { parsed.year, static_cast<uint8>(parsed.month), static_cast<uint8>(parsed.day) };
+                if (!parsed.hasTime)
+                {
+                    if (!IsIsoDateWithinLimits(date.year, date.month, date.day))
+                    {
+                        ThrowRangeErrorMessage(scriptContext, _u("ISO date is outside representable Temporal limits"));
+                    }
+                    return GetStartOfDay(resolvedTzId, date, scriptContext);
+                }
+
+                PlainTimeRecord time = {
+                    parsed.hour, parsed.minute, parsed.second,
+                    parsed.millisecond, parsed.microsecond, parsed.nanosecond
+                };
+
+                OffsetBehaviour ob = OffsetBehaviour::Wall;
+                if (parsed.hasZ)
+                {
+                    ob = OffsetBehaviour::Exact;
+                }
+                else if (parsed.hasOffset)
+                {
+                    ob = OffsetBehaviour::Option;
+                }
+
+                MatchBehaviour mb = parsed.offsetHasSubMinute ? MatchBehaviour::Exact : MatchBehaviour::Minutes;
+                return InterpretISODateTimeOffsetWithKnownOffset(
+                    resolvedTzId, date, time, ob, parsed.offsetNs, offsetOption, disambiguation, mb, outKnownOffsetNs, scriptContext);
+            }
+
             // -----------------------------------------------------------------
             // Shared Conversion: ToTemporalZonedDateTime
             // -----------------------------------------------------------------
@@ -1433,8 +1757,9 @@ namespace Js
                     }
 
                     ZonedDateTimeRecord out;
-                    out.epochNs = ResolveZonedDateTimeFromParsedString(
-                        parsed, resolvedTzId, offsetOption, disambiguation, scriptContext);
+                    out.knownOffsetNs = TemporalZonedDateTimeState::kUncachedOffsetNs;
+                    out.epochNs = ResolveZonedDateTimeFromParsedStringWithOffset(
+                        parsed, resolvedTzId, offsetOption, disambiguation, &out.knownOffsetNs, scriptContext);
                     out.calendarId = cal;
                     size_t tzLen = strlen(resolvedTzId);
                     js_memcpy_s(out.timeZoneId, sizeof(out.timeZoneId), resolvedTzId, tzLen + 1);
@@ -1625,12 +1950,14 @@ namespace Js
                     hour, minute, second, millisecond, microsecond, nanosecond, overflow, scriptContext);
 
                 OffsetBehaviour ob = hasOffset ? OffsetBehaviour::Option : OffsetBehaviour::Wall;
-                Int128 epochNs = InterpretISODateTimeOffset(
-                    tzId, date, time, ob, offsetNs, offsetOption, disambiguation, MatchBehaviour::Exact, scriptContext);
+                int64 knownOffsetNs = TemporalZonedDateTimeState::kUncachedOffsetNs;
+                Int128 epochNs = InterpretISODateTimeOffsetWithKnownOffset(
+                    tzId, date, time, ob, offsetNs, offsetOption, disambiguation, MatchBehaviour::Exact, &knownOffsetNs, scriptContext);
 
                 ZonedDateTimeRecord out;
                 out.epochNs = epochNs;
                 out.calendarId = cal;
+                out.knownOffsetNs = knownOffsetNs;
                 size_t tzLen = strlen(tzId);
                 js_memcpy_s(out.timeZoneId, sizeof(out.timeZoneId), tzId, tzLen + 1);
                 return out;
@@ -1707,7 +2034,7 @@ namespace Js
                 Var item = args.Info.Count > 1 ? args[1] : undefinedVar;
                 Var optionsVar = args.Info.Count > 2 ? args[2] : undefinedVar;
                 ZonedDateTimeRecord rec = ToTemporalZonedDateTimeRecord(item, optionsVar, true, scriptContext);
-                return CreateZonedDateTime(rec.epochNs, rec.timeZoneId, rec.calendarId, scriptContext);
+                return CreateZonedDateTime(rec.epochNs, rec.timeZoneId, rec.calendarId, scriptContext, rec.knownOffsetNs);
             }
 
             Var EntryZdtCompare(RecyclableObject* function, CallInfo callInfo, ...)
@@ -1763,6 +2090,50 @@ namespace Js
                 return CreateAsciiString(CalendarIdToAscii(state->GetCalendarId()), scriptContext);
             }
 
+            Int128 GetOrComputeStateOffsetNanoseconds(
+                TemporalZonedDateTimeState* state,
+                const ZonedDateTimeRecord& rec,
+                ScriptContext* scriptContext)
+            {
+                if (state->HasCachedOffsetNanoseconds())
+                {
+                    return static_cast<Int128>(state->GetCachedOffsetNanoseconds());
+                }
+                Int128 offNs = GetOffsetNanosecondsFor(rec.timeZoneId, rec.epochNs, scriptContext);
+                state->SetCachedOffsetNanoseconds(static_cast<int64>(offNs));
+                return offNs;
+            }
+
+            PlainDateTimeRecord GetLocalDateTimeFromOffset(
+                Int128 epochNs,
+                Int128 offsetNs,
+                TemporalCalendarId cal)
+            {
+                int32 y = 0, m = 0, d = 0, h = 0, mi = 0, s = 0, ms = 0, us = 0, ns = 0;
+                EpochNanosecondsToIsoDateTime(epochNs + offsetNs, &y, &m, &d, &h, &mi, &s, &ms, &us, &ns);
+                PlainDateTimeRecord dt;
+                dt.date.year = y;
+                dt.date.month = static_cast<uint8>(m);
+                dt.date.day = static_cast<uint8>(d);
+                dt.time.hour = h;
+                dt.time.minute = mi;
+                dt.time.second = s;
+                dt.time.millisecond = ms;
+                dt.time.microsecond = us;
+                dt.time.nanosecond = ns;
+                dt.calendarId = cal;
+                return dt;
+            }
+
+            PlainDateTimeRecord GetLocalDateTimeFromZdtState(
+                TemporalZonedDateTimeState* state,
+                const ZonedDateTimeRecord& rec,
+                ScriptContext* scriptContext)
+            {
+                Int128 offNs = GetOrComputeStateOffsetNanoseconds(state, rec, scriptContext);
+                return GetLocalDateTimeFromOffset(rec.epochNs, offNs, rec.calendarId);
+            }
+
             CalendarDateRecord GetCalendarDateFromZdtThis(
                 Var thisArg,
                 ScriptContext* scriptContext,
@@ -1772,8 +2143,7 @@ namespace Js
                     thisArg, TemporalKind::ZonedDateTime, scriptContext, methodName);
                 ZonedDateTimeRecord rec;
                 CopyZonedDateTimeRecord(state, &rec);
-                PlainDateTimeRecord local = GetZonedDateTimeLocalIsoDateTime(
-                    rec.epochNs, rec.timeZoneId, rec.calendarId, scriptContext);
+                PlainDateTimeRecord local = GetLocalDateTimeFromZdtState(state, rec, scriptContext);
                 CalendarDateRecord calDate;
                 CalendarIsoToDate(rec.calendarId, local.date, &calDate, scriptContext);
                 return calDate;
@@ -1788,7 +2158,7 @@ namespace Js
                     thisArg, TemporalKind::ZonedDateTime, scriptContext, methodName);
                 ZonedDateTimeRecord rec;
                 CopyZonedDateTimeRecord(state, &rec);
-                return GetZonedDateTimeLocalIsoDateTime(rec.epochNs, rec.timeZoneId, rec.calendarId, scriptContext);
+                return GetLocalDateTimeFromZdtState(state, rec, scriptContext);
             }
 
             Var EntryZdtGetEra(RecyclableObject* function, CallInfo callInfo, ...)
@@ -1834,7 +2204,13 @@ namespace Js
                 Assert(!(callInfo.Flags & CallFlags_New));
 
                 Var thisArg = args.Info.Count > 0 ? args[0] : scriptContext->GetLibrary()->GetUndefined();
-                CalendarDateRecord calDate = GetCalendarDateFromZdtThis(thisArg, scriptContext, _u("get Temporal.ZonedDateTime.prototype.year"));
+                PlainDateTimeRecord local = GetLocalDateTimeFromZdtThis(thisArg, scriptContext, _u("get Temporal.ZonedDateTime.prototype.year"));
+                if (local.calendarId == TemporalCalendarId::Iso8601)
+                {
+                    return JavascriptNumber::ToVar(local.date.year, scriptContext);
+                }
+                CalendarDateRecord calDate;
+                CalendarIsoToDate(local.calendarId, local.date, &calDate, scriptContext);
                 return JavascriptNumber::ToVar(calDate.year, scriptContext);
             }
 
@@ -1847,7 +2223,13 @@ namespace Js
                 Assert(!(callInfo.Flags & CallFlags_New));
 
                 Var thisArg = args.Info.Count > 0 ? args[0] : scriptContext->GetLibrary()->GetUndefined();
-                CalendarDateRecord calDate = GetCalendarDateFromZdtThis(thisArg, scriptContext, _u("get Temporal.ZonedDateTime.prototype.month"));
+                PlainDateTimeRecord local = GetLocalDateTimeFromZdtThis(thisArg, scriptContext, _u("get Temporal.ZonedDateTime.prototype.month"));
+                if (local.calendarId == TemporalCalendarId::Iso8601)
+                {
+                    return TaggedInt::ToVarUnchecked(local.date.month);
+                }
+                CalendarDateRecord calDate;
+                CalendarIsoToDate(local.calendarId, local.date, &calDate, scriptContext);
                 return TaggedInt::ToVarUnchecked(calDate.month);
             }
 
@@ -1873,7 +2255,13 @@ namespace Js
                 Assert(!(callInfo.Flags & CallFlags_New));
 
                 Var thisArg = args.Info.Count > 0 ? args[0] : scriptContext->GetLibrary()->GetUndefined();
-                CalendarDateRecord calDate = GetCalendarDateFromZdtThis(thisArg, scriptContext, _u("get Temporal.ZonedDateTime.prototype.day"));
+                PlainDateTimeRecord local = GetLocalDateTimeFromZdtThis(thisArg, scriptContext, _u("get Temporal.ZonedDateTime.prototype.day"));
+                if (local.calendarId == TemporalCalendarId::Iso8601)
+                {
+                    return TaggedInt::ToVarUnchecked(local.date.day);
+                }
+                CalendarDateRecord calDate;
+                CalendarIsoToDate(local.calendarId, local.date, &calDate, scriptContext);
                 return TaggedInt::ToVarUnchecked(calDate.day);
             }
 
@@ -2058,8 +2446,7 @@ namespace Js
                 ZonedDateTimeRecord rec;
                 CopyZonedDateTimeRecord(state, &rec);
 
-                PlainDateTimeRecord local = GetZonedDateTimeLocalIsoDateTime(
-                    rec.epochNs, rec.timeZoneId, rec.calendarId, scriptContext);
+                PlainDateTimeRecord local = GetLocalDateTimeFromZdtState(state, rec, scriptContext);
                 IsoDateRecord tomorrow = AddDaysToIsoDate(local.date, 1);
 
                 Int128 todayStart = GetStartOfDay(rec.timeZoneId, local.date, scriptContext);
@@ -2152,7 +2539,7 @@ namespace Js
                     thisArg, TemporalKind::ZonedDateTime, scriptContext, _u("get Temporal.ZonedDateTime.prototype.offsetNanoseconds"));
                 ZonedDateTimeRecord rec;
                 CopyZonedDateTimeRecord(state, &rec);
-                Int128 offNs = GetOffsetNanosecondsFor(rec.timeZoneId, rec.epochNs, scriptContext);
+                Int128 offNs = GetOrComputeStateOffsetNanoseconds(state, rec, scriptContext);
                 return JavascriptNumber::ToVarNoCheck(NormalizeZero(static_cast<double>(static_cast<int64>(offNs))), scriptContext);
             }
 
@@ -2169,7 +2556,7 @@ namespace Js
                     thisArg, TemporalKind::ZonedDateTime, scriptContext, _u("get Temporal.ZonedDateTime.prototype.offset"));
                 ZonedDateTimeRecord rec;
                 CopyZonedDateTimeRecord(state, &rec);
-                Int128 offNs = GetOffsetNanosecondsFor(rec.timeZoneId, rec.epochNs, scriptContext);
+                Int128 offNs = GetOrComputeStateOffsetNanoseconds(state, rec, scriptContext);
                 char buf[32];
                 FormatExactOffsetString(offNs, buf, sizeof(buf));
                 return CreateAsciiString(buf, scriptContext);
@@ -2373,7 +2760,9 @@ namespace Js
                 TemporalOffsetOption offsetOption = GetTemporalOffsetOption(options, TemporalOffsetOption::Prefer, scriptContext);
                 TemporalOverflow overflow = GetTemporalOverflowOption(options, scriptContext);
 
-                Int128 baseOffsetNs = GetOffsetNanosecondsFor(base.timeZoneId, base.epochNs, scriptContext);
+                Int128 baseOffsetNs = (base.knownOffsetNs != TemporalZonedDateTimeState::kUncachedOffsetNs)
+                    ? static_cast<Int128>(base.knownOffsetNs)
+                    : GetOffsetNanosecondsFor(base.timeZoneId, base.epochNs, scriptContext);
                 PlainDateTimeRecord baseDt;
                 int32 by = 0, bm = 0, bd = 0, bh = 0, bmin = 0, bs = 0, bms = 0, bus = 0, bns = 0;
                 EpochNanosecondsToIsoDateTime(base.epochNs + baseOffsetNs, &by, &bm, &bd, &bh, &bmin, &bs, &bms, &bus, &bns);
@@ -2404,7 +2793,8 @@ namespace Js
                     scriptContext);
 
                 Int128 effectiveOffsetNs = hasOffset ? customOffsetNs : baseOffsetNs;
-                Int128 newEpochNs = InterpretISODateTimeOffset(
+                int64 newKnownOffsetNs = TemporalZonedDateTimeState::kUncachedOffsetNs;
+                Int128 newEpochNs = InterpretISODateTimeOffsetWithKnownOffset(
                     base.timeZoneId,
                     newDate,
                     newTime,
@@ -2413,9 +2803,10 @@ namespace Js
                     offsetOption,
                     disambiguation,
                     MatchBehaviour::Exact,
+                    &newKnownOffsetNs,
                     scriptContext);
 
-                return CreateZonedDateTime(newEpochNs, base.timeZoneId, base.calendarId, scriptContext);
+                return CreateZonedDateTime(newEpochNs, base.timeZoneId, base.calendarId, scriptContext, newKnownOffsetNs);
             }
 
             Var EntryZdtWithPlainTime(RecyclableObject* function, CallInfo callInfo, ...)
@@ -2434,8 +2825,7 @@ namespace Js
                 CopyZonedDateTimeRecord(state, &base);
 
                 Var ptArg = args.Info.Count > 1 ? args[1] : undefinedVar;
-                PlainDateTimeRecord local = GetZonedDateTimeLocalIsoDateTime(
-                    base.epochNs, base.timeZoneId, base.calendarId, scriptContext);
+                PlainDateTimeRecord local = GetLocalDateTimeFromZdtState(state, base, scriptContext);
 
                 Int128 newEpochNs = 0;
                 if (JavascriptOperators::IsUndefined(ptArg))
@@ -2489,7 +2879,7 @@ namespace Js
 
                 Var calArg = args.Info.Count > 1 ? args[1] : undefinedVar;
                 TemporalCalendarId newCal = ToTemporalCalendarIdentifier(calArg, scriptContext);
-                return CreateZonedDateTime(base.epochNs, base.timeZoneId, newCal, scriptContext);
+                return CreateZonedDateTime(base.epochNs, base.timeZoneId, newCal, scriptContext, base.knownOffsetNs);
             }
 
             DynamicObject* AddOrSubtractZonedDateTime(
@@ -2742,10 +3132,12 @@ namespace Js
 
                 if (smallestUnit == TemporalUnit::Nanosecond && roundingIncrement == 1)
                 {
-                    return CreateZonedDateTime(base.epochNs, base.timeZoneId, base.calendarId, scriptContext);
+                    return CreateZonedDateTime(base.epochNs, base.timeZoneId, base.calendarId, scriptContext, base.knownOffsetNs);
                 }
 
-                Int128 origOffsetNs = GetOffsetNanosecondsFor(base.timeZoneId, base.epochNs, scriptContext);
+                Int128 origOffsetNs = (base.knownOffsetNs != TemporalZonedDateTimeState::kUncachedOffsetNs)
+                    ? static_cast<Int128>(base.knownOffsetNs)
+                    : GetOffsetNanosecondsFor(base.timeZoneId, base.epochNs, scriptContext);
                 PlainDateTimeRecord local;
                 int32 y = 0, mo = 0, da = 0, h = 0, mi = 0, s = 0, ms = 0, us = 0, ns = 0;
                 EpochNanosecondsToIsoDateTime(base.epochNs + origOffsetNs, &y, &mo, &da, &h, &mi, &s, &ms, &us, &ns);
@@ -2807,7 +3199,8 @@ namespace Js
                 // Sub-day rounding: round wall-clock PlainDateTime and re-resolve with original offset preferred.
                 PlainDateTimeRecord roundedDt = RoundIsoDateTime(
                     local, roundingIncrement, smallestUnit, roundingMode, scriptContext);
-                Int128 resultNs = InterpretISODateTimeOffset(
+                int64 resultOffsetNs = TemporalZonedDateTimeState::kUncachedOffsetNs;
+                Int128 resultNs = InterpretISODateTimeOffsetWithKnownOffset(
                     base.timeZoneId,
                     roundedDt.date,
                     roundedDt.time,
@@ -2816,8 +3209,9 @@ namespace Js
                     TemporalOffsetOption::Prefer,
                     TemporalDisambiguation::Compatible,
                     MatchBehaviour::Exact,
+                    &resultOffsetNs,
                     scriptContext);
-                return CreateZonedDateTime(resultNs, base.timeZoneId, base.calendarId, scriptContext);
+                return CreateZonedDateTime(resultNs, base.timeZoneId, base.calendarId, scriptContext, resultOffsetNs);
             }
 
             Var EntryZdtEquals(RecyclableObject* function, CallInfo callInfo, ...)
@@ -2896,8 +3290,29 @@ namespace Js
                     ? base.epochNs
                     : RoundNumberToIncrementAsIfPositive(base.epochNs, incNs, roundingMode);
 
-                return FormatZonedDateTimeISOString(
+                Int128 offNs = 0;
+                if (roundedEpochNs == base.epochNs &&
+                    base.knownOffsetNs != TemporalZonedDateTimeState::kUncachedOffsetNs)
+                {
+                    offNs = static_cast<Int128>(base.knownOffsetNs);
+                }
+                else
+                {
+                    offNs = GetOffsetNanosecondsFor(base.timeZoneId, roundedEpochNs, scriptContext);
+                    if (roundedEpochNs == base.epochNs)
+                    {
+                        TemporalZonedDateTimeState* freshState = TryGetState<TemporalZonedDateTimeState>(
+                            thisArg, TemporalKind::ZonedDateTime);
+                        if (freshState != nullptr)
+                        {
+                            freshState->SetCachedOffsetNanoseconds(static_cast<int64>(offNs));
+                        }
+                    }
+                }
+
+                return FormatZonedDateTimeISOStringWithOffset(
                     roundedEpochNs,
+                    offNs,
                     base.timeZoneId,
                     base.calendarId,
                     prec.precision,
@@ -2964,9 +3379,11 @@ namespace Js
                     thisArg, TemporalKind::ZonedDateTime, scriptContext, _u("Temporal.ZonedDateTime.prototype.toJSON"));
                 ZonedDateTimeRecord base;
                 CopyZonedDateTimeRecord(state, &base);
+                Int128 offNs = GetOrComputeStateOffsetNanoseconds(state, base, scriptContext);
 
-                return FormatZonedDateTimeISOString(
+                return FormatZonedDateTimeISOStringWithOffset(
                     base.epochNs,
+                    offNs,
                     base.timeZoneId,
                     base.calendarId,
                     kPrecisionAuto,
@@ -3001,8 +3418,7 @@ namespace Js
                 ZonedDateTimeRecord base;
                 CopyZonedDateTimeRecord(state, &base);
 
-                PlainDateTimeRecord local = GetZonedDateTimeLocalIsoDateTime(
-                    base.epochNs, base.timeZoneId, base.calendarId, scriptContext);
+                PlainDateTimeRecord local = GetLocalDateTimeFromZdtState(state, base, scriptContext);
                 Int128 startNs = GetStartOfDay(base.timeZoneId, local.date, scriptContext);
                 return CreateZonedDateTime(startNs, base.timeZoneId, base.calendarId, scriptContext);
             }
@@ -3211,7 +3627,8 @@ namespace Js
             Int128 epochNs,
             const char* tzId,
             TemporalCalendarId cal,
-            ScriptContext* scriptContext)
+            ScriptContext* scriptContext,
+            int64 precomputedOffsetNs)
         {
             Assert(scriptContext != nullptr && tzId != nullptr);
             Assert(IsValidEpochNanoseconds(epochNs));
@@ -3224,7 +3641,7 @@ namespace Js
             JavascriptString* tzStr = CreateAsciiString(tzId, scriptContext);
             DynamicObject* obj = library->CreateObject(proto);
             TemporalZonedDateTimeState* state = TemporalZonedDateTimeState::New(
-                scriptContext->GetRecycler(), epochNs, tzStr, cal);
+                scriptContext->GetRecycler(), epochNs, tzStr, cal, precomputedOffsetNs);
             BOOL attached = SetState(obj, state);
             AssertOrFailFast(attached != FALSE);
             return obj;
@@ -3235,7 +3652,8 @@ namespace Js
             const char* tzId,
             TemporalCalendarId cal,
             Var newTarget,
-            ScriptContext* scriptContext)
+            ScriptContext* scriptContext,
+            int64 precomputedOffsetNs)
         {
             Assert(scriptContext != nullptr && tzId != nullptr);
             Assert(IsValidEpochNanoseconds(epochNs));
@@ -3246,7 +3664,7 @@ namespace Js
                 &JavascriptLibrary::GetTemporalZonedDateTimePrototype);
             JavascriptString* tzStr = CreateAsciiString(tzId, scriptContext);
             TemporalZonedDateTimeState* state = TemporalZonedDateTimeState::New(
-                scriptContext->GetRecycler(), epochNs, tzStr, cal);
+                scriptContext->GetRecycler(), epochNs, tzStr, cal, precomputedOffsetNs);
             BOOL attached = SetState(obj, state);
             AssertOrFailFast(attached != FALSE);
             return obj;
@@ -3308,7 +3726,7 @@ namespace Js
 #ifdef INTL_ICU
             if (scriptContext != nullptr && scriptContext->IsIntlEnabled())
             {
-                PlatformAgnostic::ICUHelpers::ScopedUCalendar cal(OpenIcuCalendarForTimeZone(tzId, scriptContext));
+                UCalendar* cal = BorrowIcuCalendarForTimeZone(tzId, scriptContext);
                 if (cal != nullptr)
                 {
                     Int128 off = 0;
@@ -3431,82 +3849,8 @@ namespace Js
             MatchBehaviour matchBehaviour,
             ScriptContext* scriptContext)
         {
-            if (offsetBehaviour == OffsetBehaviour::Exact)
-            {
-                Int128 epochNs = GetUTCEpochNanoseconds(
-                    date.year, date.month, date.day,
-                    time.hour, time.minute, time.second,
-                    time.millisecond, time.microsecond, time.nanosecond);
-                if (!IsValidEpochNanoseconds(epochNs))
-                {
-                    ThrowRangeErrorMessage(scriptContext, _u("ZonedDateTime epochNanoseconds out of range"));
-                }
-                return epochNs;
-            }
-
-            if (offsetBehaviour == OffsetBehaviour::Wall || offsetOption == TemporalOffsetOption::Ignore)
-            {
-                return GetEpochNanosecondsFor(tzId, date, time, disambiguation, scriptContext);
-            }
-
-            if (offsetOption == TemporalOffsetOption::Use)
-            {
-                Int128 epochNs = GetUTCEpochNanoseconds(
-                    date.year, date.month, date.day,
-                    time.hour, time.minute, time.second,
-                    time.millisecond, time.microsecond, time.nanosecond) - offsetNs;
-                if (!IsValidEpochNanoseconds(epochNs))
-                {
-                    ThrowRangeErrorMessage(scriptContext, _u("ZonedDateTime epochNanoseconds out of range"));
-                }
-                return epochNs;
-            }
-
-            // offsetOption is Prefer or Reject: per ES2026 InterpretISODateTimeOffset,
-            // CheckISODaysRange(date) (|epochDays| <= 10^8) is enforced before wall-clock resolution.
-            int64 epochDays = IsoDateToEpochDays(date.year, date.month, date.day);
-            if (epochDays < -100000000LL || epochDays > 100000000LL ||
-                !IsIsoDateTimeWithinLimits(date, time))
-            {
-                ThrowRangeErrorMessage(scriptContext, _u("ISO date-time is outside representable Temporal limits"));
-            }
-
-            Int128 cands[2];
-            int count = 0;
-            Int128 offF = 0, offL = 0;
-            GetPossibleEpochNanoseconds(tzId, date, time, cands, &count, &offF, &offL, scriptContext);
-
-            for (int i = 0; i < count; ++i)
-            {
-                Int128 candOff = GetOffsetNanosecondsFor(tzId, cands[i], scriptContext);
-                bool matched = false;
-                if (matchBehaviour == MatchBehaviour::Exact)
-                {
-                    matched = (candOff == offsetNs);
-                }
-                else
-                {
-                    Int128 roundedCand = RoundNumberToIncrement(
-                        candOff, static_cast<UInt128>(kNsPerMinute), TemporalRoundingMode::HalfExpand);
-                    matched = (roundedCand == offsetNs);
-                }
-                if (matched)
-                {
-                    if (!IsValidEpochNanoseconds(cands[i]))
-                    {
-                        ThrowRangeErrorMessage(scriptContext, _u("ZonedDateTime epochNanoseconds out of range"));
-                    }
-                    return cands[i];
-                }
-            }
-
-            if (offsetOption == TemporalOffsetOption::Reject)
-            {
-                ThrowRangeErrorMessage(scriptContext, _u("UTC offset does not match time zone"));
-            }
-
-            return DisambiguatePossibleEpochNanoseconds(
-                tzId, date, time, cands, count, offF, offL, disambiguation, scriptContext);
+            return InterpretISODateTimeOffsetWithKnownOffset(
+                tzId, date, time, offsetBehaviour, offsetNs, offsetOption, disambiguation, matchBehaviour, nullptr, scriptContext);
         }
 
         bool ResolveParsedTimeZoneAnnotation(
@@ -3567,34 +3911,8 @@ namespace Js
             TemporalDisambiguation disambiguation,
             ScriptContext* scriptContext)
         {
-            IsoDateRecord date = { parsed.year, static_cast<uint8>(parsed.month), static_cast<uint8>(parsed.day) };
-            if (!parsed.hasTime)
-            {
-                if (!IsIsoDateWithinLimits(date.year, date.month, date.day))
-                {
-                    ThrowRangeErrorMessage(scriptContext, _u("ISO date is outside representable Temporal limits"));
-                }
-                return GetStartOfDay(resolvedTzId, date, scriptContext);
-            }
-
-            PlainTimeRecord time = {
-                parsed.hour, parsed.minute, parsed.second,
-                parsed.millisecond, parsed.microsecond, parsed.nanosecond
-            };
-
-            OffsetBehaviour ob = OffsetBehaviour::Wall;
-            if (parsed.hasZ)
-            {
-                ob = OffsetBehaviour::Exact;
-            }
-            else if (parsed.hasOffset)
-            {
-                ob = OffsetBehaviour::Option;
-            }
-
-            MatchBehaviour mb = parsed.offsetHasSubMinute ? MatchBehaviour::Exact : MatchBehaviour::Minutes;
-            return InterpretISODateTimeOffset(
-                resolvedTzId, date, time, ob, parsed.offsetNs, offsetOption, disambiguation, mb, scriptContext);
+            return ResolveZonedDateTimeFromParsedStringWithOffset(
+                parsed, resolvedTzId, offsetOption, disambiguation, nullptr, scriptContext);
         }
 
         // ---------------------------------------------------------------------
@@ -3766,81 +4084,8 @@ namespace Js
             ScriptContext* scriptContext)
         {
             Int128 offsetNs = GetOffsetNanosecondsFor(tzId, epochNs, scriptContext);
-            int32 y = 0, m = 0, d = 0, h = 0, mi = 0, s = 0, ms = 0, us = 0, ns = 0;
-            EpochNanosecondsToIsoDateTime(epochNs + offsetNs, &y, &m, &d, &h, &mi, &s, &ms, &us, &ns);
-
-            char buf[256];
-            int pos = 0;
-            if (y < 0)
-            {
-                pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "-%06d", -y);
-            }
-            else if (y > 9999)
-            {
-                pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "+%06d", y);
-            }
-            else
-            {
-                pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "%04d", y);
-            }
-
-            pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "-%02d-%02dT%02d:%02d", m, d, h, mi);
-
-            if (precision != kPrecisionMinute)
-            {
-                pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), ":%02d", s);
-                int32 fracNs = ms * 1000000 + us * 1000 + ns;
-                if (precision == kPrecisionAuto)
-                {
-                    if (fracNs > 0)
-                    {
-                        char frac[10];
-                        snprintf(frac, sizeof(frac), "%09d", fracNs);
-                        int end = 8;
-                        while (end > 0 && frac[end] == '0')
-                        {
-                            frac[end] = '\0';
-                            --end;
-                        }
-                        pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), ".%s", frac);
-                    }
-                }
-                else if (precision > 0)
-                {
-                    char frac[10];
-                    snprintf(frac, sizeof(frac), "%09d", fracNs);
-                    frac[precision] = '\0';
-                    pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), ".%s", frac);
-                }
-            }
-
-            if (showOffset == TemporalShowOffset::Auto)
-            {
-                char offBuf[16];
-                FormatMinuteOffsetString(offsetNs, offBuf, sizeof(offBuf));
-                pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "%s", offBuf);
-            }
-
-            if (showTimeZoneName == TemporalShowTimeZoneName::Auto)
-            {
-                pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "[%s]", tzId);
-            }
-            else if (showTimeZoneName == TemporalShowTimeZoneName::Critical)
-            {
-                pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "[!%s]", tzId);
-            }
-
-            if (calendarDisplayMode == CalendarDisplayMode::Always ||
-                (calendarDisplayMode == CalendarDisplayMode::Auto && cal != TemporalCalendarId::Iso8601))
-            {
-                pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "[u-ca=%s]", CalendarIdToAscii(cal));
-            }
-            else if (calendarDisplayMode == CalendarDisplayMode::Critical)
-            {
-                pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "[!u-ca=%s]", CalendarIdToAscii(cal));
-            }
-
-            return CreateAsciiString(buf, static_cast<size_t>(pos), scriptContext);
+            return FormatZonedDateTimeISOStringWithOffset(
+                epochNs, offsetNs, tzId, cal, precision, showOffset, showTimeZoneName, calendarDisplayMode, scriptContext);
         }
 
         const char16* TryGetZonedDateTimeDebuggerDisplayName(const FunctionInfo* functionInfo)

@@ -76,8 +76,11 @@ VARIANTS = ("interpreted", "dynapogo")
 # x64) over 2935/2395 -> 2945/2405.
 # 2026-11-26 section 34 (`glm-review.md` remediation): +4 non-SIMD rlexe.xml
 # entries (+1 es7, +1 Bugs, +1 es6, +1 Regex; 0 tag exclusions on Linux x64)
-# over 2945/2405; pending native Linux CI confirmation.
-RECORDED_BASELINE = {"interpreted": (2949, 0), "dynapogo": (2409, 0)}
+# over 2945/2405 -> 2949/2409.
+# 2026-12-07 Wave R2: +7 test/wasm/rlexe.xml entries (Option A/B WASM 2.0 +
+# SIMD/GC/exceptions/memory64) and +16 test/wasm.simd/rlexe.xml entries
+# (exclude_xplat removed from test/rlexedirs.xml) -> +23 over 2949/2409.
+RECORDED_BASELINE = {"interpreted": (2972, 0), "dynapogo": (2432, 0)}
 
 
 def grade_variant(variant, rc, lines, allow_higher=False):

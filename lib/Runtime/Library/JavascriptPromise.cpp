@@ -13,8 +13,8 @@ namespace Js
         {
         public:
             AutoRestoreContinuationPreservedEmbedderData(ScriptContext* scriptContext, Var newData)
-                : scriptContext(scriptContext)
-                , previousData(scriptContext->GetContinuationPreservedEmbedderData())
+                : threadContext(scriptContext->GetThreadContext())
+                , previousData(threadContext->GetContinuationPreservedEmbedderData())
                 , changed(false)
             {
                 if (newData != previousData)
@@ -24,21 +24,21 @@ namespace Js
                     {
                         marshaledData = CrossSite::MarshalVar(scriptContext, marshaledData);
                     }
-                    scriptContext->SetContinuationPreservedEmbedderData(marshaledData);
+                    threadContext->SetContinuationPreservedEmbedderData(marshaledData);
                     changed = true;
                 }
             }
 
             ~AutoRestoreContinuationPreservedEmbedderData()
             {
-                if (changed || scriptContext->GetContinuationPreservedEmbedderData() != previousData)
+                if (changed || threadContext->GetContinuationPreservedEmbedderData() != previousData)
                 {
-                    scriptContext->SetContinuationPreservedEmbedderData(previousData);
+                    threadContext->SetContinuationPreservedEmbedderData(previousData);
                 }
             }
 
         private:
-            ScriptContext* scriptContext;
+            ThreadContext* threadContext;
             Var previousData;
             bool changed;
         };
@@ -46,15 +46,18 @@ namespace Js
         class AutoPromiseHookParent
         {
         public:
-            AutoPromiseHookParent(JavascriptLibrary* library, Var parentPromise)
+            AutoPromiseHookParent(JavascriptLibrary* library, Var parentPromise, Var expectedNewTarget)
                 : library(library)
                 , previousParent(nullptr)
+                , previousExpectedNewTarget(nullptr)
                 , active(false)
             {
                 if (library != nullptr && library->HasNativeHostPromiseHook() && parentPromise != nullptr)
                 {
                     previousParent = library->GetPromiseHookParent();
+                    previousExpectedNewTarget = library->GetPromiseHookExpectedNewTarget();
                     library->SetPromiseHookParent(parentPromise);
+                    library->SetPromiseHookExpectedNewTarget(expectedNewTarget);
                     active = true;
                 }
             }
@@ -64,12 +67,14 @@ namespace Js
                 if (active)
                 {
                     library->SetPromiseHookParent(previousParent);
+                    library->SetPromiseHookExpectedNewTarget(previousExpectedNewTarget);
                 }
             }
 
         private:
             JavascriptLibrary* library;
             Var previousParent;
+            Var previousExpectedNewTarget;
             bool active;
         };
 
@@ -169,7 +174,11 @@ namespace Js
         // 6. Set promise's [[PromiseRejectReactions]] internal slot to a new empty List.
         // 7. Set promise's [[PromiseIsHandled]] internal slot to false.
         // 8. Let resolvingFunctions be CreateResolvingFunctions(promise).
-        InitializePromise(promise, &resolve, &reject, scriptContext);
+        Var effectiveNewTarget = (newTarget != nullptr) ? newTarget : function;
+        Var parentPromise = library->HasNativeHostPromiseHook()
+            ? library->ConsumePromiseHookParentForNewTarget(effectiveNewTarget)
+            : nullptr;
+        InitializePromise(promise, &resolve, &reject, scriptContext, parentPromise);
 
         JavascriptExceptionObject* exception = nullptr;
 
@@ -202,7 +211,7 @@ namespace Js
         return promise;
     }
 
-    void JavascriptPromise::InitializePromise(JavascriptPromise* promise, JavascriptPromiseResolveOrRejectFunction** resolve, JavascriptPromiseResolveOrRejectFunction** reject, ScriptContext* scriptContext)
+    void JavascriptPromise::InitializePromise(JavascriptPromise* promise, JavascriptPromiseResolveOrRejectFunction** resolve, JavascriptPromiseResolveOrRejectFunction** reject, ScriptContext* scriptContext, Var parentPromise)
     {
         Assert(promise->GetStatus() == PromiseStatusCode_Undefined);
         Assert(resolve);
@@ -223,7 +232,6 @@ namespace Js
 
         if (library->HasNativeHostPromiseHook())
         {
-            Var parentPromise = library->ConsumePromiseHookParent();
             if (parentPromise != nullptr && VarIs<RecyclableObject>(parentPromise))
             {
                 parentPromise = CrossSite::MarshalVar(scriptContext, parentPromise);
@@ -1438,7 +1446,10 @@ namespace Js
 
         if (wasUnresolved)
         {
-            library->CallNativeHostPromiseHook(JavascriptLibrary::PromiseHookResolve, this, nullptr);
+            JavascriptLibrary* promiseLibrary = this->GetScriptContext() != nullptr
+                ? this->GetScriptContext()->GetLibrary()
+                : library;
+            promiseLibrary->CallNativeHostPromiseHook(JavascriptLibrary::PromiseHookResolve, this, nullptr);
         }
 
         return TriggerPromiseReactions(reactions, isRejecting, resolution, scriptContext);
@@ -1503,7 +1514,17 @@ namespace Js
             scriptContext,
             reaction->GetContinuationPreservedData());
 
-        AutoPromiseHookBeforeAfter autoPromiseHook(library, promiseCapability->GetPromise());
+        Var capabilityPromise = promiseCapability->GetPromise();
+        JavascriptLibrary* hookLibrary = library;
+        if (capabilityPromise != nullptr && VarIs<JavascriptPromise>(capabilityPromise))
+        {
+            ScriptContext* promiseCtx = VarTo<JavascriptPromise>(capabilityPromise)->GetScriptContext();
+            if (promiseCtx != nullptr)
+            {
+                hookLibrary = promiseCtx->GetLibrary();
+            }
+        }
+        AutoPromiseHookBeforeAfter autoPromiseHook(hookLibrary, capabilityPromise);
 
         {
 
@@ -1706,7 +1727,7 @@ namespace Js
         JavascriptLibrary* targetLibrary = constructor->GetScriptContext()->GetLibrary();
         JavascriptPromiseCapability* promiseCapability = (JavascriptPromiseCapability*)JavascriptOperators::NewObjectCreationHelper_ReentrancySafe(constructor, isDefaultConstructor, scriptContext->GetThreadContext(), [=]()->JavascriptPromiseCapability*
         {
-            AutoPromiseHookParent autoParent(targetLibrary, sourcePromise);
+            AutoPromiseHookParent autoParent(targetLibrary, sourcePromise, constructor);
             return NewPromiseCapability(constructor, scriptContext);
         });
 
@@ -1723,33 +1744,54 @@ namespace Js
         ScriptContext* scriptContext)
     {
         Var continuationPreservedData = scriptContext->GetContinuationPreservedEmbedderData();
-        auto* resolveReaction = JavascriptPromiseReaction::New(capability, fulfillmentHandler, scriptContext, continuationPreservedData);
-        auto* rejectReaction = JavascriptPromiseReaction::New(capability, rejectionHandler, scriptContext, continuationPreservedData);
 #ifdef ENABLE_SCRIPT_DEBUGGING
-        if (scriptContext->GetThreadContext()->GetAsyncStackTraceDepth() > 0)
-        {
-            DiagOnPromiseReactionRegistered(resolveReaction, rejectReaction, fulfillmentHandler, scriptContext);
-        }
+        const bool captureAsyncStack = scriptContext->GetThreadContext()->GetAsyncStackTraceDepth() > 0;
 #endif
 
         switch (sourcePromise->GetStatus())
         {
         case PromiseStatusCode_Unresolved:
+        {
+            auto* resolveReaction = JavascriptPromiseReaction::New(capability, fulfillmentHandler, scriptContext, continuationPreservedData);
+            auto* rejectReaction = JavascriptPromiseReaction::New(capability, rejectionHandler, scriptContext, continuationPreservedData);
+#ifdef ENABLE_SCRIPT_DEBUGGING
+            if (captureAsyncStack)
+            {
+                DiagOnPromiseReactionRegistered(resolveReaction, rejectReaction, fulfillmentHandler, scriptContext);
+            }
+#endif
             JavascriptPromiseReactionPair pair;
             pair.resolveReaction = resolveReaction;
             pair.rejectReaction = rejectReaction;
             sourcePromise->reactions->Prepend(pair);
             break;
+        }
 
         case PromiseStatusCode_HasResolution:
+        {
+            auto* resolveReaction = JavascriptPromiseReaction::New(capability, fulfillmentHandler, scriptContext, continuationPreservedData);
+#ifdef ENABLE_SCRIPT_DEBUGGING
+            if (captureAsyncStack)
+            {
+                DiagOnPromiseReactionRegistered(resolveReaction, nullptr, fulfillmentHandler, scriptContext);
+            }
+#endif
             EnqueuePromiseReactionTask(
-                resolveReaction, 
+                resolveReaction,
                 CrossSite::MarshalVar(scriptContext, sourcePromise->result),
                 scriptContext);
             break;
+        }
 
         case PromiseStatusCode_HasRejection:
         {
+            auto* rejectReaction = JavascriptPromiseReaction::New(capability, rejectionHandler, scriptContext, continuationPreservedData);
+#ifdef ENABLE_SCRIPT_DEBUGGING
+            if (captureAsyncStack)
+            {
+                DiagOnPromiseReactionRegistered(nullptr, rejectReaction, fulfillmentHandler, scriptContext);
+            }
+#endif
             if (!sourcePromise->GetIsHandled())
             {
                 scriptContext->GetLibrary()->CallNativeHostPromiseRejectionTracker(
@@ -2140,7 +2182,7 @@ namespace Js
         // The promise capability provided is unused. For these operations we should be able
         // to eliminate the extra promise allocation.
         JavascriptLibrary* library = scriptContext->GetLibrary();
-        AutoPromiseHookParent autoParent(library, parentPromise);
+        AutoPromiseHookParent autoParent(library, parentPromise, library->GetPromiseConstructor());
         return NewPromiseCapability(library->GetPromiseConstructor(), scriptContext);
     }
 

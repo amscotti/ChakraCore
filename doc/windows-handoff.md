@@ -28,25 +28,26 @@ All active Windows x64 builds use `zig build` (`build.zig` delegates automatical
 | `-Dwin-sdk-um=<dir>` | optional path | Overrides auto-discovered Windows SDK `um` directory containing `ksamd64.inc` (`WindowsSdkDir` + `WindowsSDKVersion` / `UniversalCRTSdkDir`) |
 | `-Dallow-unpinned-regression` | `false` *(default)*, `true` | `true` passes `--allow-unpinned` to `check_regression_windows.py` during first-run `B6` bootstrap before `RECORDED_BASELINE` is pinned |
 
-### 1.2 Supported Steps (16 Named Steps; 17 Targets Including Default `zig build`)
+### 1.2 Supported Steps (17 Named Steps; 18 Targets Including Default `zig build`)
 
 | Step | Scope / Artifacts |
 |---|---|
-| *(default)* `zig build` | Compiles `606` engine/bin TUs (`582` engine C++ + `1` engine C + `7` MASM `.asm` + `3` dll + `9` ch + `4` gcstress) + `1` Zig (`u8a_codec.zig`) and installs `ChakraCore.dll` / `ChakraCore.lib` (shared profiles; static `ChakraCore.lib` on `debug-static`), `ch.exe`, `GCStress.exe`, and public JsRT headers |
-| `libChakraNodeApi` | Compiles `16` `lib/NodeApi` TUs into `libChakraNodeApi.dll` + `libChakraNodeApi.lib` (using `gen_nodeapi_exports.py --def`, `161` exports) and stages `include/nodeapi/*.h` (shared profiles only) |
+| *(default)* `zig build` | Compiles `619` engine/bin TUs (`595` engine C++ + `1` engine C + `7` MASM `.asm` + `3` dll + `9` ch + `4` gcstress) + `1` Zig (`zig_codec.zig`) and installs `ChakraCore.dll` / `ChakraCore.lib` (shared profiles; static `ChakraCore.lib` on `debug-static`), `ch.exe`, `GCStress.exe`, and all 6 public JsRT headers |
+| `libChakraNodeApi` | Compiles `16` `lib/NodeApi` TUs into `libChakraNodeApi.dll` + `libChakraNodeApi.lib` (using `gen_nodeapi_exports.py --def`, `162` exports) and stages `include/nodeapi/*.h` (shared profiles only) |
 | `ch-nodeapi` | Builds `ch-nodeapi.exe` (`NAPI_VERSION=10` multi-addon test host), `libChakraNodeApiStub.dll`, and 5 test `.node` addons (shared profiles only) |
 | `verify-bytecode` | Runs `verify_bytecode_pure.py` / `regenByteCode.py --verify` against built `ch.exe` (`test` & `debug-static`) |
 | `check-regression` | Runs `tools/build/check_regression_windows.py` against `test/runtests.py` (`--x64`, `--test`/`--debug`, `--no-jit`, `--no-icu`, `--allow-unpinned`) and `ch.exe` (`test` & `debug-static`) |
-| `check-selftest` | Runs `--self-test` negative controls across all 10 Python check scripts (incl. `check_regression_windows.py`, `check_jit.py`, `check_fulljit.py`, `check_gcstress.py`) + `test_build_tools.py` + Zig unit tests (`windows-gate-tests.zig`, `owned-bytes.zig`, `u8a_codec.zig`) |
+| `check-selftest` | Runs `--self-test` negative controls across all 11 Python check scripts (incl. `check_regression_windows.py`, `check_jit.py`, `check_fulljit.py`, `check_gcstress.py`, `check_feature_suites.py`) + `test_build_tools.py` + Zig unit tests (`windows-gate-tests.zig`, `owned-bytes.zig`, `zig_codec.zig`) |
 | `check-build-tools` | Runs `tools/build/test_build_tools.py` (no full engine build required) |
 | `check-smoke` | Runs `tools/build/check_smoke_windows.py <ch.exe\|prefix> [--profile test\|debug-static\|release-shared] [--ch-nodeapi <ch-nodeapi.exe>] [--icu icu4c\|windows\|none]` (`zig build check-smoke` always builds `ch-nodeapi` and passes `--ch-nodeapi=` on shared profiles; standalone invocation auto-detects beside `ch.exe`) |
-| `check-metadata` | Runs `tools/build/check_metadata_windows.py <prefix> [--profile test\|debug-static\|release-shared] [--no-jit] [--icu icu4c\|windows\|none]` (pure-Python PE32+ & COFF archive checker: `.profile`, `bin/{ch,GCStress}.exe`, 4 staged headers, `lib/ChakraCore.lib` `!<arch>\n`, shared `bin/ChakraCore.dll` `>=100` exports / `0` `zig_u8a_*` leaks / `--icu` imports, or `debug-static` standalone binaries with no `ChakraCore.dll`) |
+| `check-metadata` | Runs `tools/build/check_metadata_windows.py <prefix> [--profile test\|debug-static\|release-shared] [--no-jit] [--icu icu4c\|windows\|none]` (pure-Python PE32+ & COFF archive checker: `.profile`, `bin/{ch,GCStress}.exe`, 6 staged headers, `lib/ChakraCore.lib` `!<arch>\n`, shared `bin/ChakraCore.dll` `>=100` exports / `0` `zig_*` leaks / `--icu` imports, or `debug-static` standalone binaries with no `ChakraCore.dll`) |
 | `check-jit` | Runs `tools/build/check_jit.py` (PE32+ AMD64 `ChakraCore.dll`/`ch.exe` validation + `-trace:BackEnd` `BeginBackEnd`/`EndBackEnd` probe + `-mic:1` / `dynapogo` on `test`/`debug-static`, or PE32+ + default-flags runtime on `release-shared`; requires `-Djit=true`) |
-| `check-nodeapi` | Verifies `gen_nodeapi_exports.py --check` + pure-Python PE32+ export parser `check_nodeapi.py --dll <libChakraNodeApi.dll>` matches all `161` symbols (`155` `napi_*`/`node_api_*` + `6` host) |
+| `check-nodeapi` | Verifies `gen_nodeapi_exports.py --check` + pure-Python PE32+ export parser `check_nodeapi.py --dll <libChakraNodeApi.dll>` matches all `162` symbols (`155` `napi_*`/`node_api_*` + `7` host) |
 | `check-gcstress` | Runs bounded `GCStress.exe` in-thread and concurrent heap walks |
-| `check-wasm` | Runs `tools/build/check_wasm_p1.py` (`383` P1 entries; requires `-Djit=true` and non-release profile) |
+| `check-wasm` | Runs `tools/build/check_wasm_p1.py` (`407` P1 entries; requires `-Djit=true` and non-release profile) |
 | `check-fulljit` | Runs `tools/build/check_fulljit.py` no-profile FullJit suites (`Basics/Array/Function/Regex/es6/es7`, pinned in `tools/build/gate_counts.json` at `653/0` `win32_test` and `672/0` `win32_debug`) |
-| `check` | Aggregates `check-selftest`, `verify-bytecode` (non-release), `check-regression` (non-release), `check-smoke`, `check-jit` (when `-Djit=true`), `check-nodeapi` (shared profiles), `check-gcstress`, and `check-metadata` |
+| `check-feature-suites` | Runs `tools/build/check_feature_suites.py` against `ch.exe` (Temporal, ZigCodec, and WASM review suites when enabled) |
+| `check` | Aggregates `check-selftest`, `verify-bytecode` (non-release), `check-regression` (non-release), `check-smoke`, `check-jit` (when `-Djit=true`), `check-nodeapi` (shared profiles), `check-feature-suites`, `check-gcstress`, and `check-metadata` |
 | `package` | Builds deterministic `out/package/<profile>/chakracore-<version>-windows-x64.tar.gz` + `MANIFEST.json` (shared profiles only) |
 | `check-package` | Builds, SHA-256 verifies (`verify_package.py`), and executes packaged `ch.exe` + `ch-nodeapi.exe` (`test_package.py`) |
 
@@ -90,7 +91,7 @@ Run every command from the repository root inside an **x64 Native Tools** shell 
 ```powershell
 zig test tools/windows-gate-tests.zig
 zig test doc/examples/owned-bytes.zig
-zig test lib/ZigCodec/u8a_codec.zig
+zig test lib/ZigCodec/zig_codec.zig
 zig build check-build-tools
 python tools/package/test_package_tools.py
 python tools/test262/test_edition_policy.py
@@ -101,6 +102,7 @@ python tools/build/check_regression_windows.py --self-test
 python tools/build/check_jit.py --self-test
 python tools/build/check_fulljit.py --self-test
 python tools/build/check_gcstress.py --self-test
+python tools/build/check_feature_suites.py --self-test
 python tools/build/check_nodeapi.py --self-test
 python tools/build/gen_nodeapi_exports.py --check
 ```
@@ -219,7 +221,7 @@ Also verify multi-addon loading directly:
 ./zig-out/bin/ch-nodeapi.exe --addon ./zig-out/lib/nodeapi-addons/hello_world.node --driver ./zig-out/lib/nodeapi-addons/hello_world.js
 ```
 
-Expected: `check-nodeapi` parses `libChakraNodeApi.dll`'s PE32+ Export Directory and verifies exact `161` exports (`155` `napi_*`/`node_api_*` + `6` host helpers); `hello_world` and C matrix pass cleanly (record any Windows-specific addon compiler/skip deltas).
+Expected: `check-nodeapi` parses `libChakraNodeApi.dll`'s PE32+ Export Directory and verifies exact `162` exports (`155` `napi_*`/`node_api_*` + `7` host helpers); `hello_world` and C matrix pass cleanly (record any Windows-specific addon compiler/skip deltas).
 
 ### Step 8 -- Deterministic Release Packaging (`package` & `check-package`)
 
@@ -229,7 +231,7 @@ zig build -Dprofile=release-shared libChakraNodeApi ch-nodeapi check-nodeapi pac
 
 *(Packaging invokes `python tools/package/build_package.py --prefix out/release-shared --out-dir out/package/release-shared --target windows-x64 --profile release-shared --icu-mode auto`.)*
 
-Expected: produces `out/package/release-shared/chakracore-<version>-windows-x64.tar.gz` and `MANIFEST.json` staging `bin/{ch,ch-nodeapi}.exe`, copied `bin/{ChakraCore,libChakraNodeApi}.dll` (no symlinks), `lib/{ChakraCore,libChakraNodeApi}.lib`, ICU runtime DLLs when present, `include/{ChakraCore,ChakraCommon}.h`, `include/nodeapi/*.h`, and notices, with `VERIFY PASS` (`0` errors) and `ALL PACKAGE TESTS PASSED SUCCESSFULLY!` (tested cleanly without vcpkg `PATH` injection).
+Expected: produces `out/package/release-shared/chakracore-<version>-windows-x64.tar.gz` and `MANIFEST.json` staging `bin/{ch,ch-nodeapi}.exe`, copied `bin/{ChakraCore,libChakraNodeApi}.dll` (no symlinks), `lib/{ChakraCore,libChakraNodeApi}.lib`, `lib/pkgconfig/{chakracore,chakracore-nodeapi}.pc`, `lib/cmake/ChakraCore/ChakraCoreConfig.cmake`, ICU runtime DLLs when present, all 6 public JsRT headers (`include/Chakra*.h`), `include/nodeapi/*.h`, and notices, with `VERIFY PASS` (`0` errors) and `ALL PACKAGE TESTS PASSED SUCCESSFULLY!` (tested cleanly without vcpkg `PATH` injection).
 
 ### Step 9 -- Certified Windows x64 Test262 & Benchmarks
 
@@ -271,7 +273,7 @@ Confirm [.github/workflows/zig-windows.yml](../.github/workflows/zig-windows.yml
 | 2-4 | `zig build`, `check-smoke/metadata/jit`, `verify-bytecode`, `zig build check`, `I1`/`I2` Intl | PASS/FAIL | |
 | 5 | `-Djit=false`, `debug-static`, `release-shared`, `-Dicu=windows|none` | PASS/FAIL | |
 | 6 | `check-wasm`, `check-fulljit`, `check-gcstress`, debug `wasm` | PASS/FAIL | |
-| 7 | `libChakraNodeApi`, `ch-nodeapi`, `check-nodeapi` (`161`), Node-API matrix | PASS/FAIL | |
+| 7 | `libChakraNodeApi`, `ch-nodeapi`, `check-nodeapi` (`162`), Node-API matrix | PASS/FAIL | |
 | 8 | `package`, `check-package` (`VERIFY PASS`) | PASS/FAIL | |
 | 9 | Test262 (`refresh_baseline.py` + `--intl402`) & benchmarks (`windows-x64-{jit,interp}.json`) | PASS/FAIL | |
 | 10 | Hosted `.github/workflows/zig-windows.yml` run URL | PASS/FAIL | |
@@ -307,7 +309,7 @@ Legacy MSBuild (`Build\Chakra.Core.sln`) defaults `ENABLE_OOP_NATIVE_CODEGEN` to
 
 ### 4.5 `ChakraCore.def`, `libChakraNodeApi.dll`, & Windows `.node` Addons
 - `ChakraCore.dll` expands `bin/ChakraCore/ChakraCore.def` (which `#include`s `lib/Jsrt/JsrtCommonExports.inc`) via the C preprocessor with `-Ilib/Jsrt` and `-DENABLE_OOP_NATIVE_CODEGEN=0` before passing `/DEF:...` to `lld-link`.
-- `libChakraNodeApi.dll` exports all `161` symbols (`155` `napi_*`/`node_api_*` + `6` `chakra_nodeapi_*` host functions) via `CHAKRA_NODEAPI_EXPORT` (`__declspec(dllexport)`) and a generated `.def` file from `python tools/build/gen_nodeapi_exports.py --def <path>` (`LIBRARY libChakraNodeApi\nEXPORTS\n...`), while `libChakraNodeApiStub.dll` links `ChakraCore.lib` without `libChakraNodeApi.def` and exports only its minimal stub subset + `STUB_HOST_EXPORT` host helpers. `python tools/build/check_nodeapi.py --dll <libChakraNodeApi.dll>` inspects the PE32+ Export Directory directly in Python without needing external `dumpbin` or `nm`.
+- `libChakraNodeApi.dll` exports all `162` symbols (`155` `napi_*`/`node_api_*` + `7` `chakra_nodeapi_*` host functions) via `CHAKRA_NODEAPI_EXPORT` (`__declspec(dllexport)`) and a generated `.def` file from `python tools/build/gen_nodeapi_exports.py --def <path>` (`LIBRARY libChakraNodeApi\nEXPORTS\n...`), while `libChakraNodeApiStub.dll` links `ChakraCore.lib` without `libChakraNodeApi.def` and exports only its minimal stub subset + `STUB_HOST_EXPORT` host helpers. `python tools/build/check_nodeapi.py --dll <libChakraNodeApi.dll>` inspects the PE32+ Export Directory directly in Python without needing external `dumpbin` or `nm`.
 - On `_WIN32`, `ch-nodeapi.exe` (`tools/nodeapi/ch-nodeapi.cpp`) links only `ChakraCore.lib` and resolves `libChakraNodeApi.dll` / `libChakraNodeApiStub.dll` (`napi_open_handle_scope`/`napi_close_handle_scope`/`napi_create_object` via `LoadLibrary`/`GetProcAddress`, probing beside `ch-nodeapi.exe`, `..\lib\`, and `..\bin\`) so `--provider` stub overrides work cleanly, while `.node` addons compile with `-DBUILDING_NODE_EXTENSION` and link `lib/libChakraNodeApi.lib`.
 
 ### 4.6 `test/runtests.py` Watchpoints on Windows

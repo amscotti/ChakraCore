@@ -697,14 +697,30 @@ namespace Js
                         }
                         uint32 newIdx = static_cast<uint32>(nodes.size());
                         uint32 newId = newIdx + 1;
-                        nodes[currentNodeIdx].children.push_back(newId);
-                        nodes[currentNodeIdx].childByFrame.emplace(frame, newIdx);
 
                         CpuProfileNode childNode;
                         childNode.id = newId;
                         childNode.callFrame = frame;
                         childNode.hitCount = 0;
                         nodes.push_back(std::move(childNode));
+                        try
+                        {
+                            nodes[currentNodeIdx].children.push_back(newId);
+                            try
+                            {
+                                nodes[currentNodeIdx].childByFrame.emplace(frame, newIdx);
+                            }
+                            catch (...)
+                            {
+                                nodes[currentNodeIdx].children.pop_back();
+                                throw;
+                            }
+                        }
+                        catch (...)
+                        {
+                            nodes.pop_back();
+                            throw;
+                        }
                         currentNodeIdx = newIdx;
                     }
                 }
@@ -992,10 +1008,22 @@ namespace Js
             }
         }
 
-        DiagAsyncStackTraceNode* parent = CloneTrimmedAsyncParent(
-            threadContext->GetCurrentAsyncStackTrace(),
-            maxDepth - 1,
-            recycler);
+        DiagAsyncStackTraceNode* currentParent = threadContext->GetCurrentAsyncStackTrace();
+        DiagAsyncStackTraceNode* parent = nullptr;
+        if (maxDepth > 1 && currentParent != nullptr)
+        {
+            // Amortized O(1) retention bound: share the parent chain directly until
+            // depth reaches 2 * maxDepth, then trim back to maxDepth - 1 once.
+            // DiagFormatAsyncStackTraceJson always caps readout at maxDepth.
+            if (currentParent->depth >= 2 * maxDepth)
+            {
+                parent = CloneTrimmedAsyncParent(currentParent, maxDepth - 1, recycler);
+            }
+            else
+            {
+                parent = currentParent;
+            }
+        }
 
         if (frameCount == 0 && parent == nullptr)
         {

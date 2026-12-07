@@ -228,11 +228,11 @@ namespace Js
             float b = bValue.f32[i];
             if (Js::NumberUtilities::IsNan(a))
             {
-                result.f32[i] = a;
+                result.f32[i] = a + a;
             }
             else if (Js::NumberUtilities::IsNan(b))
             {
-                result.f32[i] = b;
+                result.f32[i] = b + b;
             }
             else if (Js::NumberUtilities::IsFloat32NegZero(a) && b >= 0.0)
             {
@@ -259,11 +259,11 @@ namespace Js
             float b = bValue.f32[i];
             if (Js::NumberUtilities::IsNan(a))
             {
-                result.f32[i] = a;
+                result.f32[i] = a + a;
             }
             else if (Js::NumberUtilities::IsNan(b))
             {
-                result.f32[i] = b;
+                result.f32[i] = b + b;
             }
             else if (Js::NumberUtilities::IsFloat32NegZero(a) && b >= 0.0)
             {

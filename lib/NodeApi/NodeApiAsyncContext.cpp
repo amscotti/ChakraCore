@@ -48,6 +48,7 @@
 #include "ChakraCore.h"
 
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <unordered_map>
@@ -411,8 +412,9 @@ napi_status NAPI_CDECL napi_async_init(napi_env env,
                             "napi_async_init: state OOM");
       return napi_generic_failure;
     }
-    auto* rec = new (std::nothrow) napi_async_context__();
-    if (rec == nullptr) {
+    std::unique_ptr<napi_async_context__> rec(
+        new (std::nothrow) napi_async_context__());
+    if (!rec) {
       nodeapi::SetLastError(env, napi_generic_failure,
                             "napi_async_init: record OOM");
       return napi_generic_failure;
@@ -432,18 +434,20 @@ napi_status NAPI_CDECL napi_async_init(napi_env env,
     }
 
     try {
-      st->contexts.push_back(rec);
+      st->contexts.push_back(rec.get());
     } catch (...) {
       if (rec->host_inited && svc.async_destroy != nullptr) {
         rec->host_inited = false;
-        svc.async_destroy(host_ctx, env, rec->host_token);
+        try {
+          svc.async_destroy(host_ctx, env, rec->host_token);
+        } catch (...) {
+        }
       }
-      delete rec;
       nodeapi::SetLastError(env, napi_generic_failure,
                             "napi_async_init: list OOM");
       return napi_generic_failure;
     }
-    *result = rec;
+    *result = rec.release();
     nodeapi::ClearLastError(env);
     return napi_ok;
   } catch (...) {
@@ -570,8 +574,9 @@ napi_status NAPI_CDECL napi_open_callback_scope(
                                "napi_open_callback_scope: unknown context");
     if (vs != napi_ok) return vs;
     void* async_token = (context != nullptr) ? context->host_token : nullptr;
-    auto* rec = new (std::nothrow) napi_callback_scope__();
-    if (rec == nullptr) {
+    std::unique_ptr<napi_callback_scope__> rec(
+        new (std::nothrow) napi_callback_scope__());
+    if (!rec) {
       nodeapi::SetLastError(env, napi_generic_failure,
                             "napi_open_callback_scope: record OOM");
       return napi_generic_failure;
@@ -592,19 +597,21 @@ napi_status NAPI_CDECL napi_open_callback_scope(
     }
 
     try {
-      st->scopes.push_back(rec);
+      st->scopes.push_back(rec.get());
     } catch (...) {
       if (rec->host_opened && svc.close_callback_scope != nullptr) {
         rec->host_opened = false;
         nodeapi::ContextGuard ctx_guard(env);
-        svc.close_callback_scope(host_ctx, env, rec->host_scope_token);
+        try {
+          svc.close_callback_scope(host_ctx, env, rec->host_scope_token);
+        } catch (...) {
+        }
       }
-      delete rec;
       nodeapi::SetLastError(env, napi_generic_failure,
                             "napi_open_callback_scope: stack OOM");
       return napi_generic_failure;
     }
-    *result = rec;
+    *result = rec.release();
     nodeapi::ClearLastError(env);
     return napi_ok;
   } catch (...) {
@@ -766,6 +773,19 @@ napi_status NAPI_CDECL napi_make_callback(napi_env env,
                             "napi_make_callback: handle scope");
       return os != napi_ok ? os : napi_generic_failure;
     }
+    struct HiddenScopeGuard {
+      napi_env env = nullptr;
+      napi_handle_scope scope = nullptr;
+      bool active = false;
+      void CloseNow() noexcept {
+        if (active && scope != nullptr) {
+          active = false;
+          (void)napi_close_handle_scope(env, scope);
+          scope = nullptr;
+        }
+      }
+      ~HiddenScopeGuard() { CloseNow(); }
+    } hidden_scope_guard{env, hidden, true};
     // Optional host callback-scope hook wrapping the call + microtask drain.
     struct HostScopeGuard {
       void (*close_fn)(void*, napi_env, void*) = nullptr;
@@ -775,7 +795,10 @@ napi_status NAPI_CDECL napi_make_callback(napi_env env,
       bool active = false;
       ~HostScopeGuard() {
         if (active && close_fn != nullptr) {
-          close_fn(host_ctx, env, token);
+          try {
+            close_fn(host_ctx, env, token);
+          } catch (...) {
+          }
         }
       }
     } host_scope_guard;
@@ -802,7 +825,7 @@ napi_status NAPI_CDECL napi_make_callback(napi_env env,
       args.push_back(ToJs(recv));
       for (size_t i = 0; i < argc; ++i) args.push_back(ToJs(argv[i]));
     } catch (...) {
-      (void)napi_close_handle_scope(env, hidden);
+      hidden_scope_guard.CloseNow();
       nodeapi::SetLastError(env, napi_generic_failure,
                             "napi_make_callback: args OOM");
       return napi_generic_failure;
@@ -819,7 +842,7 @@ napi_status NAPI_CDECL napi_make_callback(napi_env env,
                                    static_cast<unsigned short>(argc + 1),
                                    resultPtr);
     if (e != JsNoError) {
-      (void)napi_close_handle_scope(env, hidden);
+      hidden_scope_guard.CloseNow();
       return MapJs(env, e, "napi_make_callback: call");
     }
     // Thunk imbalance/throw can leave a pending exception with a
@@ -831,7 +854,7 @@ napi_status NAPI_CDECL napi_make_callback(napi_env env,
       bool has = false;
       JsErrorCode hq = JsHasException(&has);
       if (hq == JsNoError && has) {
-        (void)napi_close_handle_scope(env, hidden);
+        hidden_scope_guard.CloseNow();
         nodeapi::SetLastError(env, napi_pending_exception,
                               "napi_make_callback: pending after call");
         return napi_pending_exception;
@@ -844,13 +867,13 @@ napi_status NAPI_CDECL napi_make_callback(napi_env env,
       size_t pumped = 0;
       napi_status pumpSt =
           NodeApiPromise_Pump(env, /*max_tasks=*/0, &pumped);
-      (void)napi_close_handle_scope(env, hidden);
+      hidden_scope_guard.CloseNow();
       if (pumpSt != napi_ok) return pumpSt;
       nodeapi::ClearLastError(env);
       return napi_ok;
     }
     if (jsResult == JS_INVALID_REFERENCE) {
-      (void)napi_close_handle_scope(env, hidden);
+      hidden_scope_guard.CloseNow();
       nodeapi::SetLastError(env, napi_generic_failure,
                             "napi_make_callback: null result value");
       return napi_generic_failure;
@@ -862,7 +885,7 @@ napi_status NAPI_CDECL napi_make_callback(napi_env env,
     napi_status rs =
         NodeApiScopes_RootIntoInnermost(env, FromJs(jsResult));
     if (rs != napi_ok) {
-      (void)napi_close_handle_scope(env, hidden);
+      hidden_scope_guard.CloseNow();
       return rs;
     }
     // Microtask drain via the host pump (PR-8 provider-queue case).
@@ -874,7 +897,7 @@ napi_status NAPI_CDECL napi_make_callback(napi_env env,
       napi_status pumpSt =
           NodeApiPromise_Pump(env, /*max_tasks=*/0, &pumped);
       if (pumpSt != napi_ok) {
-        (void)napi_close_handle_scope(env, hidden);
+        hidden_scope_guard.CloseNow();
         return pumpSt;
       }
     }
@@ -882,10 +905,10 @@ napi_status NAPI_CDECL napi_make_callback(napi_env env,
     // hidden scope (R-SC-9 / section 3.8 step 4).
     napi_status ms = NodeApiScopes_RootIntoCallerScope(env, FromJs(jsResult));
     if (ms != napi_ok) {
-      (void)napi_close_handle_scope(env, hidden);
+      hidden_scope_guard.CloseNow();
       return ms;
     }
-    (void)napi_close_handle_scope(env, hidden);
+    hidden_scope_guard.CloseNow();
     *result = FromJs(jsResult);
     nodeapi::ClearLastError(env);
     return napi_ok;

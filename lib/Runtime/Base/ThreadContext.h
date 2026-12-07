@@ -641,6 +641,11 @@ private:
         // See ES6 (draft 22) 19.4.2.2
         Field(SymbolRegistrationMap*) symbolRegistrationMap;
 
+        // Per-ThreadContext (cross-realm) continuation-preserved embedder data.
+        // Write-barriered Field(Var) on Recycler-traced RecyclableData so Promise
+        // reactions across ScriptContexts in the same runtime preserve CPED.
+        Field(Js::Var) continuationPreservedEmbedderData;
+
 #ifdef ENABLE_SCRIPT_DEBUGGING
         // Just holding the reference to the returnedValueList of the stepController. This way that list will not get recycled prematurely.
         Field(Js::ReturnedValueList *) returnedValueList;
@@ -1834,10 +1839,22 @@ public:
 
     bool IsInThreadServiceCallback() const { return threadService.IsInCallback(); }
 
+    Js::Var GetContinuationPreservedEmbedderData() const
+    {
+        return this->recyclableData != nullptr ? this->recyclableData->continuationPreservedEmbedderData : nullptr;
+    }
+    void SetContinuationPreservedEmbedderData(Js::Var data)
+    {
+        if (this->recyclableData != nullptr)
+        {
+            this->recyclableData->continuationPreservedEmbedderData = data;
+        }
+    }
+
 #ifdef ENABLE_SCRIPT_DEBUGGING
     Js::DebugManager * GetDebugManager() const { return this->debugManager; }
     bool IsCpuProfilerActive() const { return this->cpuProfiler != nullptr; }
-    bool IsCpuProfileSamplePending() const { return this->cpuProfileSamplePending.load(std::memory_order_acquire); }
+    bool IsCpuProfileSamplePending() const { return this->cpuProfileSamplePending.load(std::memory_order_relaxed); }
     void RequestCpuProfileSample() { this->cpuProfileSamplePending.store(true, std::memory_order_release); }
     bool ConsumeCpuProfileSamplePending() { return this->cpuProfileSamplePending.exchange(false, std::memory_order_acq_rel); }
     Js::DiagCpuProfiler * GetCpuProfiler() const { return this->cpuProfiler; }

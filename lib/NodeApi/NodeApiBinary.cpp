@@ -261,6 +261,7 @@ struct ExternalRecord {
   napi_env env = nullptr;
   uint64_t generation = 0;
   JsValueRef ab_key = JS_INVALID_REFERENCE;  // key only, never dereferenced
+  JsWeakRef ab_weak = JS_INVALID_REFERENCE;  // R6-rooted weak ref (released on env thread)
   node_api_basic_finalize finalize_cb = nullptr;
   void* finalize_data = nullptr;
   void* finalize_hint = nullptr;
@@ -293,6 +294,14 @@ void EraseObjKeyLocked(uint64_t generation, JsValueRef ab_key, uint64_t id) {
       g_ext_by_obj.erase(git);
     }
   }
+}
+
+// Must be called ONLY on the env thread while the env context is current.
+void ReleaseExtWeakRef(ExternalRecord* rec) {
+  if (rec == nullptr || rec->ab_weak == JS_INVALID_REFERENCE) return;
+  JsWeakRef w = rec->ab_weak;
+  rec->ab_weak = JS_INVALID_REFERENCE;
+  (void)JsRelease(w, nullptr);
 }
 
 void DeleteExtRecord(ExternalRecord* rec) {
@@ -379,6 +388,7 @@ void DrainExternalFinalizers(napi_env env) {
     }
   }
   for (auto* rec : to_run) {
+    ReleaseExtWeakRef(rec);
     if (rec && rec->finalize_cb) {
       // Env still live (generation matched above); context is entered by
       // the caller's EntryGuard. Invoke user finalizer.
@@ -449,6 +459,18 @@ void NodeApiBinary_TeardownForEnv(napi_env env, uint64_t generation) {
       }
     }
     if (rec == nullptr) break;
+    // Detach any surviving JS ArrayBuffer on a shared JsContextRef BEFORE
+    // calling finalize_cb (which frees external_data), preventing UAF.
+    if (rec->ab_weak != JS_INVALID_REFERENCE) {
+      JsWeakRef w = rec->ab_weak;
+      rec->ab_weak = JS_INVALID_REFERENCE;
+      JsValueRef ab = JS_INVALID_REFERENCE;
+      if (JsGetWeakReferenceValue(w, &ab) == JsNoError &&
+          ab != JS_INVALID_REFERENCE) {
+        (void)JsDetachArrayBuffer(ab);
+      }
+      (void)JsRelease(w, nullptr);
+    }
     if (rec->finalize_cb != nullptr) {
       try {
         rec->finalize_cb(rec->env, rec->finalize_data, rec->finalize_hint);
@@ -751,8 +773,16 @@ napi_status NAPI_CDECL napi_create_external_arraybuffer(
   }
   ScratchRoot bufRoot(buf);
   if (rec != nullptr) {
+    JsWeakRef abWeak = JS_INVALID_REFERENCE;
+    if (JsCreateWeakReference(buf, &abWeak) == JsNoError &&
+        abWeak != JS_INVALID_REFERENCE) {
+      if (JsAddRef(abWeak, nullptr) != JsNoError) {
+        abWeak = JS_INVALID_REFERENCE;
+      }
+    }
     std::lock_guard<std::mutex> lk(g_ext_mutex);
     rec->ab_key = buf;
+    rec->ab_weak = abWeak;
     try {
       g_ext_by_obj[rec->generation][buf] = rec->id;
     } catch (...) {
@@ -786,6 +816,7 @@ napi_status NAPI_CDECL napi_create_external_arraybuffer(
         }
       }
       if (enqueue_failed) {
+        ReleaseExtWeakRef(rec);
         if (rec->finalize_cb != nullptr) {
           try {
             rec->finalize_cb(rec->env, rec->finalize_data, rec->finalize_hint);
@@ -929,6 +960,7 @@ napi_status NAPI_CDECL napi_detach_arraybuffer(napi_env env,
       }
     }
     if (enqueue_failed && detached_rec != nullptr) {
+      ReleaseExtWeakRef(detached_rec);
       if (detached_rec->finalize_cb != nullptr) {
         try {
           detached_rec->finalize_cb(detached_rec->env,
@@ -1307,7 +1339,7 @@ napi_status NAPI_CDECL napi_get_dataview_info(napi_env env,
   BYTE* storBuf = nullptr;
   unsigned int storLen = 0;
   unsigned int off = 0;
-  if (!is_det) {
+  if (!is_det && !(storBuf0 == nullptr && storLen0 == 0)) {
     JsValueRef offVal = JS_INVALID_REFERENCE;
     JsValueRef offGetter = nodeapi::GetCachedDataViewByteOffsetGetter(env);
     if (offGetter != JS_INVALID_REFERENCE) {
@@ -1337,6 +1369,9 @@ napi_status NAPI_CDECL napi_get_dataview_info(napi_env env,
     // Revalidate storage after the getter calls (R4).
     ec = JsGetDataViewStorage(dv, &storBuf, &storLen);
     if (ec != JsNoError) return MapJsError(env, ec, "JsGetDataViewStorage");
+    if (storBuf == nullptr && storLen == 0) {
+      off = 0;
+    }
   }
   // Optional byteLength property is not needed; storage is authoritative.
 

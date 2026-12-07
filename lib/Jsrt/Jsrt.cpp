@@ -2415,7 +2415,8 @@ CHAKRA_API JsGetDataViewStorage(_In_ JsValueRef instance, _Outptr_result_bytebuf
         Js::DataView* dataView = Js::VarTo<Js::DataView>(instance);
         Js::ArrayBufferBase* arrayBuffer = dataView->GetArrayBuffer();
         BYTE* arrayBufferStorage = arrayBuffer != nullptr ? arrayBuffer->GetBuffer() : nullptr;
-        if (arrayBuffer == nullptr || arrayBuffer->IsDetached() || arrayBufferStorage == nullptr)
+        uint32 abLen = arrayBuffer != nullptr ? arrayBuffer->GetByteLength() : 0;
+        if (arrayBuffer == nullptr || arrayBuffer->IsDetached() || arrayBufferStorage == nullptr || dataView->IsOutOfBounds(abLen))
         {
             *buffer = nullptr;
             *bufferLength = 0;
@@ -2423,7 +2424,7 @@ CHAKRA_API JsGetDataViewStorage(_In_ JsValueRef instance, _Outptr_result_bytebuf
         else
         {
             *buffer = arrayBufferStorage + dataView->GetByteOffset();
-            *bufferLength = dataView->GetLength();
+            *bufferLength = dataView->GetEffectiveByteLength(abLen);
         }
     }
     END_JSRT_NO_EXCEPTION

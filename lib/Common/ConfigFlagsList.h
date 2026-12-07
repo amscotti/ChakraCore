@@ -994,8 +994,8 @@ FLAGNR(Boolean, WasmMultiValue        , "Use new WebAssembly multi-value", DEFAU
 FLAGNR(Boolean, WasmSignExtends       , "Use new WebAssembly sign extension operators", DEFAULT_CONFIG_WasmSignExtends)
 FLAGNR(Boolean, WasmNontrapping, "Enable non-trapping float-to-int conversions in WebAssembly", DEFAULT_CONFIG_WasmNontrapping)
 FLAGR(Boolean, WasmTailCall, "Enable tail calls in WebAssembly", DEFAULT_CONFIG_WasmTailCall)
-FLAGNR(Boolean, WasmExtendedConst, "Enable WebAssembly extended constant expressions", DEFAULT_CONFIG_WasmExtendedConst)
-FLAGNR(Boolean, WasmBulkMemory, "Enable WebAssembly bulk memory operations", DEFAULT_CONFIG_WasmBulkMemory)
+FLAGR(Boolean, WasmExtendedConst, "Enable WebAssembly extended constant expressions", DEFAULT_CONFIG_WasmExtendedConst)
+FLAGR(Boolean, WasmBulkMemory, "Enable WebAssembly bulk memory operations", DEFAULT_CONFIG_WasmBulkMemory)
 
 // WebAssembly Experimental Features
 // Master WasmExperimental flag to activate WebAssembly experimental features

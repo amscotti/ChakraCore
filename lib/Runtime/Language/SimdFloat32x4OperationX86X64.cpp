@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft Corporation and contributors. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -229,43 +230,64 @@ namespace Js
 
     SIMDValue SIMDFloat32x4Operation::OpMin(const SIMDValue& aValue, const SIMDValue& bValue)
     {
-        X86SIMDValue x86Result;
-        X86SIMDValue tmpaValue = X86SIMDValue::ToX86SIMDValue(aValue);
-        X86SIMDValue tmpbValue = X86SIMDValue::ToX86SIMDValue(bValue);
-        X86SIMDValue tmp1, tmp2;
-
-        // if tmp1 and tmp2 are not identical then either
-        // 1) at least one value is NaN, then the OR will set that lane to NaN
-        // 2) one value is 0.0 and the other is -0.0, the OR will set the sign bit to have -0.0
-        tmp1.m128_value = _mm_min_ps(tmpaValue.m128_value, tmpbValue.m128_value);
-        tmp2.m128_value = _mm_min_ps(tmpbValue.m128_value, tmpaValue.m128_value);
-        x86Result.m128_value = _mm_or_ps(tmp1.m128_value, tmp2.m128_value);
-
-        return X86SIMDValue::ToSIMDValue(x86Result);
+        SIMDValue result;
+        for (uint i = 0; i < 4; i++)
+        {
+            float a = aValue.f32[i];
+            float b = bValue.f32[i];
+            if (Js::NumberUtilities::IsNan(a))
+            {
+                result.f32[i] = a + a;
+            }
+            else if (Js::NumberUtilities::IsNan(b))
+            {
+                result.f32[i] = b + b;
+            }
+            else if (Js::NumberUtilities::IsFloat32NegZero(a) && b >= 0.0f)
+            {
+                result.f32[i] = a;
+            }
+            else if (Js::NumberUtilities::IsFloat32NegZero(b) && a >= 0.0f)
+            {
+                result.f32[i] = b;
+            }
+            else
+            {
+                result.f32[i] = a < b ? a : b;
+            }
+        }
+        return result;
     }
 
     SIMDValue SIMDFloat32x4Operation::OpMax(const SIMDValue& aValue, const SIMDValue& bValue)
     {
-        X86SIMDValue x86Result;
-        X86SIMDValue tmpaValue = X86SIMDValue::ToX86SIMDValue(aValue);
-        X86SIMDValue tmpbValue = X86SIMDValue::ToX86SIMDValue(bValue);
-        X86SIMDValue tmp1, tmp2, NaNs;
-
-        // if tmp1 and tmp2 are not identical then either
-        // 1) at least one value is NaN, then the OR will set that lane to NaN
-        // 2) one value is 0.0 and the other is -0.0, the OR will set the sign bit to have -0.0
-
-        // 1's where NaNs are
-        NaNs.m128_value = _mm_cmpunord_ps(tmpaValue.m128_value, tmpbValue.m128_value);
-        tmp1.m128_value = _mm_max_ps(tmpaValue.m128_value, tmpbValue.m128_value);
-        tmp2.m128_value = _mm_max_ps(tmpbValue.m128_value, tmpaValue.m128_value);
-        // Force lanes that had +/-0.0 to be +0.0
-        // Lanes that had NaNs can be garbage after this step.
-        tmp1.m128_value = _mm_and_ps(tmp1.m128_value, tmp2.m128_value);
-        // Fix lanes that had NaNs to all 1's (NaNs).
-        x86Result.m128_value = _mm_or_ps(tmp1.m128_value, NaNs.m128_value);
-
-        return X86SIMDValue::ToSIMDValue(x86Result);
+        SIMDValue result;
+        for (uint i = 0; i < 4; i++)
+        {
+            float a = aValue.f32[i];
+            float b = bValue.f32[i];
+            if (Js::NumberUtilities::IsNan(a))
+            {
+                result.f32[i] = a + a;
+            }
+            else if (Js::NumberUtilities::IsNan(b))
+            {
+                result.f32[i] = b + b;
+            }
+            else if (Js::NumberUtilities::IsFloat32NegZero(a) && b >= 0.0f)
+            {
+                result.f32[i] = b;
+            }
+            else if (Js::NumberUtilities::IsFloat32NegZero(b) && a >= 0.0f)
+            {
+                result.f32[i] = a;
+            }
+            else
+            {
+                result.f32[i] = a < b ? b : a;
+            }
+        }
+        return result;
     }
 
     SIMDValue SIMDFloat32x4Operation::OpScale(const SIMDValue& Value, float scaleValue)

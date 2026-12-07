@@ -427,13 +427,14 @@ WebAssemblyModule::AddTable(Wasm::WasmTypes::WasmType elementType, _In_ Wasm::Ta
         throw Wasm::WasmCompilationException(_u("Too many tables"));
     }
 
+    const bool hasMax = tableLimits->HasMaximum();
     uint32 minEntries = tableLimits->initial;
-    uint32 maxEntries = tableLimits->maximum;
-    if (maxEntries < minEntries)
+    uint32 maxEntries = hasMax ? tableLimits->maximum : UINT32_MAX;
+    if (hasMax && maxEntries < minEntries)
     {
-        throw Wasm::WasmCompilationException(_u("Table: max entries (%d) is less than min entries (%d)"), maxEntries, minEntries);
+        throw Wasm::WasmCompilationException(_u("Table: max entries (%u) is less than min entries (%u)"), maxEntries, minEntries);
     }
-    WasmTableDesc desc = { elementType, minEntries, maxEntries, isImported };
+    WasmTableDesc desc = { elementType, minEntries, maxEntries, hasMax, isImported };
     m_tables->Add(desc);
     if (isImported)
     {
@@ -461,7 +462,7 @@ WebAssemblyTable *
 WebAssemblyModule::CreateTable(uint32 index) const
 {
     const WasmTableDesc& desc = GetTableDesc(index);
-    return WebAssemblyTable::Create(desc.initial, desc.maximum, GetScriptContext(), desc.elementType, nullptr);
+    return WebAssemblyTable::Create(desc.initial, desc.maximum, desc.hasMaximum, GetScriptContext(), desc.elementType, nullptr);
 }
 
 void

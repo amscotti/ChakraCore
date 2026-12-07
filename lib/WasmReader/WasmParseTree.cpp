@@ -62,7 +62,7 @@ namespace ExtendedConst
 bool IsEnabled()
 {
 #ifdef ENABLE_WASM
-    return CONFIG_FLAG(WasmExtendedConst);
+    return CONFIG_FLAG_RELEASE(WasmExtendedConst);
 #else
     return false;
 #endif
@@ -74,7 +74,7 @@ namespace BulkMemory
 bool IsEnabled()
 {
 #ifdef ENABLE_WASM
-    return CONFIG_FLAG(WasmBulkMemory);
+    return CONFIG_FLAG_RELEASE(WasmBulkMemory);
 #else
     return false;
 #endif

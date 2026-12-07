@@ -23,7 +23,7 @@ const hex_digits = "0123456789abcdef";
 const b64_std = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const b64_url = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-comptime {
+pub fn exportAll() void {
     @export(&zig_u8a_encode_hex, .{
         .name = "zig_u8a_encode_hex",
         .linkage = .strong,
@@ -325,16 +325,33 @@ pub fn zig_u8a_decode_base64_max_len(src_len: usize) callconv(.c) usize {
     return q * 3 + tail;
 }
 
+const is_little_endian = @import("builtin").cpu.arch.endian() == .little;
+
+inline fn firstZeroByte8(bits: u64) usize {
+    const inv = ~bits;
+    return if (comptime is_little_endian)
+        @as(usize, @ctz(inv) >> 3)
+    else
+        @as(usize, @clz(inv) >> 3);
+}
+
+const Base64SimdResult = struct {
+    chars: usize,
+    bytes: usize,
+    first_bad: usize,
+};
+
 inline fn tryDecodeBase64Simd16(
+    comptime write_dst: bool,
     s: [*]const u16,
     index: usize,
-    dst: ?[*]u8,
+    dst: [*]u8,
     written: usize,
     url_alphabet: bool,
-) bool {
+) Base64SimdResult {
     const v16: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + index)).*;
-    if (@reduce(.Or, v16) >= 256) return false;
     const v: @Vector(16, u8) = @truncate(v16);
+    const v_hi: @Vector(16, u8) = @truncate(v16 >> @as(@Vector(16, u4), @splat(8)));
 
     const splat_A: @Vector(16, u8) = @splat('A');
     const splat_a: @Vector(16, u8) = @splat('a');
@@ -357,78 +374,124 @@ inline fn tryDecodeBase64Simd16(
     const is_62 = v == splat_c62;
     const is_63 = v == splat_c63;
 
-    const valid = is_upper | is_lower | is_digit | is_62 | is_63;
-    if (!@reduce(.And, valid)) return false;
-
-    var vals = @select(u8, is_upper, d_upper, d_lower +% splat_26);
-    vals = @select(u8, is_digit, d_digit +% splat_52, vals);
-    vals = @select(u8, is_62, @as(@Vector(16, u8), @splat(62)), vals);
-    vals = @select(u8, is_63, @as(@Vector(16, u8), @splat(63)), vals);
+    const valid = (v_hi == @as(@Vector(16, u8), @splat(0))) & (is_upper | is_lower | is_digit | is_62 | is_63);
 
     const a_idx = [16]i32{ 0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 0, 0, 0, 0 };
     const b_idx = [16]i32{ 1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15, 0, 0, 0, 0 };
     const shift_l = @Vector(16, u3){ 2, 4, 6, 2, 4, 6, 2, 4, 6, 2, 4, 6, 0, 0, 0, 0 };
     const shift_r = @Vector(16, u3){ 4, 2, 0, 4, 2, 0, 4, 2, 0, 4, 2, 0, 0, 0, 0, 0 };
 
-    const va = @shuffle(u8, vals, undefined, a_idx);
-    const vb = @shuffle(u8, vals, undefined, b_idx);
-    const packed_vec: @Vector(16, u8) = (va << shift_l) | (vb >> shift_r);
-    if (dst) |d| {
-        const bytes: [16]u8 = packed_vec;
-        @as(*[12]u8, @ptrCast(d + written)).* = bytes[0..12].*;
+    if (@reduce(.And, valid)) {
+        if (write_dst) {
+            var vals = @select(u8, is_upper, d_upper, d_lower +% splat_26);
+            vals = @select(u8, is_digit, d_digit +% splat_52, vals);
+            vals = @select(u8, is_62, @as(@Vector(16, u8), @splat(62)), vals);
+            vals = @select(u8, is_63, @as(@Vector(16, u8), @splat(63)), vals);
+            const va = @shuffle(u8, vals, undefined, a_idx);
+            const vb = @shuffle(u8, vals, undefined, b_idx);
+            const packed_vec: @Vector(16, u8) = (va << shift_l) | (vb >> shift_r);
+            const bytes: [16]u8 = packed_vec;
+            @as(*align(1) [12]u8, @ptrCast(dst + written)).* = bytes[0..12].*;
+        }
+        return .{ .chars = 16, .bytes = 12, .first_bad = 16 };
     }
-    return true;
+
+    const valid_bytes: @Vector(16, u8) = @select(u8, valid, @as(@Vector(16, u8), @splat(0xFF)), @as(@Vector(16, u8), @splat(0)));
+    const pair: [2]u64 = @bitCast(valid_bytes);
+    const first_bad: usize = if (pair[0] != ~@as(u64, 0))
+        firstZeroByte8(pair[0])
+    else
+        8 + firstZeroByte8(pair[1]);
+    const good_groups = first_bad >> 2;
+    if (good_groups == 0) {
+        return .{ .chars = 0, .bytes = 0, .first_bad = first_bad };
+    }
+
+    const n_bytes = good_groups * 3;
+    if (write_dst) {
+        var vals = @select(u8, is_upper, d_upper, d_lower +% splat_26);
+        vals = @select(u8, is_digit, d_digit +% splat_52, vals);
+        vals = @select(u8, is_62, @as(@Vector(16, u8), @splat(62)), vals);
+        vals = @select(u8, is_63, @as(@Vector(16, u8), @splat(63)), vals);
+        const va = @shuffle(u8, vals, undefined, a_idx);
+        const vb = @shuffle(u8, vals, undefined, b_idx);
+        const packed_vec: @Vector(16, u8) = (va << shift_l) | (vb >> shift_r);
+        const bytes: [16]u8 = packed_vec;
+        switch (good_groups) {
+            1 => {
+                dst[written] = bytes[0];
+                dst[written + 1] = bytes[1];
+                dst[written + 2] = bytes[2];
+            },
+            2 => {
+                @as(*align(1) [6]u8, @ptrCast(dst + written)).* = bytes[0..6].*;
+            },
+            else => {
+                @as(*align(1) [8]u8, @ptrCast(dst + written)).* = bytes[0..8].*;
+                dst[written + 8] = bytes[8];
+            },
+        }
+    }
+    return .{ .chars = good_groups * 4, .bytes = n_bytes, .first_bad = first_bad };
 }
 
-pub fn zig_u8a_decode_base64(
-    src: ?[*]const u16,
+fn decodeBase64Impl(
+    comptime write_dst: bool,
+    s: [*]const u16,
     src_len: usize,
     dst: ?[*]u8,
     dst_cap: usize,
-    url_alphabet: u8,
-    last_chunk_mode: u8,
+    is_url: bool,
+    mode: LastChunkHandling,
     out_read: *usize,
     out_written: *usize,
-) callconv(.c) u8 {
-    out_read.* = 0;
-    out_written.* = 0;
-
-    const mode: LastChunkHandling = switch (last_chunk_mode) {
-        0 => .loose,
-        1 => .strict,
-        2 => .stop_before_partial,
-        else => return @intFromEnum(Status.syntax_error),
-    };
-
-    if (dst_cap == 0 or src_len == 0) {
-        return @intFromEnum(Status.ok);
-    }
-
-    const s = src orelse return @intFromEnum(Status.syntax_error);
-    const is_url = url_alphabet != 0;
-
+) u8 {
+    const d: [*]u8 = if (write_dst) dst.? else undefined;
     var index: usize = 0;
     var read: usize = 0;
     var written: usize = 0;
     var chunk: [4]u8 = undefined;
     var chunk_len: u8 = 0;
+    var simd_resume_at: usize = 0;
 
     while (true) {
-        if (chunk_len == 0 and index + 16 <= src_len and dst_cap - written >= 12) {
-            if (tryDecodeBase64Simd16(s, index, dst, written, is_url)) {
-                index += 16;
-                read = index;
-                written += 12;
-                if (written == dst_cap) {
-                    out_read.* = read;
-                    out_written.* = written;
-                    return @intFromEnum(Status.ok);
+        while (index < src_len and isAsciiWhitespace(s[index])) : (index += 1) {}
+        if (chunk_len == 0 and index >= simd_resume_at) {
+            // Tight inner SIMD loop: stays hot across 16-char chunks AND across
+            // 4-char-aligned PEM newlines ('\n' / '\r\n') without re-entering scalar!
+            while (index + 16 <= src_len and dst_cap - written >= 12) {
+                const simd = tryDecodeBase64Simd16(write_dst, s, index, d, written, is_url);
+                if (simd.chars == 16) {
+                    index += 16;
+                    read = index;
+                    written += 12;
+                    if (written == dst_cap) {
+                        out_read.* = read;
+                        out_written.* = written;
+                        return @intFromEnum(Status.ok);
+                    }
+                    continue;
                 }
-                continue;
+                if (simd.chars > 0) {
+                    index += simd.chars;
+                    read = index;
+                    written += simd.bytes;
+                }
+                if (simd.first_bad > simd.chars) {
+                    simd_resume_at = index + (simd.first_bad - simd.chars) + 1;
+                    break;
+                }
+                if (isAsciiWhitespace(s[index])) {
+                    index += 1;
+                    while (index < src_len and isAsciiWhitespace(s[index])) : (index += 1) {}
+                    continue;
+                }
+                simd_resume_at = index + 1;
+                break;
             }
+            while (index < src_len and isAsciiWhitespace(s[index])) : (index += 1) {}
         }
 
-        while (index < src_len and isAsciiWhitespace(s[index])) : (index += 1) {}
         if (index == src_len) {
             if (chunk_len > 0) {
                 switch (mode) {
@@ -545,6 +608,38 @@ pub fn zig_u8a_decode_base64(
             }
         }
     }
+}
+
+pub fn zig_u8a_decode_base64(
+    src: ?[*]const u16,
+    src_len: usize,
+    dst: ?[*]u8,
+    dst_cap: usize,
+    url_alphabet: u8,
+    last_chunk_mode: u8,
+    out_read: *usize,
+    out_written: *usize,
+) callconv(.c) u8 {
+    out_read.* = 0;
+    out_written.* = 0;
+
+    const mode: LastChunkHandling = switch (last_chunk_mode) {
+        0 => .loose,
+        1 => .strict,
+        2 => .stop_before_partial,
+        else => return @intFromEnum(Status.syntax_error),
+    };
+
+    if (dst_cap == 0 or src_len == 0) {
+        return @intFromEnum(Status.ok);
+    }
+
+    const s = src orelse return @intFromEnum(Status.syntax_error);
+    const is_url = url_alphabet != 0;
+    if (dst != null) {
+        return decodeBase64Impl(true, s, src_len, dst, dst_cap, is_url, mode, out_read, out_written);
+    }
+    return decodeBase64Impl(false, s, src_len, null, dst_cap, is_url, mode, out_read, out_written);
 }
 
 // ---------------------------------------------------------------------------
@@ -950,5 +1045,105 @@ test "SIMD boundary equivalence across lengths 0..512 for hex and base64" {
                 try std.testing.expectEqual(len, bw2);
             }
         }
+    }
+}
+
+test "Wave R2: PEM multiline Base64 whitespace, mid-group spaces, and partial-SIMD boundary sweeps" {
+    const alloc = std.testing.allocator;
+
+    // 1. 76-char PEM lines with '\n' and '\r\n' (exact 4-char group boundary + >16 SIMD chunks).
+    var raw: [255]u8 = undefined;
+    for (&raw, 0..) |*b, idx| b.* = @intCast((idx * 37 + 11) & 0xFF);
+    const enc_len = zig_u8a_encode_base64_len(raw.len, 0);
+    const b64 = try alloc.alloc(u16, enc_len);
+    defer alloc.free(b64);
+    try std.testing.expectEqual(enc_len, zig_u8a_encode_base64(&raw, raw.len, b64.ptr, 0, 0));
+
+    // Insert line breaks at every period from 1..80 (covering 76-char PEM, 64-char MIME, and mid-group breaks!).
+    for ([_]usize{ 1, 2, 3, 4, 5, 7, 10, 12, 13, 15, 16, 17, 64, 76 }) |period| {
+        var spaced: std.ArrayListUnmanaged(u16) = .empty;
+        defer spaced.deinit(alloc);
+        try spaced.appendSlice(alloc, &.{ ' ', '\t', '\n' });
+        for (b64, 0..) |cu, idx| {
+            if (idx > 0 and (idx % period) == 0) {
+                try spaced.appendSlice(alloc, &.{ '\r', '\n' });
+            }
+            try spaced.append(alloc, cu);
+        }
+        try spaced.appendSlice(alloc, &.{ ' ', '\n' });
+
+        // With dst_cap > raw.len, decoder consumes trailing whitespace to src_len.
+        var out: [256]u8 = @splat(0xEE);
+        var rd: usize = 0;
+        var wr: usize = 0;
+        const st = zig_u8a_decode_base64(
+            spaced.items.ptr,
+            spaced.items.len,
+            &out,
+            out.len,
+            0,
+            @intFromEnum(LastChunkHandling.strict),
+            &rd,
+            &wr,
+        );
+        try std.testing.expectEqual(@intFromEnum(Status.ok), st);
+        try std.testing.expectEqual(spaced.items.len, rd);
+        try std.testing.expectEqual(raw.len, wr);
+        try std.testing.expectEqualSlices(u8, &raw, out[0..wr]);
+
+        // With exact dst_cap == raw.len, decoder stops immediately upon filling dst_cap
+        // (leaving trailing ' ' and '\n' unread per ES2026 FromBase64).
+        var exact_out: [255]u8 = @splat(0xEE);
+        var erd: usize = 0;
+        var ewr: usize = 0;
+        const est = zig_u8a_decode_base64(
+            spaced.items.ptr,
+            spaced.items.len,
+            &exact_out,
+            exact_out.len,
+            0,
+            @intFromEnum(LastChunkHandling.strict),
+            &erd,
+            &ewr,
+        );
+        try std.testing.expectEqual(@intFromEnum(Status.ok), est);
+        try std.testing.expectEqual(spaced.items.len - 2, erd);
+        try std.testing.expectEqual(raw.len, ewr);
+        try std.testing.expectEqualSlices(u8, &raw, &exact_out);
+
+        // Also test truncated dst_cap (remaining 1, 2, 11, 12, 13, 57, 58) with PEM whitespace.
+        for ([_]usize{ 1, 2, 11, 12, 13, 57, 58 }) |cap| {
+            const sub_out = try alloc.alloc(u8, cap);
+            defer alloc.free(sub_out);
+            var srd: usize = 0;
+            var swr: usize = 0;
+            const sst = zig_u8a_decode_base64(
+                spaced.items.ptr,
+                spaced.items.len,
+                sub_out.ptr,
+                cap,
+                0,
+                @intFromEnum(LastChunkHandling.strict),
+                &srd,
+                &swr,
+            );
+            try std.testing.expectEqual(@intFromEnum(Status.ok), sst);
+            try std.testing.expect(swr <= cap);
+            try std.testing.expectEqualSlices(u8, raw[0..swr], sub_out[0..swr]);
+        }
+    }
+
+    // 2. Non-Latin1 invalid char (>= 256) at every lane offset 0..15 inside a 20-char input.
+    for (0..16) |bad_pos| {
+        var buf: [20]u16 = @splat('A');
+        buf[bad_pos] = 0x0141;
+        var out: [16]u8 = @splat(0xEE);
+        var rd: usize = 99;
+        var wr: usize = 99;
+        const st = zig_u8a_decode_base64(&buf, buf.len, &out, out.len, 0, 0, &rd, &wr);
+        try std.testing.expectEqual(@intFromEnum(Status.syntax_error), st);
+        const expected_groups = bad_pos / 4;
+        try std.testing.expectEqual(expected_groups * 4, rd);
+        try std.testing.expectEqual(expected_groups * 3, wr);
     }
 }

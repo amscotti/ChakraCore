@@ -1,6 +1,6 @@
 # ChakraCore Modernization -- Linux Bring-Up and Testing Handoff
 
-> Phase-4 Handoff (`G0-phase4`): **2026-11-26** (`modernize/baseline`: `modernize/phase4` promoted + §§30, 32, 33, 34 Linux follow-ups & remediation fixes landed -- `IntlEnumeration`, engine-table `v`-flag folding, Linux `dlsym` `exp`, PAL/Recycler atomics, `linux.zig`/`check_metadata_linux.py` sanitizer `--profile` & ELF/NEEDED/per-member archive rules, `u8a_codec` sanitizer instrumentation, Node-API `StubEnv` `dlsym` + depfiles, UBSan `EncodeOpCode`, `RECORDED_BASELINE` `2949/2409`, `126` `test_build_tools.py` tests, `19/19` `test_package_tools.py`, `17/17` `test_bench_tools.py`, `linux-gate-tests.zig` `10/10`, `.github/workflows/zig-linux.yml`; historical pre-Phase-4 `G0` baseline was `1bf42d1f6`)
+> Phase-4 Handoff (`G0-phase4`): **2026-12-07** (`modernize/baseline`: `modernize/phase4` promoted + §§30, 32, 33, 34, 35 Linux follow-ups, Option A `I3`, Option B `WASM 2.0`, Option D1 `Temporal`, Option D2 `ZigCodec`, and Wave H1-A/H1-B landed -- `IntlEnumeration`, engine-table `v`-flag folding, Linux `dlsym` `exp`, PAL/Recycler atomics, `linux.zig`/`check_metadata_linux.py` sanitizer `--profile` & ELF/NEEDED/per-member archive rules, `zig_codec` sanitizer instrumentation, Node-API `162` exports + `StubEnv` `dlsym` + depfiles, UBSan `EncodeOpCode`, `RECORDED_BASELINE` `2972/2432`, `STATIC_ARCHIVE_BASE = 694`, `check-feature-suites`, `130` `test_build_tools.py` tests, `22/22` `test_package_tools.py`, `17/17` `test_bench_tools.py`, `linux-gate-tests.zig` `10/10`, `.github/workflows/zig-linux.yml`; historical pre-Phase-4 `G0` baseline was `1bf42d1f6`)
 > Original Handoff: 2026-11-16 (`modernize/baseline` at `526393e26`, `8f4e85d62..526393e26`)
 > Synchronized: **2026-11-17** (`modernize/baseline` at `06d783c64`, including Linux bring-up `4778b3a2b..c639e9f02` and post-review fixes `193c95046..06d783c64`)
 > Companion Docs: [architecture-and-readiness-review.md](architecture-and-readiness-review.md),
@@ -9,7 +9,7 @@
 > [perf-baseline.md](perf-baseline.md), [windows-handoff.md](windows-handoff.md)
 
 > [!IMPORTANT]
-> **Active Branch (`modernize/baseline` `1e30ad2af`):** Historical `G0` baseline revalidation (`8b447ac48..1bf42d1f6`) is complete ([b4-linux-run.md](b4-linux-run.md) §12), and all Phase-4 tracks plus §30 Linux follow-ups are now promoted into **`modernize/baseline`**. Use **§0A below** for the **`G0-phase4`** single-pass Linux x64 re-certification covering `Q1.1` (Node-API v10 `161` exports), `Z1` (`lib/ZigCodec/u8a_codec.zig`), `I1`/`I2` (modern C-ICU4C `Intl` + `UCURR_NON_DEPRECATED`), `C3.1` (Explicit Resource Management), `P1` (JIT bailout/tier-up), `Pre-Q1.5` (UBSan/Math hardening), `Q1.2`–`Q3` (ES2025 `99.57%` / broad `88.97%` on macOS ARM64), Waves 1–5b, and §30 follow-up fixes. Existing `G0` baseline receipts (§0, Phase 1–6 summary, and §§1–4) remain preserved verbatim below §0A.
+> **Active Branch (`modernize/baseline`):** Historical `G0` baseline revalidation (`8b447ac48..1bf42d1f6`) is complete ([b4-linux-run.md](b4-linux-run.md) §12), and all Phase-4 tracks plus Option A (`I3`), Option B (`WASM 2.0`), Option D1 (`Temporal`), Option D2 (`ZigCodec`), Wave H1-A/H1-B, and §30–§35 Linux follow-ups are now landed on **`modernize/baseline`**. Use **§0A below** for the **`G0-phase4`** single-pass Linux x64 re-certification covering `Q1.1` + Wave H1-A/B (Node-API v10 `162` exports, `20/20` probes), `Z1`/`D2` (`lib/ZigCodec/zig_codec.zig`), `I1`/`I2`/`I3` (modern C-ICU4C `Intl` + `UCURR_NON_DEPRECATED`), `Option B` (`WASM 2.0` `407/407` P1), `Option D1` (`Temporal`), `C3.1` (Explicit Resource Management), `P1` (JIT bailout/tier-up), `Pre-Q1.5` (UBSan/Math hardening), `Q1.2`–`Q3` (ES2025 `99.57%` / broad `88.97%` on macOS ARM64), Waves 1–5b, and §§30–35 follow-up fixes. Existing `G0` baseline receipts (§0, Phase 1–6 summary, and §§1–4) remain preserved verbatim below §0A.
 
 ## 0A. Phase-4 (`G0-phase4`) Single-Pass Linux x64 Revalidation Runbook
 
@@ -41,18 +41,18 @@ Run from the repository root on **Ubuntu 24.04 x86_64** (`x86_64-linux-gnu`, gli
    python3 tools/build/check_regression_linux.py --self-test
    mise exec -- zig test tools/linux-gate-tests.zig
    mise exec -- zig test doc/examples/owned-bytes.zig
-   mise exec -- zig test lib/ZigCodec/u8a_codec.zig
+   mise exec -- zig test lib/ZigCodec/zig_codec.zig
    ```
-   Expected: `check-build-tools` (`test_build_tools.py`) `126` tests OK; `test_package_tools.py` (`19/19`), `test_bench_tools.py` (`17/17`), `test_edition_policy.py`, and `--self-test` scripts all PASS; `linux-gate-tests.zig` (`10/10` tests incl. Phase-4 TU completeness checks for `u8a_codec.zig`, `I1`/`I2` `Intl*.cpp`, `C3.1` `JavascriptDisposableStack.cpp` & `JavascriptError.cpp` [`SuppressedError`], `Q3` `JavascriptIterator{Zip,Chunking}.cpp`, `lib/NodeApi` v10 TUs, `StubEnv` `dlopen`-only linkage, `u8a_codec` sanitizer flags, and Node-API depfiles), `owned-bytes.zig` (`4/4`), and `u8a_codec.zig` (`7/7`) all PASS.
+   Expected: `check-build-tools` (`test_build_tools.py`) `130` tests OK; `test_package_tools.py` (`22/22`), `test_bench_tools.py` (`17/17`), `test_edition_policy.py`, and `--self-test` scripts (incl. `check_feature_suites.py`) all PASS; `linux-gate-tests.zig` (`10/10` tests incl. Phase-4/D1/D2 TU completeness checks for `zig_codec.zig`, `I1`/`I2`/`I3` `Intl*.cpp`, `Temporal*.cpp`, `C3.1` `JavascriptDisposableStack.cpp` & `JavascriptError.cpp` [`SuppressedError`], `Q3` `JavascriptIterator{Zip,Chunking}.cpp`, `lib/NodeApi` v10 TUs, `StubEnv` `dlopen`-only linkage, `zig_codec` sanitizer flags, and Node-API depfiles), `owned-bytes.zig` (`4/4`), and `zig_codec.zig` (`22/22`) all PASS.
 
 3. **Step 3 — Default `test` Build, Core Gates, Phase-4 Slices, & `RECORDED_BASELINE` Re-Pin:**
    ```sh
    mise exec -- zig build
-   mise exec -- zig build check-selftest check-smoke check-jit check-native check-metadata verify-bytecode
+   mise exec -- zig build check-selftest check-smoke check-jit check-native check-feature-suites check-metadata verify-bytecode
    mise exec -- zig build check-regression
    ```
-   - Verify Phase-4 feature slices explicitly under `./zig-out/bin/ch`:
-     - `Z1` Zig SIMD codec (`u8a_codec.zig`): `./zig-out/bin/ch test/typedarray/uint8array_base64_hex.js`
+   - Verify Phase-4 & Option D1/D2 feature slices explicitly under `./zig-out/bin/ch`:
+     - `Z1` / `D2` unified Zig SIMD codec (`zig_codec.zig`): `./zig-out/bin/ch test/typedarray/uint8array_base64_hex.js` and `mise exec -- zig build check-feature-suites` (`test/Temporal/temporal_*.js`, `test/ZigCodec/d2_codecs.js`, `test/wasm/wasm2_review_fixes.js`)
      - `I1` / `I2` modern C-ICU4C `Intl`:
        ```sh
        for f in test/Intl/Intl{Locale,ListRelativeTime,DisplayNames,Segmenter,SupportedValuesOf,DurationFormat}Test.js; do
@@ -70,10 +70,10 @@ Run from the repository root on **Ubuntu 24.04 x86_64** (`x86_64-linux-gnu`, gli
          Date/date_set_es2025.js Function/toString_es2025_and_arrow_ub.js)
        ```
    - **How to audit & re-pin `RECORDED_BASELINE` in `tools/build/check_regression_linux.py`:**
-     - Historical `G0` (`1bf42d1f6`) pinned `RECORDED_BASELINE = {"interpreted": (2868, 0), "dynapogo": (2330, 0)}`; §§30, 32, 33, & 34 updated it on `modernize/baseline` to `{"interpreted": (2949, 0), "dynapogo": (2409, 0)}`.
-     - Phase-4 + Waves 1–5b + §§32–34 added new `Q1.1`–`Q3`, `I1`/`I2` (`Intl,exclude_windows`, eligible on Linux!), `P1`, `C3.1`, and audit/hardening/remediation regression tests across `test/*/rlexe.xml` (macOS `gate_counts.json` moved `2064/2116 -> 2136/2188`; Linux also executes JIT/AsmJs/WASM suites).
+     - Historical `G0` (`1bf42d1f6`) pinned `RECORDED_BASELINE = {"interpreted": (2868, 0), "dynapogo": (2330, 0)}`; §§30, 32, 33, 34, & Option B / Wave R2 updated it on `modernize/baseline` to `{"interpreted": (2972, 0), "dynapogo": (2432, 0)}` (`+7` `test/wasm` Option B tests + `+16` `test/wasm.simd` entries after removing `exclude_xplat`).
+     - Phase-4 + Waves 1–5b + §§32–35 added new `Q1.1`–`Q3`, `I1`/`I2` (`Intl,exclude_windows`, eligible on Linux!), `P1`, `C3.1`, Option B WASM 2.0, and audit/hardening/remediation regression tests across `test/*/rlexe.xml` (macOS `gate_counts.json` moved `2064/2116 -> 2136/2188`; Linux also executes JIT/AsmJs/WASM suites).
      - Run `mise exec -- zig build check-regression`: confirm **`0` failures** in both `interpreted` and `dynapogo`, reconcile any `passed` delta against `git diff 1bf42d1f6 -- 'test/*/rlexe.xml'`, update `RECORDED_BASELINE` and its docstring in `tools/build/check_regression_linux.py` if needed (plus any matching `test_build_tools.py` pin tests), and run full `mise exec -- zig build check` to confirm exit `0`.
-   - Confirm `check_metadata_linux` passes cleanly with zero leaked `zig_u8a_*` symbols and `verify-bytecode` exits `0`.
+   - Confirm `check_metadata_linux` passes cleanly with zero leaked `zig_*` symbols and `verify-bytecode` exits `0`.
 
 4. **Step 4 — Linux Build Variants (`-Djit=false`, `debug-static`, `release-shared`):**
    ```sh
@@ -88,7 +88,7 @@ Run from the repository root on **Ubuntu 24.04 x86_64** (`x86_64-linux-gnu`, gli
    mise exec -- zig build check-fulljit check-wasm check-gcstress
    (cd test && python3 runtests.py --x64 --debug --variants=interpreted -b ../out/debug-static/bin/ch wasm)
    ```
-   Expected: `check-fulljit` `0` failures across `Basics/Array/Function/Regex/es6/es7` (pinned in `tools/build/gate_counts.json` at `654/0`, superseding `G0`'s `615/0`); `check-wasm` P1 **`383/383`** (record any x64 manifest deltas); `check-gcstress` completes both `in-thread` and `concurrent` legs (`>=2` walks each, `0` errors); debug `wasm` triggers zero assertions.
+   Expected: `check-fulljit` `0` failures across `Basics/Array/Function/Regex/es6/es7` (pinned in `tools/build/gate_counts.json` at `654/0`, superseding `G0`'s `615/0`); `check-wasm` P1 **`407/407`** (record any x64 manifest deltas); `check-gcstress` completes both `in-thread` and `concurrent` legs (`>=2` walks each, `0` errors); debug `wasm` triggers zero assertions.
 
 6. **Step 6 — Linux Sanitizers (`ASan`, `UBSan`, & `TSan`):**
    ```sh
@@ -97,9 +97,9 @@ Run from the repository root on **Ubuntu 24.04 x86_64** (`x86_64-linux-gnu`, gli
    mise exec -- zig build -Dsanitize=thread check-sanitize
    ```
    Also run `I1`/`I2`/`C3.1`/`Q1.5`/`Q3` tests under `./out/sanitize-{address,undefined}/bin/ch -CollectGarbage`, and under TSan run `bash test/nodeapi/probes/run_host_async_probe.sh` and `./out/sanitize-thread/bin/ch test/es7/s6-growable-cross-agent.js`.
-   Expected: ASan & UBSan clean (`27+` legs incl. `nodeapi:v10_multi_addon_probe`, `nodeapi:stub_provider` via `dlsym` + `dlopen`-only linkage, instrumented `u8a_codec.o`, explicit `EncodeOpCode<MediumLayout>`/`<LargeLayout>`, and all Phase-4 legs; §§32-33 landed the `tools/build/linux.zig` sanitizer `--profile`, `check_metadata_linux.py` per-member archive, `test-timer-cancel.cpp` `<cstring>`, and `ch-nodeapi` fixes, [open-cards.md](open-cards.md) §§32-33); keep Linux TSan (`9/24` failing, `27` GC-level reports on the prior branch) explicitly open without masking concurrent-GC paths with blanket suppressions (§30).
+   Expected: ASan & UBSan clean (`35+` legs incl. `temporal:*`, `zigcodec:d2-codecs`, `nodeapi:v10_multi_addon_probe`, `nodeapi:stub_provider` via `dlsym` + `dlopen`-only linkage, instrumented `zig_codec.o`, explicit `EncodeOpCode<MediumLayout>`/`<LargeLayout>`, and all Phase-4 legs; §§32-33 landed the `tools/build/linux.zig` sanitizer `--profile`, `check_metadata_linux.py` per-member archive, `test-timer-cancel.cpp` `<cstring>`, and `ch-nodeapi` fixes, [open-cards.md](open-cards.md) §§32-33); keep Linux TSan (`9/24` failing, `27` GC-level reports on the prior branch) explicitly open without masking concurrent-GC paths with blanket suppressions (§30).
 
-7. **Step 7 — Node-API v10 Stack (`161` Exports, `19/19` Probes, `--addon`, `43/27/0` C Matrix):**
+7. **Step 7 — Node-API v10 Stack (`162` Exports, `20/20` Probes, `--addon`, `43/27/0` C Matrix):**
    ```sh
    mise exec -- zig build libChakraNodeApi ch-nodeapi check-nodeapi
    export SKIP_BUILD=1
@@ -114,7 +114,7 @@ Run from the repository root on **Ubuntu 24.04 x86_64** (`x86_64-linux-gnu`, gli
    python3 test/nodeapi/run_node_addon_api_matrix.py --hosts both
    ```
    (Verify `node --version` is pinned `v26.5.0`; smoke repeatable multi-addon `--addon` loading via `tools/nodeapi/addons/hello_world.node` + `promise_probe.node` or `run_v10_multi_addon_probe.sh`.)
-   Expected: `check-nodeapi` **`161`** exports (`155` `napi_*`/`node_api_*` + `6` host); `19/19` `run_*_probe.sh` + `run_probe.sh` ALL PASS; `REPEATS=5` stress ALL PASS; `run_matrix.py` **`43 pass / 27 skip / 0 fail`**; `run_node_addon_api_matrix.py` **`52 pass / 61 skip / 6 fail`** (only the 6 documented PR-12 `test/object/*` V8 error-text diffs).
+   Expected: `check-nodeapi` **`162`** exports (`155` `napi_*`/`node_api_*` + `7` host); `20/20` `run_*_probe.sh` + `run_probe.sh` ALL PASS; `REPEATS=5` stress ALL PASS; `run_matrix.py` **`43 pass / 27 skip / 0 fail`**; `run_node_addon_api_matrix.py` **`52 pass / 61 skip / 6 fail`** (only the 6 documented PR-12 `test/object/*` V8 error-text diffs).
 
 8. **Step 8 — Deterministic Release Packaging (`package` & `check-package`):**
    ```sh

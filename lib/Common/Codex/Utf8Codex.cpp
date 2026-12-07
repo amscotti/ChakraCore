@@ -3,80 +3,44 @@
 // Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
+// Option D2.2 Pattern A freestanding Zig SIMD UTF-8/CESU-8/UTF-16 codec wrapper.
+//
+// Ownership & lifetime record (doc/memory-management.md section 3):
+//   - Allocation domain: None in Zig (0 heap/arena/recycler allocations, 0 syscalls).
+//     All input/output buffers are owned by C++ callers (Recycler, Arena, HeapAllocator,
+//     malloc_allocator, or stack in bin/ch and Utf8Helper.h).
+//   - Owner / transfer point: Explicit `(ptr, len)` borrow for the call duration; no
+//     pointers are retained or freed across the C ABI boundary.
+//   - Exception & failure boundary: Zig never throws C++ exceptions or aborts. On
+//     `ZIG_UTF8_ERR_INVALID` (when `doThrowOnInvalidWCHARs` is set, e.g. WasmBinaryReader),
+//     this C++ wrapper throws `utf8::InvalidWideCharException()`. On
+//     `ZIG_UTF8_ERR_DST_TOO_SMALL`, this wrapper calls `CodexAssertOrFailFast(false)`.
+//   - Invalidation / GC / reentrancy: No allocation, GC, or callback occurs inside Zig.
+//   - Thread / context rules: Pure, stateless, lock-free, TLS-free; safe on concurrent
+//     JIT/GC/background threads and standalone `ch`.
+//-------------------------------------------------------------------------------------------------------
 #include "Utf8Codex.h"
-
-#ifndef _WIN32
-#undef _Analysis_assume_
-#define _Analysis_assume_(expr)
-#endif
+#include "../../ZigCodec/utf8_codec.h"
 
 #ifdef _MSC_VER
-//=============================
-// Disabled Warnings
-//=============================
-
 #pragma warning(push)
-
 #pragma warning(disable: 4127)  // constant expression for template parameter
 #pragma warning(disable: 26451) // size-conversion/arithmetic-operation ordering
 #endif
 
 namespace utf8
 {
-    const unsigned int mAlignmentMask = 0x3;
-
-    inline bool IsAligned(LPCUTF8 pch)
-    {
-        return (reinterpret_cast<size_t>(pch) & mAlignmentMask) == 0;
-    }
-
-    inline bool IsAligned(LPCOLESTR pch)
-    {
-        return (reinterpret_cast<size_t>(pch) & mAlignmentMask) == 0;
-    }
-
-    inline bool ShouldFastPath(LPCUTF8 pb, LPCOLESTR pch)
-    {
-        return (reinterpret_cast<size_t>(pb) & mAlignmentMask) == 0 && (reinterpret_cast<size_t>(pch) & mAlignmentMask) == 0;
-    }
+    static_assert(doDefault == ZIG_UTF8_OPT_DEFAULT, "doDefault mismatch");
+    static_assert(doAllowThreeByteSurrogates == ZIG_UTF8_OPT_ALLOW_THREE_BYTE_SURROGATES, "doAllowThreeByteSurrogates mismatch");
+    static_assert(doChunkedEncoding == ZIG_UTF8_OPT_CHUNKED_ENCODING, "doChunkedEncoding mismatch");
+    static_assert(doSecondSurrogatePair == ZIG_UTF8_OPT_SECOND_SURROGATE_PAIR, "doSecondSurrogatePair mismatch");
+    static_assert(doAllowInvalidWCHARs == ZIG_UTF8_OPT_ALLOW_INVALID_WCHARS, "doAllowInvalidWCHARs mismatch");
+    static_assert(doThrowOnInvalidWCHARs == ZIG_UTF8_OPT_THROW_ON_INVALID_WCHARS, "doThrowOnInvalidWCHARs mismatch");
 
     inline size_t EncodedBytes(char16 prefix)
     {
-         CodexAssert(0 == (prefix & 0xFF00)); // prefix must really be a byte. We use char16 for as a convenience for the API.
-
-        // The number of bytes in an UTF8 encoding is determined by the 4 high-order bits of the first byte.
-        // 0xxx -> 1
-        // 10xx -> 1 (invalid)
-        // 110x -> 2
-        // 1110 -> 3
-        // 1111 -> 4
-
-        // If this value is XOR with 0xF0 and shift 3 bits to the right it can be used as an
-        // index into a 16 element 2 bit array encoded as a uint32 of n - 1 where n is the number
-        // of bits in the encoding.
-
-        // The XOR prefix bits mapped to n - 1.
-        // 1xxx -> 00 (8 - 15)
-        // 01xx -> 00 (4  - 7)
-        // 001x -> 01 (2  - 3)
-        // 0001 -> 10 (1)
-        // 0000 -> 11 (0)
-
-        // This produces the following bit sequence:
-        //  15 14 13 12 11 10 09 08 07 06 05 04 03 02 01 00
-        //  00 00 00 00 00 00 00 00 00 00 00 00 01 01 10 11
-        // which is 0x5B
-
+        CodexAssert(0 == (prefix & 0xFF00));
         return ((0x5B >> (((prefix ^ 0xF0) >> 3) & 0x1E)) & 0x03) + 1;
-    }
-
-    char16 GetUnknownCharacter(DecodeOptions options = doDefault)
-    {
-        if ((options & doThrowOnInvalidWCHARs) != 0)
-        {
-            throw InvalidWideCharException();
-        }
-        return char16(UNICODE_UNKNOWN_CHAR_MARK);
     }
 
     BOOL IsValidWideChar(char16 ch)
@@ -85,232 +49,34 @@ namespace utf8
     }
 
     _At_(ptr, _In_reads_(end - ptr) _Post_satisfies_(ptr >= _Old_(ptr) - 1 && ptr <= end))
-    inline char16 DecodeTail(char16 c1, LPCUTF8& ptr, LPCUTF8 end, DecodeOptions& options, bool *chunkEndsAtTruncatedSequence)
+    char16 DecodeTail(char16 c1, LPCUTF8& ptr, LPCUTF8 end, DecodeOptions& options, bool *chunkEndsAtTruncatedSequence)
     {
-        char16 ch = 0;
-        BYTE c2, c3, c4;
+        uint32_t opts = static_cast<uint32_t>(options);
+        ptrdiff_t advance = 0;
+        uint16_t ch = 0;
+        uint8_t truncated = 0;
+        size_t remaining = (ptr < end) ? static_cast<size_t>(end - ptr) : 0;
 
-        switch (EncodedBytes(c1))
+        zig_utf8_status_t st = zig_utf8_decode_tail(
+            reinterpret_cast<const uint8_t *>(ptr),
+            remaining,
+            static_cast<uint8_t>(c1),
+            &opts,
+            &advance,
+            &ch,
+            &truncated);
+
+        options = static_cast<DecodeOptions>(opts);
+        ptr += advance;
+        if (truncated != 0 && chunkEndsAtTruncatedSequence != nullptr)
         {
-        case 1:
-            if (c1 < 0x80) return c1;
-
-            if ((options & doSecondSurrogatePair) != 0)
-            {
-                // We're in the middle of decoding a surrogate pair from a four-byte utf8 sequence.
-                // The high word has already been returned, but without advancing ptr, which was on byte 1.
-                // ptr was then advanced externally when reading c1, which is byte 1, so ptr is now on byte 2.
-                // byte 1 must have been a continuation byte, hence will be in case 1.
-                ptr--; // back to byte 1
-                c1 = ptr[-1]; // the original first byte
-
-                // ptr is now on c2. We must also have c3 and c4, otherwise doSecondSurrogatePair won't set.
-                _Analysis_assume_(ptr + 2 < end);
-                goto LFourByte;
-            }
-
-            // 10xxxxxx (trail byte appearing in a lead byte position
-            return GetUnknownCharacter(options);
-
-        case 2:
-            // Look for an overlong utf-8 sequence.
-            if (ptr >= end)
-            {
-                if ((options & doChunkedEncoding) != 0)
-                {
-                    // The is a sequence that spans a chunk, push ptr back to the beginning of the sequence.
-                    ptr--;
-
-                    if (chunkEndsAtTruncatedSequence)
-                    {
-                        *chunkEndsAtTruncatedSequence = true;
-                    }
-                }
-                return GetUnknownCharacter(options);
-            }
-            c2 = *ptr++;
-            // 110XXXXx 10xxxxxx
-            //      UTF16       |   UTF8 1st byte  2nd byte
-            // U+0080..U+07FF   |    C2..DF         80..BF
-            if (
-                    InRange(c1, 0xC2, 0xDF)
-                    && InRange(c2, 0x80, 0xBF)
-                )
-            {
-                ch |= WCHAR(c1 & 0x1f) << 6;     // 0x0080 - 0x07ff
-                ch |= WCHAR(c2 & 0x3f);
-                if (!IsValidWideChar(ch) && ((options & doAllowInvalidWCHARs) == 0))
-                {
-                    ch = GetUnknownCharacter(options);
-                }
-            }
-            else
-            {
-                ptr--;
-                ch = GetUnknownCharacter(options);
-            }
-            break;
-
-        case 3:
-            // 1110XXXX 10Xxxxxx 10xxxxxx
-            // Look for overlong utf-8 sequence.
-            if (ptr + 1 >= end)
-            {
-                if ((options & doChunkedEncoding) != 0)
-                {
-                    // The is a sequence that spans a chunk, push ptr back to the beginning of the sequence.
-                    ptr--;
-
-                    if (chunkEndsAtTruncatedSequence)
-                    {
-                        *chunkEndsAtTruncatedSequence = true;
-                    }
-                }
-
-                return GetUnknownCharacter(options);
-            }
-
-            //      UTF16       |   UTF8 1st byte  2nd byte 3rd byte
-            // U+0800..U+0FFF   |    E0             A0..BF   80..BF
-            // U+1000..U+CFFF   |    E1..EC         80..BF   80..BF
-            // U+D000..U+D7FF   |    ED             80..9F   80..BF
-            // U+E000..U+FFFF   |    EE..EF         80..BF   80..BF
-            c2 = ptr[0];
-            c3 = ptr[1];
-            if (
-                // any following be true
-                    (c1 == 0xE0
-                    && InRange(c2, 0xA0, 0xBF)
-                    && InRange(c3, 0x80, 0xBF))
-                    ||
-                    (InRange(c1, 0xE1, 0xEC)
-                    && InRange(c2, 0x80, 0xBF)
-                    && InRange(c3, 0x80, 0xBF))
-                    ||
-                    (c1 == 0xED
-                    && InRange(c2, 0x80, 0x9F)
-                    && InRange(c3, 0x80, 0xBF))
-                    ||
-                    (InRange(c1, 0xEE, 0xEF)
-                    && InRange(c2, 0x80, 0xBF)
-                    && InRange(c3, 0x80, 0xBF))
-                    ||
-                    (((options & doAllowThreeByteSurrogates) != 0)
-                    &&
-                    c1 == 0xED
-                    && InRange(c2, 0x80, 0xBF)
-                    && InRange(c3, 0x80, 0xBF)
-                    )
-                )
-            {
-                ch  = WCHAR(c1 & 0x0f) << 12;    // 0x0800 - 0xffff
-                ch |= WCHAR(c2 & 0x3f) << 6;     // 0x0080 - 0x07ff
-                ch |= WCHAR(c3 & 0x3f);
-                if (!IsValidWideChar(ch) && ((options & (doAllowThreeByteSurrogates | doAllowInvalidWCHARs)) == 0))
-                {
-                    ch = GetUnknownCharacter(options);
-                }
-                ptr += 2;
-            }
-            else
-            {
-                ch = GetUnknownCharacter(options);
-                // Windows OS 1713952. Only drop the illegal leading byte
-                // Retry next byte.
-                // ptr is already advanced.
-            }
-            break;
-
-        case 4:
-LFourByte:
-            // 11110XXX 10XXxxxx 10xxxxxx 10xxxxxx or 11111xxx ....
-            // NOTE: 11111xxx is not supported
-            if (ptr + 2 >= end)
-            {
-                if ((options & doChunkedEncoding) != 0)
-                {
-                    // The is a sequence that spans a chunk, push ptr back to the beginning of the sequence.
-                    ptr--;
-
-                    if (chunkEndsAtTruncatedSequence)
-                    {
-                        *chunkEndsAtTruncatedSequence = true;
-                    }
-                }
-
-                ch = GetUnknownCharacter(options);
-                break;
-            }
-
-            c2 = ptr[0];
-            c3 = ptr[1];
-            c4 = ptr[2];
-
-            //      UTF16         |   UTF8 1st byte  2nd byte 3rd byte 4th byte
-            // U+10000..U+3FFFF   |    F0             90..BF   80..BF   80..BF
-            // U+40000..U+FFFFF   |    F1..F3         80..BF   80..BF   80..BF
-            // U+100000..U+10FFFF |    F4             80..8F   80..BF   80..BF
-            if (! // NOT Unicode well-formed byte sequences
-                    (
-                    // any following be true
-                        (c1 == 0xF0
-                        && InRange(c2, 0x90,0xBF)
-                        && InRange(c3, 0x80,0xBF)
-                        && InRange(c4, 0x80,0xBF))
-                    ||
-                        (InRange(c1, 0xF1, 0xF3)
-                        && InRange(c2, 0x80,0xBF)
-                        && InRange(c3, 0x80,0xBF)
-                        && InRange(c4, 0x80,0xBF))
-                    ||
-                        (c1 == 0xF4
-                        && InRange(c2, 0x80,0x8F)
-                        && InRange(c3, 0x80,0xBF)
-                        && InRange(c4, 0x80,0xBF))
-                    )
-                )
-            {
-                // Windows OS 1713952. Only drop the illegal leading byte.
-                // Retry next byte.
-                // ptr is already advanced 1.
-                ch = GetUnknownCharacter(options);
-                break;
-            }
-
-            if ((options & doSecondSurrogatePair) == 0)
-            {
-                // Decode high 10 bits of utf-8 20 bit char
-                ch  = WCHAR(c1 & 0x07) << 2;
-                ch |= WCHAR(c2 & 0x30) >> 4;
-                ch  = (ch - 1) << 6;             // ch == 0000 00ww ww00 0000
-                ch |= WCHAR(c2 & 0x0f) << 2;     // ch == 0000 00ww wwzz zz00
-                ch |= WCHAR(c3 & 0x30) >> 4;     // ch == 0000 00ww wwzz zzyy
-                // Encode first word of utf-16 surrogate pair
-                ch += 0xD800;
-                // Remember next call must return second word
-                options = (DecodeOptions)(options | doSecondSurrogatePair);
-                // Leave ptr on byte 1, this way:
-                //  - callers who test that ptr has been advanced by utf8::Decode will see progress for
-                //    both words of the surrogate pair.
-                //  - callers who calculate the number of multi-unit chars by subtracting after from before ptr
-                //    will accumulate 0 for first word and 2 for second, thus utf8 chars equals 2 utf16 chars + 2
-                //    multi-unit chars, as it should be.
-            }
-            else
-            {
-                // Decode low 10 bits of utf-8 20 bit char
-                ch = WCHAR(c3 & 0x0f) << 6;     // ch == 0000 00yy yy00 0000
-                ch |= WCHAR(c4 & 0x3f);          // ch == 0000 00yy yyxx xxxx
-                // Encode second word of utf-16 surrogate pair
-                ch += 0xDC00;
-                // We're done with this char
-                options = (DecodeOptions)(options & ~doSecondSurrogatePair);
-                ptr += 3; // remember, got here by subtracting one from ptr in case 1, so effective increment is 2
-            }
-            break;
+            *chunkEndsAtTruncatedSequence = true;
         }
-
-        return ch;
+        if (st == ZIG_UTF8_ERR_INVALID)
+        {
+            throw InvalidWideCharException();
+        }
+        return static_cast<char16>(ch);
     }
 
     LPCUTF8 NextCharFull(LPCUTF8 ptr)
@@ -334,56 +100,44 @@ LFourByte:
         else
             return ptr;
     }
-    
+
     _Use_decl_annotations_
     size_t DecodeUnitsInto(char16 *buffer, LPCUTF8& pbUtf8, LPCUTF8 pbEnd, DecodeOptions options, bool *chunkEndsAtTruncatedSequence)
     {
-        DecodeOptions localOptions = options;
-
-        if (chunkEndsAtTruncatedSequence)
+        if (chunkEndsAtTruncatedSequence != nullptr)
         {
             *chunkEndsAtTruncatedSequence = false;
         }
-
-        LPCUTF8 p = pbUtf8;
-        char16 *dest = buffer;
-
-        if (!ShouldFastPath(p, dest)) goto LSlowPath;
-
-LFastPath:
-        while (p + 3 < pbEnd)
+        if (pbUtf8 >= pbEnd)
         {
-            unsigned bytes = *(unsigned *)p;
-            if ((bytes & 0x80808080) != 0) goto LSlowPath;
-            ((uint32 *)dest)[0] = (char16(bytes) & 0x00FF) | ((char16(bytes) & 0xFF00) << 8);
-            ((uint32 *)dest)[1] = (char16(bytes >> 16) & 0x00FF) | ((char16(bytes >> 16) & 0xFF00) << 8);
-            p += 4;
-            dest += 4;
+            return 0;
         }
 
-LSlowPath:
-        while (p < pbEnd)
+        size_t srcLen = static_cast<size_t>(pbEnd - pbUtf8);
+        size_t consumed = 0;
+        size_t written = 0;
+        uint8_t truncated = 0;
+        zig_utf8_status_t st = zig_utf8_decode_units(
+            reinterpret_cast<uint16_t *>(buffer),
+            srcLen,
+            reinterpret_cast<const uint8_t *>(pbUtf8),
+            srcLen,
+            static_cast<uint32_t>(options),
+            &consumed,
+            &written,
+            &truncated);
+
+        if (st == ZIG_UTF8_ERR_INVALID)
         {
-            LPCUTF8 s = p;
-            char16 chDest = Decode(p, pbEnd, localOptions, chunkEndsAtTruncatedSequence);
-
-            if (s < p)
-            {
-                // We decoded the character, store it
-                *dest++ = chDest;
-            }
-            else
-            {
-                // Nothing was converted. This might happen at the end of a buffer with doChunkedEncoding.
-                break;
-            }
-
-            if (ShouldFastPath(p, dest)) goto LFastPath;
+            throw InvalidWideCharException();
         }
-
-        pbUtf8 = p;
-
-        return dest - buffer;
+        CodexAssertOrFailFast(st == ZIG_UTF8_OK);
+        pbUtf8 += consumed;
+        if (chunkEndsAtTruncatedSequence != nullptr)
+        {
+            *chunkEndsAtTruncatedSequence = (truncated != 0);
+        }
+        return written;
     }
 
     _Use_decl_annotations_
@@ -400,80 +154,25 @@ LSlowPath:
         return DecodeUnitsIntoAndNullTerminate(buffer, pbUtf8, pbEnd, options, chunkEndsAtTruncatedSequence);
     }
 
-    bool CharsAreEqual(LPCOLESTR pch, LPCUTF8 bch, LPCUTF8 end, DecodeOptions options)
+    bool CharsAreEqual(LPCOLESTR pch, size_t cch, LPCUTF8 bch, LPCUTF8 end, DecodeOptions options)
     {
-        DecodeOptions localOptions = options;
-        while (bch < end)
+        if (bch >= end)
         {
-            if (*pch++ != utf8::Decode(bch, end, localOptions))
-            {
-                return false;
-            }
+            return cch == 0;
         }
-        return true;
-    }
-
-    template <Utf8EncodingKind encoding, bool countBytesOnly = false>
-    __range(0, cbDest)
-    size_t EncodeIntoImpl(
-        _When_(!countBytesOnly, _Out_writes_(cbDest)) utf8char_t *destBuffer,
-        __range(0, cchSource * 3) size_t cbDest,
-        _In_reads_(cchSource) const char16 *source,
-        __range(0, INT_MAX) charcount_t cchSource)
-    {
-        charcount_t cch = cchSource; // SAL analysis gets confused by EncodeTrueUtf8's dest buffer requirement unless we alias cchSource with a local
-        LPUTF8 const base = (destBuffer != nullptr) ? destBuffer : (LPUTF8)(uintptr_t)1024;
-        LPUTF8 dest = base;
-        utf8char_t *bufferEnd = (destBuffer != nullptr) ? &destBuffer[cbDest] : nullptr;
-
-        CodexAssertOrFailFast(countBytesOnly || dest <= bufferEnd);
-
-        if (!ShouldFastPath(dest, source)) goto LSlowPath;
-
-LFastPath:
-        while (cch >= 4)
+        uint8_t equal = 0;
+        zig_utf8_status_t st = zig_utf8_chars_are_equal(
+            reinterpret_cast<const uint16_t *>(pch),
+            cch,
+            reinterpret_cast<const uint8_t *>(bch),
+            static_cast<size_t>(end - bch),
+            static_cast<uint32_t>(options),
+            &equal);
+        if (st == ZIG_UTF8_ERR_INVALID)
         {
-            uint32 first = ((const uint32 *)source)[0];
-            if ( (first & 0xFF80FF80) != 0) goto LSlowPath;
-            uint32 second = ((const uint32 *)source)[1];
-            if ( (second & 0xFF80FF80) != 0) goto LSlowPath;
-
-            if (!countBytesOnly)
-            {
-                CodexAssertOrFailFast(dest + 4 <= bufferEnd);
-                *(uint32 *)dest = (first & 0x0000007F) | ((first & 0x007F0000) >> 8) | ((second & 0x0000007f) << 16) | ((second & 0x007F0000) << 8);
-            }
-            if (dest != nullptr)
-            {
-                dest += 4;
-            }
-            source += 4;
-            cch -= 4;
+            throw InvalidWideCharException();
         }
-
-LSlowPath:
-        if (encoding == Utf8EncodingKind::Cesu8)
-        {
-            while (cch-- > 0)
-            {
-                dest = Encode<countBytesOnly>(*source++, dest, bufferEnd);
-                if (ShouldFastPath(dest, source)) goto LFastPath;
-            }
-        }
-        else
-        {
-            while (cch-- > 0)
-            {
-                // We increment the source pointer here since at least one utf16 code unit is read here
-                // If the code unit turns out to be the high surrogate in a surrogate pair, then
-                // EncodeTrueUtf8 will consume the low surrogate code unit too by decrementing cch
-                // and incrementing source
-                dest = EncodeTrueUtf8<countBytesOnly>(*source++, &source, &cch, dest, bufferEnd);
-                if (ShouldFastPath(dest, source)) goto LFastPath;
-            }
-        }
-
-        return dest - base;
+        return equal != 0;
     }
 
     template <Utf8EncodingKind encoding>
@@ -484,7 +183,17 @@ LSlowPath:
         _In_reads_(cchSource) const char16 *source,
         __range(0, INT_MAX) charcount_t cchSource)
     {
-        return EncodeIntoImpl<encoding>(dest, cbDest, source, cchSource);
+        constexpr uint8_t kind = (encoding == Utf8EncodingKind::TrueUtf8) ? ZIG_UTF8_KIND_TRUE_UTF8 : ZIG_UTF8_KIND_CESU8;
+        size_t written = 0;
+        zig_utf8_status_t st = zig_utf8_encode(
+            reinterpret_cast<uint8_t *>(dest),
+            cbDest,
+            reinterpret_cast<const uint16_t *>(source),
+            static_cast<size_t>(cchSource),
+            kind,
+            &written);
+        CodexAssertOrFailFast(st == ZIG_UTF8_OK);
+        return written;
     }
 
     template <Utf8EncodingKind encoding>
@@ -495,8 +204,9 @@ LSlowPath:
         _In_reads_(cchSource) const char16 *source,
         __range(0, INT_MAX) charcount_t cchSource)
     {
+        CodexAssertOrFailFast(cbDest >= 1);
         size_t destWriteMaxBytes = cbDest - 1; // leave room for null terminator
-        size_t result = EncodeIntoImpl<encoding>(dest, destWriteMaxBytes, source, cchSource);
+        size_t result = EncodeInto<encoding>(dest, destWriteMaxBytes, source, cchSource);
         dest[result] = 0;
         return result;
     }
@@ -537,7 +247,10 @@ LSlowPath:
     __range(0, cch * 3)
     size_t CountTrueUtf8(__in_ecount(cch) const char16 *source, charcount_t cch)
     {
-        return EncodeIntoImpl<Utf8EncodingKind::TrueUtf8, true /*count only*/>(nullptr, 0, source, cch);
+        return zig_utf8_encode_measure(
+            reinterpret_cast<const uint16_t *>(source),
+            static_cast<size_t>(cch),
+            ZIG_UTF8_KIND_TRUE_UTF8);
     }
 
     // Convert the character index into a byte index.
@@ -548,77 +261,38 @@ LSlowPath:
 
     size_t CharacterIndexToByteIndex(__in_ecount(cbLength) LPCUTF8 pch, size_t cbLength, const charcount_t cchIndex, size_t cbStartIndex, charcount_t cchStartIndex, DecodeOptions options)
     {
-        DecodeOptions localOptions = options;
-        LPCUTF8 pchCurrent = pch + cbStartIndex;
-        LPCUTF8 pchEnd = pch + cbLength;
-        LPCUTF8 pchEndMinus4 = pch + (cbLength - 4);
-        charcount_t i = cchIndex - cchStartIndex;
-
-        // Avoid using a reinterpret_cast to start a misaligned read.
-        if (!IsAligned(pchCurrent)) goto LSlowPath;
-LFastPath:
-        // Skip 4 bytes at a time.
-        while (pchCurrent < pchEndMinus4 && i > 4)
+        if (cbStartIndex >= cbLength)
         {
-            uint32 ch4 = *reinterpret_cast<const uint32 *>(pchCurrent);
-            if ((ch4 & 0x80808080) == 0)
-            {
-                pchCurrent += 4;
-                i -= 4;
-            }
-            else break;
+            return cbLength;
         }
-
-LSlowPath:
-        while (pchCurrent < pchEnd && i > 0)
+        size_t relBytes = 0;
+        zig_utf8_status_t st = zig_utf8_char_index_to_byte_index(
+            reinterpret_cast<const uint8_t *>(pch + cbStartIndex),
+            cbLength - cbStartIndex,
+            static_cast<size_t>(cchIndex - cchStartIndex),
+            static_cast<uint32_t>(options),
+            &relBytes);
+        if (st == ZIG_UTF8_ERR_INVALID)
         {
-            Decode(pchCurrent, pchEnd, localOptions);
-            i--;
-
-            // Try to return to the fast path avoiding misaligned reads.
-            if (i > 4 && IsAligned(pchCurrent)) goto LFastPath;
+            throw InvalidWideCharException();
         }
-        return i > 0 ? cbLength : pchCurrent - pch;
+        return cbStartIndex + relBytes;
     }
 
     // Convert byte index into character index
     charcount_t ByteIndexIntoCharacterIndex(__in_ecount(cbIndex) LPCUTF8 pch, size_t cbIndex, DecodeOptions options)
     {
-        DecodeOptions localOptions = options;
-        LPCUTF8 pchCurrent = pch;
-        LPCUTF8 pchEnd = pch + cbIndex;
-        LPCUTF8 pchEndMinus4 = pch + (cbIndex - 4);
-        charcount_t i = 0;
-
-        // Avoid using a reinterpret_cast to start a misaligned read.
-        if (!IsAligned(pchCurrent)) goto LSlowPath;
-
-LFastPath:
-        // Skip 4 bytes at a time.
-        while (pchCurrent < pchEndMinus4)
+        size_t chars = 0;
+        zig_utf8_status_t st = zig_utf8_byte_index_to_char_index(
+            reinterpret_cast<const uint8_t *>(pch),
+            cbIndex,
+            static_cast<uint32_t>(options),
+            &chars);
+        if (st == ZIG_UTF8_ERR_INVALID)
         {
-            uint32 ch4 = *reinterpret_cast<const uint32 *>(pchCurrent);
-            if ((ch4 & 0x80808080) == 0)
-            {
-                pchCurrent += 4;
-                i += 4;
-            }
-            else break;
+            throw InvalidWideCharException();
         }
-
-LSlowPath:
-        while (pchCurrent < pchEnd)
-        {
-            LPCUTF8 s = pchCurrent;
-            Decode(pchCurrent, pchEnd, localOptions);
-            if (s == pchCurrent) break;
-            i++;
-
-            // Try to return to the fast path avoiding misaligned reads.
-            if (IsAligned(pchCurrent)) goto LFastPath;
-        }
-
-        return i;
+        return static_cast<charcount_t>(chars);
     }
 
 } // namespace utf8

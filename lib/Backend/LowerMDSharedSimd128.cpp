@@ -391,6 +391,10 @@ IR::Instr* LowererMD::Simd128LowerUnMappedInstruction(IR::Instr *instr)
 
     case Js::OpCode::Simd128_Min_F4:
     case Js::OpCode::Simd128_Max_F4:
+        if (m_func->GetJITFunctionBody()->IsWasmFunction())
+        {
+            return EmitWasmSimdBinaryHelper(instr);
+        }
         return Simd128LowerMinMax_F4(instr);
 
     case Js::OpCode::Simd128_AnyTrue_B2:
@@ -2771,8 +2775,21 @@ IR::Instr* LowererMD::Simd128AsmJsLowerLoadElem(IR::Instr *instr)
     // Type-specialized.
     Assert(dst->IsSimd128() && src1->IsSimd128() && src2->GetType() == TyUint32);
 
+    IR::IndirOpnd * indirOpnd = src1->AsIndirOpnd();
     IR::Instr * done;
-    if (indexOpnd ||  (((uint32)src1->AsIndirOpnd()->GetOffset() + dataWidth) > 0x1000000 /* 16 MB */))
+    if (m_func->GetJITFunctionBody()->IsWasmFunction())
+    {
+        const uint32 offset = (uint32)indirOpnd->GetOffset();
+        Assert(dataWidth == indirOpnd->GetSize());
+        if (((int64)dataWidth + (int64)offset) >= Js::ArrayBuffer::MaxArrayBufferLength)
+        {
+            m_lowerer->GenerateRuntimeError(instr, WASMERR_ArrayIndexOutOfRange, IR::HelperOp_WebAssemblyRuntimeError);
+            instr->Remove();
+            return instrPrev;
+        }
+        done = m_lowerer->LowerWasmArrayBoundsCheck(instr, src1);
+    }
+    else if (indexOpnd || (((uint64)(uint32)indirOpnd->GetOffset() + dataWidth) > 0x1000000 /* 16 MB */))
     {
         uint32 bpe = Simd128GetTypedArrBytesPerElem(arrType);
         // bound check and helper
@@ -2786,7 +2803,7 @@ IR::Instr* LowererMD::Simd128AsmJsLowerLoadElem(IR::Instr *instr)
         // Case (1) requires static bound check. Case (2) means we are always in bound.
 
         // this can happen in cases where globopt props a constant access which was not known at bytecodegen time or when heap is non-constant
-        if (src2->IsIntConstOpnd() && ((uint32)src1->AsIndirOpnd()->GetOffset() + dataWidth > src2->AsIntConstOpnd()->AsUint32()))
+        if (src2->IsIntConstOpnd() && (((uint64)(uint32)indirOpnd->GetOffset() + dataWidth) > src2->AsIntConstOpnd()->AsUint32()))
         {
             m_lowerer->GenerateRuntimeError(instr, JSERR_ArgumentOutOfRange, IR::HelperOp_RuntimeRangeError);
             instr->Remove();
@@ -2846,6 +2863,10 @@ LowererMD::Simd128ConvertToLoad(IR::Opnd *dst, IR::Opnd *src, uint8 dataWidth, I
     case 16:
         // MOVUPS dst, src1([arrayBuffer + indexOpnd])
         newInstr = IR::Instr::New(LowererMDArch::GetAssignOp(src->GetType()), dst, src, instr->m_func);
+        if (m_func->GetJITFunctionBody()->UsesWAsmJsFastVirtualBuffer())
+        {
+            newInstr->hasSideEffects = true;
+        }
         instr->InsertBefore(newInstr);
         Legalize(newInstr);
         break;
@@ -2928,9 +2949,22 @@ LowererMD::Simd128AsmJsLowerStoreElem(IR::Instr *instr)
     // Type-specialized.
     Assert(dst->IsSimd128() && src1->IsSimd128() && src2->GetType() == TyUint32);
 
+    IR::IndirOpnd * indirOpnd = dst->AsIndirOpnd();
     IR::Instr * done;
 
-    if (indexOpnd || ((uint32)dst->AsIndirOpnd()->GetOffset() + dataWidth > 0x1000000))
+    if (m_func->GetJITFunctionBody()->IsWasmFunction())
+    {
+        const uint32 offset = (uint32)indirOpnd->GetOffset();
+        Assert(dataWidth == indirOpnd->GetSize());
+        if (((int64)dataWidth + (int64)offset) >= Js::ArrayBuffer::MaxArrayBufferLength)
+        {
+            m_lowerer->GenerateRuntimeError(instr, WASMERR_ArrayIndexOutOfRange, IR::HelperOp_WebAssemblyRuntimeError);
+            instr->Remove();
+            return instrPrev;
+        }
+        done = m_lowerer->LowerWasmArrayBoundsCheck(instr, dst);
+    }
+    else if (indexOpnd || (((uint64)(uint32)indirOpnd->GetOffset() + dataWidth) > 0x1000000))
     {
         // CMP indexOpnd, src2(arrSize)
         // JA $helper
@@ -2947,7 +2981,7 @@ LowererMD::Simd128AsmJsLowerStoreElem(IR::Instr *instr)
     else
     {
         // we might have a constant index if globopt propped a constant store. we can ahead of time check if it is in-bounds
-        if (src2->IsIntConstOpnd() && ((uint32)dst->AsIndirOpnd()->GetOffset() + dataWidth > src2->AsIntConstOpnd()->AsUint32()))
+        if (src2->IsIntConstOpnd() && (((uint64)(uint32)indirOpnd->GetOffset() + dataWidth) > src2->AsIntConstOpnd()->AsUint32()))
         {
             m_lowerer->GenerateRuntimeError(instr, JSERR_ArgumentOutOfRange, IR::HelperOp_RuntimeRangeError);
             instr->Remove();

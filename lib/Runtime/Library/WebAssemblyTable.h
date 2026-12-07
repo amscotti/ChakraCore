@@ -46,7 +46,7 @@ namespace Js
             static FunctionInfo Set;
         };
         WebAssemblyTable(
-            Field(Var) * values, uint32 currentLength, uint32 initialLength, uint32 maxLength, Wasm::WasmTypes::WasmType elementType, DynamicType * type);
+            Field(Var) * values, uint32 currentLength, uint32 initialLength, uint32 maxLength, bool hasMaximum, Wasm::WasmTypes::WasmType elementType, DynamicType * type);
         static Var NewInstance(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryGetterLength(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryGrow(RecyclableObject* function, CallInfo callInfo, ...);
@@ -56,6 +56,7 @@ namespace Js
         static WebAssemblyTable * Create(
             uint32 initial,
             uint32 maximum,
+            bool hasMaximum,
             ScriptContext * scriptContext,
             Wasm::WasmTypes::WasmType elementType = Wasm::WasmTypes::FuncRef,
             Var initVal = nullptr);
@@ -63,6 +64,7 @@ namespace Js
         uint32 GetCurrentLength() const;
         uint32 GetInitialLength() const;
         uint32 GetMaximumLength() const;
+        bool HasMaximum() const { return m_hasMaximum; }
         Wasm::WasmTypes::WasmType GetElementType() const { return m_elementType; }
 
         void DirectSetValue(uint index, Var val);
@@ -77,6 +79,7 @@ namespace Js
     private:
         Field(uint32) m_initialLength;
         Field(uint32) m_maxLength;
+        Field(bool) m_hasMaximum;
         Field(Wasm::WasmTypes::WasmType) m_elementType;
 
         Field(uint32) m_currentLength;

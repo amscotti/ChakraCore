@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <thread>
 #include <vector>
 
 #define JSRT_AC_CHECK(cond, msg)                                              \
@@ -310,30 +311,33 @@ namespace JsrtAsyncContextTests
         JSRT_AC_CHECK_EC(JsStrictEquals(data, undef, &eq));
         JSRT_AC_CHECK(eq, "clearing with undefined must yield undefined");
 
-        // Multi-context isolation within same runtime.
+        // Per-runtime (cross-context) CPED propagation within same runtime (marshaled on read).
         JSRT_AC_CHECK_EC(JsSetContinuationPreservedEmbedderData(obj1));
         JSRT_AC_CHECK_EC(JsSetCurrentContext(ctx2));
-        JsValueRef undef2 = JS_INVALID_REFERENCE;
-        JSRT_AC_CHECK_EC(JsGetUndefinedValue(&undef2));
         JSRT_AC_CHECK_EC(JsGetContinuationPreservedEmbedderData(&data));
-        JSRT_AC_CHECK_EC(JsStrictEquals(data, undef2, &eq));
-        JSRT_AC_CHECK(eq, "ctx2 slot must be isolated from ctx1");
+        JSRT_AC_CHECK_EC(JsStrictEquals(data, obj1, &eq));
+        JSRT_AC_CHECK(eq, "ctx2 must observe runtime CPED (marshaled obj1) from ctx1");
 
         JsValueRef obj2 = JS_INVALID_REFERENCE;
         JSRT_AC_CHECK_EC(JsCreateObject(&obj2));
         JSRT_AC_CHECK_EC(JsSetContinuationPreservedEmbedderData(obj2));
         JSRT_AC_CHECK_EC(JsSetCurrentContext(ctx1));
         JSRT_AC_CHECK_EC(JsGetContinuationPreservedEmbedderData(&data));
-        JSRT_AC_CHECK_EC(JsStrictEquals(data, obj1, &eq));
-        JSRT_AC_CHECK(eq, "ctx1 slot must remain obj1 after ctx2 mutation");
+        JSRT_AC_CHECK_EC(JsStrictEquals(data, obj2, &eq));
+        JSRT_AC_CHECK(eq, "ctx1 must observe updated runtime CPED (marshaled obj2) from ctx2");
 
-        // Cross-runtime value rejection.
+        // Cross-runtime isolation and foreign-runtime value rejection.
         JsRuntimeHandle rt2 = JS_INVALID_RUNTIME_HANDLE;
         JsContextRef foreignCtx = JS_INVALID_REFERENCE;
         JsValueRef foreignObj = JS_INVALID_REFERENCE;
         JSRT_AC_CHECK_EC(JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &rt2));
         JSRT_AC_CHECK_EC(JsCreateContext(rt2, &foreignCtx));
         JSRT_AC_CHECK_EC(JsSetCurrentContext(foreignCtx));
+        JsValueRef foreignUndef = JS_INVALID_REFERENCE;
+        JSRT_AC_CHECK_EC(JsGetUndefinedValue(&foreignUndef));
+        JSRT_AC_CHECK_EC(JsGetContinuationPreservedEmbedderData(&data));
+        JSRT_AC_CHECK_EC(JsStrictEquals(data, foreignUndef, &eq));
+        JSRT_AC_CHECK(eq, "separate runtime rt2 CPED slot must be isolated from rt1");
         JSRT_AC_CHECK_EC(JsCreateObject(&foreignObj));
         JSRT_AC_CHECK_EC(JsAddRef(foreignObj, nullptr));
 
@@ -341,7 +345,7 @@ namespace JsrtAsyncContextTests
         JSRT_AC_CHECK(JsSetContinuationPreservedEmbedderData(foreignObj) == JsErrorWrongRuntime,
             "foreign runtime object must be rejected with JsErrorWrongRuntime");
         JSRT_AC_CHECK_EC(JsGetContinuationPreservedEmbedderData(&data));
-        JSRT_AC_CHECK_EC(JsStrictEquals(data, obj1, &eq));
+        JSRT_AC_CHECK_EC(JsStrictEquals(data, obj2, &eq));
         JSRT_AC_CHECK(eq, "failed cross-runtime set must not overwrite slot");
 
         JSRT_AC_CHECK_EC(JsSetCurrentContext(foreignCtx));
@@ -698,6 +702,10 @@ namespace JsrtAsyncContextTests
         tracker->finalizeCount++;
     }
 
+    static void CHAKRA_CALLBACK NoopFinalizer(void*)
+    {
+    }
+
 #if defined(__clang__) || defined(__GNUC__)
     __attribute__((noinline))
 #endif
@@ -705,11 +713,12 @@ namespace JsrtAsyncContextTests
         GcStoreTracker* tracker,
         JsWeakRef* outWeakRef)
     {
-        // Advance allocator past page slot 0 so stale stack slots cannot pin our store.
+        // Advance same SmallFinalizableHeapBlock bucket past page slot 0 so stale
+        // stack slots cannot conservatively pin storeObj.
         for (int i = 0; i < 8; i++)
         {
             JsValueRef filler = JS_INVALID_REFERENCE;
-            JSRT_AC_CHECK_EC(JsCreateObject(&filler));
+            JSRT_AC_CHECK_EC(JsCreateExternalObject(nullptr, NoopFinalizer, &filler));
         }
 
         JsValueRef storeObj = JS_INVALID_REFERENCE;
@@ -743,7 +752,7 @@ namespace JsrtAsyncContextTests
         for (int i = 0; i < 8; i++)
         {
             JsValueRef filler = JS_INVALID_REFERENCE;
-            JSRT_AC_CHECK_EC(JsCreateObject(&filler));
+            JSRT_AC_CHECK_EC(JsCreateExternalObject(nullptr, NoopFinalizer, &filler));
         }
         JsValueRef storeObj = JS_INVALID_REFERENCE;
         JSRT_AC_CHECK_EC(JsCreateExternalObject(tracker, GcStoreFinalizer, &storeObj));
@@ -762,7 +771,7 @@ namespace JsrtAsyncContextTests
         for (int i = 0; i < 8; i++)
         {
             JsValueRef filler = JS_INVALID_REFERENCE;
-            JSRT_AC_CHECK_EC(JsCreateObject(&filler));
+            JSRT_AC_CHECK_EC(JsCreateExternalObject(nullptr, NoopFinalizer, &filler));
         }
         JsValueRef storeObj = JS_INVALID_REFERENCE;
         JSRT_AC_CHECK_EC(JsCreateExternalObject(tracker, GcStoreFinalizer, &storeObj));
@@ -786,16 +795,48 @@ namespace JsrtAsyncContextTests
         return 0;
     }
 
-    static int TestGcRetentionAndNoLeakStress()
+    static int TestGcRetentionAndNoLeakStressImpl()
     {
-        JsRuntimeHandle rt = JS_INVALID_RUNTIME_HANDLE;
+        // Declare trackers BEFORE CleanupGuard so ~CleanupGuard disposes rt
+        // (and runs any pending GcStoreFinalizers) BEFORE trackers leave scope
+        // even on early failure returns!
+        GcStoreTracker reactionTracker = { 0xC0FFEE42U, 0 };
+        GcStoreTracker slotTracker = { 0xC0FFEE42U, 0 };
+        GcStoreTracker thenableTracker = { 0xC0FFEE42U, 0 };
+
+        struct GcRuntimeGuard
+        {
+            JsRuntimeHandle rt = JS_INVALID_RUNTIME_HANDLE;
+            MicrotaskQueue queue;
+            bool hasContext = false;
+            bool hasCallback = false;
+            ~GcRuntimeGuard()
+            {
+                if (hasCallback && hasContext)
+                {
+                    (void)JsSetPromiseContinuationCallback(nullptr, nullptr);
+                }
+                if (hasContext)
+                {
+                    ClearMicrotasks(&queue);
+                    (void)JsSetCurrentContext(JS_INVALID_REFERENCE);
+                }
+                if (rt != JS_INVALID_RUNTIME_HANDLE)
+                {
+                    (void)JsDisposeRuntime(rt);
+                }
+            }
+        } guard;
+
         JsContextRef ctx = JS_INVALID_REFERENCE;
-        JSRT_AC_CHECK_EC(JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &rt));
+        JSRT_AC_CHECK_EC(JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &guard.rt));
+        JsRuntimeHandle rt = guard.rt;
         JSRT_AC_CHECK_EC(JsCreateContext(rt, &ctx));
         JSRT_AC_CHECK_EC(JsSetCurrentContext(ctx));
+        guard.hasContext = true;
 
-        MicrotaskQueue queue;
-        JSRT_AC_CHECK_EC(JsSetPromiseContinuationCallback(EnqueueMicrotask, &queue));
+        JSRT_AC_CHECK_EC(JsSetPromiseContinuationCallback(EnqueueMicrotask, &guard.queue));
+        guard.hasCallback = true;
         JSRT_AC_CHECK(InstallAsyncContextHelpers() == 0, "InstallAsyncContextHelpers failed");
 
         // Part A: Pending reaction solely roots the store object across multiple GCs,
@@ -805,7 +846,6 @@ namespace JsrtAsyncContextTests
             "var __gcPromise = new Promise(function(r) { __gcResolve = r; });\n"
             "var __gcObserved = 'UNSET';") == 0, "gc promise setup failed");
 
-        GcStoreTracker reactionTracker = { 0xC0FFEE42U, 0 };
         JsWeakRef reactionWeak = JS_INVALID_REFERENCE;
         JSRT_AC_CHECK(CreateStoreAndAttachPendingReaction(&reactionTracker, &reactionWeak) == 0,
             "CreateStoreAndAttachPendingReaction failed");
@@ -836,7 +876,7 @@ namespace JsrtAsyncContextTests
         weakVal = JS_INVALID_REFERENCE;
 
         // Drain microtask and verify the live store was restored!
-        JSRT_AC_CHECK(DrainMicrotasks(&queue) == 0, "drain gc reaction failed");
+        JSRT_AC_CHECK(DrainMicrotasks(&guard.queue) == 0, "drain gc reaction failed");
         std::string observed;
         JSRT_AC_CHECK(GetGlobalString("__gcObserved", &observed) == 0, "read __gcObserved");
         JSRT_AC_CHECK(observed == "gc-alive-store", "reaction did not observe live store after GC");
@@ -851,9 +891,8 @@ namespace JsrtAsyncContextTests
         JSRT_AC_CHECK(weakVal == JS_INVALID_REFERENCE, "store leaked after reaction settled and drained");
         JSRT_AC_CHECK(reactionTracker.finalizeCount == 1, "store finalizer must run exactly once after drain");
 
-        // Part B: ScriptContext slot itself roots an otherwise-unreferenced object across GC,
+        // Part B: ThreadContext slot itself roots an otherwise-unreferenced object across GC,
         // and releases it once cleared.
-        GcStoreTracker slotTracker = { 0xC0FFEE42U, 0 };
         JsWeakRef slotWeak = JS_INVALID_REFERENCE;
         JSRT_AC_CHECK(CreateStoreInSlotOnly(&slotTracker, &slotWeak) == 0, "CreateStoreInSlotOnly failed");
         ScrubStack();
@@ -862,7 +901,7 @@ namespace JsrtAsyncContextTests
             JSRT_AC_CHECK_EC(JsCollectGarbage(rt));
         }
         JSRT_AC_CHECK_EC(JsGetWeakReferenceValue(slotWeak, &weakVal));
-        JSRT_AC_CHECK(weakVal != JS_INVALID_REFERENCE, "ScriptContext slot must keep store alive across GC");
+        JSRT_AC_CHECK(weakVal != JS_INVALID_REFERENCE, "CPED slot must keep store alive across GC");
         JSRT_AC_CHECK(slotTracker.finalizeCount == 0, "slot store must not finalize while stored");
         weakVal = JS_INVALID_REFERENCE;
 
@@ -873,13 +912,12 @@ namespace JsrtAsyncContextTests
             JSRT_AC_CHECK_EC(JsCollectGarbage(rt));
         }
         JSRT_AC_CHECK_EC(JsGetWeakReferenceValue(slotWeak, &weakVal));
-        JSRT_AC_CHECK(weakVal == JS_INVALID_REFERENCE, "cleared ScriptContext slot must not leak store");
+        JSRT_AC_CHECK(weakVal == JS_INVALID_REFERENCE, "cleared CPED slot must not leak store");
         JSRT_AC_CHECK(slotTracker.finalizeCount == 1, "cleared slot store must finalize once");
 
         // Part C: Pending ResolveThenableTaskFunction solely roots its captured store across GC,
         // and releases it after running.
         JSRT_AC_CHECK(RunUtf8("var __gcThenableObserved = 'UNSET';") == 0, "init __gcThenableObserved");
-        GcStoreTracker thenableTracker = { 0xC0FFEE42U, 0 };
         JsWeakRef thenableWeak = JS_INVALID_REFERENCE;
         JSRT_AC_CHECK(CreateStoreAndEnqueueThenable(&thenableTracker, &thenableWeak) == 0,
             "CreateStoreAndEnqueueThenable failed");
@@ -893,7 +931,7 @@ namespace JsrtAsyncContextTests
         JSRT_AC_CHECK(thenableTracker.finalizeCount == 0, "thenable store must not finalize before task runs");
         weakVal = JS_INVALID_REFERENCE;
 
-        JSRT_AC_CHECK(DrainMicrotasks(&queue) == 0, "drain gc thenable failed");
+        JSRT_AC_CHECK(DrainMicrotasks(&guard.queue) == 0, "drain gc thenable failed");
         std::string thenableObserved;
         JSRT_AC_CHECK(GetGlobalString("__gcThenableObserved", &thenableObserved) == 0, "read __gcThenableObserved");
         JSRT_AC_CHECK(thenableObserved == "gc-thenable-store", "thenable did not observe live store after GC");
@@ -906,12 +944,19 @@ namespace JsrtAsyncContextTests
         JSRT_AC_CHECK_EC(JsGetWeakReferenceValue(thenableWeak, &weakVal));
         JSRT_AC_CHECK(weakVal == JS_INVALID_REFERENCE, "thenable store leaked after task drained");
         JSRT_AC_CHECK(thenableTracker.finalizeCount == 1, "thenable store must finalize once after drain");
-
-        JSRT_AC_CHECK_EC(JsSetPromiseContinuationCallback(nullptr, nullptr));
-        ClearMicrotasks(&queue);
-        JSRT_AC_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));
-        JSRT_AC_CHECK_EC(JsDisposeRuntime(rt));
         return 0;
+    }
+
+    static int TestGcRetentionAndNoLeakStress()
+    {
+        // Run on a fresh std::thread with zero dyld startup frames above the stack
+        // so conservative stack scanning cannot falsely pin newly mapped Recycler pages.
+        int result = 1;
+        std::thread worker([&result]() {
+            result = TestGcRetentionAndNoLeakStressImpl();
+        });
+        worker.join();
+        return result;
     }
 
     struct HookEvent
@@ -1165,7 +1210,50 @@ namespace JsrtAsyncContextTests
 
         ReleaseHookLog(&log);
 
-        // 5. Clean unhook with JsSetPromiseHook(NULL, NULL) produces zero subsequent events.
+        // 5. Promise subclass allocating helper promise before super(executor) must NOT steal parentPromise.
+        const char* subClassScript =
+            "class SubPromise extends Promise {\n"
+            "  constructor(executor) {\n"
+            "    globalThis.__subHelper = new Promise(function() {});\n"
+            "    super(executor);\n"
+            "  }\n"
+            "}\n"
+            "var __subP1 = new SubPromise(function(r) { r(7); });\n"
+            "var __subP2 = __subP1.then(function(v) { return v + 1; });\n";
+        JSRT_AC_CHECK(RunUtf8(subClassScript) == 0, "subClassScript failed");
+        JSRT_AC_CHECK(DrainMicrotasks(&queue) == 0, "subClass drain failed");
+        {
+            JsPropertyIdRef pidSub1 = JS_INVALID_REFERENCE, pidSub2 = JS_INVALID_REFERENCE, pidHelper = JS_INVALID_REFERENCE;
+            JsValueRef sub1 = JS_INVALID_REFERENCE, sub2 = JS_INVALID_REFERENCE, helper = JS_INVALID_REFERENCE;
+            JSRT_AC_CHECK_EC(JsCreatePropertyId("__subP1", 7, &pidSub1));
+            JSRT_AC_CHECK_EC(JsCreatePropertyId("__subP2", 7, &pidSub2));
+            JSRT_AC_CHECK_EC(JsCreatePropertyId("__subHelper", 11, &pidHelper));
+            JSRT_AC_CHECK_EC(JsGetProperty(global, pidSub1, &sub1));
+            JSRT_AC_CHECK_EC(JsGetProperty(global, pidSub2, &sub2));
+            JSRT_AC_CHECK_EC(JsGetProperty(global, pidHelper, &helper));
+
+            bool sawSub2InitWithSub1 = false;
+            bool helperStoleParent = false;
+            for (size_t i = 0; i < log.events.size(); i++)
+            {
+                if (log.events[i].type == JsPromiseHookInit)
+                {
+                    if (SameJsVal(log.events[i].promise, sub2) && SameJsVal(log.events[i].parentPromise, sub1))
+                    {
+                        sawSub2InitWithSub1 = true;
+                    }
+                    if (SameJsVal(log.events[i].promise, helper) && log.events[i].parentPromise != JS_INVALID_REFERENCE)
+                    {
+                        helperStoleParent = true;
+                    }
+                }
+            }
+            JSRT_AC_CHECK(sawSub2InitWithSub1, "subclass chained promise Init must report parentPromise == __subP1");
+            JSRT_AC_CHECK(!helperStoleParent, "helper promise allocated before super() must NOT steal parentPromise");
+        }
+        ReleaseHookLog(&log);
+
+        // 6. Clean unhook with JsSetPromiseHook(NULL, NULL) produces zero subsequent events.
         JSRT_AC_CHECK_EC(JsSetPromiseHook(nullptr, nullptr));
         JSRT_AC_CHECK(RunUtf8("Promise.resolve(1).then(function(x) { return x + 1; });") == 0, "post-unhook script failed");
         JSRT_AC_CHECK(DrainMicrotasks(&queue) == 0, "post-unhook drain failed");
@@ -1269,6 +1357,128 @@ namespace JsrtAsyncContextTests
         return 0;
     }
 
+    static int TestCrossContextCpedAndPromiseHook()
+    {
+        JsRuntimeHandle rt = JS_INVALID_RUNTIME_HANDLE;
+        JsContextRef ctxA = JS_INVALID_REFERENCE;
+        JsContextRef ctxB = JS_INVALID_REFERENCE;
+        JSRT_AC_CHECK_EC(JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &rt));
+        JSRT_AC_CHECK_EC(JsCreateContext(rt, &ctxA));
+        JSRT_AC_CHECK_EC(JsCreateContext(rt, &ctxB));
+
+        MicrotaskQueue queue;
+        HookLog logA;
+        logA.magic = 0xB16B00B5U;
+        logA.testReentrancy = false;
+        logA.reentrantCalls = 0;
+        HookLog logB;
+        logB.magic = 0xB16B00B5U;
+        logB.testReentrancy = false;
+        logB.reentrantCalls = 0;
+
+        // Setup ctxA: pending promise __pA and __resolveA
+        JSRT_AC_CHECK_EC(JsSetCurrentContext(ctxA));
+        JSRT_AC_CHECK_EC(JsSetPromiseContinuationCallback(EnqueueMicrotask, &queue));
+        JSRT_AC_CHECK_EC(JsSetPromiseHook(OnPromiseHook, &logA));
+        JSRT_AC_CHECK(RunUtf8(
+            "var __resolveA;\n"
+            "var __pA = new Promise(function(r) { __resolveA = r; });") == 0,
+            "ctxA pending promise setup failed");
+        JsValueRef globalA = JS_INVALID_REFERENCE;
+        JsPropertyIdRef pidPA = JS_INVALID_REFERENCE;
+        JsValueRef pA = JS_INVALID_REFERENCE;
+        JSRT_AC_CHECK_EC(JsGetGlobalObject(&globalA));
+        JSRT_AC_CHECK_EC(JsCreatePropertyId("__pA", 4, &pidPA));
+        JSRT_AC_CHECK_EC(JsGetProperty(globalA, pidPA, &pA));
+        JSRT_AC_CHECK_EC(JsAddRef(pA, nullptr));
+
+        // Setup ctxB: install helpers + promise hook, attach reaction to ctxA's pending __pA
+        // with ctxB's Promise as species constructor and ctxB's CPED active!
+        JSRT_AC_CHECK_EC(JsSetCurrentContext(ctxB));
+        JSRT_AC_CHECK_EC(JsSetPromiseContinuationCallback(EnqueueMicrotask, &queue));
+        JSRT_AC_CHECK_EC(JsSetPromiseHook(OnPromiseHook, &logB));
+        JSRT_AC_CHECK(InstallAsyncContextHelpers() == 0, "ctxB InstallAsyncContextHelpers failed");
+
+        JsValueRef globalB = JS_INVALID_REFERENCE;
+        JsPropertyIdRef pidFromA = JS_INVALID_REFERENCE;
+        JSRT_AC_CHECK_EC(JsGetGlobalObject(&globalB));
+        JSRT_AC_CHECK_EC(JsCreatePropertyId("__pFromA", 8, &pidFromA));
+        JSRT_AC_CHECK_EC(JsSetProperty(globalB, pidFromA, pA, true));
+
+        JSRT_AC_CHECK(RunUtf8(
+            "var __obsB = 'UNSET';\n"
+            "var __storeB = { tag: 'cross-ctx-cped-ok' };\n"
+            "__pFromA.constructor = Promise;\n"
+            "__setCtx(__storeB);\n"
+            "var __childB = __pFromA.then(function(v) {\n"
+            "  var c = __getCtx();\n"
+            "  __obsB = (c && c.tag) ? (c.tag + ':' + v) : 'MISSING';\n"
+            "  return v + 1;\n"
+            "});\n"
+            "__setCtx(undefined);\n") == 0,
+            "ctxB cross-context then registration failed");
+
+        JsPropertyIdRef pidChildB = JS_INVALID_REFERENCE;
+        JsValueRef childB = JS_INVALID_REFERENCE;
+        JSRT_AC_CHECK_EC(JsCreatePropertyId("__childB", 8, &pidChildB));
+        JSRT_AC_CHECK_EC(JsGetProperty(globalB, pidChildB, &childB));
+        JSRT_AC_CHECK_EC(JsAddRef(childB, nullptr));
+
+        // Settle __pA in ctxA (where EntryReactionTaskFunction will run in ctxA) and drain!
+        JSRT_AC_CHECK_EC(JsSetCurrentContext(ctxA));
+        JSRT_AC_CHECK(RunUtf8("__resolveA(41);") == 0, "ctxA resolve failed");
+        JSRT_AC_CHECK(DrainMicrotasks(&queue) == 0, "cross-context drain failed");
+
+        // Verify ctxB callback observed ctxB's CPED and ctxB's hook received Init/Before/Resolve/After for childB!
+        JSRT_AC_CHECK_EC(JsSetCurrentContext(ctxB));
+        std::string obsB;
+        JSRT_AC_CHECK(GetGlobalString("__obsB", &obsB) == 0, "read __obsB");
+        JSRT_AC_CHECK(obsB == "cross-ctx-cped-ok:41", "cross-context reaction must preserve ctxB CPED");
+
+        bool bSawInit = false, bSawBefore = false, bSawResolve = false, bSawAfter = false;
+        for (size_t i = 0; i < logB.events.size(); i++)
+        {
+            if (SameJsVal(logB.events[i].promise, childB))
+            {
+                if (logB.events[i].type == JsPromiseHookInit && SameJsVal(logB.events[i].parentPromise, pA)) bSawInit = true;
+                if (logB.events[i].type == JsPromiseHookBefore) bSawBefore = true;
+                if (logB.events[i].type == JsPromiseHookResolve) bSawResolve = true;
+                if (logB.events[i].type == JsPromiseHookAfter) bSawAfter = true;
+            }
+        }
+        JSRT_AC_CHECK(bSawInit, "ctxB hook must receive Init(childB, pA)");
+        JSRT_AC_CHECK(bSawBefore, "ctxB hook must receive Before(childB)");
+        JSRT_AC_CHECK(bSawResolve, "ctxB hook must receive Resolve(childB)");
+        JSRT_AC_CHECK(bSawAfter, "ctxB hook must receive After(childB)");
+
+        // Verify ctxA's hook did NOT fire Before/After for ctxB's childB!
+        for (size_t i = 0; i < logA.events.size(); i++)
+        {
+            if (SameJsVal(logA.events[i].promise, childB))
+            {
+                JSRT_AC_CHECK(logA.events[i].type != JsPromiseHookBefore && logA.events[i].type != JsPromiseHookAfter,
+                    "ctxA hook must NOT fire Before/After for ctxB child promise");
+            }
+        }
+
+        // Cleanup
+        ReleaseHookLog(&logB);
+        JSRT_AC_CHECK_EC(JsSetPromiseHook(nullptr, nullptr));
+        JSRT_AC_CHECK_EC(JsSetPromiseContinuationCallback(nullptr, nullptr));
+        JSRT_AC_CHECK_EC(JsRelease(childB, nullptr));
+
+        JSRT_AC_CHECK_EC(JsSetCurrentContext(ctxA));
+        ReleaseHookLog(&logA);
+        JSRT_AC_CHECK_EC(JsSetPromiseHook(nullptr, nullptr));
+        JSRT_AC_CHECK_EC(JsSetPromiseContinuationCallback(nullptr, nullptr));
+        JSRT_AC_CHECK_EC(JsRelease(pA, nullptr));
+        ClearMicrotasks(&queue);
+
+        JSRT_AC_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));
+        JSRT_AC_CHECK_EC(JsDisposeRuntime(rt));
+        return 0;
+    }
+
     static int RunAll()
     {
         if (TestBasicSlotAndErrorPaths() != 0)
@@ -1292,6 +1502,10 @@ namespace JsrtAsyncContextTests
             return 1;
         }
         if (TestPromiseHookLifecycle() != 0)
+        {
+            return 1;
+        }
+        if (TestCrossContextCpedAndPromiseHook() != 0)
         {
             return 1;
         }

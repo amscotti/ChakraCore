@@ -42,6 +42,9 @@
 #include "Language/SimpleDataCacheWrapper.h"
 #include "Core/CRC.h"
 #include "Common/CompressionUtilities.h"
+#ifdef INTL_ICU
+#include "PlatformAgnostic/ChakraICU.h"
+#endif
 
 #ifdef _M_IX86
 #ifdef _CONTROL_FLOW_GUARD
@@ -227,7 +230,13 @@ namespace Js
         , bailOutOffsetBytes(0)
 #endif
         , emptyStringPropertyId(Js::PropertyIds::_none)
+#ifdef INTL_ICU
+        , temporalTzCalCacheGen(0)
+#endif
     {
+#ifdef INTL_ICU
+        memset(this->temporalTzCalCache, 0, sizeof(this->temporalTzCalCache));
+#endif
 #ifdef ENABLE_SCRIPT_DEBUGGING
        // This may allocate memory and cause exception, but it is ok, as we all we have done so far
        // are field init and those dtor will be called if exception occurs
@@ -824,7 +833,103 @@ namespace Js
 
             this->ClearScriptContextCaches();
         }
+
+#ifdef INTL_ICU
+        this->ClearTemporalTzCalendarCache();
+#endif
     }
+
+#ifdef INTL_ICU
+    // Ownership record (doc/memory-management.md section 3):
+    //
+    // Resource / creation call:   Up to 4 ICU UCalendar* handles opened by TemporalZonedDateTime's
+    //                             openFn (ucal_open + ucal_setGregorianChange) and cached per
+    //                             ScriptContext in fixed-size MRU array temporalTzCalCache[4].
+    // Domain / allocator:         ICU library heap for UCalendar*; inline fixed-size POD array on
+    //                             ScriptContext (zero dynamic container allocations).
+    // Owner / transfer point:     ScriptContext is the sole owner once openFn returns a non-null
+    //                             handle into GetOrOpenTemporalTzCalendar. Evicted entries and all
+    //                             remaining entries are closed via ucal_close.
+    // Borrow invalidation:        Invalidated automatically whenever
+    //                             DateUtilities::GetTimeZoneCacheGeneration() changes (bumped by
+    //                             JsResetTimeZoneCache()), and cleared idempotently in
+    //                             ScriptContext::InternalClose() (called by Close() and ~ScriptContext()).
+    //                             Callers use the borrowed UCalendar* only inside leaf non-reentrant
+    //                             ICU query windows that never run JS or call back into the cache.
+    // Thread / context:           Owning ScriptContext thread only.
+    void ScriptContext::ClearTemporalTzCalendarCache()
+    {
+        for (uint i = 0; i < kTemporalTzCalendarCacheSize; ++i)
+        {
+            if (this->temporalTzCalCache[i].cal != nullptr)
+            {
+                ucal_close(reinterpret_cast<UCalendar*>(this->temporalTzCalCache[i].cal));
+                this->temporalTzCalCache[i].cal = nullptr;
+            }
+            this->temporalTzCalCache[i].tzId[0] = '\0';
+        }
+    }
+
+    void* ScriptContext::GetOrOpenTemporalTzCalendar(
+        const char* tzId,
+        void* (*openFn)(const char*, ScriptContext*))
+    {
+        Assert(openFn != nullptr);
+        if (tzId == nullptr || this->isScriptContextActuallyClosed)
+        {
+            return nullptr;
+        }
+        size_t tzLen = strlen(tzId);
+        if (tzLen == 0 || tzLen >= sizeof(this->temporalTzCalCache[0].tzId))
+        {
+            return nullptr;
+        }
+
+        uint64_t curGen = DateUtilities::GetTimeZoneCacheGeneration();
+        if (this->temporalTzCalCacheGen != curGen)
+        {
+            this->ClearTemporalTzCalendarCache();
+            this->temporalTzCalCacheGen = curGen;
+        }
+
+        for (uint i = 0; i < kTemporalTzCalendarCacheSize; ++i)
+        {
+            if (this->temporalTzCalCache[i].cal != nullptr &&
+                strcmp(this->temporalTzCalCache[i].tzId, tzId) == 0)
+            {
+                if (i != 0)
+                {
+                    TemporalTzCalendarEntry hit = this->temporalTzCalCache[i];
+                    for (uint j = i; j > 0; --j)
+                    {
+                        this->temporalTzCalCache[j] = this->temporalTzCalCache[j - 1];
+                    }
+                    this->temporalTzCalCache[0] = hit;
+                }
+                return this->temporalTzCalCache[0].cal;
+            }
+        }
+
+        void* opened = openFn(tzId, this);
+        if (opened == nullptr)
+        {
+            return nullptr;
+        }
+
+        if (this->temporalTzCalCache[kTemporalTzCalendarCacheSize - 1].cal != nullptr)
+        {
+            ucal_close(reinterpret_cast<UCalendar*>(this->temporalTzCalCache[kTemporalTzCalendarCacheSize - 1].cal));
+            this->temporalTzCalCache[kTemporalTzCalendarCacheSize - 1].cal = nullptr;
+        }
+        for (uint j = kTemporalTzCalendarCacheSize - 1; j > 0; --j)
+        {
+            this->temporalTzCalCache[j] = this->temporalTzCalCache[j - 1];
+        }
+        js_memcpy_s(this->temporalTzCalCache[0].tzId, sizeof(this->temporalTzCalCache[0].tzId), tzId, tzLen + 1);
+        this->temporalTzCalCache[0].cal = opened;
+        return opened;
+    }
+#endif
 
     bool ScriptContext::Close(bool inDestructor)
     {

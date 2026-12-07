@@ -253,7 +253,7 @@ const tests = [
                 dfLong.format("-p1y2m3w4dt5h6m7,00800901s")
             );
             assert.areEqual("1 day", dfLong.format("+P1D"));
-            assert.areEqual("-1 day", dfLong.format("\u2212P1D"));
+            assert.areEqual("-1 day", dfLong.format("-P1D"));
             assert.areEqual("1 hour, 30 minutes", dfLong.format("PT1.5H"));
             assert.areEqual("1 minute, 30 seconds", dfLong.format("PT1.5M"));
             assert.areEqual("59 minutes, 59 seconds, 999 milliseconds, 996 microseconds, 400 nanoseconds", dfLong.format("PT0.999999999H"));
@@ -264,7 +264,7 @@ const tests = [
             assert.areEqual("0:00:00", dfDig.format("-PT0S"));
 
             [
-                "", "P", "PT", "-P", "+PT", "P1DT", "P0.5D", "P1D2M", "P1Y2Y",
+                "", "P", "PT", "-P", "+PT", "\u2212P1D", "P1DT", "P0.5D", "P1D2M", "P1Y2Y",
                 "PT1.5H1M", "PT0.1H0M", "PT1.S", "PT.5S", "PT1.1234567891S",
                 "P1D ", " P1D", "P" + "9".repeat(100) + "Y", "PT" + "9".repeat(100) + "S"
             ].forEach(function (bad) {

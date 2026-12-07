@@ -28,27 +28,39 @@ namespace Js
         {
             Int128 epochNs;
             TemporalCalendarId calendarId;
+            int64 knownOffsetNs; // INT64_MIN when unknown; valid offsets are within +/-8.64e13 ns
             char timeZoneId[128];
         };
 
         class TemporalZonedDateTimeState : public TemporalState
         {
+        public:
+            static constexpr int64 kUncachedOffsetNs = INT64_MIN;
+
         private:
             // Stored as two 64-bit scalars to avoid 16-byte alignment padding in the Recycler.
             // timeZoneId is a write-barriered GC pointer to an immutable ASCII JavascriptString,
             // so this state MUST be allocated with RecyclerNewWithBarrier (never RecyclerNewLeaf).
+            // cachedOffsetNs is a lazily populated immutable UTC offset in nanoseconds
+            // (kUncachedOffsetNs until first computed; valid offsets fit well within int64).
             FieldNoBarrier(int64) epochNsHi;
             FieldNoBarrier(uint64) epochNsLo;
             Field(JavascriptString*) timeZoneId;
             FieldNoBarrier(TemporalCalendarId) calendarId;
+            FieldNoBarrier(int64) cachedOffsetNs;
 
         public:
-            TemporalZonedDateTimeState(Int128 epochNs, JavascriptString* tzId, TemporalCalendarId cal) :
+            TemporalZonedDateTimeState(
+                Int128 epochNs,
+                JavascriptString* tzId,
+                TemporalCalendarId cal,
+                int64 precomputedOffsetNs = kUncachedOffsetNs) :
                 TemporalState(TemporalKind::ZonedDateTime),
                 epochNsHi(static_cast<int64>(static_cast<UInt128>(epochNs) >> 64)),
                 epochNsLo(static_cast<uint64>(static_cast<UInt128>(epochNs))),
                 timeZoneId(tzId),
-                calendarId(cal)
+                calendarId(cal),
+                cachedOffsetNs(precomputedOffsetNs)
             {
                 Assert(tzId != nullptr);
             }
@@ -57,9 +69,11 @@ namespace Js
                 Recycler* recycler,
                 Int128 epochNs,
                 JavascriptString* tzId,
-                TemporalCalendarId cal)
+                TemporalCalendarId cal,
+                int64 precomputedOffsetNs = kUncachedOffsetNs)
             {
-                return RecyclerNewWithBarrier(recycler, TemporalZonedDateTimeState, epochNs, tzId, cal);
+                return RecyclerNewWithBarrier(
+                    recycler, TemporalZonedDateTimeState, epochNs, tzId, cal, precomputedOffsetNs);
             }
 
             Int128 GetEpochNanoseconds() const
@@ -71,6 +85,9 @@ namespace Js
 
             JavascriptString* GetTimeZoneIdString() const { return timeZoneId; }
             TemporalCalendarId GetCalendarId() const { return calendarId; }
+            bool HasCachedOffsetNanoseconds() const { return cachedOffsetNs != kUncachedOffsetNs; }
+            int64 GetCachedOffsetNanoseconds() const { return cachedOffsetNs; }
+            void SetCachedOffsetNanoseconds(int64 offNs) { cachedOffsetNs = offNs; }
         };
 
         void InitializeNowZonedDateTime(JavascriptLibrary* library, DynamicObject* nowObject);
@@ -80,13 +97,15 @@ namespace Js
             Int128 epochNs,
             const char* tzId,
             TemporalCalendarId cal,
-            ScriptContext* scriptContext);
+            ScriptContext* scriptContext,
+            int64 precomputedOffsetNs = TemporalZonedDateTimeState::kUncachedOffsetNs);
         DynamicObject* CreateZonedDateTimeWithNewTarget(
             Int128 epochNs,
             const char* tzId,
             TemporalCalendarId cal,
             Var newTarget,
-            ScriptContext* scriptContext);
+            ScriptContext* scriptContext,
+            int64 precomputedOffsetNs = TemporalZonedDateTimeState::kUncachedOffsetNs);
 
         bool TryGetZonedDateTime(Var val, ZonedDateTimeRecord* outRec);
         bool TryGetZonedDateTimeTimeZone(Var val, char* outId, size_t outCap);

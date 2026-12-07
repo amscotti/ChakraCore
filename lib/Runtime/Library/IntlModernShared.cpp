@@ -46,6 +46,9 @@ namespace Js
                     }
                 }
 
+                SmallList(const SmallList&) = delete;
+                SmallList& operator=(const SmallList&) = delete;
+
                 bool Push(const T& item)
                 {
                     if (oom)
@@ -54,6 +57,11 @@ namespace Js
                     }
                     if (count == cap)
                     {
+                        if (cap > static_cast<size_t>(INT32_MAX) / 2 || (cap * 2) > SIZE_MAX / sizeof(T))
+                        {
+                            oom = true;
+                            return false;
+                        }
                         size_t newCap = cap * 2;
                         T* newPtr = NoCheckHeapNewArray(T, newCap);
                         if (newPtr == nullptr)
@@ -115,6 +123,9 @@ namespace Js
                         NoCheckHeapDeleteArray(cap, buf);
                     }
                 }
+
+                CharBuffer(const CharBuffer&) = delete;
+                CharBuffer& operator=(const CharBuffer&) = delete;
 
                 bool EnsureAdditional(size_t add)
                 {
@@ -632,6 +643,9 @@ namespace Js
                     if (alias != nullptr) ures_close(alias);
                     if (meta != nullptr) ures_close(meta);
                 }
+
+                AliasBundles(const AliasBundles&) = delete;
+                AliasBundles& operator=(const AliasBundles&) = delete;
 
                 void Init()
                 {
@@ -1248,6 +1262,11 @@ namespace Js
                         while (p < ext.endSubtag && subtags[p].len >= 3)
                         {
                             Subtag attrSub = pool.AppendSliceLower(tag + subtags[p].start, subtags[p].len);
+                            if (pool.IsOom())
+                            {
+                                if (outOom != nullptr) *outOom = true;
+                                return false;
+                            }
                             ++p;
 
                             // Deduplicate attributes (first wins per UTS #35 / ECMA-402)
@@ -1264,7 +1283,11 @@ namespace Js
                             }
                             if (!dupAttr)
                             {
-                                attrs.Push(attrSub);
+                                if (!attrs.Push(attrSub))
+                                {
+                                    if (outOom != nullptr) *outOom = true;
+                                    return false;
+                                }
                             }
                         }
 
@@ -1287,6 +1310,11 @@ namespace Js
                         while (p < ext.endSubtag)
                         {
                             Subtag keySub = pool.AppendSliceLower(tag + subtags[p].start, subtags[p].len);
+                            if (pool.IsOom())
+                            {
+                                if (outOom != nullptr) *outOom = true;
+                                return false;
+                            }
                             ++p;
 
                             CharBuffer typeJoin;
@@ -1298,6 +1326,11 @@ namespace Js
                                     typeJoin.AppendChar('-');
                                 }
                                 typeJoin.AppendLower(tag + subtags[p].start, subtags[p].len);
+                                if (typeJoin.IsOom())
+                                {
+                                    if (outOom != nullptr) *outOom = true;
+                                    return false;
+                                }
                                 ++valCount;
                                 ++p;
                             }
@@ -1339,6 +1372,11 @@ namespace Js
                                             typeJoin.AppendLower(tok, strlen(tok));
                                         }
                                     }
+                                    if (subRep.IsOom() || typeJoin.IsOom())
+                                    {
+                                        if (outOom != nullptr) *outOom = true;
+                                        return false;
+                                    }
                                 }
                                 else
                                 {
@@ -1347,18 +1385,43 @@ namespace Js
                                     {
                                         CharBuffer tmpCanon;
                                         tmpCanon.AppendLower(canonType, strlen(canonType));
+                                        if (tmpCanon.IsOom())
+                                        {
+                                            if (outOom != nullptr) *outOom = true;
+                                            return false;
+                                        }
                                         typeJoin.Clear();
                                         typeJoin.Append(tmpCanon.Data(), tmpCanon.Length());
+                                        if (typeJoin.IsOom())
+                                        {
+                                            if (outOom != nullptr) *outOom = true;
+                                            return false;
+                                        }
                                     }
                                 }
 
                                 if (strcmp(typeJoin.Data(), "true") != 0)
                                 {
                                     valSub = pool.AppendSliceLower(typeJoin.Data(), typeJoin.Length());
+                                    if (pool.IsOom())
+                                    {
+                                        if (outOom != nullptr) *outOom = true;
+                                        return false;
+                                    }
                                 }
                             }
 
-                            kws.Push(KeyValueSlice{ keySub, valSub });
+                            if (!kws.Push(KeyValueSlice{ keySub, valSub }))
+                            {
+                                if (outOom != nullptr) *outOom = true;
+                                return false;
+                            }
+                        }
+
+                        if (attrs.IsOom() || kws.IsOom())
+                        {
+                            if (outOom != nullptr) *outOom = true;
+                            return false;
                         }
 
                         // Sort keywords by key
@@ -1413,6 +1476,11 @@ namespace Js
                         while (p < ext.endSubtag)
                         {
                             Subtag tkSub = pool.AppendSliceLower(tag + subtags[p].start, subtags[p].len);
+                            if (pool.IsOom())
+                            {
+                                if (outOom != nullptr) *outOom = true;
+                                return false;
+                            }
                             ++p;
 
                             CharBuffer tvalJoin;
@@ -1424,6 +1492,11 @@ namespace Js
                                     tvalJoin.AppendChar('-');
                                 }
                                 tvalJoin.AppendLower(tag + subtags[p].start, subtags[p].len);
+                                if (tvalJoin.IsOom())
+                                {
+                                    if (outOom != nullptr) *outOom = true;
+                                    return false;
+                                }
                                 ++valCount;
                                 ++p;
                             }
@@ -1436,7 +1509,17 @@ namespace Js
                             Subtag tvSub = (canonTVal != nullptr && canonTVal[0] != '\0')
                                 ? pool.AppendSliceLower(canonTVal, strlen(canonTVal))
                                 : pool.AppendSliceLower(tvalJoin.Data(), tvalJoin.Length());
-                            tfields.Push(KeyValueSlice{ tkSub, tvSub });
+                            if (pool.IsOom() || !tfields.Push(KeyValueSlice{ tkSub, tvSub }))
+                            {
+                                if (outOom != nullptr) *outOom = true;
+                                return false;
+                            }
+                        }
+
+                        if (tfields.IsOom())
+                        {
+                            if (outOom != nullptr) *outOom = true;
+                            return false;
                         }
 
                         for (size_t i = 0; i + 1 < tfields.Count(); ++i)
@@ -2118,6 +2201,11 @@ namespace Js
         void SetDataProperty(DynamicObject* obj, PropertyId propId, Var value)
         {
             Assert(obj != nullptr && value != nullptr);
+            ScriptContext* objCtx = obj->GetScriptContext();
+            if (CrossSite::NeedMarshalVar(value, objCtx))
+            {
+                value = CrossSite::MarshalVar(objCtx, value);
+            }
             obj->SetPropertyWithAttributes(propId, value, PropertyDynamicTypeDefaults, nullptr, PropertyOperation_None, SideEffects_None);
         }
 

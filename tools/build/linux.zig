@@ -1009,16 +1009,16 @@ pub fn build(b: *std.Build) void {
     std.debug.assert(n == want_n);
     std.debug.assert(objs.count() == want_n);
 
-    // Z1 leaf Zig SIMD codec (doc/zig-strategy.md section 5.3). Built outside C/C++ TU count
-    // (`want_n`) so compile_commands / contract TU count remains unchanged.
+    // Unified Pattern A freestanding leaf Zig codec (u8a, strtod, utf8, uri). Built outside C/C++
+    // TU count (`want_n`) so compile_commands / contract TU count remains unchanged.
     // Force LLVM backend on x86_64 debug/sanitize builds: Zig 0.17's self-hosted
     // x86_64 backend drops `.visibility = .hidden` on `@export` (leaking
-    // `zig_u8a_*` into static `ch`'s `.dynsym`) and skips LLVM sanitizer hooks.
-    const u8a_codec_obj = b.addObject(.{
-        .name = "u8a_codec",
+    // `zig_*` into static/shared `ch`'s `.dynsym`) and skips LLVM sanitizer hooks.
+    const zig_codec_obj = b.addObject(.{
+        .name = "zig_codec",
         .use_llvm = true,
         .root_module = b.createModule(.{
-            .root_source_file = b.path("lib/ZigCodec/u8a_codec.zig"),
+            .root_source_file = b.path("lib/ZigCodec/zig_codec.zig"),
             .target = target,
             .optimize = if (profile == .debug_static or sanitize != .none) .debug else .fast,
             .pic = true,
@@ -1041,7 +1041,7 @@ pub fn build(b: *std.Build) void {
             const o = objs.get(src) orelse fail("archive ChakraCoreStatic: no object for {s}", .{src});
             ar.addFileArg(o);
         }
-        ar.addFileArg(u8a_codec_obj.getEmittedBin());
+        ar.addFileArg(zig_codec_obj.getEmittedBin());
         archives.put("ChakraCoreStatic", out) catch @panic("OOM");
     }
     if (!is_static) {
@@ -1088,6 +1088,7 @@ pub fn build(b: *std.Build) void {
         ch_link.addArg("-Wl,--end-group");
     } else {
         for ([_][]const u8{ "pal", "codex", "platformagnostic" }) |a| ch_link.addFileArg(archives.get(a).?);
+        ch_link.addFileArg(zig_codec_obj.getEmittedBin());
     }
     ch_link.addArg(b.fmt("-L{s}", .{ctx.icu_libdir}));
     ch_link.addArg("-Wl,--no-as-needed");
@@ -1116,7 +1117,7 @@ pub fn build(b: *std.Build) void {
             if (isExcludedStaticObj(src, profile, jit)) continue;
             so_link.addFileArg(objs.get(src).?);
         }
-        so_link.addFileArg(u8a_codec_obj.getEmittedBin());
+        so_link.addFileArg(zig_codec_obj.getEmittedBin());
         so_link.addArg("-o");
         const so_bin = so_link.addOutputFileArg("libChakraCore.so");
         so_link.addArg(b.fmt("-L{s}", .{ctx.icu_libdir}));
@@ -1463,7 +1464,7 @@ pub fn build(b: *std.Build) void {
 
     // Negative controls for the Linux gates (mirrors check-selftest).
     const selftest_top = b.step("check-selftest", "Negative controls for every Linux check gate (not part of the default build)");
-    for ([_][]const u8{ "check_regression_linux.py", "check_smoke_linux.py", "check_metadata_linux.py", "check_regression.py", "check_smoke.py", "check_native.py", "check_nodeapi.py", "gen_nodeapi_exports.py", "check_wasm_p1.py", "check_gcstress.py", "check_fulljit.py", "check_sanitize.py" }) |script| {
+    for ([_][]const u8{ "check_regression_linux.py", "check_smoke_linux.py", "check_metadata_linux.py", "check_regression.py", "check_smoke.py", "check_native.py", "check_nodeapi.py", "gen_nodeapi_exports.py", "check_wasm_p1.py", "check_gcstress.py", "check_fulljit.py", "check_sanitize.py", "check_feature_suites.py" }) |script| {
         const st = b.addSystemCommand(&.{python});
         st.addFileArg(b.path(b.fmt("tools/build/{s}", .{script})));
         st.addArg("--self-test");
@@ -1490,14 +1491,14 @@ pub fn build(b: *std.Build) void {
         }),
     });
     selftest_top.dependOn(&b.addRunArtifact(owned_bytes_tests).step);
-    const u8a_codec_tests = b.addTest(.{
+    const zig_codec_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("lib/ZigCodec/u8a_codec.zig"),
+            .root_source_file = b.path("lib/ZigCodec/zig_codec.zig"),
             .target = b.graph.host,
             .optimize = .debug,
         }),
     });
-    selftest_top.dependOn(&b.addRunArtifact(u8a_codec_tests).step);
+    selftest_top.dependOn(&b.addRunArtifact(zig_codec_tests).step);
     const tools_test_top = b.step("check-build-tools", "Failure-path tests for the verification tools (no engine build required)");
     tools_test_top.dependOn(&tools_test.step);
 
@@ -1659,6 +1660,17 @@ pub fn build(b: *std.Build) void {
         registerFailStep(b, python, "check-sanitize", "Not applicable without -Dsanitize=address|undefined|thread", "check-sanitize requires -Dsanitize=address, undefined, or thread");
     }
 
+    // (4g) Standalone feature suites (Temporal, ZigCodec, and WASM review when enabled).
+    const feature_suites = b.addSystemCommand(&.{python});
+    feature_suites.addFileArg(b.path("tools/build/check_feature_suites.py"));
+    addBinArg(b, feature_suites, side_name, prefix_dir, "bin/ch", ch_bin, artifacts_ready, null);
+    if (jit) feature_suites.addArg("--jit");
+    if (supportsWasmGate(profile, jit)) feature_suites.addArg("--wasm");
+    if (is_release) feature_suites.addArg("--release");
+    feature_suites.stdio = .inherit;
+    const feature_suites_top = b.step("check-feature-suites", "Run standalone Temporal/ZigCodec/WASM feature suites against ch (not part of the default build)");
+    feature_suites_top.dependOn(&feature_suites.step);
+
     // (5) Metadata gates: ELF, SONAME/NEEDED, exports, configs, headers, archives, .profile.
     const metadata = b.addSystemCommand(&.{python});
     metadata.addFileArg(b.path("tools/build/check_metadata_linux.py"));
@@ -1682,6 +1694,7 @@ pub fn build(b: *std.Build) void {
     check_top.dependOn(&native.step);
     check_top.dependOn(&smoke.step);
     if (jit_smoke_step) |s| check_top.dependOn(s);
+    check_top.dependOn(&feature_suites.step);
     check_top.dependOn(&metadata.step);
 
     // Release Packaging & verification (b5-package)

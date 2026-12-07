@@ -410,14 +410,28 @@ class NativeVerdictTests(unittest.TestCase):
     def test_shared_gate_rejects_duplicate_ignores_hiding_a_missing_suite(self):
         ignores = list(check_native.STATIC_SUITES)
         ignores[-1] = ignores[0]
-        text = check_native.SHARED_PASS + "\n" + "\n".join(
+        shared = "\n".join(suite + " : PASS" for suite in check_native.SHARED_SUITES)
+        text = shared + "\n" + "\n".join(
             "Ignoring " + suite for suite in ignores)
         self.assertTrue(check_native.check_output(text))
 
+    def test_shared_gate_requires_all_seven_shared_suites(self):
+        ignores = "\n".join("Ignoring " + suite for suite in check_native.STATIC_SUITES)
+        all_shared = "\n".join(suite + " : PASS" for suite in check_native.SHARED_SUITES)
+        self.assertEqual(check_native.check_output(all_shared + "\n" + ignores), [])
+        for missing in check_native.SHARED_SUITES:
+            partial = "\n".join(
+                suite + " : PASS" for suite in check_native.SHARED_SUITES if suite != missing
+            )
+            self.assertTrue(
+                check_native.check_output(partial + "\n" + ignores),
+                f"dropping {missing} must fail check_native.check_output",
+            )
+
     def test_pass_text_must_be_a_complete_line(self):
         ignores = "\n".join("Ignoring " + suite for suite in check_native.STATIC_SUITES)
-        self.assertTrue(check_native.check_output(
-            "NOT " + check_native.SHARED_PASS + "\n" + ignores))
+        shared_bad = "\n".join("NOT " + suite + " : PASS" for suite in check_native.SHARED_SUITES)
+        self.assertTrue(check_native.check_output(shared_bad + "\n" + ignores))
         static = "\n".join("NOT " + suite + " : PASS"
                            for suite in check_native.STATIC_SUITES)
         self.assertTrue(check_native.check_output_static(
@@ -1638,7 +1652,7 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
                 rel = "lib/" + Path(cmd[2]).name
                 cnt = archive_counts[rel]
                 if rel == "lib/libChakraCoreStatic.a":
-                    members = [f"{i:04d}-obj.o" for i in range(cnt - 1)] + ["u8a_codec.o"]
+                    members = [f"{i:04d}-obj.o" for i in range(cnt - 1)] + ["zig_codec.o"]
                 else:
                     members = [f"{i:04d}-obj.o" for i in range(cnt)]
                 return 0, "\n".join(members) + "\n", ""
@@ -1937,18 +1951,21 @@ class Tier1GateAndSanitizerTests(unittest.TestCase):
         self.assertNotIn("jit-debug", check_sanitize.SHARED_PROFILES)
         self.assertEqual(
             len(check_sanitize.expected_leg_names("jit-debug", True, True)),
-            23,
+            26,
         )
 
     def test_build_and_linux_zig_wire_tier1_targets(self):
         bz = (ROOT / "build.zig").read_text()
         lz = (ROOT / "tools/build/linux.zig").read_text()
-        for gate in ("check-gcstress", "check-fulljit", "check-sanitize", "check-wasm"):
+        wz = (ROOT / "tools/build/windows.zig").read_text()
+        for gate in ("check-gcstress", "check-fulljit", "check-sanitize", "check-wasm", "check-feature-suites"):
             self.assertIn(gate, bz, "missing in build.zig: " + gate)
             self.assertIn(gate, lz, "missing in linux.zig: " + gate)
-        for script in ("check_gcstress.py", "check_fulljit.py", "check_sanitize.py"):
+        self.assertIn("check-feature-suites", wz)
+        for script in ("check_gcstress.py", "check_fulljit.py", "check_sanitize.py", "check_feature_suites.py"):
             self.assertIn(script, bz)
             self.assertIn(script, lz)
+        self.assertIn("check_feature_suites.py", wz)
         self.assertIn("check_wasm_p1.py", lz)
         self.assertIn("sanitize", bz)
         self.assertIn("sanitize", lz)
@@ -2430,10 +2447,10 @@ class GateIntegrityWave2Tests(unittest.TestCase):
         # (c) Truncated leg list cannot report N/N PASS.
         out_buf, err_buf = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-            rc = check_sanitize.grade_verdict(21, 29, [], [], "address")
+            rc = check_sanitize.grade_verdict(24, 32, [], [], "address")
         self.assertEqual(rc, 1)
-        self.assertIn("21/29", err_buf.getvalue())
-        self.assertNotIn("21/21 PASS", out_buf.getvalue())
+        self.assertIn("24/32", err_buf.getvalue())
+        self.assertNotIn("24/24 PASS", out_buf.getvalue())
 
         with tempfile.TemporaryDirectory(prefix="sanitize-b3-test-") as tmp:
             root = Path(tmp)
@@ -2460,6 +2477,9 @@ class GateIntegrityWave2Tests(unittest.TestCase):
                 "test/es6/taggedTemplateCookedUndefined.js",
                 "test/es6module/module-cycletdz.js",
                 "test/es6module/module-cycletdz.baseline",
+                "test/Temporal/temporal_t1_instant.js",
+                "test/Temporal/temporal_t6_intl_dtf.js",
+                "test/ZigCodec/d2_codecs.js",
                 "test/wasm/polyinline.js",
                 "test/nodeapi/probes/refs_probe.cpp",
                 "test/nodeapi/probes/wrap_probe.cpp",
@@ -2514,7 +2534,7 @@ class GateIntegrityWave2Tests(unittest.TestCase):
                         root=str(fake_root))
                 self.assertEqual(rc_a, 1)
                 self.assertNotIn("WASM skipped", out_a.getvalue())
-                self.assertIn("21/22", err_a.getvalue())
+                self.assertIn("24/25", err_a.getvalue())
                 self.assertIn("AddressSanitizer", err_a.getvalue())
 
             # (b) Missing Node-API artifacts on shared profile fails with <passed>/<expected>.
@@ -2523,7 +2543,7 @@ class GateIntegrityWave2Tests(unittest.TestCase):
                 rc_b = check_sanitize.run_all(
                     str(pfx), mode="address", profile="test", root=str(fake_root))
             self.assertEqual(rc_b, 1)
-            self.assertIn("21/29", err_b.getvalue())
+            self.assertIn("24/32", err_b.getvalue())
             self.assertIn("missing expected leg(s) (8)", err_b.getvalue())
 
             # (c) --expect-wasm on disabled WASM fails loudly.
@@ -2533,16 +2553,16 @@ class GateIntegrityWave2Tests(unittest.TestCase):
                     str(pfx), mode="address", profile="debug-static",
                     expect_wasm=True, root=str(fake_root))
             self.assertEqual(rc_w, 1)
-            self.assertIn("21/23", err_w.getvalue())
+            self.assertIn("24/26", err_w.getvalue())
 
-            # (d) --expect-legs mismatch cannot report 21/21 PASS.
+            # (d) --expect-legs mismatch cannot report 24/24 PASS.
             out_t, err_t = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out_t), contextlib.redirect_stderr(err_t):
                 rc_t = check_sanitize.run_all(
                     str(pfx), mode="address", profile="debug-static",
-                    expect_legs=25, root=str(fake_root))
+                    expect_legs=28, root=str(fake_root))
             self.assertEqual(rc_t, 1)
-            self.assertIn("21/25", err_t.getvalue())
+            self.assertIn("24/28", err_t.getvalue())
 
             # (e) Backward-compatible positional CLI (prefix_or_ch, mode) works.
             with mock.patch.object(check_sanitize, "run_all", return_value=0) as mocked:
@@ -2901,14 +2921,35 @@ class WorkflowHardeningTests(unittest.TestCase):
             self.assertIn(sym, def_lines, f"ChakraCore.def missing {sym}")
             self.assertIn(sym, lin_set, f"linux_exports_so.txt missing {sym}")
 
-        # 3. build.zig.zon + named lazy paths in build.zig
+        # 3. build.zig.zon + named lazy paths in build.zig (all 6 JsRT headers staged together)
         zon_text = (repo / "build.zig.zon").read_text(encoding="utf-8")
         self.assertIn(".name = .chakracore", zon_text)
         self.assertIn('.version = "1.13.0"', zon_text)
         self.assertIn('.minimum_zig_version = "0.17.0"', zon_text)
         build_zig = (repo / "build.zig").read_text(encoding="utf-8")
-        self.assertIn('b.addNamedLazyPath("include", b.path("lib/Jsrt"))', build_zig)
+        self.assertIn('b.addNamedLazyPath("include", include_stage.getDirectory())', build_zig)
+        self.assertIn('include_stage.addCopyFile(b.path("lib/Common/ChakraCoreVersion.h"), "ChakraCoreVersion.h")', build_zig)
         self.assertIn('b.addNamedLazyPath("nodeapi_include", b.path("include/nodeapi"))', build_zig)
+
+        # 4. Linux static archive JsRT symbols match macOS (all 32 Wave H1-B symbols)
+        macos_syms = tuple(s.lstrip("_") for s in check_metadata.REQUIRED_EXPORTS)
+        self.assertEqual(check_metadata_linux.REQUIRED_STATIC_JSRT_SYMBOLS, macos_syms)
+
+        # 5. Windows static SDK metadata includes version, dbghelp, and cabinet
+        sdk_meta = (repo / "tools" / "build" / "sdk_metadata.zig").read_text(encoding="utf-8")
+        self.assertIn("-lversion -ldbghelp -lcabinet", sdk_meta)
+        self.assertIn("version;dbghelp;cabinet", sdk_meta)
+
+        # 6. Linux CI regression baseline & Node-API probe count parity
+        self.assertEqual(
+            check_regression_linux.RECORDED_BASELINE,
+            {"interpreted": (2972, 0), "dynapogo": (2432, 0)},
+        )
+        zig_linux_yml = (repo / ".github" / "workflows" / "zig-linux.yml").read_text(encoding="utf-8")
+        self.assertIn('test "$probe_count" -eq 20', zig_linux_yml)
+        self.assertIn("probes=20/20", zig_linux_yml)
+        rlexedirs = (repo / "test" / "rlexedirs.xml").read_text(encoding="utf-8")
+        self.assertIn("<files>wasm.simd</files>\n    <tags>require_wasm,exclude_serialized,require_backend</tags>", rlexedirs)
 
 
 if __name__ == "__main__":

@@ -360,7 +360,7 @@ void LegalizeMD::LegalizeIndirOffset(IR::Instr * instr, IR::IndirOpnd * indirOpn
 
     int32 offset = indirOpnd->GetOffset();
 
-    if (indirOpnd->IsFloat())
+    if (indirOpnd->IsFloat() || indirOpnd->IsSimd128())
     {
         IR::RegOpnd *baseOpnd = indirOpnd->GetBaseOpnd();
         IR::RegOpnd *indexOpnd = indirOpnd->UnlinkIndexOpnd(); //Clears index operand
@@ -448,8 +448,18 @@ void LegalizeMD::LegalizeIndirOffset(IR::Instr * instr, IR::IndirOpnd * indirOpn
         }
     }
 
-    // Offset is too large, so hoist it and replace it with an index
-    IR::Instr *addInstr = Lowerer::HoistIndirOffset(instr, indirOpnd, GetScratchReg(instr));
+    // Offset is too large, so hoist it.
+    // NEON 16-byte LDR/STR Q does not support register-indexed encoding in EncoderMD,
+    // so materialize base + offset via ADD for Simd128 / 16-byte operands.
+    IR::Instr *addInstr;
+    if (IRType_IsSimd128(indirOpnd->GetType()) || indirOpnd->GetSize() == 16)
+    {
+        addInstr = Lowerer::HoistIndirOffsetAsAdd(instr, indirOpnd, indirOpnd->GetBaseOpnd(), offset, GetScratchReg(instr));
+    }
+    else
+    {
+        addInstr = Lowerer::HoistIndirOffset(instr, indirOpnd, GetScratchReg(instr));
+    }
     LegalizeMD::LegalizeInstr(addInstr);
 }
 
@@ -534,6 +544,12 @@ void LegalizeMD::LegalizeSymOffset(IR::Instr * instr, IR::SymOpnd * symOpnd, Leg
         newInstr = instr->HoistSrc2(Js::OpCode::LDIMM, GetScratchReg(instr));
         LegalizeMD::LegalizeInstr(newInstr);
         LegalizeMD::LegalizeInstr(instr);
+    }
+    else if (IRType_IsSimd128(symOpnd->GetType()) || symOpnd->GetSize() == 16)
+    {
+        IR::RegOpnd *baseOpnd = IR::RegOpnd::New(NULL, baseReg, TyMachPtr, instr->m_func);
+        newInstr = Lowerer::HoistSymOffsetAsAdd(instr, symOpnd, baseOpnd, offset, GetScratchReg(instr));
+        LegalizeMD::LegalizeInstr(newInstr);
     }
     else
     {

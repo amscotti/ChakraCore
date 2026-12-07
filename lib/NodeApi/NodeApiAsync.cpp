@@ -526,26 +526,41 @@ void TsfnDrainTramp(void* arg) {
   napi_env env = st->env;
   nodeapi::NodeEnv* nenv = nullptr;
   bool alive = false;
+  bool closing_on_owner = false;
   if (nodeapi::LookupLiveEnvForOwner(static_cast<void*>(env), &nenv)) {
     if (nenv->state == nodeapi::EnvState::Alive) {
       alive = true;
+    } else if (nenv->state == nodeapi::EnvState::Closing) {
+      closing_on_owner = true;
     }
   }
   if (!alive) {
-    /* Env dead/closing/wrong-thread: abort remaining queue without JS,
-     * invoking call_js_cb(NULL, NULL, context, data) outside st->mutex. */
-    std::deque<TsfnItem*> leftover;
-    napi_threadsafe_function_call_js cb = nullptr;
-    void* context = nullptr;
-    {
+    if (closing_on_owner) {
+      /* Owner thread during env Closing: abort remaining queue without JS,
+       * invoking call_js_cb(NULL, NULL, context, data) outside st->mutex
+       * (skip if already finalized so context is never touched post-free). */
+      std::deque<TsfnItem*> leftover;
+      napi_threadsafe_function_call_js cb = nullptr;
+      void* context = nullptr;
+      {
+        std::lock_guard<std::mutex> lk(st->mutex);
+        if (!st->finalized) {
+          leftover.swap(st->queue);
+          cb = st->call_js_cb;
+          context = st->context;
+        }
+        st->drain_scheduled = false;
+        st->cv.notify_all();
+      }
+      AbortTsfnItems(st, leftover, cb, context);
+    } else {
+      /* Wrong thread or Dead env: do not invoke user callbacks off-thread
+       * or race with env-thread teardown. Drop task ref and let env-thread
+       * teardown own cleanup. */
       std::lock_guard<std::mutex> lk(st->mutex);
-      leftover.swap(st->queue);
-      st->drain_scheduled = false;
-      cb = st->call_js_cb;
-      context = st->context;
+      if (st->queue.empty()) st->drain_scheduled = false;
       st->cv.notify_all();
     }
-    AbortTsfnItems(st, leftover, cb, context);
     DropTsfnRef(st);
     return;
   }
@@ -1580,11 +1595,13 @@ napi_status NAPI_CDECL napi_call_threadsafe_function(
        * under the TSFN mutex (R-ENV-12): remove under the lock, then
        * retry the drain post for any concurrent items outside it. */
       bool keep_flag = false;
+      bool removed = false;
       {
         std::lock_guard<std::mutex> lk(st->mutex);
         for (auto it = st->queue.begin(); it != st->queue.end(); ++it) {
           if (*it == item) {
             st->queue.erase(it);
+            removed = true;
             break;
           }
         }
@@ -1592,8 +1609,10 @@ napi_status NAPI_CDECL napi_call_threadsafe_function(
         if (!keep_flag) st->drain_scheduled = false;
         st->cv.notify_all();
       }
-      delete item;
-      DropTsfnRef(st); /* item ref */
+      if (removed) {
+        delete item;
+        DropTsfnRef(st); /* item ref */
+      }
       if (keep_flag) {
         bool retried = false;
         // A8-2: retry carries a fresh (state, generation) arg; owned by

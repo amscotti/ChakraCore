@@ -924,7 +924,16 @@ pub fn build(b: *std.Build) void {
     // a -Dprofile typo fails in ~0.2s, before any slow gate.
     gateToolchain();
     // Export public header directories as named LazyPaths for downstream Zig consumers.
-    b.addNamedLazyPath("include", b.path("lib/Jsrt"));
+    // Stage all 6 public JsRT headers (including lib/Common/ChakraCoreVersion.h) together
+    // so downstream `#include <ChakraCore.h>` resolves every header from one include dir.
+    const include_stage = b.addWriteFiles();
+    _ = include_stage.addCopyFile(b.path("lib/Jsrt/ChakraCore.h"), "ChakraCore.h");
+    _ = include_stage.addCopyFile(b.path("lib/Jsrt/ChakraCommon.h"), "ChakraCommon.h");
+    _ = include_stage.addCopyFile(b.path("lib/Jsrt/ChakraCommonWindows.h"), "ChakraCommonWindows.h");
+    _ = include_stage.addCopyFile(b.path("lib/Jsrt/ChakraCoreWindows.h"), "ChakraCoreWindows.h");
+    _ = include_stage.addCopyFile(b.path("lib/Jsrt/ChakraDebug.h"), "ChakraDebug.h");
+    _ = include_stage.addCopyFile(b.path("lib/Common/ChakraCoreVersion.h"), "ChakraCoreVersion.h");
+    b.addNamedLazyPath("include", include_stage.getDirectory());
     b.addNamedLazyPath("nodeapi_include", b.path("include/nodeapi"));
     // B4.3: Linux builds dispatch to the Linux graph (own gates inside).
     if (builtin.os.tag == .linux) {
@@ -1208,12 +1217,13 @@ pub fn build(b: *std.Build) void {
     const expect_singular: usize = if (is_static) 0 else 3;
     std.debug.assert(singular_libs.items.len == expect_singular);
 
-    // Z1 leaf Zig SIMD codec (doc/zig-strategy.md section 5.3). Built outside C/C++ TU count
-    // (`n`) so compile_commands / contract TU count remains 555.
-    const u8a_codec_obj = b.addObject(.{
-        .name = "u8a_codec",
+    // Unified Pattern A freestanding leaf Zig codec (u8a, strtod, utf8, uri).
+    // Built outside C/C++ TU count (`n`) so compile_commands / contract TU count remains 563 (shared) / 561 (static).
+    const zig_codec_obj = b.addObject(.{
+        .name = "zig_codec",
+        .use_llvm = true,
         .root_module = b.createModule(.{
-            .root_source_file = b.path("lib/ZigCodec/u8a_codec.zig"),
+            .root_source_file = b.path("lib/ZigCodec/zig_codec.zig"),
             .target = target,
             .optimize = if (profile.isDebug() or sanitize != .none) .debug else .fast,
             .pic = true,
@@ -1223,7 +1233,7 @@ pub fn build(b: *std.Build) void {
             .sanitize_thread = if (sanitize == .thread) true else null,
         }),
     });
-    static_objs.append(arena, u8a_codec_obj.getEmittedBin()) catch @panic("OOM");
+    static_objs.append(arena, zig_codec_obj.getEmittedBin()) catch @panic("OOM");
 
     // libChakraCoreStatic.a (contract section 5.2).
     // The jit profile's -g objects sum past 2GB. Zig's archiver then
@@ -1306,6 +1316,7 @@ pub fn build(b: *std.Build) void {
             for (static_objs.items) |o| link.addFileArg(o);
         } else {
             for (singular_libs.items) |lib| link.addFileArg(lib.bin);
+            link.addFileArg(zig_codec_obj.getEmittedBin());
         }
         link.addArg(b.fmt("-L{s}", .{icu_lib}));
         link.addArgs(&.{ "-licuuc", "-licui18n", "-licudata", "-framework", "CoreFoundation", "-framework", "Security" });
@@ -1327,6 +1338,7 @@ pub fn build(b: *std.Build) void {
             for (static_objs.items) |o| ch_mod.addObjectFile(o);
         } else {
             for (singular_libs.items) |lib| ch_mod.addObjectFile(lib.bin);
+            ch_mod.addObjectFile(zig_codec_obj.getEmittedBin());
         }
         const exe = b.addExecutable(.{ .name = "ch", .root_module = ch_mod });
         // ch DEFINES _OnChakraCoreLoadedEntry (bin/ch/ch.cpp:46, extern "C") for
@@ -1835,6 +1847,7 @@ pub fn build(b: *std.Build) void {
         "tools/build/check_gcstress.py",
         "tools/build/check_fulljit.py",
         "tools/build/check_sanitize.py",
+        "tools/build/check_feature_suites.py",
         "tools/bench/check_perf_smoke.py",
     }) |script| {
         const st = b.addSystemCommand(&.{python});
@@ -1861,14 +1874,14 @@ pub fn build(b: *std.Build) void {
         }),
     });
     selftest_top.dependOn(&b.addRunArtifact(owned_bytes_tests).step);
-    const u8a_codec_tests = b.addTest(.{
+    const zig_codec_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("lib/ZigCodec/u8a_codec.zig"),
+            .root_source_file = b.path("lib/ZigCodec/zig_codec.zig"),
             .target = b.graph.host,
             .optimize = .debug,
         }),
     });
-    selftest_top.dependOn(&b.addRunArtifact(u8a_codec_tests).step);
+    selftest_top.dependOn(&b.addRunArtifact(zig_codec_tests).step);
     const tools_test_top = b.step("check-build-tools", "Failure-path tests for the B1-B3 verification tools (no engine build required)");
     tools_test_top.dependOn(&tools_test.step);
 
@@ -2044,12 +2057,25 @@ pub fn build(b: *std.Build) void {
         const rel_metadata_top = b.step("check-metadata", b.fmt("Assert {s} artifact metadata: minos, 8MiB stacks (direct otool), headers, exports (not part of the default build)", .{sname}));
         rel_metadata_top.dependOn(&rel_metadata.step);
 
-        const rel_check_top = b.step("check", b.fmt("Verification for {s}: smoke gate, shared native embedding, metadata{s} (not part of the default build)", .{
+        const rel_feature_suites = b.addSystemCommand(&.{python});
+        rel_feature_suites.addFileArg(b.path("tools/build/check_feature_suites.py"));
+        rel_feature_suites.addArg(rel_ch_str);
+        rel_feature_suites.addArg("--release");
+        if (profile == .release_jit) rel_feature_suites.addArg("--jit");
+        if (ctx.wasm) rel_feature_suites.addArg("--wasm");
+        rel_feature_suites.addFileInput(ch.bin);
+        rel_feature_suites.step.dependOn(cp_step);
+        rel_feature_suites.stdio = .inherit;
+        const rel_feature_suites_top = b.step("check-feature-suites", b.fmt("Run standalone Temporal/ZigCodec{s} feature suites against {s} ch (not part of the default build)", .{ if (ctx.wasm) "/WASM" else "", sname }));
+        rel_feature_suites_top.dependOn(&rel_feature_suites.step);
+
+        const rel_check_top = b.step("check", b.fmt("Verification for {s}: smoke gate, shared native embedding, feature suites, metadata{s} (not part of the default build)", .{
             sname,
             if (profile == .release_jit) ", JIT symbols/smoke" else "",
         }));
         rel_check_top.dependOn(&rel_smoke.step);
         rel_check_top.dependOn(&rel_native.step);
+        rel_check_top.dependOn(&rel_feature_suites.step);
         rel_check_top.dependOn(&rel_metadata.step);
         rel_check_top.dependOn(selftest_top);
 
@@ -2091,7 +2117,7 @@ pub fn build(b: *std.Build) void {
     // (PASS requires build+run to SUCCESS, plus archive-symbol and
     // Makefile linkage evidence), output-asserted smoke, and
     // static-aware metadata (minos 26.0, LC_MAIN stacksize 0 - the
-    // U-B3.1-2 pin - headers, no dylib, 526-member archive with JsRT
+    // U-B3.1-2 pin - headers, no dylib, 550-member archive with JsRT
     // symbols, self-contained ch). B3.4 paths: plain out/debug-static
     // strings (the side prefix is fixed, not --prefix-relative); each
     // step depends on the copy-out (ordering) and fingerprints the
@@ -2172,11 +2198,21 @@ pub fn build(b: *std.Build) void {
         const dbg_metadata_top = b.step("check-metadata", "Assert debug-static artifact metadata: minos, stacksize 0, headers, no dylib, archive, self-containment (not part of the default build)");
         dbg_metadata_top.dependOn(&dbg_metadata.step);
 
-        const dbg_check_top = b.step("check", b.fmt("Full legacy-equivalent verification for debug-static: regression {d}/{d}, bytecode, static native embedding, smoke, metadata (not part of the default build)", .{ gates.debug_passed, gates.debug_failed }));
+        const dbg_feature_suites = b.addSystemCommand(&.{python});
+        dbg_feature_suites.addFileArg(b.path("tools/build/check_feature_suites.py"));
+        dbg_feature_suites.addArg(dbg_ch_str);
+        dbg_feature_suites.addFileInput(ch.bin);
+        dbg_feature_suites.step.dependOn(cp_step);
+        dbg_feature_suites.stdio = .inherit;
+        const dbg_feature_suites_top = b.step("check-feature-suites", "Run standalone Temporal/ZigCodec feature suites against debug-static ch (not part of the default build)");
+        dbg_feature_suites_top.dependOn(&dbg_feature_suites.step);
+
+        const dbg_check_top = b.step("check", b.fmt("Full legacy-equivalent verification for debug-static: regression {d}/{d}, bytecode, static native embedding, smoke, feature suites, metadata (not part of the default build)", .{ gates.debug_passed, gates.debug_failed }));
         dbg_check_top.dependOn(&dbg_regression.step);
         dbg_check_top.dependOn(&dbg_verify_bc.step);
         dbg_check_top.dependOn(&dbg_native.step);
         dbg_check_top.dependOn(&dbg_smoke.step);
+        dbg_check_top.dependOn(&dbg_feature_suites.step);
         dbg_check_top.dependOn(&dbg_metadata.step);
         dbg_check_top.dependOn(selftest_top);
         registerPackageSteps(b, python, false, "", sname, cp_step, null, null);
@@ -2263,6 +2299,17 @@ pub fn build(b: *std.Build) void {
         const jit_metadata_top = b.step("check-metadata", b.fmt("Assert {s} artifact metadata: minos, {s}, headers, {s} (not part of the default build)", .{ sname, if (is_static) "stacksize 0" else "8MiB stacks", if (is_static) "no dylib, archive, self-containment" else "exports" }));
         jit_metadata_top.dependOn(&jit_metadata.step);
 
+        const jit_feature_suites = b.addSystemCommand(&.{python});
+        jit_feature_suites.addFileArg(b.path("tools/build/check_feature_suites.py"));
+        jit_feature_suites.addArg(jit_ch_str);
+        jit_feature_suites.addArg("--jit");
+        if (ctx.wasm) jit_feature_suites.addArg("--wasm");
+        jit_feature_suites.addFileInput(ch.bin);
+        jit_feature_suites.step.dependOn(cp_step);
+        jit_feature_suites.stdio = .inherit;
+        const jit_feature_suites_top = b.step("check-feature-suites", b.fmt("Run standalone Temporal/ZigCodec{s} feature suites against {s} ch (not part of the default build)", .{ if (ctx.wasm) "/WASM" else "", sname }));
+        jit_feature_suites_top.dependOn(&jit_feature_suites.step);
+
         registerFailStep(
             b,
             python,
@@ -2272,13 +2319,14 @@ pub fn build(b: *std.Build) void {
         );
 
         const jit_check_top = b.step("check", if (profile.isDebug())
-            "Static ARM64 macOS Debug+JIT verification: smoke, JIT trace/runtime, JIT bytecode, static native embedding, metadata, and selftests (check-fulljit / check-wasm* remain callable individually)"
+            "Static ARM64 macOS Debug+JIT verification: smoke, JIT trace/runtime, JIT bytecode, static native embedding, feature suites, metadata, and selftests (check-fulljit / check-wasm* remain callable individually)"
         else
-            "Full ARM64 macOS JIT verification: smoke, JIT trace/runtime, JIT bytecode, native embedding, metadata, FullJIT, and Wasm/Wasm-JIT (when -Dwasm=true)");
+            "Full ARM64 macOS JIT verification: smoke, JIT trace/runtime, JIT bytecode, native embedding, feature suites, metadata, FullJIT, and Wasm/Wasm-JIT (when -Dwasm=true)");
         jit_check_top.dependOn(&jit_smoke.step);
         jit_check_top.dependOn(&jit_runtime.step);
         jit_check_top.dependOn(&jit_verify_bc.step);
         jit_check_top.dependOn(&jit_native.step);
+        jit_check_top.dependOn(&jit_feature_suites.step);
         jit_check_top.dependOn(&jit_metadata.step);
         // Scope jit-debug's aggregate `check` to the green gates until Wave 3
         // resolves pre-existing ARM64/Wasm Debug _ASSERTE failures; standalone
@@ -2405,11 +2453,21 @@ pub fn build(b: *std.Build) void {
     const metadata_top = b.step("check-metadata", "Assert artifact metadata: minos, stacks, headers, exports (not part of the default build)");
     metadata_top.dependOn(&metadata.step);
 
-    const check_top = b.step("check", b.fmt("Full legacy-equivalent verification: regression {d}/{d}, bytecode, native embedding, smoke, metadata (not part of the default build)", .{ gates.test_passed, gates.test_failed }));
+    // (6) Standalone feature suites (Temporal, ZigCodec).
+    const feature_suites = b.addSystemCommand(&.{python});
+    feature_suites.addFileArg(b.path("tools/build/check_feature_suites.py"));
+    addDefaultCh(b, feature_suites, side_name, ch.bin, installed_ch);
+    feature_suites.step.dependOn(default_install_step);
+    feature_suites.stdio = .inherit;
+    const feature_suites_top = b.step("check-feature-suites", "Run standalone Temporal/ZigCodec feature suites against ch (not part of the default build)");
+    feature_suites_top.dependOn(&feature_suites.step);
+
+    const check_top = b.step("check", b.fmt("Full legacy-equivalent verification: regression {d}/{d}, bytecode, native embedding, smoke, feature suites, metadata (not part of the default build)", .{ gates.test_passed, gates.test_failed }));
     check_top.dependOn(&regression.step);
     check_top.dependOn(&verify_bc.step);
     check_top.dependOn(&native.step);
     check_top.dependOn(&smoke.step);
+    check_top.dependOn(&feature_suites.step);
     check_top.dependOn(&metadata.step);
     check_top.dependOn(selftest_top);
 

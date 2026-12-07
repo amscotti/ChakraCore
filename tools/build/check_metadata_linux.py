@@ -80,11 +80,11 @@ for sanitizer lanes):
      identical; on debug-static, no .so and no singular archives, plus
      required JsRT symbols defined in libChakraCoreStatic.a; archives
      present with parameterized member counts (base static 694
-     (693 static_order C/C++/ASM TUs + u8a_codec.o) minus 91 when
+     (693 static_order C/C++/ASM TUs + zig_codec.o) minus 91 when
      --no-jit and minus 37 on release-shared; Pal 90, Codex 1,
      PlatformAgnostic 11 on shared profiles; `ar t`), and
-     libChakraCoreStatic.a contains u8a_codec.o.
-  6. Phase-4 symbol & Node-API checks: zero leaked `zig_u8a_*` dynamic
+     libChakraCoreStatic.a contains zig_codec.o.
+  6. Phase-4 symbol & Node-API checks: zero leaked `zig_*` dynamic
      exports on ch, GCStress, libChakraCore.so, or (when staged)
      libChakraNodeApi.so; tools/build/nodeapi_exports.txt carries the
      162 Node-API v10 + host exports (checked against libChakraNodeApi.so
@@ -119,8 +119,8 @@ EXPORTS_SO = os.path.join(HERE, "linux_exports_so.txt")
 EXPORTS_CH = os.path.join(HERE, "linux_exports_ch.txt")
 NODEAPI_EXPORTS = os.path.join(HERE, "nodeapi_exports.txt")
 EXPECTED_NODEAPI_EXPORT_COUNT = 162
-FORBIDDEN_EXPORT_PREFIXES = ("zig_u8a_",)
-REQUIRED_STATIC_ARCHIVE_MEMBERS = ("u8a_codec.o",)
+FORBIDDEN_EXPORT_PREFIXES = ("zig_u8a_", "zig_strtod_", "zig_utf8_", "zig_uri_")
+REQUIRED_STATIC_ARCHIVE_MEMBERS = ("zig_codec.o",)
 
 # Non-test profiles compile without ENABLE_DEBUG_CONFIG_OPTIONS, so these
 # Jsrt.cpp CHAKRA_API definitions are absent by design. Keep the exact-set
@@ -206,8 +206,8 @@ ALL_SANITIZER_SYM_PREFIXES = (
 )
 WANT_WABT_SHA256 = "4d365a89ec93f99a52137a5db99446514892cf928b2ff4a824ca997a271749d9"
 WANT_MEMBERS = {
-    # 693 static_order C/C++/ASM TUs + 1 u8a_codec.o = 694 members
-    # (tables_linux.zig compiles 708 C/C++/ASM TUs + u8a_codec.zig).
+    # 693 static_order C/C++/ASM TUs + 1 zig_codec.o = 694 members
+    # (tables_linux.zig compiles 708 C/C++/ASM TUs + zig_codec.zig).
     "lib/libChakraCoreStatic.a": STATIC_ARCHIVE_BASE,
     "lib/libChakra.Pal.Singular.a": 90,
     "lib/libChakra.Common.Codex.Singular.a": 1,
@@ -227,6 +227,30 @@ REQUIRED_STATIC_JSRT_SYMBOLS = (
     "JsGetCurrentContext",
     "JsIdle",
     "JsCollectGarbage",
+    "JsSetPromiseHook",
+    "JsGetContinuationPreservedEmbedderData",
+    "JsSetContinuationPreservedEmbedderData",
+    "JsDiagGetHeapStatistics",
+    "JsDiagTakeHeapSnapshot",
+    "JsDiagStartCpuProfiler",
+    "JsDiagStopCpuProfiler",
+    "JsDiagSetAsyncStackTraceDepth",
+    "JsDiagGetAsyncStackTrace",
+    "JsCreateBigIntFromInt64",
+    "JsCreateBigIntFromUint64",
+    "JsCreateBigIntFromWords",
+    "JsBigIntToInt64",
+    "JsBigIntToUint64",
+    "JsBigIntGetWordCount",
+    "JsBigIntToWords",
+    "JsCreateSyntheticModuleRecord",
+    "JsSetSyntheticModuleExport",
+    "JsGetVersion",
+    "JsGetRuntimeCapabilities",
+    "JsAdjustExternalMemory",
+    "JsObjectFreeze",
+    "JsObjectSeal",
+    "JsResetTimeZoneCache",
 )
 EXECUTABLES = ("bin/ch", "bin/GCStress")
 SOLIBS = ("bin/libChakraCore.so", "lib/libChakraCore.so")
@@ -727,7 +751,7 @@ def check_archive_members_sanitizer_symbols(path, member_undefs, sanitize=None, 
             continue
         if any(n.startswith(req) for n in names):
             continue
-        if os.path.basename(member) == "u8a_codec.o":
+        if os.path.basename(member) == "zig_codec.o":
             if member_all is None and os.path.isfile(path):
                 try:
                     member_all = nm_archive_all_by_member(path)
@@ -829,7 +853,7 @@ def check_archive(path, want_members):
 
 
 def check_archive_contains(path, required_members=REQUIRED_STATIC_ARCHIVE_MEMBERS):
-    """Archive must contain each expected member object basename (e.g. u8a_codec.o)."""
+    """Archive must contain each expected member object basename (e.g. zig_codec.o)."""
     try:
         rc, out, err = common.run_capture(["ar", "t", path])
     except OSError as e:
@@ -1442,26 +1466,32 @@ def self_test():
         bad += report("sanitize-address .profile fails plain test gate",
                       check_profile_marker(static_dir, "test") is not None)
 
-        # Phase-4 u8a_codec.o archive membership, zero zig_u8a_* leak, and 161 Node-API exports ref.
+        # Phase-4 zig_codec.o archive membership, zero zig_* leak, and 162 Node-API exports ref.
         if have_ar:
-            p_u8a = os.path.join(tmp, "u8a_codec.o")
-            with open(p_u8a, "wb") as f:
+            p_zig = os.path.join(tmp, "zig_codec.o")
+            with open(p_zig, "wb") as f:
                 f.write(good)
-            p_ar_u8a = os.path.join(tmp, "static_with_u8a.a")
-            rc_ar_u8a, _, _ = common.run_capture(["ar", "rcS", p_ar_u8a, p_member, p_u8a])
-            bad += report("archive with u8a_codec.o passes member-presence gate",
-                          rc_ar_u8a == 0 and check_archive_contains(p_ar_u8a) is None)
-            bad += report("archive without u8a_codec.o fails member-presence gate",
+            p_ar_zig = os.path.join(tmp, "static_with_zig.a")
+            rc_ar_zig, _, _ = common.run_capture(["ar", "rcS", p_ar_zig, p_member, p_zig])
+            bad += report("archive with zig_codec.o passes member-presence gate",
+                          rc_ar_zig == 0 and check_archive_contains(p_ar_zig) is None)
+            bad += report("archive without zig_codec.o fails member-presence gate",
                           rc_ar == 0 and check_archive_contains(p_ar) is not None)
         else:
-            print("self-test archive with u8a_codec.o passes member-presence"
+            print("self-test archive with zig_codec.o passes member-presence"
                   " gate  -> SKIP (no ar)")
-            print("self-test archive without u8a_codec.o fails"
+            print("self-test archive without zig_codec.o fails"
                   " member-presence gate  -> SKIP (no ar)")
-        bad += report("zig_u8a_* leak prefix detected",
-                      find_forbidden_symbol_prefixes(["JsCreateRuntime", "zig_u8a_encode_base64"])
-                      == ["zig_u8a_encode_base64"])
-        bad += report("clean symbols pass zig_u8a_* leak filter",
+        bad += report("zig_* leak prefixes detected",
+                      find_forbidden_symbol_prefixes([
+                          "JsCreateRuntime",
+                          "zig_u8a_encode_base64",
+                          "zig_strtod_utf16",
+                          "zig_utf8_encode",
+                          "zig_uri_encode",
+                      ])
+                      == ["zig_strtod_utf16", "zig_u8a_encode_base64", "zig_uri_encode", "zig_utf8_encode"])
+        bad += report("clean symbols pass zig_* leak filter",
                       find_forbidden_symbol_prefixes(["JsCreateRuntime", "napi_create_int32"]) == [])
         bad += report("non-ELF target fails no-leaked-prefix gate",
                       check_no_leaked_symbol_prefixes(p_txt) is not None)
@@ -1469,11 +1499,15 @@ def self_test():
                       check_nodeapi_exports_ref(NODEAPI_EXPORTS, EXPECTED_NODEAPI_EXPORT_COUNT) is None)
         bad += report("nodeapi_exports.txt fails at mismatched count 161",
                       check_nodeapi_exports_ref(NODEAPI_EXPORTS, 161) is not None)
+        bad += report("REQUIRED_STATIC_JSRT_SYMBOLS has all 32 Wave H1-B symbols",
+                      len(REQUIRED_STATIC_JSRT_SYMBOLS) == 32
+                      and "JsSetPromiseHook" in REQUIRED_STATIC_JSRT_SYMBOLS
+                      and "JsResetTimeZoneCache" in REQUIRED_STATIC_JSRT_SYMBOLS)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
     # RV-10: Per-member archive sanitizer coverage checks (nm -u per member,
-    # accounting cleanly for assembly-only .S.o members and Zig u8a_codec.o).
+    # accounting cleanly for assembly-only .S.o members and Zig zig_codec.o).
     from unittest import mock as _mock
     res_single_missing = check_archive_members_sanitizer_symbols(
         "fake.a",
@@ -1481,28 +1515,28 @@ def self_test():
             "a.cpp.o": {"__asan_init", "__asan_handle_no_return"},
             "b.cpp.o": {"malloc", "free"},
             "Thunks.S.o": set(),
-            "u8a_codec.o": set(),
+            "zig_codec.o": set(),
         },
         sanitize="address",
-        member_all={"u8a_codec.o": {"zig_u8a_encode_hex", "debug.panicExtra__func_0"}},
+        member_all={"zig_codec.o": {"zig_u8a_encode_hex", "debug.panicExtra__func_0"}},
     )
     bad += report(
         "per-member catches single unsanitized C++ member",
         res_single_missing is not None and "b.cpp.o" in res_single_missing,
     )
-    res_u8a_unsanitized = check_archive_members_sanitizer_symbols(
+    res_zig_unsanitized = check_archive_members_sanitizer_symbols(
         "fake.a",
         {
             "a.cpp.o": {"__asan_init"},
             "Thunks.S.o": set(),
-            "u8a_codec.o": set(),
+            "zig_codec.o": set(),
         },
         sanitize="address",
-        member_all={"u8a_codec.o": {"zig_u8a_encode_hex"}},
+        member_all={"zig_codec.o": {"zig_u8a_encode_hex"}},
     )
     bad += report(
-        "per-member catches unsanitized u8a_codec.o",
-        res_u8a_unsanitized is not None and "u8a_codec.o" in res_u8a_unsanitized,
+        "per-member catches unsanitized zig_codec.o",
+        res_zig_unsanitized is not None and "zig_codec.o" in res_zig_unsanitized,
     )
     res_per_member_ok = check_archive_members_sanitizer_symbols(
         "fake.a",
@@ -1511,13 +1545,13 @@ def self_test():
             "b.c.o": {"__asan_init"},
             "Thunks.S.o": set(),
             "arm64_SAVE_REGISTERS.S.o": set(),
-            "u8a_codec.o": {"__zig_probe_stack"},
+            "zig_codec.o": {"__zig_probe_stack"},
         },
         sanitize="address",
-        member_all={"u8a_codec.o": {"zig_u8a_encode_hex", "debug.panicExtra__func_0"}},
+        member_all={"zig_codec.o": {"zig_u8a_encode_hex", "debug.panicExtra__func_0"}},
     )
     bad += report(
-        "per-member allows .S.o and debug-checked u8a_codec.o",
+        "per-member allows .S.o and debug-checked zig_codec.o",
         res_per_member_ok is None,
     )
     res_asm_foreign = check_archive_members_sanitizer_symbols(
@@ -1525,7 +1559,7 @@ def self_test():
         {
             "a.cpp.o": {"__asan_init"},
             "Thunks.S.o": {"__tsan_init"},
-            "u8a_codec.o": {"__asan_init"},
+            "zig_codec.o": {"__asan_init"},
         },
         sanitize="address",
         member_all={},
@@ -1538,24 +1572,24 @@ def self_test():
         "fake.a",
         {
             "a.cpp.o": {"malloc"},
-            "u8a_codec.o": {"__asan_init"},
+            "zig_codec.o": {"__asan_init"},
         },
         sanitize=None,
     )
     bad += report(
         "non-sanitizer catches single member sanitizer leak",
-        res_non_san_leak is not None and "u8a_codec.o" in res_non_san_leak,
+        res_non_san_leak is not None and "zig_codec.o" in res_non_san_leak,
     )
     parsed_members = parse_nm_archive_members(
         "libChakraCoreStatic.a(Foo.cpp.o):\n"
         "                 U __asan_init\n"
         "Thunks.S.o:\n"
-        "u8a_codec.o:\n"
+        "zig_codec.o:\n"
         "                 U memcpy\n"
     )
     bad += report(
         "parse_nm_archive_members handles GNU/LLVM headers",
-        set(parsed_members.keys()) == {"Foo.cpp.o", "Thunks.S.o", "u8a_codec.o"}
+        set(parsed_members.keys()) == {"Foo.cpp.o", "Thunks.S.o", "zig_codec.o"}
         and "__asan_init" in parsed_members["Foo.cpp.o"]
         and parsed_members["Thunks.S.o"] == set(),
     )

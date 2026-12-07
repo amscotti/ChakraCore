@@ -558,6 +558,7 @@ void WebAssemblyEnvironment::CalculateOffsets(WebAssemblyMemory* memory)
         JavascriptError::ThrowTypeError(scriptContext, JSERR_NeedObject);
     }
 
+    const bool bulkMemory = Wasm::BulkMemory::IsEnabled();
     int32 hCode = WASMERR_ElementSegOutOfRange;
     auto outOfRangeError = [scriptContext, &hCode] { JavascriptError::ThrowWebAssemblyLinkError(scriptContext, hCode); };
 
@@ -574,7 +575,7 @@ void WebAssemblyEnvironment::CalculateOffsets(WebAssemblyMemory* memory)
             JavascriptError::ThrowTypeError(scriptContext, JSERR_NeedObject);
         }
         uint offset = module->GetOffsetFromInit(eSeg->GetOffsetExpr(), this);
-        if (UInt32Math::Add(offset, eSeg->GetNumElements(), outOfRangeError) > segTable->GetCurrentLength())
+        if (!bulkMemory && UInt32Math::Add(offset, eSeg->GetNumElements(), outOfRangeError) > segTable->GetCurrentLength())
         {
             outOfRangeError();
         }
@@ -595,7 +596,7 @@ void WebAssemblyEnvironment::CalculateOffsets(WebAssemblyMemory* memory)
         const uint32 offset = module->GetOffsetFromInit(segment->GetOffsetExpr(), this);
         const uint32 size = segment->GetSourceSize();
 
-        if (UInt32Math::Add(offset, size, outOfRangeError) > buffer->GetByteLength())
+        if (!bulkMemory && UInt32Math::Add(offset, size, outOfRangeError) > buffer->GetByteLength())
         {
             outOfRangeError();
         }

@@ -123,15 +123,18 @@ WebAssemblyInstance::CreateInstance(WebAssemblyModule * module, Var importObject
         ValidateTableAndMemory(module, scriptContext, &environment);
         CreateWasmFunctions(module, scriptContext, &environment);
         InitialGlobals(module, scriptContext, &environment);
-        try
+        if (Wasm::BulkMemory::IsEnabled())
+        {
+            // Per WebAssembly 2.0 section 4.5.3 (bulk-memory), active element
+            // segments initialize sequentially before active data segments,
+            // trapping with RuntimeError on OOB while retaining prior writes.
+            InitializeFunctionTable(module, scriptContext, &environment);
+            InitializeDataSegs(module, scriptContext, &environment);
+        }
+        else
         {
             InitializeDataSegs(module, scriptContext, &environment);
             InitializeFunctionTable(module, scriptContext, &environment);
-        }
-        catch (...)
-        {
-            AssertMsg(UNREACHED, "By spec, we should not have any exceptions possible here");
-            throw;
         }
         newInstance->m_exports = CreateExportObject(module, scriptContext, &environment);
     }
@@ -212,6 +215,7 @@ void WebAssemblyInstance::InitializeDataSegs(WebAssemblyModule * wasmModule, Scr
     WebAssemblyInstanceState* state = env->GetInstanceState();
     Assert(state != nullptr);
 
+    const bool bulkMemory = Wasm::BulkMemory::IsEnabled();
     for (uint32 iSeg = 0; iSeg < wasmModule->GetDataSegCount(); ++iSeg)
     {
         Wasm::WasmDataSegment* segment = wasmModule->GetDataSeg(iSeg);
@@ -223,6 +227,10 @@ void WebAssemblyInstance::InitializeDataSegs(WebAssemblyModule * wasmModule, Scr
         const uint32 offset = env->GetDataSegmentOffset(iSeg);
         const uint32 size = segment->GetSourceSize();
 
+        if (bulkMemory && ((uint64)offset + (uint64)size > (uint64)buffer->GetByteLength()))
+        {
+            JavascriptError::ThrowWebAssemblyRuntimeError(ctx, WASMERR_ArrayIndexOutOfRange);
+        }
         if (size > 0)
         {
             js_memcpy_s(buffer->GetBuffer() + offset, (uint32)buffer->GetByteLength() - offset, segment->GetData(), size);
@@ -334,9 +342,10 @@ void WebAssemblyInstance::LoadImports(
                 }
                 WebAssemblyMemory * mem = VarTo<WebAssemblyMemory>(prop);
 
-                if (mem->GetInitialLength() < wasmModule->GetMemoryInitSize())
+                const uint32 currentPages = mem->GetCurrentMemoryPages();
+                if (currentPages < wasmModule->GetMemoryInitSize())
                 {
-                    JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidInitialSize, _u("WebAssembly.Memory"), mem->GetInitialLength(), wasmModule->GetMemoryInitSize());
+                    JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidInitialSize, _u("WebAssembly.Memory"), currentPages, wasmModule->GetMemoryInitSize());
                 }
                 if (mem->GetMaximumLength() > wasmModule->GetMemoryMaxSize())
                 {
@@ -372,9 +381,12 @@ void WebAssemblyInstance::LoadImports(
             {
                 JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidInitialSize, _u("WebAssembly.Table"), table->GetCurrentLength(), desc.initial);
             }
-            if (table->GetMaximumLength() > desc.maximum)
+            if (desc.hasMaximum)
             {
-                JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidMaximumSize, _u("WebAssembly.Table"), table->GetMaximumLength(), desc.maximum);
+                if (!table->HasMaximum() || table->GetMaximumLength() > desc.maximum)
+                {
+                    JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidMaximumSize, _u("WebAssembly.Table"), table->GetMaximumLength(), desc.maximum);
+                }
             }
             env->SetTable(counter, table);
             break;
@@ -434,7 +446,7 @@ void WebAssemblyInstance::LoadImports(
                 break;
 #ifdef ENABLE_WASM_SIMD
             case Wasm::WasmTypes::V128:
-                Js::JavascriptError::ThrowTypeErrorVar(ctx, WASMERR_InvalidTypeConversion, _u("Var"), _u("v128"));
+                JavascriptError::ThrowWebAssemblyLinkErrorVar(ctx, WASMERR_InvalidImport, import->modName, import->importName, _u("WebAssembly.Global"));
 #endif
             case Wasm::WasmTypes::FuncRef:
                 if (JavascriptOperators::IsNull(prop))
@@ -443,7 +455,12 @@ void WebAssemblyInstance::LoadImports(
                 }
                 else if (VarIs<WasmScriptFunction>(prop))
                 {
-                    cnst.ref = CrossSite::MarshalVar(ctx, prop);
+                    Var marshaled = CrossSite::MarshalVar(ctx, prop);
+                    if (!VarIs<WasmScriptFunction>(marshaled))
+                    {
+                        JavascriptError::ThrowTypeError(ctx, WASMERR_NeedWebAssemblyFunc);
+                    }
+                    cnst.ref = marshaled;
                 }
                 else
                 {
@@ -498,6 +515,7 @@ void WebAssemblyInstance::InitializeFunctionTable(WebAssemblyModule * wasmModule
     WebAssemblyInstanceState* state = env->GetInstanceState();
     Assert(state != nullptr);
 
+    const bool bulkMemory = Wasm::BulkMemory::IsEnabled();
     for (uint elementsIndex = 0; elementsIndex < wasmModule->GetElementSegCount(); ++elementsIndex)
     {
         Wasm::WasmElementSegment* eSeg = wasmModule->GetElementSeg(elementsIndex);
@@ -505,26 +523,34 @@ void WebAssemblyInstance::InitializeFunctionTable(WebAssemblyModule * wasmModule
         {
             continue;
         }
-        if (eSeg->IsActive() && eSeg->GetNumElements() > 0)
+        if (eSeg->IsActive())
         {
             WebAssemblyTable* table = env->GetTable(eSeg->GetTableIndex());
             Assert(table != nullptr);
-            uint offset = env->GetElementSegmentOffset(elementsIndex);
-            if (eSeg->IsExprs())
+            const uint32 offset = env->GetElementSegmentOffset(elementsIndex);
+            const uint32 numElems = eSeg->GetNumElements();
+            if (bulkMemory && ((uint64)offset + (uint64)numElems > (uint64)table->GetCurrentLength()))
             {
-                for (uint segIndex = 0; segIndex < eSeg->GetNumElements(); ++segIndex)
-                {
-                    Var val = wasmModule->EvaluateRefConstExpr(eSeg->GetElementExpr(segIndex), env->GetStartPtr());
-                    table->DirectSetValue(segIndex + offset, val);
-                }
+                JavascriptError::ThrowWebAssemblyRuntimeError(ctx, WASMERR_TableIndexOutOfRange);
             }
-            else
+            if (numElems > 0)
             {
-                for (uint segIndex = 0; segIndex < eSeg->GetNumElements(); ++segIndex)
+                if (eSeg->IsExprs())
                 {
-                    uint funcIndex = eSeg->GetElement(segIndex);
-                    Var funcObj = env->GetWasmFunction(funcIndex);
-                    table->DirectSetValue(segIndex + offset, funcObj);
+                    for (uint segIndex = 0; segIndex < numElems; ++segIndex)
+                    {
+                        Var val = wasmModule->EvaluateRefConstExpr(eSeg->GetElementExpr(segIndex), env->GetStartPtr());
+                        table->DirectSetValue(segIndex + offset, val);
+                    }
+                }
+                else
+                {
+                    for (uint segIndex = 0; segIndex < numElems; ++segIndex)
+                    {
+                        uint funcIndex = eSeg->GetElement(segIndex);
+                        Var funcObj = env->GetWasmFunction(funcIndex);
+                        table->DirectSetValue(segIndex + offset, funcObj);
+                    }
                 }
             }
         }

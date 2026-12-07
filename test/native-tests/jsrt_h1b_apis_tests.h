@@ -1042,15 +1042,43 @@ namespace JsrtH1bApisTests
             return Fail(T, "Date.getTimezoneOffset did not pick up TZ=Asia/Tokyo");
         }
 
-        // Switch to UTC (+00:00 => getTimezoneOffset() == 0).
-        SetEnvTz("UTC");
-        if (JsResetTimeZoneCache() != JsNoError)
+        // Create an existing Date instance while TZ=Asia/Tokyo so its cached
+        // local time (m_tvLcl / m_ymdLcl) is populated before the TZ change.
+        if (!RunEval("globalThis.__existingDate = new Date(0); __existingDate.getHours(); __existingDate.getTimezoneOffset()",
+                "tz1-existing.js", &offVal) ||
+            JsNumberToInt(offVal, &offInt) != JsNoError || offInt != -540)
         {
             SetEnvTz(hadOrig ? origVal.c_str() : nullptr);
             JsResetTimeZoneCache();
             JsSetCurrentContext(JS_INVALID_REFERENCE);
             JsDisposeRuntime(rt);
-            return Fail(T, "JsResetTimeZoneCache UTC");
+            return Fail(T, "existing Date did not cache TZ=Asia/Tokyo");
+        }
+
+        // Switch to UTC (+00:00 => getTimezoneOffset() == 0) and call
+        // JsResetTimeZoneCache with NO current context to verify process-wide
+        // generation invalidation updates existing Date objects and non-current contexts!
+        SetEnvTz("UTC");
+        if (JsSetCurrentContext(JS_INVALID_REFERENCE) != JsNoError)
+        {
+            SetEnvTz(hadOrig ? origVal.c_str() : nullptr);
+            JsResetTimeZoneCache();
+            JsDisposeRuntime(rt);
+            return Fail(T, "clear current context before JsResetTimeZoneCache UTC");
+        }
+        if (JsResetTimeZoneCache() != JsNoError)
+        {
+            SetEnvTz(hadOrig ? origVal.c_str() : nullptr);
+            JsResetTimeZoneCache();
+            JsDisposeRuntime(rt);
+            return Fail(T, "JsResetTimeZoneCache UTC (no current context)");
+        }
+        if (JsSetCurrentContext(ctx) != JsNoError)
+        {
+            SetEnvTz(hadOrig ? origVal.c_str() : nullptr);
+            JsResetTimeZoneCache();
+            JsDisposeRuntime(rt);
+            return Fail(T, "restore current context after JsResetTimeZoneCache UTC");
         }
         if (!RunEval("new Intl.DateTimeFormat().resolvedOptions().timeZone", "tz2.js", &tzVal) ||
             !CopyJsString(tzVal, &tzStr) || tzStr != "UTC")
@@ -1070,6 +1098,24 @@ namespace JsrtH1bApisTests
             JsDisposeRuntime(rt);
             return Fail(T, "Date.getTimezoneOffset did not pick up TZ=UTC");
         }
+        if (!RunEval("__existingDate.getTimezoneOffset()", "tz2-existing-off.js", &offVal) ||
+            JsNumberToInt(offVal, &offInt) != JsNoError || offInt != 0)
+        {
+            SetEnvTz(hadOrig ? origVal.c_str() : nullptr);
+            JsResetTimeZoneCache();
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt);
+            return Fail(T, "existing Date.getTimezoneOffset did not invalidate after no-context JsResetTimeZoneCache");
+        }
+        if (!RunEval("__existingDate.getHours()", "tz2-existing-hr.js", &offVal) ||
+            JsNumberToInt(offVal, &offInt) != JsNoError || offInt != 0)
+        {
+            SetEnvTz(hadOrig ? origVal.c_str() : nullptr);
+            JsResetTimeZoneCache();
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt);
+            return Fail(T, "existing Date.getHours did not invalidate after no-context JsResetTimeZoneCache");
+        }
 
         // Restore original TZ.
         SetEnvTz(hadOrig ? origVal.c_str() : nullptr);
@@ -1077,6 +1123,195 @@ namespace JsrtH1bApisTests
 
         JsSetCurrentContext(JS_INVALID_REFERENCE);
         JsDisposeRuntime(rt);
+        return 0;
+    }
+
+    inline int TestResizableDataViewStorageAndCrossRuntimeValidation()
+    {
+        const char* T = "TestResizableDataViewStorageAndCrossRuntimeValidation";
+        JsRuntimeHandle rt1 = JS_INVALID_RUNTIME_HANDLE;
+        JsContextRef ctx1 = JS_INVALID_REFERENCE;
+        if (JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &rt1) != JsNoError) return Fail(T, "create rt1");
+        if (JsCreateContext(rt1, &ctx1) != JsNoError) return Fail(T, "create ctx1");
+        if (JsSetCurrentContext(ctx1) != JsNoError) return Fail(T, "set ctx1");
+
+        // 1. Resizable ArrayBuffer + fixed-length and length-tracking DataViews.
+        JsValueRef fixedDv = JS_INVALID_REFERENCE;
+        JsValueRef trackDv = JS_INVALID_REFERENCE;
+        if (!RunEval(
+            "globalThis.__rab = new ArrayBuffer(16, { maxByteLength: 32 });\n"
+            "globalThis.__fixedDv = new DataView(__rab, 8, 4);\n"
+            "globalThis.__trackDv = new DataView(__rab, 4);\n"
+            "__fixedDv;", "rab-dv-init.js", &fixedDv))
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "create RAB DataViews");
+        }
+        if (!RunEval("__trackDv;", "rab-dv-track.js", &trackDv))
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "fetch trackDv");
+        }
+
+        BYTE* ptr = nullptr;
+        unsigned int len = 0;
+        if (JsGetDataViewStorage(fixedDv, &ptr, &len) != JsNoError || ptr == nullptr || len != 4)
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "initial fixedDv storage mismatch");
+        }
+        if (JsGetDataViewStorage(trackDv, &ptr, &len) != JsNoError || ptr == nullptr || len != 12)
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "initial trackDv storage mismatch");
+        }
+
+        // Grow RAB to 24 bytes: length-tracking DataView must report 20 bytes!
+        if (!RunEval("__rab.resize(24);", "rab-grow.js", nullptr))
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "rab.resize(24)");
+        }
+        if (JsGetDataViewStorage(trackDv, &ptr, &len) != JsNoError || ptr == nullptr || len != 20)
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "grown trackDv must report effective length 20");
+        }
+
+        // Shrink RAB to 4 bytes: fixedDv (offset 8, len 4) is OOB -> must return nullptr / 0!
+        // trackDv (offset 4) is in-bounds with effective length 0!
+        if (!RunEval("__rab.resize(4);", "rab-shrink4.js", nullptr))
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "rab.resize(4)");
+        }
+        if (JsGetDataViewStorage(fixedDv, &ptr, &len) != JsNoError || ptr != nullptr || len != 0)
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "OOB fixedDv must return nullptr / 0");
+        }
+        if (JsGetDataViewStorage(trackDv, &ptr, &len) != JsNoError || len != 0)
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "exact-boundary trackDv must report length 0");
+        }
+
+        // Shrink RAB to 2 bytes: trackDv (offset 4) is also OOB -> nullptr / 0!
+        if (!RunEval("__rab.resize(2);", "rab-shrink2.js", nullptr))
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "rab.resize(2)");
+        }
+        if (JsGetDataViewStorage(trackDv, &ptr, &len) != JsNoError || ptr != nullptr || len != 0)
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "OOB trackDv must return nullptr / 0");
+        }
+
+        // Grow back to 16 bytes: fixedDv comes back in-bounds (len 4)!
+        if (!RunEval("__rab.resize(16);", "rab-regrow.js", nullptr))
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "rab.resize(16)");
+        }
+        if (JsGetDataViewStorage(fixedDv, &ptr, &len) != JsNoError || ptr == nullptr || len != 4)
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "regrown fixedDv must return non-null / 4");
+        }
+
+        // 2. Cross-runtime exportName rejection in JsCreateSyntheticModuleRecord & JsSetSyntheticModuleExport.
+        JsRuntimeHandle rt2 = JS_INVALID_RUNTIME_HANDLE;
+        JsContextRef ctx2 = JS_INVALID_REFERENCE;
+        if (JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &rt2) != JsNoError)
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "create rt2");
+        }
+        if (JsCreateContext(rt2, &ctx2) != JsNoError || JsSetCurrentContext(ctx2) != JsNoError)
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt2);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "create/set ctx2");
+        }
+        JsValueRef foreignName = JS_INVALID_REFERENCE;
+        if (JsCreateString("foo", 3, &foreignName) != JsNoError || JsAddRef(foreignName, nullptr) != JsNoError)
+        {
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt2);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "create foreignName in rt2");
+        }
+
+        if (JsSetCurrentContext(ctx1) != JsNoError)
+        {
+            JsSetCurrentContext(ctx2);
+            JsRelease(foreignName, nullptr);
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt2);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "switch back to ctx1");
+        }
+        JsModuleRecord badMod = JS_INVALID_REFERENCE;
+        JsValueRef foreignNames[1] = { foreignName };
+        JsSyntheticModuleEvaluationCallback noopEval = [](JsModuleRecord, void*) -> JsErrorCode { return JsNoError; };
+        JsErrorCode synCreateEc = JsCreateSyntheticModuleRecord(
+            JS_INVALID_REFERENCE, foreignNames, 1, noopEval, nullptr, &badMod);
+        if (synCreateEc != JsErrorWrongRuntime)
+        {
+            JsSetCurrentContext(ctx2);
+            JsRelease(foreignName, nullptr);
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt2);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "JsCreateSyntheticModuleRecord must reject cross-runtime exportName with JsErrorWrongRuntime");
+        }
+
+        JsValueRef localName = JS_INVALID_REFERENCE;
+        JsValueRef localVal = JS_INVALID_REFERENCE;
+        JsModuleRecord goodMod = JS_INVALID_REFERENCE;
+        if (JsCreateString("foo", 3, &localName) != JsNoError ||
+            JsIntToNumber(123, &localVal) != JsNoError ||
+            JsCreateSyntheticModuleRecord(JS_INVALID_REFERENCE, &localName, 1, noopEval, nullptr, &goodMod) != JsNoError)
+        {
+            JsSetCurrentContext(ctx2);
+            JsRelease(foreignName, nullptr);
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt2);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "create goodMod in rt1");
+        }
+        JsErrorCode synSetEc = JsSetSyntheticModuleExport(goodMod, foreignName, localVal);
+        if (synSetEc != JsErrorWrongRuntime)
+        {
+            JsSetCurrentContext(ctx2);
+            JsRelease(foreignName, nullptr);
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt2);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "JsSetSyntheticModuleExport must reject cross-runtime exportName with JsErrorWrongRuntime");
+        }
+
+        JsSetCurrentContext(ctx2);
+        JsRelease(foreignName, nullptr);
+        JsSetCurrentContext(JS_INVALID_REFERENCE);
+        JsDisposeRuntime(rt2);
+        JsDisposeRuntime(rt1);
         return 0;
     }
 
@@ -1088,6 +1323,7 @@ namespace JsrtH1bApisTests
         if (TestAdjustExternalMemory() != 0) return 1;
         if (TestObjectFreezeAndSeal() != 0) return 1;
         if (TestResetTimeZoneCache() != 0) return 1;
+        if (TestResizableDataViewStorageAndCrossRuntimeValidation() != 0) return 1;
         return 0;
     }
 }

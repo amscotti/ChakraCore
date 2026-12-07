@@ -1636,6 +1636,27 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
         Js::RegSlot varRetReg = GetRegisterSpace(WasmTypes::Ptr)->AcquireTmpRegister();
         const uint32 resultCount = calleeSignature->GetResultCount();
         WasmTypes::WasmType singleResType = resultCount == 1 ? calleeSignature->GetResult(0) : WasmTypes::Void;
+#ifdef ENABLE_WASM_SIMD
+        bool hasV128Result = false;
+        for (uint32 i = 0; i < resultCount; ++i)
+        {
+            if (calleeSignature->GetResult(i) == WasmTypes::V128)
+            {
+                hasV128Result = true;
+                break;
+            }
+        }
+        if (hasV128Result)
+        {
+            Simd::EnsureSimdIsEnabled();
+            // Per WebAssembly JS API, calling a host JS function whose signature
+            // returns v128 throws TypeError before invoking the JS function.
+            // WASM-to-WASM imports bypass ImportThunk and call the WasmScriptFunction directly.
+            Js::RegSlot dummySimdReg = GetRegisterSpace(WasmTypes::V128)->AcquireTmpRegister();
+            m_writer->AsmReg2(Js::OpCodeAsmJs::Simd128_ArgOut_F4, varRetReg, dummySimdReg);
+            GetRegisterSpace(WasmTypes::V128)->ReleaseTmpRegister(dummySimdReg);
+        }
+#endif
         m_writer->AsmCall(Js::OpCodeAsmJs::Call, varRetReg, funcReg, args, WasmToAsmJs::GetAsmJsReturnType(singleResType), profileId);
 
         GetRegisterSpace(WasmTypes::Ptr)->ReleaseTmpRegister(varRetReg);
@@ -1668,7 +1689,9 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
                 break;
 #ifdef ENABLE_WASM_SIMD
             case WasmTypes::V128:
-                throw WasmCompilationException(_u("Return type: v128 not supported in import calls"));
+                // Simd128_ArgOut_F4 above already throws TypeError at runtime if
+                // this ImportThunk is entered for a JS import.
+                break;
 #endif
             case WasmTypes::FuncRef:
                 convertOp = Js::OpCodeAsmJs::Conv_VTFuncRef;
@@ -1682,7 +1705,10 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
             }
             Js::RegSlot location = GetRegisterSpace(singleResType)->AcquireTmpRegister();
             retInfo.SetInfo(EmitInfo(location, singleResType), 0);
-            m_writer->AsmReg2(convertOp, location, varRetReg);
+            if (convertOp != Js::OpCodeAsmJs::Nop)
+            {
+                m_writer->AsmReg2(convertOp, location, varRetReg);
+            }
         }
         else if (resultCount > 1)
         {

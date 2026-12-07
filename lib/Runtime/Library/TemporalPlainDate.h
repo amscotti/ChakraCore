@@ -201,6 +201,18 @@ namespace Js
             ScriptContext* scriptContext);
 
         // Shared PlainDate relativeTo helpers for Duration.{compare,round,total} & PlainDate/YearMonth.{until,since}
+        void BubblePlainDateDuration(
+            TemporalCalendarId cal,
+            const IsoDateRecord& relIso,
+            int sign,
+            TemporalUnit largestUnit,
+            TemporalUnit smallestUnit,
+            bool allowRelaxedIsoBounds,
+            int64& years,
+            int64& months,
+            int64& weeks,
+            int64& days,
+            ScriptContext* scriptContext);
         RelativeToRecord GetTemporalRelativeToOption(
             RecyclableObject* options,
             ScriptContext* scriptContext);

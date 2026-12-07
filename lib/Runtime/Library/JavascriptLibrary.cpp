@@ -177,8 +177,8 @@ namespace Js
             }
         }
 #endif
-        this->continuationPreservedEmbedderData = nullptr;
         this->promiseHookParentPromise = nullptr;
+        this->promiseHookExpectedNewTarget = nullptr;
         this->nativeHostPromiseHook = nullptr;
         this->nativeHostPromiseHookState = nullptr;
         this->inNativeHostPromiseHook = false;
@@ -5921,6 +5921,15 @@ namespace Js
             return false;
         }
 
+        if (VarIs<RecyclableObject>(promise))
+        {
+            promise = CrossSite::MarshalVar(this->scriptContext, promise);
+        }
+        if (parentPromise != nullptr && VarIs<RecyclableObject>(parentPromise))
+        {
+            parentPromise = CrossSite::MarshalVar(this->scriptContext, parentPromise);
+        }
+
         PromiseHookCallback hook = this->nativeHostPromiseHook;
         void* state = this->nativeHostPromiseHookState;
         JavascriptExceptionObject* savedException = threadContext->GetRecordedException();
@@ -8551,8 +8560,8 @@ namespace Js
     {
         bindRefChunkCurrent = nullptr;
         bindRefChunkEnd = nullptr;
-        continuationPreservedEmbedderData = nullptr;
         promiseHookParentPromise = nullptr;
+        promiseHookExpectedNewTarget = nullptr;
         nativeHostPromiseHook = nullptr;
         nativeHostPromiseHookState = nullptr;
         inNativeHostPromiseHook = false;

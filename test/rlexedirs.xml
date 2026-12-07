@@ -363,7 +363,7 @@
 <dir>
   <default>
     <files>wasm.simd</files>
-    <tags>require_wasm,exclude_serialized,require_backend,exclude_xplat</tags>
+    <tags>require_wasm,exclude_serialized,require_backend</tags>
   </default>
 </dir>
 <dir>

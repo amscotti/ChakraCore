@@ -278,6 +278,16 @@ namespace JsrtInspectorProfilerTests
             "  getOwnPropertyDescriptor: function() { proxyTrapCount++; return undefined; },\n"
             "  getPrototypeOf: function() { proxyTrapCount++; return null; }\n"
             "});\n"
+            "var __revObj = Proxy.revocable({ revokedKey: 1 }, {});\n"
+            "__revObj.revoke();\n"
+            "snapshotRootObj.revokedProxy = __revObj.proxy;\n"
+            "var __revFn = Proxy.revocable(function revokedTargetFn() {}, {});\n"
+            "snapshotRootObj.boundRevokedProxy = __revFn.proxy.bind(null);\n"
+            "__revFn.revoke();\n"
+            "snapshotRootObj.boundPrimNull = (function boundPrimTarget() {}).bind(null);\n"
+            "snapshotRootObj.boundPrimBool = (function boundPrimBoolTarget() {}).bind(true);\n"
+            "snapshotRootObj.surrogateBoundary = 'S'.repeat(255) + '\\uD83D\\uDE00' + 'after';\n"
+            "snapshotRootObj.surrogateBoundary.indexOf('Z');\n"
             "true;\n";
         JSRT_IP_CHECK(RunScriptUtf8("snapshot_setup.js", setupScript, 10, nullptr) == 0,
             "snapshot setup script failed");
@@ -350,6 +360,46 @@ namespace JsrtInspectorProfilerTests
             "      return 'missing expected string: ' + required[r];\n"
             "    }\n"
             "  }\n"
+            "  // Verify 256-code-unit truncation did NOT split the surrogate pair at index 255.\n"
+            "  var truncPrefix = 'S'.repeat(255);\n"
+            "  var sawSurrogateStr = false;\n"
+            "  for (var si = 0; si < snap.strings.length; si++) {\n"
+            "    var sv = snap.strings[si];\n"
+            "    if (sv.indexOf(truncPrefix) === 0) {\n"
+            "      sawSurrogateStr = true;\n"
+            "      var lastCode = sv.charCodeAt(sv.length - 1);\n"
+            "      if (lastCode >= 0xD800 && lastCode <= 0xDBFF) {\n"
+            "        return 'split trailing high surrogate: 0x' + lastCode.toString(16);\n"
+            "      }\n"
+            "    }\n"
+            "  }\n"
+            "  if (!sawSurrogateStr) return 'missing truncated surrogateBoundary string';\n"
+            "  // Verify boundPrimNull/boundPrimBool did NOT emit spurious [[BoundThis]] Object edges.\n"
+            "  var boundThisIdx = snap.strings.indexOf('[[BoundThis]]');\n"
+            "  var boundPrimNullIdx = snap.strings.indexOf('boundPrimNull');\n"
+            "  var boundPrimBoolIdx = snap.strings.indexOf('boundPrimBool');\n"
+            "  if (boundPrimNullIdx === -1 || boundPrimBoolIdx === -1) return 'missing boundPrim props';\n"
+            "  if (boundThisIdx !== -1) {\n"
+            "    var nodeEdgeOffset = [];\n"
+            "    var curE = 0;\n"
+            "    for (var ni = 0; ni < snap.snapshot.node_count; ni++) {\n"
+            "      nodeEdgeOffset.push(curE);\n"
+            "      curE += snap.nodes[ni * nFields + 4];\n"
+            "    }\n"
+            "    for (var ei = 0; ei < snap.snapshot.edge_count; ei++) {\n"
+            "      var ename = snap.edges[ei * eFields + 1];\n"
+            "      if (ename === boundPrimNullIdx || ename === boundPrimBoolIdx) {\n"
+            "        var targetNodeOrd = snap.edges[ei * eFields + 2] / nFields;\n"
+            "        var startE = nodeEdgeOffset[targetNodeOrd];\n"
+            "        var cntE = snap.nodes[targetNodeOrd * nFields + 4];\n"
+            "        for (var k = 0; k < cntE; k++) {\n"
+            "          if (snap.edges[(startE + k) * eFields + 1] === boundThisIdx) {\n"
+            "            return 'spurious [[BoundThis]] edge on primitive boundThis';\n"
+            "          }\n"
+            "        }\n"
+            "      }\n"
+            "    }\n"
+            "  }\n"
             "  return 'OK';\n"
             "})();\n";
         JsValueRef verifyVal = JS_INVALID_REFERENCE;
@@ -400,6 +450,14 @@ namespace JsrtInspectorProfilerTests
         JsContextRef ctx = JS_INVALID_REFERENCE;
         JSRT_IP_CHECK_EC(JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &rt));
         JSRT_IP_CHECK_EC(JsCreateContext(rt, &ctx));
+        JSRT_IP_CHECK_EC(JsSetCurrentContext(ctx));
+
+        // Stop with no current context must return JsErrorNoCurrentContext cleanly
+        // (never hit Debug Assert inside GlobalAPIWrapper_NoRecord).
+        JsValueRef noCtxOut = JS_INVALID_REFERENCE;
+        JSRT_IP_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));
+        JSRT_IP_CHECK(JsDiagStopCpuProfiler(rt, &noCtxOut) == JsErrorNoCurrentContext,
+            "stop with no current context must return JsErrorNoCurrentContext");
         JSRT_IP_CHECK_EC(JsSetCurrentContext(ctx));
 
         // Stop before start must fail cleanly

@@ -27,6 +27,11 @@
 // Platform specific code
 #if defined(_WIN32) && defined(_MSC_VER)
 #include <windows.h>
+#ifndef __cplusplus
+#include <stdbool.h>
+#endif
+#include <stddef.h>
+#include <stdint.h>
 
 // Header macros
 #define CHAKRA_CALLBACK CALLBACK

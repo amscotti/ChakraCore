@@ -530,7 +530,9 @@ namespace Js
 
         /*
          * Ownership record (doc/memory-management.md section 3) for per-context
-         * continuationPreservedEmbedderData, promiseHookParentPromise, and nativeHostPromiseHook:
+         * promiseHookParentPromise, promiseHookExpectedNewTarget, and nativeHostPromiseHook
+         * (continuationPreservedEmbedderData lives on ThreadContext::RecyclableData for
+         * cross-context Promise reaction preservation within a runtime):
          * - Resource / creation: Fields on JavascriptLibrary (allocated via
          *   RecyclerNewFinalized in GlobalObject::Initialize; 1:1 with ScriptContext).
          * - Domain / allocator: Recycler GC heap (non-leaf scanned block; pinned by
@@ -540,14 +542,11 @@ namespace Js
          *   Callback pointers use FieldNoBarrier; callbackState is a host-borrowed
          *   opaque pointer (host owns lifetime and must clear via JsSetPromiseHook(NULL, NULL)
          *   before freeing callbackState or disposing the runtime).
-         * - Logical content: continuationPreservedEmbedderData holds nullptr (representing
-         *   JS undefined) or a validated/marshaled Var; promiseHookParentPromise holds a
-         *   transient parent Promise across NewPromiseCapability only when a promise hook
-         *   is registered; inNativeHostPromiseHook guards against direct hook reentrancy.
-         * - Owner / transfer / aliases: Owned by JavascriptLibrary/ScriptContext; copied by
-         *   value into Field(Var) slots on JavascriptPromiseReaction (at PerformPromiseThen)
-         *   and JavascriptPromiseResolveThenableTaskFunction (at ResolveHelper EnqueueTask),
-         *   and stack-pinned in RAII guards across reaction execution.
+         * - Logical content: promiseHookParentPromise + promiseHookExpectedNewTarget hold a
+         *   transient parent Promise and expected NewTarget constructor across
+         *   NewPromiseCapability only when a promise hook is registered (so subclass
+         *   constructors allocating helper promises before super() cannot steal the parent);
+         *   inNativeHostPromiseHook guards against direct hook reentrancy.
          * - Invalidation: Context close (CleanupForClose/Uninitialize) clears all slots to
          *   nullptr/false; runtime disposal destroys the Recycler heap.
          * - Reentrancy: Promise hook callbacks execute under BEGIN_LEAVE_SCRIPT with
@@ -556,14 +555,13 @@ namespace Js
          * - Thread/context: Single bound ScriptContext execution thread; cross-context Vars
          *   in the same runtime are marshaled via CrossSite::MarshalVar, and cross-runtime
          *   Vars are rejected with JsErrorWrongRuntime at the JsRT boundary.
-         * - Failure / cleanup: RAII guards restore prior continuationPreservedEmbedderData,
-         *   promiseHookParentPromise, inNativeHostPromiseHook, and recorded exception state
-         *   on normal return and JS/OOM/stack-overflow exception unwind.
-         * - Accounting / bound: O(1) fixed slots per ScriptContext; no unbounded retention
-         *   once pending reactions settle and are released.
+         * - Failure / cleanup: RAII guards restore prior promiseHookParentPromise,
+         *   promiseHookExpectedNewTarget, inNativeHostPromiseHook, and recorded exception
+         *   state on normal return and JS/OOM/stack-overflow exception unwind.
+         * - Accounting / bound: O(1) fixed slots per ScriptContext.
          */
-        Field(Var) continuationPreservedEmbedderData = nullptr;
         Field(Var) promiseHookParentPromise = nullptr;
+        Field(Var) promiseHookExpectedNewTarget = nullptr;
         FieldNoBarrier(PromiseHookCallback) nativeHostPromiseHook = nullptr;
         Field(void *) nativeHostPromiseHookState = nullptr;
         Field(bool) inNativeHostPromiseHook = false;
@@ -1039,18 +1037,20 @@ namespace Js
 
         Var GetPromiseHookParent() const { return this->promiseHookParentPromise; }
         void SetPromiseHookParent(Var parent) { this->promiseHookParentPromise = parent; }
-        Var ConsumePromiseHookParent()
+        Var GetPromiseHookExpectedNewTarget() const { return this->promiseHookExpectedNewTarget; }
+        void SetPromiseHookExpectedNewTarget(Var expectedNewTarget) { this->promiseHookExpectedNewTarget = expectedNewTarget; }
+        Var ConsumePromiseHookParentForNewTarget(Var newTarget)
         {
             Var parent = this->promiseHookParentPromise;
-            if (parent != nullptr)
+            if (parent != nullptr &&
+                (this->promiseHookExpectedNewTarget == nullptr || this->promiseHookExpectedNewTarget == newTarget))
             {
                 this->promiseHookParentPromise = nullptr;
+                this->promiseHookExpectedNewTarget = nullptr;
+                return parent;
             }
-            return parent;
+            return nullptr;
         }
-
-        Var GetContinuationPreservedEmbedderData() const { return this->continuationPreservedEmbedderData; }
-        void SetContinuationPreservedEmbedderData(Var data) { this->continuationPreservedEmbedderData = data; }
 
         void CallNativeHostPromiseRejectionTracker(Var promise, Var reason, bool handled);
 

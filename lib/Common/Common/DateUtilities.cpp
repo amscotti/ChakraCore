@@ -9,9 +9,21 @@
 
 #include "Common/DateUtilities.h"
 #include "Common/Int64Math.h"
+#include <atomic>
 
 namespace Js
 {
+    static std::atomic<uint64_t> g_timeZoneCacheGeneration(1);
+
+    uint64_t DateUtilities::GetTimeZoneCacheGeneration()
+    {
+        return g_timeZoneCacheGeneration.load(std::memory_order_acquire);
+    }
+
+    void DateUtilities::BumpTimeZoneCacheGeneration()
+    {
+        g_timeZoneCacheGeneration.fetch_add(1, std::memory_order_acq_rel);
+    }
     const INT64 DateUtilities::ticksPerMillisecond = 10000;
     const double DateUtilities::ticksPerMillisecondDouble = 10000.0;
     const INT64 DateUtilities::ticksPerSecond = ticksPerMillisecond * 1000;

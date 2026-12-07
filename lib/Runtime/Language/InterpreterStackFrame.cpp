@@ -1837,8 +1837,19 @@ skipThunk:
             const Wasm::WasmSignature* wasmSig = info->GetWasmSignature();
             if (wasmSig != nullptr && wasmSig->IsMultiValue())
             {
-                const uint32 resultCount = wasmSig->GetResultCount();
-                uint64* retBuf = (uint64*)_alloca(::Math::Align<int32>((int32)(resultCount * sizeof(uint64)), 16));
+                const size_t retBufSize = GetWasmMultiRetBufSize(wasmSig);
+                size_t probeSize = Js::Constants::MinStackDefault;
+                if (retBufSize > SIZE_MAX - probeSize)
+                {
+                    probeSize = SIZE_MAX;
+                }
+                else
+                {
+                    probeSize += retBufSize;
+                }
+                PROBE_STACK_CALL(scriptContext, func, probeSize);
+                uint64* retBuf = (uint64*)_alloca(retBufSize);
+                memset(retBuf, 0, retBufSize);
                 InterpreterStackFrame::AsmJsInterpreterMulti(layout, retBuf);
                 return BoxWasmMultiResult(func, wasmSig, retBuf);
             }
@@ -2444,7 +2455,8 @@ skipThunk:
                 ? newInstance->GetRegRawRef(0)
                 : nullptr;
             // W7 multi-value: copy return slots 0..N-1 (result k in slot k of
-            // its per-type space) as raw 8B bits for per-slot boxing.
+            // its per-type space) as 16B-strided slots (2 x uint64) to support
+            // both 8B scalar/ref values and 16B v128 vectors.
             if (asmJsReturn->multiRet != nullptr && asmJsReturn->multiRetCount > 0)
             {
                 const Wasm::WasmSignature* sig = function->GetFunctionBody()->GetAsmJsFunctionInfo()->GetWasmSignature();
@@ -2452,41 +2464,50 @@ skipThunk:
                 const uint32 count = asmJsReturn->multiRetCount < sig->GetResultCount() ? asmJsReturn->multiRetCount : sig->GetResultCount();
                 for (uint32 k = 0; k < count; ++k)
                 {
-                    uint64 bits = 0;
+                    uint64* slot = asmJsReturn->multiRet + (static_cast<size_t>(k) * 2);
+                    slot[0] = 0;
+                    slot[1] = 0;
                     switch (sig->GetResult(k))
                     {
                     case Wasm::WasmTypes::I32:
                     {
                         int32 v = newInstance->GetRegRawInt((Js::RegSlot)k);
-                        bits = (uint64)(int64)v;
+                        slot[0] = (uint64)(int64)v;
                         break;
                     }
                     case Wasm::WasmTypes::I64:
-                        bits = (uint64)newInstance->GetRegRawInt64((Js::RegSlot)k);
+                        slot[0] = (uint64)newInstance->GetRegRawInt64((Js::RegSlot)k);
                         break;
                     case Wasm::WasmTypes::F32:
                     {
                         float v = newInstance->GetRegRawFloat((Js::RegSlot)k);
                         uint32 b = 0;
                         __builtin_memcpy(&b, &v, sizeof(float));
-                        bits = (uint64)b;
+                        slot[0] = (uint64)b;
                         break;
                     }
                     case Wasm::WasmTypes::F64:
                     {
                         double v = newInstance->GetRegRawDouble((Js::RegSlot)k);
-                        __builtin_memcpy(&bits, &v, sizeof(double));
+                        __builtin_memcpy(slot, &v, sizeof(double));
                         break;
                     }
+#ifdef ENABLE_WASM_SIMD
+                    case Wasm::WasmTypes::V128:
+                    {
+                        AsmJsSIMDValue v = newInstance->GetRegRawSimd((Js::RegSlot)k);
+                        CompileAssert(sizeof(AsmJsSIMDValue) == 2 * sizeof(uint64));
+                        __builtin_memcpy(slot, &v, sizeof(AsmJsSIMDValue));
+                        break;
+                    }
+#endif
                     case Wasm::WasmTypes::FuncRef:
                     case Wasm::WasmTypes::ExternRef:
-                        bits = (uint64)(uintptr_t)newInstance->GetRegRawRef((Js::RegSlot)k);
+                        slot[0] = (uint64)(uintptr_t)newInstance->GetRegRawRef((Js::RegSlot)k);
                         break;
                     default:
-                        bits = 0;
                         break;
                     }
-                    asmJsReturn->multiRet[k] = bits;
                 }
             }
         }
@@ -4535,6 +4556,7 @@ skipThunk:
         PROBE_STACK_CALL(function->GetScriptContext(), function, probeSize);
 
         uint64* retBuf = (uint64*)_alloca(retBufSize);
+        memset(retBuf, 0, retBufSize);
         AsmJsCallStackLayout* layout = (AsmJsCallStackLayout*)m_outParams;
         layout->functionObject = function;
         InterpreterStackFrame::AsmJsInterpreterMulti(layout, retBuf);
@@ -4542,7 +4564,8 @@ skipThunk:
         const RegSlot* dstRegs = callerAsmInfo->GetMultiRetDstRegs(callSite);
         for (uint32 k = 0; k < callSite.resultCount; ++k)
         {
-            const uint64 raw = retBuf[k];
+            const uint64* slot = retBuf + (static_cast<size_t>(k) * 2);
+            const uint64 raw = slot[0];
             const RegSlot dst = dstRegs[k];
             switch (calleeSig->GetResult(k))
             {
@@ -4567,6 +4590,16 @@ skipThunk:
                 m_localDoubleSlots[dst] = d;
                 break;
             }
+#ifdef ENABLE_WASM_SIMD
+            case Wasm::WasmTypes::V128:
+            {
+                AsmJsSIMDValue v;
+                CompileAssert(sizeof(AsmJsSIMDValue) == 2 * sizeof(uint64));
+                __builtin_memcpy(&v, slot, sizeof(AsmJsSIMDValue));
+                m_localSimdSlots[dst] = v;
+                break;
+            }
+#endif
             case Wasm::WasmTypes::FuncRef:
             case Wasm::WasmTypes::ExternRef:
                 m_localRefSlots[dst] = (Var)(uintptr_t)raw;
@@ -9521,15 +9554,25 @@ skipThunk:
     {
         Assert(playout->ViewType < Js::ArrayBufferView::TYPE_COUNT);
 
-        if (GetRegRawInt(playout->SlotIndex) < 0) {
+#ifdef ENABLE_WASM_SIMD
+        const bool isWasm = m_functionBody->IsWasmFunction();
+#else
+        const bool isWasm = false;
+#endif
+        if (GetRegRawInt(playout->SlotIndex) < 0)
+        {
+            if (isWasm)
+            {
+                JavascriptError::ThrowWebAssemblyRuntimeError(scriptContext, WASMERR_ArrayIndexOutOfRange);
+            }
             JavascriptError::ThrowRangeError(scriptContext, JSERR_ArgumentOutOfRange, _u("Simd typed array access"));
         }
 
-        const uint64 index = (uint64)GetRegRawInt(playout->SlotIndex) + playout->Offset;
+        const uint64 index = (uint64)(uint32)GetRegRawInt(playout->SlotIndex) + (uint64)playout->Offset;
 
         ArrayBufferBase* arr =
 #ifdef ENABLE_WASM_SIMD
-        (m_functionBody->IsWasmFunction()) ?
+        isWasm ?
             m_wasmMemory->GetBuffer() :
 #endif
             GetAsmJsBuffer();
@@ -9539,6 +9582,10 @@ skipThunk:
         RegSlot dstReg = playout->Value;
         if (index + dataWidth > arr->GetByteLength())
         {
+            if (isWasm)
+            {
+                JavascriptError::ThrowWebAssemblyRuntimeError(scriptContext, WASMERR_ArrayIndexOutOfRange);
+            }
             JavascriptError::ThrowRangeError(scriptContext, JSERR_ArgumentOutOfRange, _u("Simd typed array access"));
         }
         AsmJsSIMDValue *data = (AsmJsSIMDValue*)(buffer + index);
@@ -9574,15 +9621,24 @@ skipThunk:
     {
         Assert(playout->ViewType < Js::ArrayBufferView::TYPE_COUNT);
 
+#ifdef ENABLE_WASM_SIMD
+        const bool isWasm = m_functionBody->IsWasmFunction();
+#else
+        const bool isWasm = false;
+#endif
         if (GetRegRawInt(playout->SlotIndex) < 0)
         {
+            if (isWasm)
+            {
+                JavascriptError::ThrowWebAssemblyRuntimeError(scriptContext, WASMERR_ArrayIndexOutOfRange);
+            }
             JavascriptError::ThrowRangeError(scriptContext, JSERR_ArgumentOutOfRange, _u("Simd typed array access"));
         }
-        const uint64 index = (uint64)GetRegRawInt(playout->SlotIndex) + playout->Offset;
+        const uint64 index = (uint64)(uint32)GetRegRawInt(playout->SlotIndex) + (uint64)playout->Offset;
 
         ArrayBufferBase* arr =
 #ifdef ENABLE_WASM_SIMD
-        (m_functionBody->IsWasmFunction()) ?
+        isWasm ?
             m_wasmMemory->GetBuffer() :
 #endif
             GetAsmJsBuffer();
@@ -9593,6 +9649,10 @@ skipThunk:
 
         if (index + dataWidth > arr->GetByteLength())
         {
+            if (isWasm)
+            {
+                JavascriptError::ThrowWebAssemblyRuntimeError(scriptContext, WASMERR_ArrayIndexOutOfRange);
+            }
             JavascriptError::ThrowRangeError(scriptContext, JSERR_ArgumentOutOfRange, _u("Simd typed array access"));
         }
         AsmJsSIMDValue *data = (AsmJsSIMDValue*)(buffer + index);

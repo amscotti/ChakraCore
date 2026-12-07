@@ -671,7 +671,89 @@ namespace Js
                 int32 monthsInYear;
                 int32 leapMonth; // 0 if non-leap, else 1..12
                 uint8 monthDays[13];
+                uint8 monthCodePacked[13]; // bits 0..6: month number (1..12), bit 7: isLeapMonth
             };
+
+            // Bounded fixed-size thread-local LRU cache for ICU/Metonic year layouts
+            // (Chinese, Dangi, IslamicUmalqura). Zero heap allocations, zero mutexes,
+            // zero cross-thread races; year layouts are immutable per (calId, year).
+            struct CalendarYearInfoCacheEntry
+            {
+                int64 year;
+                TemporalCalendarId calId;
+                bool valid;
+                uint32 stamp;
+                LunisolarYearInfo info;
+            };
+
+            constexpr size_t kCalendarYearInfoCacheSize = 32;
+            thread_local CalendarYearInfoCacheEntry gCalendarYearInfoCache[kCalendarYearInfoCacheSize] = {};
+            thread_local uint32 gCalendarYearInfoCacheClock = 0;
+
+            bool LookupCalendarYearInfoCache(
+                TemporalCalendarId calId,
+                int64 year,
+                LunisolarYearInfo* outInfo)
+            {
+                for (size_t i = 0; i < kCalendarYearInfoCacheSize; ++i)
+                {
+                    CalendarYearInfoCacheEntry& e = gCalendarYearInfoCache[i];
+                    if (e.valid && e.calId == calId && e.year == year)
+                    {
+                        uint32 nextClock = ++gCalendarYearInfoCacheClock;
+                        if (nextClock == 0)
+                        {
+                            for (size_t j = 0; j < kCalendarYearInfoCacheSize; ++j)
+                            {
+                                gCalendarYearInfoCache[j].stamp = 0;
+                            }
+                            nextClock = ++gCalendarYearInfoCacheClock;
+                        }
+                        e.stamp = nextClock;
+                        *outInfo = e.info;
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            void StoreCalendarYearInfoCache(
+                TemporalCalendarId calId,
+                int64 year,
+                const LunisolarYearInfo& info)
+            {
+                size_t victim = 0;
+                uint32 bestStamp = UINT32_MAX;
+                for (size_t i = 0; i < kCalendarYearInfoCacheSize; ++i)
+                {
+                    CalendarYearInfoCacheEntry& e = gCalendarYearInfoCache[i];
+                    if (!e.valid || (e.calId == calId && e.year == year))
+                    {
+                        victim = i;
+                        break;
+                    }
+                    if (e.stamp < bestStamp)
+                    {
+                        bestStamp = e.stamp;
+                        victim = i;
+                    }
+                }
+                uint32 nextClock = ++gCalendarYearInfoCacheClock;
+                if (nextClock == 0)
+                {
+                    for (size_t j = 0; j < kCalendarYearInfoCacheSize; ++j)
+                    {
+                        gCalendarYearInfoCache[j].stamp = 0;
+                    }
+                    nextClock = ++gCalendarYearInfoCacheClock;
+                }
+                CalendarYearInfoCacheEntry& slot = gCalendarYearInfoCache[victim];
+                slot.year = year;
+                slot.calId = calId;
+                slot.valid = true;
+                slot.stamp = nextClock;
+                slot.info = info;
+            }
 
             bool MetonicIsLeapPos(int32 r)
             {
@@ -741,6 +823,22 @@ namespace Js
                         len = 30;
                     }
                     outInfo->monthDays[i] = len;
+                    int32 ordM = i + 1;
+                    int32 mNum = ordM;
+                    bool isLeapM = false;
+                    if (leap)
+                    {
+                        if (ordM == 7)
+                        {
+                            mNum = 6;
+                            isLeapM = true;
+                        }
+                        else if (ordM > 7)
+                        {
+                            mNum = ordM - 1;
+                        }
+                    }
+                    outInfo->monthCodePacked[i] = static_cast<uint8>(mNum | (isLeapM ? 0x80u : 0u));
                     outInfo->daysInYear += len;
                 }
             }
@@ -795,13 +893,18 @@ namespace Js
                 return cal;
             }
 
-            int32 GetLunisolarEyOffset(UCalendar* cal, TemporalCalendarId calId)
+            bool GetLunisolarEyOffset(
+                UCalendar* cal,
+                TemporalCalendarId calId,
+                int32* outOffset,
+                ScriptContext* scriptContext)
             {
                 std::atomic<int32>& slot = (calId == TemporalCalendarId::Chinese) ? gChineseEyOffset : gDangiEyOffset;
                 int32 cached = slot.load(std::memory_order_relaxed);
                 if (cached != std::numeric_limits<int32>::min())
                 {
-                    return cached;
+                    *outOffset = cached;
+                    return true;
                 }
                 // 1970-06-15 is unconditionally in Chinese/Dangi calendar year 1970.
                 // ICU 74.2 returns 1970 + 2637; ICU 78/79+ returns 1970 (+0).
@@ -809,20 +912,43 @@ namespace Js
                 double ms1970 = static_cast<double>(IsoDateToEpochDays(1970, 6, 15)) * 86400000.0;
                 ucal_setMillis(cal, ms1970, &st);
                 int32 ey = ucal_get(cal, UCAL_EXTENDED_YEAR, &st);
-                int32 offset = U_SUCCESS(st) ? (ey - 1970) : 0;
+                if (st == U_MEMORY_ALLOCATION_ERROR && scriptContext != nullptr)
+                {
+                    JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                }
+                if (U_FAILURE(st))
+                {
+                    return false;
+                }
+                int32 offset = ey - 1970;
                 slot.store(offset, std::memory_order_relaxed);
-                return offset;
+                *outOffset = offset;
+                return true;
             }
 
-            bool IcuLunisolarNewYearRd(UCalendar* cal, TemporalCalendarId calId, int32 year, int64* outRd)
+            bool IcuLunisolarNewYearRd(
+                UCalendar* cal,
+                TemporalCalendarId calId,
+                int32 year,
+                int64* outRd,
+                ScriptContext* scriptContext)
             {
-                int32 offset = GetLunisolarEyOffset(cal, calId);
+                int32 offset = 0;
+                if (!GetLunisolarEyOffset(cal, calId, &offset, scriptContext))
+                {
+                    return false;
+                }
                 UErrorCode st = U_ZERO_ERROR;
                 ucal_clear(cal);
                 ucal_set(cal, UCAL_EXTENDED_YEAR, year + offset);
-                ucal_set(cal, UCAL_ORDINAL_MONTH, 0);
+                ucal_set(cal, UCAL_MONTH, 0);
+                ucal_set(cal, UCAL_IS_LEAP_MONTH, 0);
                 ucal_set(cal, UCAL_DATE, 1);
                 double ms = ucal_getMillis(cal, &st);
+                if (st == U_MEMORY_ALLOCATION_ERROR && scriptContext != nullptr)
+                {
+                    JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                }
                 if (U_FAILURE(st))
                 {
                     return false;
@@ -856,8 +982,8 @@ namespace Js
                 {
                     return false;
                 }
-                if (!IcuLunisolarNewYearRd(cal, calId, kLunisolarIcuMinYear, &lo) ||
-                    !IcuLunisolarNewYearRd(cal, calId, kLunisolarIcuMaxYear + 1, &hi))
+                if (!IcuLunisolarNewYearRd(cal, calId, kLunisolarIcuMinYear, &lo, scriptContext) ||
+                    !IcuLunisolarNewYearRd(cal, calId, kLunisolarIcuMaxYear + 1, &hi, scriptContext))
                 {
                     return false;
                 }
@@ -872,20 +998,34 @@ namespace Js
                 UCalendar* cal,
                 TemporalCalendarId calId,
                 int32 year,
-                LunisolarYearInfo* outInfo)
+                LunisolarYearInfo* outInfo,
+                ScriptContext* scriptContext)
             {
-                int32 offset = GetLunisolarEyOffset(cal, calId);
+                int32 offset = 0;
+                if (!GetLunisolarEyOffset(cal, calId, &offset, scriptContext))
+                {
+                    return false;
+                }
                 UErrorCode st = U_ZERO_ERROR;
                 ucal_clear(cal);
                 ucal_set(cal, UCAL_EXTENDED_YEAR, year + offset);
-                ucal_set(cal, UCAL_ORDINAL_MONTH, 0);
+                ucal_set(cal, UCAL_MONTH, 0);
+                ucal_set(cal, UCAL_IS_LEAP_MONTH, 0);
                 ucal_set(cal, UCAL_DATE, 1);
                 double ms0 = ucal_getMillis(cal, &st);
+                if (st == U_MEMORY_ALLOCATION_ERROR && scriptContext != nullptr)
+                {
+                    JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                }
                 if (U_FAILURE(st))
                 {
                     return false;
                 }
                 int32 diy = ucal_getLimit(cal, UCAL_DAY_OF_YEAR, UCAL_ACTUAL_MAXIMUM, &st);
+                if (st == U_MEMORY_ALLOCATION_ERROR && scriptContext != nullptr)
+                {
+                    JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                }
                 if (U_FAILURE(st) || diy < 300 || diy > 400)
                 {
                     return false;
@@ -897,26 +1037,117 @@ namespace Js
                 outInfo->monthsInYear = (diy > 365) ? 13 : 12;
                 outInfo->leapMonth = 0;
 
+                // Portable ICU 74.2+ / Windows ICU month stepping: UTC calendar has no DST, so
+                // advancing by `dim` days in milliseconds lands on day 1 of the next ordinal month
+                // without referencing @draft ICU 73 UCAL_ORDINAL_MONTH (and avoids ICU's
+                // UCAL_ORDINAL_MONTH=12 wrap bug in M11L/M12L years such as Chinese/Dangi 2033).
+                double curMs = ms0;
                 for (int32 ord = 0; ord < outInfo->monthsInYear; ++ord)
                 {
                     st = U_ZERO_ERROR;
-                    ucal_clear(cal);
-                    ucal_set(cal, UCAL_EXTENDED_YEAR, year + offset);
-                    ucal_set(cal, UCAL_ORDINAL_MONTH, ord);
-                    ucal_set(cal, UCAL_DATE, 1);
+                    if (ord > 0)
+                    {
+                        ucal_setMillis(cal, curMs, &st);
+                    }
                     int32 dim = ucal_getLimit(cal, UCAL_DATE, UCAL_ACTUAL_MAXIMUM, &st);
                     int32 isLeapM = ucal_get(cal, UCAL_IS_LEAP_MONTH, &st);
                     int32 mNum = ucal_get(cal, UCAL_MONTH, &st) + 1;
-                    if (U_FAILURE(st) || dim < 29 || dim > 30)
+                    if (st == U_MEMORY_ALLOCATION_ERROR && scriptContext != nullptr)
+                    {
+                        JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                    }
+                    if (U_FAILURE(st) || dim < 29 || dim > 30 || mNum < 1 || mNum > 12)
                     {
                         return false;
                     }
                     outInfo->monthDays[ord] = static_cast<uint8>(dim);
+                    outInfo->monthCodePacked[ord] = static_cast<uint8>(mNum | ((isLeapM != 0) ? 0x80u : 0u));
                     if (isLeapM != 0)
                     {
                         outInfo->leapMonth = mNum;
                     }
+                    curMs += static_cast<double>(dim) * 86400000.0;
                 }
+                return true;
+            }
+
+            bool GetIslamicUmalquraYearInfo(
+                int64 year,
+                LunisolarYearInfo* outInfo,
+                ScriptContext* scriptContext)
+            {
+                if (year < -5000 || year > 5000)
+                {
+                    return false;
+                }
+                if (LookupCalendarYearInfoCache(TemporalCalendarId::IslamicUmalqura, year, outInfo))
+                {
+                    return true;
+                }
+                UErrorCode st = U_ZERO_ERROR;
+                PlatformAgnostic::ICUHelpers::ScopedUCalendar ucal(
+                    OpenUtcCalendar("en@calendar=islamic-umalqura", &st, scriptContext));
+                if (static_cast<UCalendar*>(ucal) == nullptr)
+                {
+                    return false;
+                }
+                ucal_clear(ucal);
+                ucal_set(ucal, UCAL_EXTENDED_YEAR, static_cast<int32>(year));
+                ucal_set(ucal, UCAL_MONTH, 0);
+                ucal_set(ucal, UCAL_DATE, 1);
+                double ms0 = ucal_getMillis(ucal, &st);
+                if (st == U_MEMORY_ALLOCATION_ERROR && scriptContext != nullptr)
+                {
+                    JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                }
+                if (U_FAILURE(st))
+                {
+                    return false;
+                }
+                int32 diy = ucal_getLimit(ucal, UCAL_DAY_OF_YEAR, UCAL_ACTUAL_MAXIMUM, &st);
+                if (st == U_MEMORY_ALLOCATION_ERROR && scriptContext != nullptr)
+                {
+                    JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                }
+                if (U_FAILURE(st) || diy < 353 || diy > 356)
+                {
+                    return false;
+                }
+
+                outInfo->year = year;
+                outInfo->startRd = static_cast<int64>(std::floor(ms0 / 86400000.0 + 0.5)) + kEpochToRd;
+                outInfo->daysInYear = diy;
+                outInfo->monthsInYear = 12;
+                outInfo->leapMonth = 0;
+
+                double curMs = ms0;
+                int32 sumDim = 0;
+                for (int32 m = 0; m < 12; ++m)
+                {
+                    st = U_ZERO_ERROR;
+                    if (m > 0)
+                    {
+                        ucal_setMillis(ucal, curMs, &st);
+                    }
+                    int32 dim = ucal_getLimit(ucal, UCAL_DATE, UCAL_ACTUAL_MAXIMUM, &st);
+                    if (st == U_MEMORY_ALLOCATION_ERROR && scriptContext != nullptr)
+                    {
+                        JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                    }
+                    if (U_FAILURE(st) || dim < 29 || dim > 30)
+                    {
+                        return false;
+                    }
+                    outInfo->monthDays[m] = static_cast<uint8>(dim);
+                    outInfo->monthCodePacked[m] = static_cast<uint8>(m + 1);
+                    sumDim += dim;
+                    curMs += static_cast<double>(dim) * 86400000.0;
+                }
+                if (sumDim != diy)
+                {
+                    return false;
+                }
+                StoreCalendarYearInfoCache(TemporalCalendarId::IslamicUmalqura, year, *outInfo);
                 return true;
             }
 #endif // INTL_ICU
@@ -927,6 +1158,10 @@ namespace Js
                 LunisolarYearInfo* outInfo,
                 ScriptContext* scriptContext)
             {
+                if (LookupCalendarYearInfoCache(calId, year, outInfo))
+                {
+                    return;
+                }
 #ifdef INTL_ICU
                 int64 loRd = 0;
                 int64 hiRd = 0;
@@ -940,25 +1175,29 @@ namespace Js
                         UErrorCode st = U_ZERO_ERROR;
                         PlatformAgnostic::ICUHelpers::ScopedUCalendar cal(OpenUtcCalendar(loc, &st, scriptContext));
                         if (static_cast<UCalendar*>(cal) != nullptr &&
-                            QueryIcuLunisolarYearInfo(cal, calId, static_cast<int32>(year), outInfo))
+                            QueryIcuLunisolarYearInfo(cal, calId, static_cast<int32>(year), outInfo, scriptContext))
                         {
+                            StoreCalendarYearInfoCache(calId, year, *outInfo);
                             return;
                         }
                     }
                     else if (year > kLunisolarIcuMaxYear)
                     {
                         BuildMetonicYearInfo(year, kLunisolarIcuMaxYear + 1, hiRd, outInfo);
+                        StoreCalendarYearInfoCache(calId, year, *outInfo);
                         return;
                     }
                     else
                     {
                         BuildMetonicYearInfo(year, kLunisolarIcuMinYear, loRd, outInfo);
+                        StoreCalendarYearInfoCache(calId, year, *outInfo);
                         return;
                     }
                 }
 #endif
                 // !INTL_ICU fallback anchored to Chinese New Year 1970 (1970-02-06 = RD 719199)
                 BuildMetonicYearInfo(year, 1970, IsoToRd(1970, 2, 6), outInfo);
+                StoreCalendarYearInfoCache(calId, year, *outInfo);
             }
 
             // -----------------------------------------------------------------
@@ -1015,6 +1254,12 @@ namespace Js
                 case TemporalCalendarId::IslamicUmalqura:
                 {
 #ifdef INTL_ICU
+                    LunisolarYearInfo umInfo;
+                    if (ordMonth >= 1 && ordMonth <= 12 &&
+                        GetIslamicUmalquraYearInfo(year, &umInfo, scriptContext))
+                    {
+                        return umInfo.monthDays[ordMonth - 1];
+                    }
                     UErrorCode st = U_ZERO_ERROR;
                     PlatformAgnostic::ICUHelpers::ScopedUCalendar ucal(
                         OpenUtcCalendar("en@calendar=islamic-umalqura", &st, scriptContext));
@@ -1106,6 +1351,17 @@ namespace Js
                 case TemporalCalendarId::IslamicUmalqura:
                 {
 #ifdef INTL_ICU
+                    LunisolarYearInfo umInfo;
+                    if (ordMonth >= 1 && ordMonth <= 12 &&
+                        GetIslamicUmalquraYearInfo(year, &umInfo, scriptContext))
+                    {
+                        int64 rd = umInfo.startRd;
+                        for (int32 m = 0; m < ordMonth - 1; ++m)
+                        {
+                            rd += umInfo.monthDays[m];
+                        }
+                        return rd + (day - 1);
+                    }
                     UErrorCode st = U_ZERO_ERROR;
                     PlatformAgnostic::ICUHelpers::ScopedUCalendar ucal(
                         OpenUtcCalendar("en@calendar=islamic-umalqura", &st, scriptContext));
@@ -2537,6 +2793,56 @@ namespace Js
             case TemporalCalendarId::IslamicUmalqura:
             {
 #ifdef INTL_ICU
+                // Fast path via bounded 32-entry thread-local year layout cache.
+                int64 estY = FloorDiv64((rd - 227015LL) * 30LL + 10646LL, 10631LL);
+                if (estY >= -4998 && estY <= 4998)
+                {
+                    LunisolarYearInfo info;
+                    int64 candY = estY;
+                    bool matched = false;
+                    for (int step = 0; step < 4; ++step)
+                    {
+                        if (!GetIslamicUmalquraYearInfo(candY, &info, scriptContext))
+                        {
+                            break;
+                        }
+                        if (rd < info.startRd)
+                        {
+                            --candY;
+                        }
+                        else if (rd >= info.startRd + info.daysInYear)
+                        {
+                            ++candY;
+                        }
+                        else
+                        {
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if (matched)
+                    {
+                        int32 doy0 = static_cast<int32>(rd - info.startRd);
+                        int32 rem = doy0;
+                        int32 m = 1;
+                        while (m < 12 && rem >= info.monthDays[m - 1])
+                        {
+                            rem -= info.monthDays[m - 1];
+                            ++m;
+                        }
+                        outDate->year = static_cast<int32>(info.year);
+                        outDate->month = m;
+                        outDate->day = rem + 1;
+                        outDate->dayOfYear = doy0 + 1;
+                        outDate->daysInMonth = info.monthDays[m - 1];
+                        outDate->daysInYear = info.daysInYear;
+                        outDate->monthsInYear = 12;
+                        outDate->inLeapYear = (info.daysInYear == 355);
+                        FormatMonthCode(m, false, outDate->monthCode);
+                        PopulateEraFromCalendarDate(cal, iso, static_cast<int32>(info.year), outDate);
+                        return;
+                    }
+                }
                 UErrorCode st = U_ZERO_ERROR;
                 PlatformAgnostic::ICUHelpers::ScopedUCalendar ucal(
                     OpenUtcCalendar("en@calendar=islamic-umalqura", &st, scriptContext));
@@ -2581,39 +2887,59 @@ namespace Js
                 {
                     if (rd >= loRd && rd < hiRd)
                     {
-                        const char* loc = (cal == TemporalCalendarId::Chinese)
-                            ? "en@calendar=chinese"
-                            : "en@calendar=dangi";
-                        UErrorCode st = U_ZERO_ERROR;
-                        PlatformAgnostic::ICUHelpers::ScopedUCalendar ucal(OpenUtcCalendar(loc, &st, scriptContext));
-                        if (static_cast<UCalendar*>(ucal) != nullptr)
+                        // Resolve via cached LunisolarYearInfo (avoids opening UCalendar per
+                        // getter and eliminates @draft UCAL_ORDINAL_MONTH on ICU 74.2).
+                        LunisolarYearInfo info;
+                        int64 candY = static_cast<int64>(iso.year);
+                        if (candY < kLunisolarIcuMinYear)
                         {
-                            int32 offset = GetLunisolarEyOffset(ucal, cal);
-                            double ms = static_cast<double>(epochDays) * 86400000.0;
-                            st = U_ZERO_ERROR;
-                            ucal_setMillis(ucal, ms, &st);
-                            int32 y = ucal_get(ucal, UCAL_EXTENDED_YEAR, &st) - offset;
-                            int32 mNum = ucal_get(ucal, UCAL_MONTH, &st) + 1;
-                            int32 isLeapM = ucal_get(ucal, UCAL_IS_LEAP_MONTH, &st);
-                            int32 ordM = ucal_get(ucal, UCAL_ORDINAL_MONTH, &st) + 1;
-                            int32 d = ucal_get(ucal, UCAL_DATE, &st);
-                            int32 doy = ucal_get(ucal, UCAL_DAY_OF_YEAR, &st);
-                            int32 dim = ucal_getLimit(ucal, UCAL_DATE, UCAL_ACTUAL_MAXIMUM, &st);
-                            int32 diy = ucal_getLimit(ucal, UCAL_DAY_OF_YEAR, UCAL_ACTUAL_MAXIMUM, &st);
-                            if (U_SUCCESS(st))
+                            candY = kLunisolarIcuMinYear;
+                        }
+                        else if (candY > kLunisolarIcuMaxYear)
+                        {
+                            candY = kLunisolarIcuMaxYear;
+                        }
+                        bool matched = false;
+                        for (int step = 0; step < 4; ++step)
+                        {
+                            GetLunisolarYearInfo(cal, candY, &info, scriptContext);
+                            if (rd < info.startRd)
                             {
-                                bool leap = (diy > 365);
-                                outDate->year = y;
-                                outDate->month = ordM;
-                                outDate->day = d;
-                                outDate->dayOfYear = doy;
-                                outDate->daysInMonth = dim;
-                                outDate->daysInYear = diy;
-                                outDate->monthsInYear = leap ? 13 : 12;
-                                outDate->inLeapYear = leap;
-                                FormatMonthCode(mNum, isLeapM != 0, outDate->monthCode);
-                                return;
+                                --candY;
                             }
+                            else if (rd >= info.startRd + info.daysInYear)
+                            {
+                                ++candY;
+                            }
+                            else
+                            {
+                                matched = true;
+                                break;
+                            }
+                        }
+                        if (matched)
+                        {
+                            int32 doy0 = static_cast<int32>(rd - info.startRd);
+                            int32 rem = doy0;
+                            int32 ordM = 1;
+                            while (ordM < info.monthsInYear && rem >= info.monthDays[ordM - 1])
+                            {
+                                rem -= info.monthDays[ordM - 1];
+                                ++ordM;
+                            }
+                            uint8 packed = info.monthCodePacked[ordM - 1];
+                            int32 mNum = static_cast<int32>(packed & 0x7Fu);
+                            bool isLeapM = ((packed & 0x80u) != 0);
+                            outDate->year = static_cast<int32>(info.year);
+                            outDate->month = ordM;
+                            outDate->day = rem + 1;
+                            outDate->dayOfYear = doy0 + 1;
+                            outDate->daysInMonth = info.monthDays[ordM - 1];
+                            outDate->daysInYear = info.daysInYear;
+                            outDate->monthsInYear = info.monthsInYear;
+                            outDate->inLeapYear = (info.monthsInYear == 13);
+                            FormatMonthCode(mNum, isLeapM, outDate->monthCode);
+                            return;
                         }
                     }
                     else
@@ -3589,13 +3915,14 @@ namespace Js
                 int64 loY = (c1.year < c2.year) ? c1.year : c2.year;
                 int64 hiY = (c1.year < c2.year) ? c2.year : c1.year;
                 int64 spanMonths = 0;
-                bool useIcuLunisolar = false;
 #ifdef INTL_ICU
-                useIcuLunisolar = (scriptContext != nullptr && scriptContext->IsIntlEnabled());
+                const bool useIcuLunisolar = true;
+#else
+                const bool useIcuLunisolar = false;
 #endif
                 if (!useIcuLunisolar)
                 {
-                    // Match !INTL_ICU / -intl- GetLunisolarYearInfo anchor at 1970.
+                    // Match !INTL_ICU GetLunisolarYearInfo anchor at 1970.
                     spanMonths = MetonicMonthsBeforeOffset(hiY - 1970) - MetonicMonthsBeforeOffset(loY - 1970);
                 }
                 else

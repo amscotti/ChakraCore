@@ -57,7 +57,7 @@ pub fn chakracorePc(platform: Platform) []const u8 {
         \\Version: 1.13.0
         \\Cflags: -I${includedir}
         \\Libs: -L${libdir} -lChakraCore
-        \\Libs.private: -licuuc -licuin -lkernel32 -luser32 -lole32 -loleaut32 -ladvapi32 -luuid -lbcrypt -lwinmm -lshlwapi -lrpcrt4
+        \\Libs.private: -licuuc -licuin -lkernel32 -luser32 -lole32 -loleaut32 -ladvapi32 -luuid -lbcrypt -lwinmm -lshlwapi -lrpcrt4 -lversion -ldbghelp -lcabinet
         \\
         ,
     };
@@ -137,7 +137,7 @@ pub fn cmakeConfig() []const u8 {
     \\            set_target_properties(ChakraCore::ChakraCore PROPERTIES
     \\                IMPORTED_LOCATION "${_CHAKRACORE_PREFIX}/lib/ChakraCore.lib"
     \\                INTERFACE_INCLUDE_DIRECTORIES "${_CHAKRACORE_PREFIX}/include"
-    \\                INTERFACE_LINK_LIBRARIES "icuuc;icuin;kernel32;user32;ole32;oleaut32;advapi32;uuid;bcrypt;winmm;shlwapi;rpcrt4"
+    \\                INTERFACE_LINK_LIBRARIES "icuuc;icuin;kernel32;user32;ole32;oleaut32;advapi32;uuid;bcrypt;winmm;shlwapi;rpcrt4;version;dbghelp;cabinet"
     \\            )
     \\        endif()
     \\    elseif(APPLE)

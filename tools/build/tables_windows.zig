@@ -7,7 +7,7 @@
 //! tools/build/tables.zig and tools/build/tables_linux.zig.
 //!
 //! Includes all Win64 ChakraCore engine modules, MASM .asm thunks/helpers,
-//! wabt, Node-API provider TUs, u8a_codec.zig path, and executable/DLL
+//! wabt, Node-API provider TUs, zig_codec.zig path, and executable/DLL
 //! targets while omitting pal/, JITClient/, JITIDL/, and JITServer/.
 
 const tables = @import("tables.zig");
@@ -15,7 +15,7 @@ const tables = @import("tables.zig");
 pub const Group = tables.Group;
 pub const Pic = tables.Pic;
 
-pub const zig_codec_source: []const u8 = "lib/ZigCodec/u8a_codec.zig";
+pub const zig_codec_source: []const u8 = "lib/ZigCodec/zig_codec.zig";
 pub const nodeapi_provider_tus: []const []const u8 = tables.nodeapi_provider_tus;
 
 /// Global include directories shared by every Windows engine and host TU.

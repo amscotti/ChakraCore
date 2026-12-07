@@ -175,10 +175,14 @@ constexpr uint64_t kRecordMagic = 0x4E4150495762B35Aull; /* "NAPIWz.." */
  * the entire GC/env-thread synchronization for records; the queue lock
  * orders enqueue vs drain. */
 enum RecordState : int {
-  kLive = 0,      /* owned by env containers; GC may claim it */
-  kQueued = 1,   /* GC claimed it and enqueued (or is enqueueing) */
-  kSuppressed = 2, /* remove_wrap won the race; finalizer suppressed */
-  kDone = 3,      /* backstop claimed it; finalizer ran (or was leaked) */
+  kLive = 0,          /* owned by env containers; GC may claim it */
+  kQueued = 1,        /* GC claimed it and enqueued (or is enqueueing) */
+  kSuppressed = 2,    /* remove_wrap won the race; env thread mid-cleanup */
+  kDone = 3,          /* backstop/drain claimed it; env thread mid-cleanup */
+  kDoneGcArrived = 4, /* GC trampoline arrived while env thread was in
+                       * kDone/kSuppressed; env thread deletes on exit */
+  kLeakToGc = 5,      /* env thread finished touching rec and handed sole
+                       * ownership to late GC trampoline to delete rec */
 };
 
 struct WrapState;
@@ -205,10 +209,7 @@ struct WrapRecord {
   bool before_collect = false; /* before-collect registered? */
   bool is_external = false;    /* external object record? */
   JsValueRef external_obj = JS_INVALID_REFERENCE; /* JS value if external */
-  bool leak_to_gc = false;   /* destroyed with env; self-delete on late
-                              * GC trampoline (externals + clear-failed
-                              * wraps). Trampolines check state first and
-                              * never touch st once DONE/SUPPRESSED+leak. */
+  bool detach_ab_on_teardown = false; /* external buffer AB: detach before finalize_cb */
   napi_ref bound_ref = nullptr; /* optional weak ref in WrapState::by_ref */
   // N5.1 multi-finalizer chain (Node allows multiple add_finalizer /
   // wrap+add on one object; JsRT allows ONE before-collect callback per
@@ -303,12 +304,20 @@ void GcEnqueue(WrapRecord* rec) {
   int expected = kLive;
   if (!rec->state.compare_exchange_strong(expected, kQueued,
                                           std::memory_order_acq_rel,
-                                          std::memory_order_relaxed)) {
+                                          std::memory_order_acquire)) {
     /* Already claimed / suppressed / done: late or duplicate delivery.
-     * For destroyed (leak-to-GC) records, self-delete here so the leak
-     * is bounded by the JS object's lifetime. The record memory is
-     * retained until this point precisely for this check. */
-    if (rec->leak_to_gc) delete rec;
+     * 2-party atomic handoff: if env thread is mid-cleanup in kDone or
+     * kSuppressed, signal kDoneGcArrived so env thread deletes rec once
+     * it finishes reading rec. If env thread already published kLeakToGc
+     * (synchronized via memory_order_acquire), self-delete rec now. */
+    while (expected == kDone || expected == kSuppressed) {
+      if (rec->state.compare_exchange_weak(expected, kDoneGcArrived,
+                                           std::memory_order_acq_rel,
+                                           std::memory_order_acquire)) {
+        return;
+      }
+    }
+    if (expected == kLeakToGc) delete rec;
     return;
   }
   WrapState* st = rec->st;
@@ -715,11 +724,11 @@ napi_status NAPI_CDECL napi_create_external(napi_env env, void* data,
   }
   if (hs != napi_ok) {
     /* JS object already carries the record pointer. Do NOT free the
-     * record: a future GC finalize would dereference it. Detach to a
-     * self-deleting leak (suppressed future delivery). */
+     * record: a future GC finalize would dereference it. Release handle
+     * first, then hand sole ownership to the late GC trampoline via
+     * kLeakToGc (release store; never touch rec afterwards). */
     ReleaseHandle(rec);
-    rec->state.store(kSuppressed, std::memory_order_relaxed);
-    rec->leak_to_gc = true;
+    rec->state.store(kLeakToGc, std::memory_order_release);
     return hs;
   }
   /* External records need no before-collect: the finalize callback is
@@ -732,11 +741,10 @@ napi_status NAPI_CDECL napi_create_external(napi_env env, void* data,
   } catch (...) {
     /* OOM after JS object creation: detach as above (the JS object
      * will self-clean via its finalize trampoline). */
-    rec->state.store(kSuppressed, std::memory_order_relaxed);
-    rec->leak_to_gc = true;
     ReleaseHandle(rec);
     st->external_by_obj.erase(jsv);
     st->externals.erase(rec);
+    rec->state.store(kLeakToGc, std::memory_order_release);
     nodeapi::SetLastError(env, napi_generic_failure, "create_external: OOM (containers)");
     return napi_generic_failure;
   }
@@ -749,14 +757,13 @@ napi_status NAPI_CDECL napi_create_external(napi_env env, void* data,
      * memory. The user finalizer MUST NOT run on this failure path
      * (the caller did not publish the value); the detached record is
      * a pure no-op self-cleanup, so clear it before detaching. */
-    rec->state.store(kSuppressed, std::memory_order_relaxed);
-    rec->leak_to_gc = true;
     rec->finalize = nullptr;
     ec = JsSetExternalData(jsv, nullptr); /* best effort detach */
     (void)ec;
     ReleaseHandle(rec);
     st->external_by_obj.erase(jsv);
     st->externals.erase(rec);
+    rec->state.store(kLeakToGc, std::memory_order_release);
     nodeapi::SetLastError(env, napi_generic_failure, "create_external: root failed");
     return napi_generic_failure;
   }
@@ -1006,9 +1013,16 @@ napi_status NAPI_CDECL napi_remove_wrap(napi_env env, napi_value js_object,
     delete rec;
   } else {
     /* Clear failed (invalid object state): the callback may still
-     * fire. Detach to the self-deleting leak (trampoline will see
-     * SUPPRESSED + leak and delete without touching the state). */
-    rec->leak_to_gc = true;
+     * fire. Hand sole ownership to the late GC trampoline via kLeakToGc;
+     * if GC already arrived during kSuppressed (kDoneGcArrived), delete now. */
+    int sup_exp = kSuppressed;
+    if (!rec->state.compare_exchange_strong(sup_exp, kLeakToGc,
+                                            std::memory_order_acq_rel,
+                                            std::memory_order_acquire)) {
+      if (sup_exp == kDoneGcArrived) {
+        delete rec;
+      }
+    }
   }
   return napi_ok;
 }
@@ -1313,12 +1327,39 @@ void nodeapi_wrap_teardown(napi_env env) {
     if (rec->before_collect && obj != JS_INVALID_REFERENCE) {
       cleared = ClearBeforeCollect(obj, rec);
     }
+    const bool must_leak = (rec->before_collect && cleared != JsNoError);
+    const bool detach_ab = rec->detach_ab_on_teardown;
     RemoveContainers(st, rec);
     UnbindRef(st, rec);
     ReleaseHandle(rec);
     // N5.1: move riders out before running the head finalizer (noexcept).
     std::vector<WrapRecord*> riders = std::move(rec->chained);
-    RunFinalizer(env, rec);
+    // Snapshot finalizer tuple before potentially ceding rec ownership to GC
+    // (RunFinalizer invokes user code which may synchronously trigger GC).
+    node_api_basic_finalize fin = rec->finalize;
+    void* user_data = rec->user_data;
+    void* hint = rec->hint;
+    if (must_leak) {
+      // Hand sole ownership to the late GC trampoline BEFORE user code runs
+      // (zero leak if GC fires during fin; zero UAF since rec is never touched
+      // again below). If GC already arrived during kDone, delete safely now.
+      int done_exp = kDone;
+      if (!rec->state.compare_exchange_strong(done_exp, kLeakToGc,
+                                              std::memory_order_acq_rel,
+                                              std::memory_order_acquire)) {
+        if (done_exp == kDoneGcArrived) {
+          delete rec;
+        }
+      }
+    }
+    if (detach_ab && obj != JS_INVALID_REFERENCE) {
+      // External buffer backing ArrayBuffer surviving on a shared JsContextRef:
+      // detach BEFORE invoking finalize_cb (which frees the backing bytes).
+      (void)JsDetachArrayBuffer(obj);
+    }
+    if (fin != nullptr) {
+      fin(env, user_data, hint);
+    }
     for (WrapRecord* rider : riders) {
       UnbindRef(st, rider);
       int rexp = kLive;
@@ -1328,38 +1369,40 @@ void nodeapi_wrap_teardown(napi_env env) {
       }
       delete rider;
     }
-    /* Only free now when no late trampoline can fire: never registered
-     * (strong-fallback / tag-only edge), or the registration was
-     * definitely cleared. If the clear failed (invalid object state),
-     * the callback may still be registered -- leak to the
-     * self-deleting late trampoline (SUPPRESSED/DONE + leak path)
-     * rather than risk a dangling dereference. Steady-state valid
-     * objects take the delete path (the probe's teardown arm). */
-    if (rec->before_collect && cleared != JsNoError) {
-      rec->leak_to_gc = true;
-    } else {
+    if (!must_leak) {
       delete rec;
     }
   };
 
   auto finalize_external_record = [&](WrapRecord* rec) {
-    /* Publish leak_to_gc BEFORE the kLive -> kDone CAS so a hypothetical
-     * concurrent late GC trampoline observing kDone always sees leak_to_gc. */
-    rec->leak_to_gc = true;
+    /* Claim kLive -> kDone atomically BEFORE touching any ownership transfer
+     * state (never mutate fields before winning the CAS). */
     int expected = kLive;
     if (!rec->state.compare_exchange_strong(expected, kDone,
                                             std::memory_order_acq_rel,
                                             std::memory_order_relaxed)) {
-      rec->leak_to_gc = false;
       return; /* enqueued by GC between step 2 and now; post-drain runs it */
     }
     RemoveContainers(st, rec);
     ReleaseHandle(rec);
-    RunFinalizer(env, rec);
-    /* DO NOT delete: the JS external object is still live and may
-     * still fire its finalize later (at runtime disposal). The late
-     * trampoline sees DONE + leak_to_gc and deletes the record
-     * without touching the (freed) state. */
+    node_api_basic_finalize fin = rec->finalize;
+    void* user_data = rec->user_data;
+    void* hint = rec->hint;
+    /* Hand sole ownership to the late GC trampoline BEFORE invoking user code
+     * (so rec is never leaked if GC fires during fin, and never touched again
+     * on this thread after kLeakToGc). If GC arrived while we were in kDone,
+     * delete safely here. */
+    int done_exp = kDone;
+    if (!rec->state.compare_exchange_strong(done_exp, kLeakToGc,
+                                            std::memory_order_acq_rel,
+                                            std::memory_order_acquire)) {
+      if (done_exp == kDoneGcArrived) {
+        delete rec;
+      }
+    }
+    if (fin != nullptr) {
+      fin(env, user_data, hint);
+    }
   };
 
   /* Drain live records directly from st->wraps / st->externals one entry
@@ -1458,7 +1501,14 @@ void nodeapi_wrap_cancel_by_ref(napi_env env, napi_ref ref) {
         if (cleared == JsNoError || !target->before_collect) {
           delete target;
         } else {
-          target->leak_to_gc = true;
+          int sup_exp = kSuppressed;
+          if (!target->state.compare_exchange_strong(
+                  sup_exp, kLeakToGc, std::memory_order_acq_rel,
+                  std::memory_order_acquire)) {
+            if (sup_exp == kDoneGcArrived) {
+              delete target;
+            }
+          }
         }
         return;
       }
@@ -1484,6 +1534,18 @@ void nodeapi_wrap_cancel_by_ref(napi_env env, napi_ref ref) {
     (void)target->state.compare_exchange_strong(
         expected, kSuppressed, std::memory_order_acq_rel,
         std::memory_order_relaxed);
+  }
+}
+
+void nodeapi_wrap_mark_detach_ab_on_teardown(napi_env env, napi_value ab) {
+  if (!env || !ab) return;
+  nodeapi::NodeEnv* nenv = ToNodeEnv(env);
+  if (!nenv) return;
+  WrapState* st = LookupState(nenv, false);
+  if (!st) return;
+  auto it = st->wraps.find(reinterpret_cast<JsValueRef>(ab));
+  if (it != st->wraps.end() && it->second != nullptr) {
+    it->second->detach_ab_on_teardown = true;
   }
 }
 

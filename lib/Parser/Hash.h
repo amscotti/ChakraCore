@@ -417,12 +417,20 @@ private:
     {
         return memcmp(psz1, psz2, (psz2end - psz2) * sizeof(OLECHAR)) == 0;
     }
-    static bool CharsAreEqual(__in_z LPCOLESTR psz1, LPCUTF8 psz2, LPCUTF8 psz2end)
+    static bool CharsAreEqual(__in_ecount(cch1) LPCOLESTR psz1, size_t cch1, __in_ecount(psz2end - psz2) LPCOLESTR psz2, LPCOLESTR psz2end)
     {
-        return utf8::CharsAreEqual(psz1, psz2, psz2end, utf8::doAllowThreeByteSurrogates);
+        return static_cast<size_t>(psz2end - psz2) == cch1 && memcmp(psz1, psz2, cch1 * sizeof(OLECHAR)) == 0;
     }
-    static bool CharsAreEqual(__in_z LPCOLESTR psz1, __in_ecount(psz2end - psz2) char const * psz2, char const * psz2end)
+    static bool CharsAreEqual(__in_ecount(cch1) LPCOLESTR psz1, size_t cch1, LPCUTF8 psz2, LPCUTF8 psz2end)
     {
+        return utf8::CharsAreEqual(psz1, cch1, psz2, psz2end, utf8::doAllowThreeByteSurrogates);
+    }
+    static bool CharsAreEqual(__in_ecount(cch1) LPCOLESTR psz1, size_t cch1, __in_ecount(psz2end - psz2) char const * psz2, char const * psz2end)
+    {
+        if (static_cast<size_t>(psz2end - psz2) != cch1)
+        {
+            return false;
+        }
         while (psz2 < psz2end)
         {
             if (*psz1++ != *psz2++)

@@ -14,6 +14,7 @@
 #ifdef INTL_ICU
 #include "PlatformAgnostic/ChakraICU.h"
 #include <atomic>
+#include <thread>
 #endif
 #ifndef _WIN32
 #include <time.h>
@@ -2960,19 +2961,15 @@ namespace Js
             {
                 UChar tzU16[128];
                 UErrorCode status = U_ZERO_ERROR;
-                int32_t tzLen = 0;
-#if !defined(WINDOWS10_ICU) && defined(U_ICU_VERSION_MAJOR_NUM) && U_ICU_VERSION_MAJOR_NUM >= 65
-                tzLen = ucal_getHostTimeZone(tzU16, static_cast<int32_t>(_countof(tzU16)), &status);
+                int32_t tzLen = ucal_getDefaultTimeZone(tzU16, static_cast<int32_t>(_countof(tzU16)), &status);
                 CheckIcuOom(status, scriptContext);
+#if !defined(WINDOWS10_ICU) && defined(U_ICU_VERSION_MAJOR_NUM) && U_ICU_VERSION_MAJOR_NUM >= 65
                 if (U_FAILURE(status) || tzLen <= 0 || tzLen >= static_cast<int32_t>(_countof(tzU16)))
                 {
                     status = U_ZERO_ERROR;
-                    tzLen = ucal_getDefaultTimeZone(tzU16, static_cast<int32_t>(_countof(tzU16)), &status);
+                    tzLen = ucal_getHostTimeZone(tzU16, static_cast<int32_t>(_countof(tzU16)), &status);
                     CheckIcuOom(status, scriptContext);
                 }
-#else
-                tzLen = ucal_getDefaultTimeZone(tzU16, static_cast<int32_t>(_countof(tzU16)), &status);
-                CheckIcuOom(status, scriptContext);
 #endif
                 if (U_SUCCESS(status) && tzLen > 0 && static_cast<size_t>(tzLen) < _countof(tzU16))
                 {
@@ -3275,9 +3272,11 @@ namespace Js
                         *outOom = true;
                         return;
                     }
-                    if (U_SUCCESS(ianaStatus) && ianaLen > 0 && static_cast<size_t>(ianaLen) < outCap)
+                    char ianaAscii[128];
+                    if (!ICU_FAILURE(ianaStatus) && ianaLen > 0 &&
+                        static_cast<size_t>(ianaLen) < sizeof(ianaAscii) &&
+                        static_cast<size_t>(ianaLen) < outCap)
                     {
-                        char ianaAscii[128];
                         bool allAscii = true;
                         for (int32_t i = 0; i < ianaLen; ++i)
                         {
@@ -3329,9 +3328,11 @@ namespace Js
                         *outOom = true;
                         return;
                     }
-                    if (U_SUCCESS(status) && canonLen > 0 && static_cast<size_t>(canonLen) < outCap)
+                    char canonAscii[128];
+                    if (!ICU_FAILURE(status) && canonLen > 0 &&
+                        static_cast<size_t>(canonLen) < sizeof(canonAscii) &&
+                        static_cast<size_t>(canonLen) < outCap)
                     {
-                        char canonAscii[128];
                         bool allAscii = true;
                         for (int32_t i = 0; i < canonLen; ++i)
                         {
@@ -3400,7 +3401,12 @@ namespace Js
                         {
                             oom = true;
                         }
-                        else if (U_SUCCESS(status) && zones != nullptr)
+                        else if (U_FAILURE(status) || zones == nullptr)
+                        {
+                            gIanaZoneTableState.store(0, std::memory_order_release);
+                            return false;
+                        }
+                        else
                         {
                             for (;;)
                             {
@@ -3474,9 +3480,10 @@ namespace Js
                     {
                         return true;
                     }
-                    // Another thread is currently initializing; spin briefly until state != 1.
+                    // Another thread is currently initializing; yield briefly until state != 1.
                     while ((state = gIanaZoneTableState.load(std::memory_order_acquire)) == 1)
                     {
+                        std::this_thread::yield();
                     }
                     if (state == 2)
                     {

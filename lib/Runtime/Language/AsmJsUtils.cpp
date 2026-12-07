@@ -371,13 +371,16 @@ namespace Js
         {
             return 0;
         }
+        // Each result occupies 16 bytes (2 * sizeof(uint64)) so both scalar/ref
+        // results and 128-bit v128 vectors share one aligned uniform slot layout.
+        const size_t slotBytes = 2 * sizeof(uint64);
+        CompileAssert(sizeof(AsmJsSIMDValue) == 2 * sizeof(uint64));
         const uint32 resultCount = sig->GetResultCount();
-        if (resultCount > (SIZE_MAX - 15) / sizeof(uint64))
+        if (resultCount > SIZE_MAX / slotBytes)
         {
             Js::Throw::OutOfMemory();
         }
-        const size_t rawSize = static_cast<size_t>(resultCount) * sizeof(uint64);
-        return ::Math::Align<size_t>(rawSize, 16);
+        return static_cast<size_t>(resultCount) * slotBytes;
     }
 #endif
 
@@ -485,8 +488,8 @@ namespace Js
     }
 
 #ifdef ENABLE_WASM
-    // W7 multi-value: box N raw 8B result bits per WasmSignature types into
-    // a JS Array (element k from values[k]).
+    // W7 multi-value: box N raw 16B-strided result slots per WasmSignature types
+    // into a JS Array (element k from values[k * 2]).
     Var BoxWasmMultiResult(ScriptFunction* func, const Wasm::WasmSignature* sig, const uint64* values)
     {
         Assert(sig != nullptr && sig->GetResultCount() > 1);
@@ -495,7 +498,7 @@ namespace Js
         JavascriptArray* arrayObj = scriptContext->GetLibrary()->CreateArray(resultCount);
         for (uint32 k = 0; k < resultCount; ++k)
         {
-            const uint64 raw = values[k];
+            const uint64 raw = values[static_cast<size_t>(k) * 2];
             Var element = nullptr;
             switch (sig->GetResult(k))
             {
@@ -574,6 +577,16 @@ namespace Js
         const Wasm::WasmSignature* sig = info->GetWasmSignature();
         Assert(sig != nullptr && sig->GetResultCount() > 1);
 
+#ifdef ENABLE_WASM_SIMD
+        for (uint32 k = 0; k < sig->GetResultCount(); ++k)
+        {
+            if (sig->GetResult(k) == Wasm::WasmTypes::V128)
+            {
+                JavascriptError::ThrowTypeError(scriptContext, WASMERR_InvalidTypeConversion);
+            }
+        }
+#endif
+
         int argSize = GetStackSizeForAsmJsUnboxing(func);
         void* buf = _alloca(argSize);
         AsmJsCallStackLayout* layout = (AsmJsCallStackLayout*)buf;
@@ -582,6 +595,7 @@ namespace Js
 
         const size_t retBufSize = GetWasmMultiRetBufSize(sig);
         uint64* retBuf = (uint64*)_alloca(retBufSize);
+        memset(retBuf, 0, retBufSize);
         InterpreterStackFrame::AsmJsInterpreterMulti(layout, retBuf);
         return BoxWasmMultiResult(func, sig, retBuf);
     }
@@ -976,8 +990,18 @@ namespace Js
             const Wasm::WasmSignature* wasmSig = info->GetWasmSignature();
             if (wasmSig != nullptr && wasmSig->IsMultiValue())
             {
+#ifdef ENABLE_WASM_SIMD
+                for (uint32 k = 0; k < wasmSig->GetResultCount(); ++k)
+                {
+                    if (wasmSig->GetResult(k) == Wasm::WasmTypes::V128)
+                    {
+                        JavascriptError::ThrowTypeError(scriptContext, WASMERR_InvalidTypeConversion);
+                    }
+                }
+#endif
                 const size_t retBufSize = GetWasmMultiRetBufSize(wasmSig);
                 uint64* retBuf = (uint64*)_alloca(retBufSize);
+                memset(retBuf, 0, retBufSize);
                 InterpreterStackFrame::AsmJsInterpreterMulti(layout, retBuf);
                 return BoxWasmMultiResult(func, wasmSig, retBuf);
             }

@@ -13,10 +13,11 @@ namespace Js
 {
 
 WebAssemblyTable::WebAssemblyTable(
-        Field(Var) * values, uint32 currentLength, uint32 initialLength, uint32 maxLength, Wasm::WasmTypes::WasmType elementType, DynamicType * type) :
+        Field(Var) * values, uint32 currentLength, uint32 initialLength, uint32 maxLength, bool hasMaximum, Wasm::WasmTypes::WasmType elementType, DynamicType * type) :
     DynamicObject(type),
     m_initialLength(initialLength),
     m_maxLength(maxLength),
+    m_hasMaximum(hasMaximum),
     m_elementType(elementType),
     m_currentLength(currentLength),
     m_values(values)
@@ -73,10 +74,12 @@ WebAssemblyTable::NewInstance(RecyclableObject* function, CallInfo callInfo, ...
     Var initVar = JavascriptOperators::OP_GetProperty(tableDescriptor, PropertyIds::initial, scriptContext);
     uint32 initial = WebAssembly::ToNonWrappingUint32(initVar, scriptContext);
 
-    uint32 maximum = Wasm::Limits::GetMaxTableSize();
+    bool hasMaximum = false;
+    uint32 maximum = UINT32_MAX;
     Var maxVar = JavascriptOperators::OP_GetProperty(tableDescriptor, PropertyIds::maximum, scriptContext);
     if (!JavascriptOperators::IsUndefined(maxVar))
     {
+        hasMaximum = true;
         maximum = WebAssembly::ToNonWrappingUint32(maxVar, scriptContext);
     }
 
@@ -93,7 +96,7 @@ WebAssemblyTable::NewInstance(RecyclableObject* function, CallInfo callInfo, ...
         }
     }
 
-    return Create(initial, maximum, scriptContext, elementType, initVal);
+    return Create(initial, maximum, hasMaximum, scriptContext, elementType, initVal);
 }
 
 Var
@@ -252,11 +255,12 @@ WebAssemblyTable *
 WebAssemblyTable::Create(
     uint32 initial,
     uint32 maximum,
+    bool hasMaximum,
     ScriptContext * scriptContext,
     Wasm::WasmTypes::WasmType elementType,
     Var initVal)
 {
-    if (initial > maximum || initial > Wasm::Limits::GetMaxTableSize() || maximum > Wasm::Limits::GetMaxTableSize())
+    if ((hasMaximum && initial > maximum) || initial > Wasm::Limits::GetMaxTableSize())
     {
         JavascriptError::ThrowRangeError(scriptContext, JSERR_ArgumentOutOfRange);
     }
@@ -273,7 +277,7 @@ WebAssemblyTable::Create(
             }
         }
     }
-    return RecyclerNew(scriptContext->GetRecycler(), WebAssemblyTable, values, initial, initial, maximum, elementType, scriptContext->GetLibrary()->GetWebAssemblyTableType());
+    return RecyclerNew(scriptContext->GetRecycler(), WebAssemblyTable, values, initial, initial, maximum, hasMaximum, elementType, scriptContext->GetLibrary()->GetWebAssemblyTableType());
 }
 
 void
@@ -303,13 +307,22 @@ WebAssemblyTable::GrowInternal(Var initVal, uint32 delta)
     }
     uint32 newLength = 0;
     if (UInt32Math::Add(oldLength, delta, &newLength) ||
-        newLength > m_maxLength ||
+        (m_hasMaximum && newLength > m_maxLength) ||
         newLength > Wasm::Limits::GetMaxTableSize())
     {
         return -1;
     }
 
-    Field(Var) * newValues = RecyclerNewArrayZ(GetScriptContext()->GetRecycler(), Field(Var), newLength);
+    Field(Var) * newValues = nullptr;
+    try
+    {
+        newValues = RecyclerNewArrayZ(GetScriptContext()->GetRecycler(), Field(Var), newLength);
+    }
+    catch (const JavascriptException& err)
+    {
+        err.GetAndClear();
+        return -1;
+    }
     // Write-barriered copy of existing elements (never raw memcpy).
     for (uint32 i = 0; i < oldLength; ++i)
     {

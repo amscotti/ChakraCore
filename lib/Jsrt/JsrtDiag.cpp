@@ -995,6 +995,15 @@ namespace
             return out;
         }
         size_t n = len < maxChars ? len : maxChars;
+        if (n > 0 && n < len)
+        {
+            uint16_t lastCh = static_cast<uint16_t>(str[n - 1]);
+            uint16_t nextCh = static_cast<uint16_t>(str[n]);
+            if (lastCh >= 0xD800 && lastCh <= 0xDBFF && nextCh >= 0xDC00 && nextCh <= 0xDFFF)
+            {
+                --n;
+            }
+        }
         out.reserve(n);
         static const char kHex[] = "0123456789abcdef";
         for (size_t i = 0; i < n; ++i)
@@ -1725,20 +1734,25 @@ namespace
             if (typeId == Js::TypeIds_Proxy)
             {
                 Js::JavascriptProxy* proxy = Js::UnsafeVarTo<Js::JavascriptProxy>(obj);
-                if (proxy->GetTarget() != nullptr)
+                if (!proxy->IsRevoked())
                 {
-                    uint32_t targetIdx = GetOrCreateObjectNode(proxy->GetTarget(), objCtx);
-                    if (targetIdx != UINT32_MAX)
+                    Js::RecyclableObject* target = proxy->GetTarget();
+                    if (target != nullptr)
                     {
-                        edges.push_back({ SnapEdgeType_Internal, InternLiteral("[[Target]]"), targetIdx });
+                        uint32_t targetIdx = GetOrCreateObjectNode(target, objCtx);
+                        if (targetIdx != UINT32_MAX)
+                        {
+                            edges.push_back({ SnapEdgeType_Internal, InternLiteral("[[Target]]"), targetIdx });
+                        }
                     }
-                }
-                if (proxy->GetHandler() != nullptr)
-                {
-                    uint32_t handlerIdx = GetOrCreateObjectNode(proxy->GetHandler(), objCtx);
-                    if (handlerIdx != UINT32_MAX)
+                    Js::RecyclableObject* handler = proxy->GetHandler();
+                    if (handler != nullptr)
                     {
-                        edges.push_back({ SnapEdgeType_Internal, InternLiteral("[[Handler]]"), handlerIdx });
+                        uint32_t handlerIdx = GetOrCreateObjectNode(handler, objCtx);
+                        if (handlerIdx != UINT32_MAX)
+                        {
+                            edges.push_back({ SnapEdgeType_Internal, InternLiteral("[[Handler]]"), handlerIdx });
+                        }
                     }
                 }
                 return;
@@ -1796,17 +1810,19 @@ namespace
                 else if (Js::VarIs<Js::BoundFunction>(fn))
                 {
                     Js::BoundFunction* boundFn = Js::UnsafeVarTo<Js::BoundFunction>(fn);
-                    if (boundFn->GetTargetFunction() != nullptr)
+                    Js::RecyclableObject* directTarget = boundFn->GetDirectTargetFunction();
+                    if (directTarget != nullptr)
                     {
-                        uint32_t tIdx = GetOrCreateObjectNode(boundFn->GetTargetFunction(), objCtx);
+                        uint32_t tIdx = GetOrCreateObjectNode(directTarget, objCtx);
                         if (tIdx != UINT32_MAX)
                         {
                             edges.push_back({ SnapEdgeType_Internal, InternLiteral("[[BoundTargetFunction]]"), tIdx });
                         }
                     }
-                    if (boundFn->GetBoundThis() != nullptr)
+                    Js::RecyclableObject* boundThis = boundFn->GetBoundThis();
+                    if (boundThis != nullptr)
                     {
-                        uint32_t thisIdx = GetOrCreateObjectNode(boundFn->GetBoundThis(), objCtx);
+                        uint32_t thisIdx = GetOrCreateVarNode(boundThis, objCtx);
                         if (thisIdx != UINT32_MAX)
                         {
                             edges.push_back({ SnapEdgeType_Internal, InternLiteral("[[BoundThis]]"), thisIdx });
@@ -2151,7 +2167,8 @@ CHAKRA_API JsDiagTakeHeapSnapshot(
 #ifndef ENABLE_SCRIPT_DEBUGGING
     return JsErrorNotImplemented;
 #else
-    return GlobalAPIWrapper_NoRecord([&]() -> JsErrorCode {
+    bool isOom = false;
+    JsErrorCode errCode = GlobalAPIWrapper_NoRecord([&]() -> JsErrorCode {
         VALIDATE_INCOMING_RUNTIME_HANDLE(runtimeHandle);
         PARAM_NOT_NULL(chunkCallback);
 
@@ -2176,7 +2193,8 @@ CHAKRA_API JsDiagTakeHeapSnapshot(
         Recycler* recycler = threadContext->EnsureRecycler();
         if (recycler == nullptr)
         {
-            return JsErrorOutOfMemory;
+            isOom = true;
+            return JsNoError;
         }
 
         try
@@ -2190,15 +2208,22 @@ CHAKRA_API JsDiagTakeHeapSnapshot(
             ChunkedJsonWriter writer(chunkCallback, callbackState);
             if (!builder.StreamJson(writer))
             {
-                return writer.IsAborted() ? JsErrorDiagUnableToPerformAction : JsErrorOutOfMemory;
+                if (writer.IsAborted())
+                {
+                    return JsErrorDiagUnableToPerformAction;
+                }
+                isOom = true;
+                return JsNoError;
             }
             return JsNoError;
         }
         catch (const std::bad_alloc&)
         {
-            return JsErrorOutOfMemory;
+            isOom = true;
+            return JsNoError;
         }
     });
+    return (errCode == JsNoError && isOom) ? JsErrorOutOfMemory : errCode;
 #endif
 }
 
@@ -2209,7 +2234,8 @@ CHAKRA_API JsDiagStartCpuProfiler(
 #ifndef ENABLE_SCRIPT_DEBUGGING
     return JsErrorNotImplemented;
 #else
-    return GlobalAPIWrapper_NoRecord([&]() -> JsErrorCode {
+    bool isOom = false;
+    JsErrorCode errCode = GlobalAPIWrapper_NoRecord([&]() -> JsErrorCode {
         VALIDATE_INCOMING_RUNTIME_HANDLE(runtimeHandle);
 
         JsrtRuntime* runtime = JsrtRuntime::FromHandle(runtimeHandle);
@@ -2237,11 +2263,13 @@ CHAKRA_API JsDiagStartCpuProfiler(
 
         if (!Js::DiagStartCpuProfiler(threadContext, samplingIntervalMicros))
         {
-            return JsErrorOutOfMemory;
+            isOom = true;
+            return JsNoError;
         }
 
         return JsNoError;
     });
+    return (errCode == JsNoError && isOom) ? JsErrorOutOfMemory : errCode;
 #endif
 }
 
@@ -2252,11 +2280,18 @@ CHAKRA_API JsDiagStopCpuProfiler(
 #ifndef ENABLE_SCRIPT_DEBUGGING
     return JsErrorNotImplemented;
 #else
-    return GlobalAPIWrapper_NoRecord([&]() -> JsErrorCode {
-        VALIDATE_INCOMING_RUNTIME_HANDLE(runtimeHandle);
-        PARAM_NOT_NULL(profileJson);
-        *profileJson = JS_INVALID_REFERENCE;
+    VALIDATE_INCOMING_RUNTIME_HANDLE(runtimeHandle);
+    PARAM_NOT_NULL(profileJson);
+    *profileJson = JS_INVALID_REFERENCE;
 
+    JsrtContext* currentContext = JsrtContext::GetCurrent();
+    if (currentContext == nullptr)
+    {
+        return JsErrorNoCurrentContext;
+    }
+
+    bool isOom = false;
+    JsErrorCode errCode = GlobalAPIWrapper_NoRecord([&]() -> JsErrorCode {
         JsrtRuntime* runtime = JsrtRuntime::FromHandle(runtimeHandle);
         ThreadContext* threadContext = runtime->GetThreadContext();
 
@@ -2269,11 +2304,6 @@ CHAKRA_API JsDiagStopCpuProfiler(
             return JsErrorInThreadServiceCallback;
         }
 
-        JsrtContext* currentContext = JsrtContext::GetCurrent();
-        if (currentContext == nullptr)
-        {
-            return JsErrorNoCurrentContext;
-        }
         if (currentContext->GetRuntime() != runtime)
         {
             return JsErrorWrongRuntime;
@@ -2295,12 +2325,14 @@ CHAKRA_API JsDiagStopCpuProfiler(
             currentContext->GetScriptContext());
         if (jsonStr == nullptr)
         {
-            return JsErrorOutOfMemory;
+            isOom = true;
+            return JsNoError;
         }
 
         *profileJson = jsonStr;
         return JsNoError;
     });
+    return (errCode == JsNoError && isOom) ? JsErrorOutOfMemory : errCode;
 #endif
 }
 
@@ -2344,7 +2376,8 @@ CHAKRA_API JsDiagGetAsyncStackTrace(
 #ifndef ENABLE_SCRIPT_DEBUGGING
     return JsErrorNotImplemented;
 #else
-    return ContextAPIWrapper_NoRecord<false>([&](Js::ScriptContext* scriptContext) -> JsErrorCode {
+    bool isOom = false;
+    JsErrorCode errCode = ContextAPIWrapper_NoRecord<false>([&](Js::ScriptContext* scriptContext) -> JsErrorCode {
         PARAM_NOT_NULL(asyncStackTrace);
         *asyncStackTrace = JS_INVALID_REFERENCE;
 
@@ -2352,11 +2385,13 @@ CHAKRA_API JsDiagGetAsyncStackTrace(
         Js::JavascriptString* jsonStr = Js::DiagFormatAsyncStackTraceJson(threadContext, scriptContext);
         if (jsonStr == nullptr)
         {
-            return JsErrorOutOfMemory;
+            isOom = true;
+            return JsNoError;
         }
 
         *asyncStackTrace = jsonStr;
         return JsNoError;
     });
+    return (errCode == JsNoError && isOom) ? JsErrorOutOfMemory : errCode;
 #endif
 }

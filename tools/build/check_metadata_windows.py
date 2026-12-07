@@ -16,7 +16,7 @@ for debug-static / release-shared):
        - IMAGE_SUBSYSTEM_WINDOWS_CUI (3) on ch.exe and GCStress.exe
   2. Shared profiles (test, release-shared):
        - bin/ChakraCore.dll present with required JsRT exports, export
-         floor (>= 100), and zero leaked zig_u8a_* exports
+         floor (>= 100), and zero leaked zig_* internal codec exports
        - lib/ChakraCore.lib present, non-empty, valid COFF archive magic
        - Optional --icu icu4c|windows|none import DLL validation
   3. Static profile (debug-static):
@@ -263,14 +263,17 @@ def check_coff_lib(path, rel_label):
     return None
 
 
+FORBIDDEN_EXPORT_PREFIXES = ("zig_u8a_", "zig_strtod_", "zig_utf8_", "zig_uri_")
+
+
 def check_dll_exports(info, rel_label):
-    """Check required JsRT exports, export floor, and zero leaked zig_u8a_*."""
+    """Check required JsRT exports, export floor, and zero leaked zig_* codec exports."""
     exports = info["exports"]
     exp_set = set(exports)
     failures = []
     missing = [sym for sym in REQUIRED_EXPORTS if sym not in exp_set]
-    leaked = sorted(sym for sym in exp_set if sym.startswith("zig_u8a_"))
-    print("check_metadata_windows: exports %s -> %d symbols, required %d/%d, leaked_u8a=%d"
+    leaked = sorted(sym for sym in exp_set if sym.startswith(FORBIDDEN_EXPORT_PREFIXES))
+    print("check_metadata_windows: exports %s -> %d symbols, required %d/%d, leaked_zig=%d"
           % (rel_label, len(exports), len(REQUIRED_EXPORTS) - len(missing),
              len(REQUIRED_EXPORTS), len(leaked)))
     if missing:
@@ -640,16 +643,16 @@ def self_test():
                       any("JsCreateRuntime" in e
                           for e in check_dll_exports(info_m, "missing.dll")))
 
-        # Leaked zig_u8a_* export fails.
+        # Leaked zig_* internal codec exports fail.
         leaked_dll = os.path.join(tmp, "leaked.dll")
         with open(leaked_dll, "wb") as f:
             f.write(build_synthetic_pe(
-                exports=full_exports + ["zig_u8a_decode_b64"],
+                exports=full_exports + ["zig_u8a_decode_b64", "zig_strtod_utf16", "zig_utf8_encode", "zig_uri_encode"],
                 is_dll=True,
             ))
         info_l, _ = check_pe_image(leaked_dll, expect_dll=True)
-        bad += report("leaked zig_u8a_* fails export gate",
-                      any("zig_u8a_decode_b64" in e
+        bad += report("leaked zig_* fails export gate",
+                      any("zig_u8a_decode_b64" in e and "zig_strtod_utf16" in e
                           for e in check_dll_exports(info_l, "leaked.dll")))
 
         # COFF archive check.

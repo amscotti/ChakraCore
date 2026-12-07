@@ -5,6 +5,8 @@
 //-------------------------------------------------------------------------------------------------------
 #pragma once
 
+#include <stdint.h>
+
 using namespace PlatformAgnostic;
 
 namespace Js
@@ -42,6 +44,12 @@ namespace Js
 
         static void GetYmdFromTv(double tv, DateTime::YMD *pymd);
         static void GetYearFromTv(double tv, int &year, int &yearType);
+
+        // Process-wide monotonic generation counter bumped by JsResetTimeZoneCache()
+        // so DateImplementation, DaylightTimeHelper, DateUtility, and Temporal
+        // caches lazily invalidate across all contexts even if called with no current context.
+        static uint64_t GetTimeZoneCacheGeneration();
+        static void BumpTimeZoneCacheGeneration();
     };
 
 }

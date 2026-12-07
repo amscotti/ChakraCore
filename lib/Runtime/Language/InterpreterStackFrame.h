@@ -103,7 +103,8 @@ namespace Js
             Var ref;
             AsmJsSIMDValue simd;
             // W7 multi-value: when non-null, InterpreterHelper also copies
-            // return slots 0..multiRetCount-1 (raw 8B each, bits of the
+            // return slots 0..multiRetCount-1 (16B-strided, 2 x uint64 each,
+            // holding raw bits of scalar/ref results or full 16B v128 values).
             // per-result-type value) here. Caller sizes the buffer.
             uint64* multiRet = nullptr;
             uint32 multiRetCount = 0;

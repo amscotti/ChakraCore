@@ -350,6 +350,7 @@ JsVarSerializerWriteValue(
     PARAM_NOT_NULL(serializerHandle);
     PARAM_NOT_NULL(rootObject);
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
+        VALIDATE_INCOMING_REFERENCE(rootObject, scriptContext);
         ChakraCoreStreamWriter* streamWriter = reinterpret_cast<ChakraCoreStreamWriter*>(serializerHandle);
         try
         {
@@ -406,6 +407,38 @@ JsVarSerializerSetTransferableVars(
     PARAM_NOT_NULL(serializerHandle);
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
         ChakraCoreStreamWriter* streamWriter = reinterpret_cast<ChakraCoreStreamWriter*>(serializerHandle);
+        if (transferableVarsCount > 0)
+        {
+            PARAM_NOT_NULL(transferableVars);
+            bool needsCopy = false;
+            for (size_t i = 0; i < transferableVarsCount; ++i)
+            {
+                JsValueRef var = transferableVars[i];
+                VALIDATE_INCOMING_REFERENCE(var, scriptContext);
+                if (var != transferableVars[i])
+                {
+                    needsCopy = true;
+                }
+            }
+            if (needsCopy)
+            {
+                JsValueRef stackVars[16];
+                AutoArrayPtr<JsValueRef> heapVars(nullptr, 0);
+                JsValueRef* validatedVars = stackVars;
+                if (transferableVarsCount > _countof(stackVars))
+                {
+                    heapVars.Set(HeapNewArray(JsValueRef, transferableVarsCount), transferableVarsCount);
+                    validatedVars = heapVars;
+                }
+                for (size_t i = 0; i < transferableVarsCount; ++i)
+                {
+                    JsValueRef var = transferableVars[i];
+                    VALIDATE_INCOMING_REFERENCE(var, scriptContext);
+                    validatedVars[i] = var;
+                }
+                return streamWriter->SetTransferableVars(validatedVars, transferableVarsCount);
+            }
+        }
         return streamWriter->SetTransferableVars(transferableVars, transferableVarsCount);
     });
 
@@ -499,6 +532,38 @@ JsVarDeserializerSetTransferableVars(_In_ JsVarDeserializerHandle deserializerHa
     PARAM_NOT_NULL(deserializerHandle);
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
         ChakraHostDeserializerHandle* deserializer = reinterpret_cast<ChakraHostDeserializerHandle*>(deserializerHandle);
+        if (transferableVarsCount > 0)
+        {
+            PARAM_NOT_NULL(transferableVars);
+            bool needsCopy = false;
+            for (size_t i = 0; i < transferableVarsCount; ++i)
+            {
+                JsValueRef var = transferableVars[i];
+                VALIDATE_INCOMING_REFERENCE(var, scriptContext);
+                if (var != transferableVars[i])
+                {
+                    needsCopy = true;
+                }
+            }
+            if (needsCopy)
+            {
+                JsValueRef stackVars[16];
+                AutoArrayPtr<JsValueRef> heapVars(nullptr, 0);
+                JsValueRef* validatedVars = stackVars;
+                if (transferableVarsCount > _countof(stackVars))
+                {
+                    heapVars.Set(HeapNewArray(JsValueRef, transferableVarsCount), transferableVarsCount);
+                    validatedVars = heapVars;
+                }
+                for (size_t i = 0; i < transferableVarsCount; ++i)
+                {
+                    JsValueRef var = transferableVars[i];
+                    VALIDATE_INCOMING_REFERENCE(var, scriptContext);
+                    validatedVars[i] = var;
+                }
+                return deserializer->SetTransferableVars(validatedVars, transferableVarsCount);
+            }
+        }
         return deserializer->SetTransferableVars(transferableVars, transferableVarsCount);
     });
 }
@@ -1442,6 +1507,15 @@ CHAKRA_API JsGetContinuationPreservedEmbedderData(_Out_ JsValueRef *data)
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
         PARAM_NOT_NULL(data);
         Js::Var current = scriptContext->GetContinuationPreservedEmbedderData();
+        if (current != nullptr && Js::VarIs<Js::RecyclableObject>(current) &&
+            Js::CrossSite::NeedMarshalVar(current, scriptContext))
+        {
+            if (scriptContext->GetRecycler()->IsInObjectBeforeCollectCallback())
+            {
+                return JsErrorInObjectBeforeCollectCallback;
+            }
+            current = Js::CrossSite::MarshalVar(scriptContext, current);
+        }
         *data = (current != nullptr)
             ? (JsValueRef)current
             : (JsValueRef)scriptContext->GetLibrary()->GetUndefined();
@@ -2126,7 +2200,8 @@ JsCreateSyntheticModuleRecord(
         for (uint i = 0; i < count; ++i)
         {
             JsValueRef nameRef = exportNames[i];
-            if (nameRef == JS_INVALID_REFERENCE || !Js::VarIs<Js::JavascriptString>(nameRef))
+            VALIDATE_INCOMING_REFERENCE(nameRef, scriptContext);
+            if (!Js::VarIs<Js::JavascriptString>(nameRef))
             {
                 return JsErrorInvalidArgument;
             }
@@ -2186,6 +2261,7 @@ JsSetSyntheticModuleExport(
     }
     JsrtContext* jsrtContext = reinterpret_cast<JsrtContext*>(modScriptContext->GetLibrary()->GetJsrtContext());
     return SetContextAPIWrapper(jsrtContext, [&](Js::ScriptContext* scriptContext) -> JsErrorCode {
+        VALIDATE_INCOMING_REFERENCE(exportName, scriptContext);
         if (!Js::VarIs<Js::JavascriptString>(exportName))
         {
             return JsErrorInvalidArgument;
@@ -2411,6 +2487,11 @@ JsResetTimeZoneCache(void)
 #endif
     }
 #endif
+
+    // Bump the process-wide TZ cache generation unconditionally (even with no
+    // current context) so all contexts and existing Date instances lazily
+    // invalidate cached local time / DST / zone info on next access.
+    Js::DateUtilities::BumpTimeZoneCacheGeneration();
 
     return JsNoError;
 }

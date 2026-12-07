@@ -787,6 +787,7 @@ napi_status NAPI_CDECL napi_create_buffer(napi_env env, size_t length,
   if (ms != napi_ok) return ms;
   napi_status ps = ApplyHostBufferPrototype(env, ta);
   if (ps != napi_ok) return ps;
+  void* outData = nullptr;
   if (data != nullptr) {
     BYTE* storBuf = nullptr;
     unsigned int storLen = 0;
@@ -799,10 +800,13 @@ napi_status NAPI_CDECL napi_create_buffer(napi_env env, size_t length,
                             "create_buffer: length mismatch");
       return napi_generic_failure;
     }
-    *data = reinterpret_cast<void*>(storBuf);
+    outData = reinterpret_cast<void*>(storBuf);
   }
   napi_status rs = RootAndPublish(env, ta, result);
   if (rs != napi_ok) return rs;
+  if (data != nullptr) {
+    *data = outData;
+  }
   nodeapi::ClearLastError(env);
   return napi_ok;
 }
@@ -854,6 +858,14 @@ napi_status NAPI_CDECL napi_create_buffer_copy(napi_env env, size_t length,
   ec = JsCreateTypedArray(JsArrayTypeUint8, ab, 0, len32, &ta);
   if (ec != JsNoError) return MapJsError(env, ec, "JsCreateTypedArray");
   ScratchRoot taRoot(ta);
+  BufferState* st = nullptr;
+  napi_status ss = GetOrCreateState(env, &st);
+  if (ss != napi_ok) return ss;
+  napi_status ms = MarkBuffer(env, st, ta);
+  if (ms != napi_ok) return ms;
+  napi_status ps = ApplyHostBufferPrototype(env, ta);
+  if (ps != napi_ok) return ps;
+  void* outData = nullptr;
   if (result_data != nullptr) {
     BYTE* storBuf = nullptr;
     unsigned int storLen = 0;
@@ -866,17 +878,13 @@ napi_status NAPI_CDECL napi_create_buffer_copy(napi_env env, size_t length,
                             "create_buffer_copy: view length mismatch");
       return napi_generic_failure;
     }
-    *result_data = reinterpret_cast<void*>(storBuf);
+    outData = reinterpret_cast<void*>(storBuf);
   }
-  BufferState* st = nullptr;
-  napi_status ss = GetOrCreateState(env, &st);
-  if (ss != napi_ok) return ss;
-  napi_status ms = MarkBuffer(env, st, ta);
-  if (ms != napi_ok) return ms;
-  napi_status ps = ApplyHostBufferPrototype(env, ta);
-  if (ps != napi_ok) return ps;
   napi_status rs = RootAndPublish(env, ta, result);
   if (rs != napi_ok) return rs;
+  if (result_data != nullptr) {
+    *result_data = outData;
+  }
   nodeapi::ClearLastError(env);
   return napi_ok;
 }
@@ -949,6 +957,9 @@ napi_status NAPI_CDECL napi_create_external_buffer(
     napi_status fs = napi_add_finalizer(env, FromJs(ab), data, finalize_cb,
                                         finalize_hint, nullptr);
     if (fs != napi_ok) return fs;
+    // Mark backing AB so env teardown detaches surviving ArrayBuffer on shared
+    // JsContextRef BEFORE invoking finalize_cb (prevents UAF).
+    ::nodeapi_wrap_mark_detach_ab_on_teardown(env, FromJs(ab));
   }
   napi_status rs = RootAndPublish(env, ta, result);
   if (rs != napi_ok) return rs;

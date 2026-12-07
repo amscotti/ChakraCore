@@ -231,16 +231,20 @@ def exported_text_symbols(dylib):
     return syms
 
 
+FORBIDDEN_EXPORT_PREFIXES = ("_zig_u8a_", "_zig_strtod_", "_zig_utf8_", "_zig_uri_")
+
+
 def check_exports(dylib):
     try:
         syms = exported_text_symbols(dylib)
     except RuntimeError as e:
         return ["%s: %s" % (dylib, e)]
     missing = [s for s in REQUIRED_EXPORTS if s not in syms]
+    leaked = sorted(s for s in syms if s.startswith(FORBIDDEN_EXPORT_PREFIXES))
     print("check_metadata: exports %s -> %d T symbols, "
-          "required %d/%d present"
+          "required %d/%d present, leaked_zig=%d"
           % (dylib, len(syms), len(REQUIRED_EXPORTS) - len(missing),
-             len(REQUIRED_EXPORTS)))
+             len(REQUIRED_EXPORTS), len(leaked)))
     failures = []
     if missing:
         failures.append("%s: missing exports: %s"
@@ -248,6 +252,9 @@ def check_exports(dylib):
     if len(syms) < MIN_EXPORTS:
         failures.append("%s: only %d exported text symbols, floor is %d"
                         % (dylib, len(syms), MIN_EXPORTS))
+    if leaked:
+        failures.append("%s: leaked internal Zig codec exports: %s"
+                        % (dylib, ", ".join(leaked)))
     return failures
 
 
@@ -472,28 +479,28 @@ def self_test():
     bad += report("per-member catches single unsanitized C++ member",
                   check_archive_members_sanitizer_symbols(
                       "fake.a",
-                      {"a.cpp.o": {"___asan_init"}, "b.cpp.o": {"_malloc"}, "Thunks.S.o": set(), "u8a_codec.o": set()},
+                      {"a.cpp.o": {"___asan_init"}, "b.cpp.o": {"_malloc"}, "Thunks.S.o": set(), "zig_codec.o": set()},
                       sanitize="address",
-                      member_all={"u8a_codec.o": {"_debug.panicExtra__func_0"}},
+                      member_all={"zig_codec.o": {"_debug.panicExtra__func_0"}},
                   ) is not None)
-    bad += report("per-member catches unsanitized u8a_codec.o",
+    bad += report("per-member catches unsanitized zig_codec.o",
                   check_archive_members_sanitizer_symbols(
                       "fake.a",
-                      {"a.cpp.o": {"___asan_init"}, "Thunks.S.o": set(), "u8a_codec.o": set()},
+                      {"a.cpp.o": {"___asan_init"}, "Thunks.S.o": set(), "zig_codec.o": set()},
                       sanitize="address",
-                      member_all={"u8a_codec.o": {"_zig_u8a_encode_hex"}},
+                      member_all={"zig_codec.o": {"_zig_u8a_encode_hex"}},
                   ) is not None)
-    bad += report("per-member allows .S.o and debug u8a_codec.o",
+    bad += report("per-member allows .S.o and debug zig_codec.o",
                   check_archive_members_sanitizer_symbols(
                       "fake.a",
-                      {"a.cpp.o": {"___asan_init"}, "Thunks.S.o": set(), "u8a_codec.o": set()},
+                      {"a.cpp.o": {"___asan_init"}, "Thunks.S.o": set(), "zig_codec.o": set()},
                       sanitize="address",
-                      member_all={"u8a_codec.o": {"_debug.panicExtra__func_0"}},
+                      member_all={"zig_codec.o": {"_debug.panicExtra__func_0"}},
                   ) is None)
     bad += report("non-sanitizer catches single member sanitizer leak",
                   check_archive_members_sanitizer_symbols(
                       "fake.a",
-                      {"a.cpp.o": {"_malloc"}, "u8a_codec.o": {"___asan_init"}},
+                      {"a.cpp.o": {"_malloc"}, "zig_codec.o": {"___asan_init"}},
                       sanitize=None,
                   ) is not None)
 
@@ -573,7 +580,7 @@ def _is_real_ar_archive(path):
 
 
 def check_archive_members_sanitizer_symbols(path, member_undefs, sanitize=None, member_all=None):
-    """Audit per-member sanitizer coverage (C/C++, .S.o, and Zig u8a_codec.o)."""
+    """Audit per-member sanitizer coverage (C/C++, .S.o, and Zig zig_codec.o)."""
     if not member_undefs:
         return "%s: archive yielded no object members" % path
     if sanitize is None:
@@ -600,7 +607,7 @@ def check_archive_members_sanitizer_symbols(path, member_undefs, sanitize=None, 
             continue
         if any(n.startswith(req) for n in names):
             continue
-        if os.path.basename(member) == "u8a_codec.o":
+        if os.path.basename(member) == "zig_codec.o":
             if member_all is None and _is_real_ar_archive(path):
                 rc_a, out_a, _ = _run_tool(["nm", path])
                 member_all = parse_nm_archive_members(out_a) if rc_a == 0 else {}

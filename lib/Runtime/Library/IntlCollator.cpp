@@ -664,15 +664,55 @@ namespace Js
         {
             Assert(coll != nullptr && left != nullptr && right != nullptr && scriptContext != nullptr);
 
+            const char16* leftRaw = left->GetSz();
+            charcount_t leftLen = left->GetLength();
+            const char16* rightRaw = right->GetSz();
+            charcount_t rightLen = right->GetLength();
+
+            // Pure-ASCII strings (< 0x80) are unconditionally in Unicode Normalization Form C,
+            // so skip TempArenaAllocator setup and ICU NFC normalization checks on the hot path.
+            bool bothAscii = true;
+            for (charcount_t i = 0; i < leftLen; ++i)
+            {
+                if (leftRaw[i] >= 0x80)
+                {
+                    bothAscii = false;
+                    break;
+                }
+            }
+            if (bothAscii)
+            {
+                for (charcount_t i = 0; i < rightLen; ++i)
+                {
+                    if (rightRaw[i] >= 0x80)
+                    {
+                        bothAscii = false;
+                        break;
+                    }
+                }
+            }
+            if (bothAscii)
+            {
+                static_assert(UCOL_LESS == -1 && UCOL_EQUAL == 0 && UCOL_GREATER == 1,
+                    "ucol_strcoll return values must match ECMA-402 CompareStrings");
+                UCollationResult res = ucol_strcoll(
+                    coll,
+                    reinterpret_cast<const UChar*>(leftRaw),
+                    static_cast<int32_t>(leftLen),
+                    reinterpret_cast<const UChar*>(rightRaw),
+                    static_cast<int32_t>(rightLen));
+                return static_cast<int>(res);
+            }
+
             // Keep both source JavascriptStrings anchored on the stack across temp normalization.
             BEGIN_TEMP_ALLOCATOR(tempAllocator, scriptContext, _u("IntlCollator_Compare"));
 
             const char16* leftNormalized = nullptr;
             charcount_t leftNormalizedLength = 0;
-            if (UnicodeText::IsNormalizedString(UnicodeText::NormalizationForm::C, left->GetSz(), left->GetLength()))
+            if (UnicodeText::IsNormalizedString(UnicodeText::NormalizationForm::C, leftRaw, leftLen))
             {
-                leftNormalized = left->GetSz();
-                leftNormalizedLength = left->GetLength();
+                leftNormalized = leftRaw;
+                leftNormalizedLength = leftLen;
             }
             else
             {
@@ -681,10 +721,10 @@ namespace Js
 
             const char16* rightNormalized = nullptr;
             charcount_t rightNormalizedLength = 0;
-            if (UnicodeText::IsNormalizedString(UnicodeText::NormalizationForm::C, right->GetSz(), right->GetLength()))
+            if (UnicodeText::IsNormalizedString(UnicodeText::NormalizationForm::C, rightRaw, rightLen))
             {
-                rightNormalized = right->GetSz();
-                rightNormalizedLength = right->GetLength();
+                rightNormalized = rightRaw;
+                rightNormalizedLength = rightLen;
             }
             else
             {
@@ -864,7 +904,7 @@ namespace Js
                 state);
             state->SetBoundCompare(bound);
         }
-        return bound;
+        return CrossSite::MarshalVar(scriptContext, bound);
     }
 
     Var IntlCollator::EntryBoundCompare(RecyclableObject* function, CallInfo callInfo, ...)

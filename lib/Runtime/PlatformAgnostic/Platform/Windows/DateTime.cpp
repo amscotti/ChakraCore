@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -44,7 +45,8 @@ namespace DateTime
     void UtilityPlatformData::UpdateTimeZoneInfo()
     {
         uint32 tickCount = GetTickCount();
-        if (tickCount - lastTimeZoneUpdateTickCount > updatePeriod)
+        uint64_t tzGen = Js::DateUtilities::GetTimeZoneCacheGeneration();
+        if (lastTimeZoneGeneration != tzGen || tickCount - lastTimeZoneUpdateTickCount > updatePeriod)
         {
             GetTimeZoneInformation(&timeZoneInfo);
 
@@ -55,6 +57,7 @@ namespace DateTime
             _tzset();
     #endif
             lastTimeZoneUpdateTickCount = tickCount;
+            lastTimeZoneGeneration = tzGen;
         }
     }
 
@@ -85,15 +88,18 @@ namespace DateTime
         standardBias(0),
         bias(0),
         lastUpdateTickCount(0),
+        lastTimeZoneGeneration(0),
         isDaylightTimeApplicable(false),
         isJanuary1Critical(false)
     {
     }
 
-    // Cache is valid for given time if this time is within a year for which cache was created, and cache was updated within 1 second of current moment
+    // Cache is valid for given time if this time is within a year for which cache was created,
+    // timezone generation has not been bumped, and cache was updated within 1 second of current moment
     bool TimeZoneInfo::IsValid(const double time)
     {
-        return time >= january1 && time < nextJanuary1 && GetTickCount() - lastUpdateTickCount < updatePeriod;
+        return lastTimeZoneGeneration == Js::DateUtilities::GetTimeZoneCacheGeneration() &&
+            time >= january1 && time < nextJanuary1 && GetTickCount() - lastUpdateTickCount < updatePeriod;
     }
 
     void TimeZoneInfo::Update(const double inputTime)
@@ -135,6 +141,7 @@ namespace DateTime
                 january1 = Js::DateUtilities::TvFromDate(year, 0, 0, 0);
                 nextJanuary1 = january1 + DateTimeTicks_PerNonLeapYear + Js::DateUtilities::FLeap(year) * DateTimeTicks_PerDay;
                 lastUpdateTickCount = GetTickCount();
+                lastTimeZoneGeneration = Js::DateUtilities::GetTimeZoneCacheGeneration();
             }
         }
     }

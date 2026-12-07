@@ -10,7 +10,7 @@
 #     debug-static) + check-smoke / check-metadata / verify-bytecode / check-native /
 #     check-package;
 #   - nodeapi: libChakraNodeApi + ch-nodeapi + check-nodeapi (162 exports) +
-#     metadata leak/export check + 19/19 probes + 43/27/0 matrix + node-addon-api.
+#     metadata leak/export check + 20/20 probes + 43/27/0 matrix + node-addon-api.
 
 name: zig-linux (x86_64 Linux build + check + Node-API)
 
@@ -321,8 +321,8 @@ jobs:
             bash "$script" 2>&1 | tee -a ci-evidence/nodeapi-probes.log
             probe_count=$((probe_count + 1))
           done
-          test "$probe_count" -eq 19
-          echo "probes=${probe_count}/19" | tee -a ci-evidence/nodeapi-probes.log
+          test "$probe_count" -eq 20
+          echo "probes=${probe_count}/20" | tee -a ci-evidence/nodeapi-probes.log
       - name: Run Node-API and node-addon-api matrices
         run: |
           set -euo pipefail
@@ -366,9 +366,9 @@ jobs:
           grep -F 'check_nodeapi: PASS: dylib exports exactly the allowlist (162 symbols)' ci-evidence/nodeapi-check.log
           grep -F 'check_metadata_linux: PASS' ci-evidence/nodeapi-metadata.log
           grep -F 'run_probe: ALL PASS' ci-evidence/nodeapi-run-probe.log
-          grep -F 'probes=19/19' ci-evidence/nodeapi-probes.log
+          grep -F 'probes=20/20' ci-evidence/nodeapi-probes.log
           grep -F 'nodeapi-matrix: pass=43 skip=27 fail=0' ci-evidence/nodeapi-matrix-summary.txt
-          line="nodeapi-linux: provider=built host=built exports=162 probes=19/19 matrix=43/27/0"
+          line="nodeapi-linux: provider=built host=built exports=162 probes=20/20 matrix=43/27/0"
           echo "$line" | tee ci-evidence/tally.txt
           echo "tally=$line" >> "$GITHUB_OUTPUT"
           echo "- $line" >> "$GITHUB_STEP_SUMMARY"

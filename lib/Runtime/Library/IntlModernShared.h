@@ -168,6 +168,9 @@ namespace Js
             ScopedAsciiString();
             ~ScopedAsciiString();
 
+            ScopedAsciiString(const ScopedAsciiString&) = delete;
+            ScopedAsciiString& operator=(const ScopedAsciiString&) = delete;
+
             bool Init(JavascriptString* str);
             const char* Data() const { return buf; }
             size_t Length() const { return len; }

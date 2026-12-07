@@ -11,24 +11,34 @@
 
 // Ownership record (doc/memory-management.md section 3):
 //
-// Resource / creation call:   UListFormatter* from ulistfmt_openForType (EntryNewInstance); transient
-//                             UResourceBundle*, UNumberFormatter*, UFormattedNumber*, UFormattedList*,
-//                             and UConstrainedFieldPosition* scoped to synchronous leaf windows.
+// Resource / creation call:   UListFormatter* from ulistfmt_openForType (EntryNewInstance); lazily
+//                             opened per-unit UNumberFormatter* handles (up to 2x10 for auto and
+//                             sign-never) from unumf_openForSkeletonAndLocale, reusable
+//                             UFormattedNumber* from unumf_openResult, and reusable UFormattedList*
+//                             from ulistfmt_openResult cached on IntlDurationFormatState; transient
+//                             UResourceBundle* and UConstrainedFieldPosition* scoped to synchronous
+//                             leaf windows.
 // Domain / allocator:         ICU library heap for ICU handles and formatted results; Recycler heap
 //                             (RecyclerNewWithBarrierFinalized) for IntlDurationFormatState reachable
 //                             via InternalPropertyIds::HiddenObject (IntlModern::SetState). Native
 //                             scratch buffers use stack storage or NoCheckHeapNewArray/DeleteArray.
-// Physical base / release:    UListFormatter* closed via ulistfmt_close in IntlDurationFormatState::Dispose.
+// Physical base / release:    UListFormatter*, lazily opened unitFormatters[2][Unit_Count],
+//                             cachedFormattedNumber, and cachedFormattedList are closed via
+//                             ulistfmt_close, unumf_close, unumf_closeResult, and
+//                             ulistfmt_closeResult in IntlDurationFormatState::Dispose.
 //                             Transient ICU handles are owned by ScopedICUObject / ScopedUResourceBundle.
 //                             Retained JavascriptString* pointers live in Field() write-barrier slots;
-//                             enums, flags, ASCII config buffers, and UListFormatter* use FieldNoBarrier().
+//                             enums, flags, ASCII config buffers, and ICU pointers use FieldNoBarrier().
 // Logical / borrowed views:   No ICU-owned pointer or Recycler character pointer survives across user code
 //                             or GC allocation. Formatted ICU UChar buffers are copied into fresh
-//                             Recycler strings (IntlModern::CreateUtf16String) before closing results.
-// Owner / transfer point:     IntlDurationFormatState is the sole owner of UListFormatter*. A try/catch
-//                             around IntlDurationFormatState::New closes listFormatter if allocation
-//                             throws OOM. Any later failure before/during SetState leaves an unpublished
-//                             state finalized by the Recycler.
+//                             Recycler strings (IntlModern::CreateUtf16String) or UCharBuffer scratch
+//                             before reusing or closing results.
+// Owner / transfer point:     IntlDurationFormatState is the sole owner of UListFormatter* and all
+//                             lazily cached unitFormatters / formatted results. A try/catch around
+//                             IntlDurationFormatState::New closes listFormatter if allocation throws
+//                             OOM; lazy openers close handles on error before storing into state.
+//                             Any later failure before/during SetState leaves an unpublished state
+//                             finalized by the Recycler.
 // Borrow invalidation:        EntryNewInstance finishes all user-visible coercions (newTarget.prototype,
 //                             CanonicalizeLocaleList, GetOptionsObject, option getters, ToString, and
 //                             ToNumber) before ResolveLocale, ures_open, ulistfmt_openForType, and
@@ -37,11 +47,14 @@
 //                             property getters + ToNumber) before reacquiring the live formatter, and
 //                             execute all ICU calls in a non-reentrant window. FormatDurationRecord
 //                             creates a call-local IntlDurationFormatState and disposes it via RAII
-//                             guard on scope exit so UListFormatter* is freed immediately.
-// Thread/context:             Owning ScriptContext thread; Dispose() is idempotent (nulls listFormatter,
-//                             calls InvalidateMagic()) for Recycler Finalize/Dispose and shutdown.
-// Bounds / exhaustion:        Fixed-size state; bounded per-call scratch (at most 10 unit groups);
-//                             ICU U_MEMORY_ALLOCATION_ERROR and native allocation failures throw JS OOM.
+//                             guard on scope exit so all ICU handles are freed immediately.
+// Thread/context:             Owning ScriptContext thread; Dispose() is idempotent (closes and nulls
+//                             every ICU pointer, nulls JS fields, calls InvalidateMagic()) for
+//                             Recycler Finalize/Dispose and shutdown.
+// Bounds / exhaustion:        Fixed-size state (at most 1 UListFormatter + 20 UNumberFormatters +
+//                             1 UFormattedNumber + 1 UFormattedList); bounded per-call scratch (at
+//                             most 10 unit groups); ICU U_MEMORY_ALLOCATION_ERROR and native
+//                             allocation failures throw JS OOM.
 // Tests:                      test/Intl/IntlDurationFormatTest.js and test/intl402/DurationFormat.
 
 namespace Js
@@ -161,6 +174,9 @@ namespace Js
         {
         private:
             FieldNoBarrier(UListFormatter*) listFormatter;
+            FieldNoBarrier(UNumberFormatter*) unitFormatters[2][Unit_Count];
+            FieldNoBarrier(UFormattedNumber*) cachedFormattedNumber;
+            FieldNoBarrier(UFormattedList*) cachedFormattedList;
             Field(JavascriptString*) locale;
             Field(JavascriptString*) numberingSystem;
             Field(JavascriptString*) styleStr;
@@ -177,12 +193,21 @@ namespace Js
                 const DurationFormatConfig& config) :
                 IntlModern::IntlModernState(IntlModern::IntlModernKind::DurationFormat),
                 listFormatter(listFormatter),
+                cachedFormattedNumber(nullptr),
+                cachedFormattedList(nullptr),
                 locale(locale),
                 numberingSystem(numberingSystem),
                 styleStr(styleStr),
                 timeSeparator(timeSeparator),
                 config(config)
             {
+                for (int s = 0; s < 2; ++s)
+                {
+                    for (int u = 0; u < Unit_Count; ++u)
+                    {
+                        unitFormatters[s][u] = nullptr;
+                    }
+                }
             }
 
             static IntlDurationFormatState* New(
@@ -206,6 +231,20 @@ namespace Js
             }
 
             UListFormatter* GetListFormatter() const { return listFormatter; }
+            UNumberFormatter* GetUnitFormatter(int signVariant, int unitIndex) const
+            {
+                Assert(signVariant >= 0 && signVariant < 2 && unitIndex >= 0 && unitIndex < Unit_Count);
+                return unitFormatters[signVariant][unitIndex];
+            }
+            void SetUnitFormatter(int signVariant, int unitIndex, UNumberFormatter* nf)
+            {
+                Assert(signVariant >= 0 && signVariant < 2 && unitIndex >= 0 && unitIndex < Unit_Count);
+                unitFormatters[signVariant][unitIndex] = nf;
+            }
+            UFormattedNumber* GetCachedFormattedNumber() const { return cachedFormattedNumber; }
+            void SetCachedFormattedNumber(UFormattedNumber* fn) { cachedFormattedNumber = fn; }
+            UFormattedList* GetCachedFormattedList() const { return cachedFormattedList; }
+            void SetCachedFormattedList(UFormattedList* fl) { cachedFormattedList = fl; }
             JavascriptString* GetLocale() const { return locale; }
             JavascriptString* GetNumberingSystem() const { return numberingSystem; }
             JavascriptString* GetStyleStr() const { return styleStr; }
@@ -216,11 +255,37 @@ namespace Js
 
             virtual void Dispose(bool isShutdown) override
             {
+                (void)isShutdown;
+                if (cachedFormattedList != nullptr)
+                {
+                    ulistfmt_closeResult(cachedFormattedList);
+                    cachedFormattedList = nullptr;
+                }
+                if (cachedFormattedNumber != nullptr)
+                {
+                    unumf_closeResult(cachedFormattedNumber);
+                    cachedFormattedNumber = nullptr;
+                }
+                for (int s = 0; s < 2; ++s)
+                {
+                    for (int u = 0; u < Unit_Count; ++u)
+                    {
+                        if (unitFormatters[s][u] != nullptr)
+                        {
+                            unumf_close(unitFormatters[s][u]);
+                            unitFormatters[s][u] = nullptr;
+                        }
+                    }
+                }
                 if (listFormatter != nullptr)
                 {
                     ulistfmt_close(listFormatter);
                     listFormatter = nullptr;
                 }
+                locale = nullptr;
+                numberingSystem = nullptr;
+                styleStr = nullptr;
+                timeSeparator = nullptr;
                 InvalidateMagic();
             }
         };
@@ -649,7 +714,7 @@ namespace Js
                 {
                     ++pos;
                 }
-                else if (s[pos] == _u('-') || s[pos] == 0x2212)
+                else if (s[pos] == _u('-'))
                 {
                     negative = true;
                     ++pos;
@@ -1377,6 +1442,86 @@ namespace Js
             return lf;
         }
 
+        UNumberFormatter* EnsureUnitFormatter(
+            IntlDurationFormatState* state,
+            int unitIndex,
+            bool suppressSign,
+            bool combineSubseconds,
+            ScriptContext* scriptContext)
+        {
+            int signVariant = suppressSign ? 1 : 0;
+            UNumberFormatter* nf = state->GetUnitFormatter(signVariant, unitIndex);
+            if (nf != nullptr)
+            {
+                return nf;
+            }
+
+            const DurationFormatConfig& config = state->GetConfig();
+            UCharBuffer skel;
+            BuildUnitSkeleton(config, unitIndex, suppressSign, combineSubseconds, skel);
+            if (skel.IsOom())
+            {
+                JavascriptError::ThrowOutOfMemoryError(scriptContext);
+            }
+
+            UErrorCode status = U_ZERO_ERROR;
+            nf = unumf_openForSkeletonAndLocale(skel.Data(), skel.Length(), config.icuLocale, &status);
+            if (ICU_FAILURE(status) || nf == nullptr)
+            {
+                if (nf != nullptr)
+                {
+                    unumf_close(nf);
+                }
+                ThrowIcuFailure(scriptContext, status);
+            }
+            state->SetUnitFormatter(signVariant, unitIndex, nf);
+            return nf;
+        }
+
+        UFormattedNumber* EnsureDurationFormattedNumber(
+            IntlDurationFormatState* state,
+            ScriptContext* scriptContext)
+        {
+            UFormattedNumber* fn = state->GetCachedFormattedNumber();
+            if (fn == nullptr)
+            {
+                UErrorCode status = U_ZERO_ERROR;
+                fn = unumf_openResult(&status);
+                if (ICU_FAILURE(status) || fn == nullptr)
+                {
+                    if (fn != nullptr)
+                    {
+                        unumf_closeResult(fn);
+                    }
+                    ThrowIcuFailure(scriptContext, status);
+                }
+                state->SetCachedFormattedNumber(fn);
+            }
+            return fn;
+        }
+
+        UFormattedList* EnsureDurationFormattedList(
+            IntlDurationFormatState* state,
+            ScriptContext* scriptContext)
+        {
+            UFormattedList* fl = state->GetCachedFormattedList();
+            if (fl == nullptr)
+            {
+                UErrorCode status = U_ZERO_ERROR;
+                fl = ulistfmt_openResult(&status);
+                if (ICU_FAILURE(status) || fl == nullptr)
+                {
+                    if (fl != nullptr)
+                    {
+                        ulistfmt_closeResult(fl);
+                    }
+                    ThrowIcuFailure(scriptContext, status);
+                }
+                state->SetCachedFormattedList(fl);
+            }
+            return fl;
+        }
+
         Var FormatDurationImpl(
             IntlDurationFormatState* state,
             const DurationRecord& record,
@@ -1395,11 +1540,7 @@ namespace Js
             }
 
             UErrorCode status = U_ZERO_ERROR;
-            PlatformAgnostic::ICUHelpers::ScopedUFormattedNumber formattedNumber(unumf_openResult(&status));
-            if (ICU_FAILURE(status) || formattedNumber == nullptr)
-            {
-                ThrowIcuFailure(scriptContext, status);
-            }
+            UFormattedNumber* formattedNumber = EnsureDurationFormattedNumber(state, scriptContext);
 
             UCharBuffer groupStrings[Unit_Count];
             JavascriptArray* groupParts[Unit_Count] = {};
@@ -1453,21 +1594,9 @@ namespace Js
                         displayNegativeSign = false;
                     }
 
-                    UCharBuffer skel;
-                    BuildUnitSkeleton(config, u, suppressSign, combineSubseconds, skel);
-                    if (skel.IsOom())
-                    {
-                        JavascriptError::ThrowOutOfMemoryError(scriptContext);
-                    }
+                    UNumberFormatter* nf = EnsureUnitFormatter(state, u, suppressSign, combineSubseconds, scriptContext);
 
                     status = U_ZERO_ERROR;
-                    PlatformAgnostic::ICUHelpers::ScopedUNumberFormatter nf(
-                        unumf_openForSkeletonAndLocale(skel.Data(), skel.Length(), config.icuLocale, &status));
-                    if (ICU_FAILURE(status) || nf == nullptr)
-                    {
-                        ThrowIcuFailure(scriptContext, status);
-                    }
-
                     unumf_formatDecimal(nf, decBuf, -1, formattedNumber, &status);
                     if (ICU_FAILURE(status))
                     {
@@ -1552,11 +1681,7 @@ namespace Js
             }
 
             status = U_ZERO_ERROR;
-            PlatformAgnostic::ICUHelpers::ScopedUFormattedList formattedList(ulistfmt_openResult(&status));
-            if (ICU_FAILURE(status) || formattedList == nullptr)
-            {
-                ThrowIcuFailure(scriptContext, status);
-            }
+            UFormattedList* formattedList = EnsureDurationFormattedList(state, scriptContext);
             ulistfmt_formatStringsToResult(listFormatter, listInputs, listInputLens, groupCount, formattedList, &status);
             if (ICU_FAILURE(status))
             {

@@ -16,12 +16,13 @@
 // Resource / creation call:   UNumberFormatter* from unumf_openForSkeletonAndLocale and
 //                             UNumberRangeFormatter* from
 //                             unumrf_openForSkeletonWithCollapseAndIdentityFallback (in
-//                             EntryNewInstance -> ResolveNumberFormatConfig); transient
-//                             ScopedUNumberFormatter in FormatNumber / FormatBigInt, transient
-//                             ScopedUNumberingSystem in ResolveNumberFormatConfig, and transient
-//                             ScopedUFormattedNumber / ScopedUFormattedNumberRange /
-//                             ScopedUConstrainedFieldPosition in format / formatToParts /
-//                             formatRange / formatRangeToParts.
+//                             EntryNewInstance -> ResolveNumberFormatConfig); lazily opened
+//                             reusable UFormattedNumber* from unumf_openResult cached on
+//                             IntlNumberFormatState for EntryBoundFormat/EntryFormatToParts;
+//                             transient ScopedUNumberFormatter in FormatNumber / FormatBigInt,
+//                             transient ScopedUNumberingSystem in ResolveNumberFormatConfig, and
+//                             transient ScopedUFormattedNumber / ScopedUFormattedNumberRange /
+//                             ScopedUConstrainedFieldPosition in one-shot format and range calls.
 // Domain / allocator:         ICU library heap for UNumberFormatter*, UNumberRangeFormatter*,
 //                             UNumberingSystem*, UFormattedNumber*, UFormattedNumberRange*, and
 //                             UConstrainedFieldPosition*; Recycler heap
@@ -32,7 +33,8 @@
 //                             non-decimal integer scratch buffers use NoCheckHeapNewArray /
 //                             NoCheckHeapDeleteArray in strict RAII scopes when Decimal strings
 //                             exceed stack capacity.
-// Physical base / release:    Owned ICU formatters closed via unumf_close and unumrf_close in
+// Physical base / release:    Owned ICU formatters and cached UFormattedNumber* are closed via
+//                             unumf_close, unumrf_close, and unumf_closeResult in
 //                             IntlNumberFormatState::Dispose() or via RAII cleanup on exception
 //                             paths before ownership transfer. All retained JS pointers (locale,
 //                             numberingSystem, style, currency*, unit*, notation, compactDisplay,
@@ -43,11 +45,13 @@
 //                             decimal buffer survives across user JS execution or GC allocation.
 //                             BoundFormat / FormatToParts / FormatRange / FormatRangeToParts finish
 //                             all ToIntlMathematicalValue (ToPrimitive/ToString/valueOf) coercions
-//                             and FallbackSymbol PropertyGet traps before acquiring ICU handles.
-// Owner / transfer point:     IntlNumberFormatState is the sole owner of its UNumberFormatter* and
-//                             UNumberRangeFormatter*. Handles are opened and transferred inside a
-//                             guarded try/catch around IntlNumberFormatState::New so OOM or ICU
-//                             failure never leaks an open formatter.
+//                             and FallbackSymbol PropertyGet traps before acquiring or reusing
+//                             ICU handles.
+// Owner / transfer point:     IntlNumberFormatState is the sole owner of its UNumberFormatter*,
+//                             UNumberRangeFormatter*, and lazily opened cachedFormattedNumber.
+//                             Handles are opened and transferred inside a guarded try/catch around
+//                             IntlNumberFormatState::New (or closed on failure before storing in
+//                             EnsureFormattedNumber) so OOM or ICU failure never leaks a handle.
 // Borrow invalidation:        All user-visible coercions (newTarget.prototype, CanonicalizeLocaleList,
 //                             CoerceOptionsToObject, all 17 option reads, OrdinaryHasInstance without
 //                             Symbol.hasInstance, FallbackSymbol DefineOwnProperty/GetProperty, and
@@ -151,6 +155,7 @@ namespace Js
         private:
             FieldNoBarrier(UNumberFormatter*) numberFormatter;
             FieldNoBarrier(UNumberRangeFormatter*) rangeFormatter;
+            FieldNoBarrier(UFormattedNumber*) cachedFormattedNumber;
             Field(JavascriptString*) locale;
             Field(JavascriptString*) numberingSystem;
             Field(JavascriptString*) style;
@@ -188,6 +193,7 @@ namespace Js
                 IntlModern::IntlModernState(IntlModern::IntlModernKind::NumberFormat),
                 numberFormatter(numberFormatter),
                 rangeFormatter(rangeFormatter),
+                cachedFormattedNumber(nullptr),
                 locale(locale),
                 numberingSystem(numberingSystem),
                 style(style),
@@ -248,6 +254,8 @@ namespace Js
 
             UNumberFormatter* GetNumberFormatter() const { return numberFormatter; }
             UNumberRangeFormatter* GetRangeFormatter() const { return rangeFormatter; }
+            UFormattedNumber* GetCachedFormattedNumber() const { return cachedFormattedNumber; }
+            void SetCachedFormattedNumber(UFormattedNumber* fn) { cachedFormattedNumber = fn; }
             JavascriptString* GetLocale() const { return locale; }
             JavascriptString* GetNumberingSystem() const { return numberingSystem; }
             JavascriptString* GetStyle() const { return style; }
@@ -267,6 +275,11 @@ namespace Js
 
             virtual void Dispose(bool /* isShutdown */) override
             {
+                if (cachedFormattedNumber != nullptr)
+                {
+                    unumf_closeResult(cachedFormattedNumber);
+                    cachedFormattedNumber = nullptr;
+                }
                 if (numberFormatter != nullptr)
                 {
                     unumf_close(numberFormatter);
@@ -1386,13 +1399,38 @@ namespace Js
             boundaries->Add(val);
         }
 
+        UFormattedNumber* EnsureFormattedNumber(IntlNumberFormatState* state, ScriptContext* scriptContext)
+        {
+            UFormattedNumber* formatted = state->GetCachedFormattedNumber();
+            if (formatted == nullptr)
+            {
+                UErrorCode status = U_ZERO_ERROR;
+                formatted = unumf_openResult(&status);
+                if (ICU_FAILURE(status) || formatted == nullptr)
+                {
+                    if (formatted != nullptr)
+                    {
+                        unumf_closeResult(formatted);
+                    }
+                    ThrowIcuFailure(scriptContext, status);
+                }
+                state->SetCachedFormattedNumber(formatted);
+            }
+            return formatted;
+        }
+
         JavascriptString* FormatSingleToString(
             UNumberFormatter* nf,
+            UFormattedNumber* reusableFormatted,
             const MathValue& val,
             ScriptContext* scriptContext)
         {
             UErrorCode status = U_ZERO_ERROR;
-            PlatformAgnostic::ICUHelpers::ScopedUFormattedNumber formatted(unumf_openResult(&status));
+            PlatformAgnostic::ICUHelpers::ScopedUFormattedNumber localFormatted(
+                reusableFormatted == nullptr ? unumf_openResult(&status) : nullptr);
+            UFormattedNumber* formatted = reusableFormatted != nullptr
+                ? reusableFormatted
+                : static_cast<UFormattedNumber*>(localFormatted);
             if (ICU_FAILURE(status) || formatted == nullptr)
             {
                 ThrowIcuFailure(scriptContext, status);
@@ -1806,7 +1844,7 @@ namespace Js
 
         MathValue mv;
         mv.SetDouble(value);
-        return FormatSingleToString(nf, mv, scriptContext);
+        return FormatSingleToString(nf, nullptr, mv, scriptContext);
     }
 
     JavascriptString* IntlNumberFormat::FormatBigInt(
@@ -1829,7 +1867,7 @@ namespace Js
 
         MathValue mv;
         ToIntlMathematicalValue(bigint, scriptContext, &mv);
-        return FormatSingleToString(nf, mv, scriptContext);
+        return FormatSingleToString(nf, nullptr, mv, scriptContext);
     }
 
     Var IntlNumberFormat::EntryNewInstance(RecyclableObject* function, CallInfo callInfo, ...)
@@ -1923,7 +1961,7 @@ namespace Js
                 state);
             state->SetBoundFormat(bound);
         }
-        return bound;
+        return CrossSite::MarshalVar(scriptContext, bound);
     }
 
     Var IntlNumberFormat::EntryBoundFormat(RecyclableObject* function, CallInfo callInfo, ...)
@@ -1952,7 +1990,7 @@ namespace Js
             IntlModern::ThrowInvalidReceiverTypeError(scriptContext, _u("Intl.NumberFormat.prototype.format"));
         }
 
-        return FormatSingleToString(nf, mv, scriptContext);
+        return FormatSingleToString(nf, EnsureFormattedNumber(state, scriptContext), mv, scriptContext);
     }
 
     Var IntlNumberFormat::EntryFormatToParts(RecyclableObject* function, CallInfo callInfo, ...)
@@ -1978,11 +2016,7 @@ namespace Js
         }
 
         UErrorCode status = U_ZERO_ERROR;
-        PlatformAgnostic::ICUHelpers::ScopedUFormattedNumber formatted(unumf_openResult(&status));
-        if (ICU_FAILURE(status) || formatted == nullptr)
-        {
-            ThrowIcuFailure(scriptContext, status);
-        }
+        UFormattedNumber* formatted = EnsureFormattedNumber(state, scriptContext);
 
         if (mv.kind == MathValue::Kind::Decimal)
         {
