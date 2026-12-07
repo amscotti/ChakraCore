@@ -988,7 +988,8 @@ EncoderMD::Encode(IR::Instr *instr, BYTE *pc, BYTE* beginCodeAddress)
             }
             case Js::OpCode::PEXTRD:
             case Js::OpCode::PEXTRQ:
-                this->EmitModRM(instr, opr1, this->GetRegEncode(opr2->AsRegOpnd()));
+                rexByte |= this->GetRexByte(REXR, opr2);
+                rexByte |= this->EmitModRM(instr, opr1, this->GetRegEncode(opr2->AsRegOpnd()));
                 break;
             case Js::OpCode::BT:
             case Js::OpCode::BTR:

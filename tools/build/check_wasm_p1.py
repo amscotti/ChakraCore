@@ -77,6 +77,12 @@ RESULT_RE = re.compile(
 PROFILE_RE = re.compile(r"^-dynamicprofilecache:profile\.dpl\.(\d+)$")
 PROFILE_JIT_RE = re.compile(r"^-dynamicprofileinput:profile\.dpl\.(\d+)$")
 TESTID_RE = re.compile(r"^(.+)\[(\d+)\]$")
+WIN_ABS_RE = re.compile(r"^[A-Za-z]:[/\\]")
+
+
+def _is_abs_path(path):
+    """Return True for POSIX or Windows absolute paths (incl. drive-letter)."""
+    return os.path.isabs(path) or bool(WIN_ABS_RE.match(path))
 
 
 def load_manifest(path):
@@ -237,7 +243,7 @@ def parse_blocks(lines):
         if not m:
             continue
         status = m.group(4)
-        short = m.group(5).strip()
+        short = m.group(5).strip().replace("\\", "/")
         folder, _, fname = short.partition("/")
         cmd = None
         nxt_idx = idx + 1
@@ -285,15 +291,16 @@ def grade_join(blocks, id_to_ref, manifest_test_ids, p1_test_ids,
             tokens = cmd.split()
             if not tokens:
                 reason = "empty command line"
-            elif not os.path.isabs(tokens[0]):
+            elif not _is_abs_path(tokens[0]):
                 reason = "binary not absolute: %r" % tokens[0]
             else:
-                fullpath = tokens[-1]
-                if (os.path.basename(fullpath) != b["file"] or
-                        os.path.basename(os.path.dirname(fullpath))
-                        != b["folder"]):
+                fullpath = tokens[-1].replace("\\", "/")
+                parts = fullpath.rsplit("/", 2)
+                cmd_file = parts[-1] if parts else ""
+                cmd_folder = parts[-2] if len(parts) >= 2 else ""
+                if cmd_file != b["file"] or cmd_folder != b["folder"]:
                     reason = ("short name %r disagrees with command "
-                              "path %r" % (b["short"], fullpath))
+                              "path %r" % (b["short"], tokens[-1]))
                 elif mode != "jit" and "-nonative" not in tokens:
                     reason = "not a P1 -nonative command line"
                 elif mode != "jit" and "-maxInterpretCount:1" not in tokens:
@@ -896,6 +903,21 @@ def self_test():
                 ] + good[2:-1]
         check("lookalike Total", look, test_root, man, expected=4,
               want_ok=False)
+        # Windows backslash short names and drive-letter command paths must join cleanly.
+        win_lines = []
+        for idx, r in enumerate(refs, 1):
+            win_short = r["suite"] + "\\" + r["files"]
+            win_cmd = (r"D:\a\ChakraCore\zig-out\bin\ch.exe -nonative "
+                       r"-maxInterpretCount:1 -dynamicprofilecache:profile.dpl.%d "
+                       r"%sD:\a\ChakraCore\test\%s\%s" % (
+                           r["id"],
+                           (r["flags"] + " ") if r["flags"] else "",
+                           r["suite"], r["files"]))
+            win_lines.append("[%d/%d 0.01] Passed -> %s" % (idx, len(refs), win_short))
+            win_lines.append(win_cmd)
+        win_lines.append("Total: passed %d, failed 0" % len(refs))
+        check("windows backslash paths", win_lines, test_root, man, expected=4,
+              want_ok=True)
         # include_simd=True enforces wasm.simd alongside P1.
         write_rlexe(test_root, "wasm.simd", [("simd_ok.js", "-WasmSimd", "")])
         simd_man_path = os.path.join(test_root, "simd-man.json")

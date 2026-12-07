@@ -650,11 +650,12 @@ IR::Instr* LowererMD::EmitWasmSimdIntResultHelper(IR::Instr *instr)
 
 void LowererMD::EmitShiftByScalarI2(IR::Instr *instr, IR::JnHelperMethod helper)
 {
-    IR::Opnd* src2 = instr->GetSrc2();
-    IR::Opnd* dst = instr->GetDst();
+    IR::Opnd* src2 = instr->UnlinkSrc2();
+    IR::Opnd* src1 = instr->UnlinkSrc1();
+    IR::Opnd* dst = instr->UnlinkDst();
     LoadHelperArgument(instr, src2);
     IR::MemRefOpnd* srcMemRef = LoadSimdHelperArgument(instr, 0);
-    m_lowerer->InsertMove(srcMemRef, instr->GetSrc1(), instr);
+    m_lowerer->InsertMove(srcMemRef, src1, instr);
     IR::MemRefOpnd* dstMemRef = LoadSimdHelperArgument(instr, 1);
     IR::Instr * helperCall = IR::Instr::New(Js::OpCode::CALL, this->m_func);
     instr->InsertBefore(helperCall);
@@ -678,13 +679,17 @@ IR::Instr * LowererMD::SIMD128LowerReplaceLane_2(IR::Instr *instr)
         AssertMsg(AutoSystemInfo::Data.SSE2Available(), "SSE2 not supported");
         Assert(src3->IsFloat64());
         m_lowerer->InsertMove(dst, src1, instr);
-        if (lane) 
+        if (lane)
         {
-            instr->InsertBefore(IR::Instr::New(Js::OpCode::SHUFPD, dst, src3, IR::IntConstOpnd::New(0, TyInt8, m_func, true), m_func));
+            IR::Instr* shufInstr = IR::Instr::New(Js::OpCode::SHUFPD, dst, src3, IR::IntConstOpnd::New(0, TyInt8, m_func, true), m_func);
+            instr->InsertBefore(shufInstr);
+            Legalize(shufInstr);
         }
-        else 
+        else
         {
-            instr->InsertBefore(IR::Instr::New(Js::OpCode::MOVSD, dst, src3, m_func));
+            IR::Instr* movInstr = IR::Instr::New(Js::OpCode::MOVSD, dst, src3, m_func);
+            instr->InsertBefore(movInstr);
+            Legalize(movInstr);
         }    
         return removeInstr(instr);
     }
@@ -722,12 +727,18 @@ void LowererMD::EmitInsertInt64(IR::Opnd* src, uint index, IR::Instr *instr)
 #ifdef _M_IX86
         index *= 2;
         Int64RegPair srcPair = m_func->FindOrCreateInt64Pair(src);
-        instr->InsertBefore(IR::Instr::New(Js::OpCode::PINSRD, dst, srcPair.low, IR::IntConstOpnd::New(index, TyInt8, m_func, true), m_func));
-        instr->InsertBefore(IR::Instr::New(Js::OpCode::PINSRD, dst, srcPair.high, IR::IntConstOpnd::New(index + 1, TyInt8, m_func, true), m_func));
+        IR::Instr* loInstr = IR::Instr::New(Js::OpCode::PINSRD, dst, srcPair.low, IR::IntConstOpnd::New(index, TyInt8, m_func, true), m_func);
+        instr->InsertBefore(loInstr);
+        Legalize(loInstr);
+        IR::Instr* hiInstr = IR::Instr::New(Js::OpCode::PINSRD, dst, srcPair.high, IR::IntConstOpnd::New(index + 1, TyInt8, m_func, true), m_func);
+        instr->InsertBefore(hiInstr);
+        Legalize(hiInstr);
 #else
-        instr->InsertBefore(IR::Instr::New(Js::OpCode::PINSRQ, dst, src, IR::IntConstOpnd::New(index, TyInt8, m_func, true), m_func));
+        IR::Instr* insInstr = IR::Instr::New(Js::OpCode::PINSRQ, dst, src, IR::IntConstOpnd::New(index, TyInt8, m_func, true), m_func);
+        instr->InsertBefore(insInstr);
+        Legalize(insInstr);
 #endif
-}
+    }
     else
     {
         intptr_t tempSIMD = m_func->GetThreadContextInfo()->GetSimdTempAreaAddr(0);
@@ -760,10 +771,16 @@ void LowererMD::EmitExtractInt64(IR::Opnd* dst, IR::Opnd* src, uint index, IR::I
 #ifdef _M_IX86
         index *= 2;
         Int64RegPair dstPair = m_func->FindOrCreateInt64Pair(dst);
-        instr->InsertBefore(IR::Instr::New(Js::OpCode::PEXTRD, dstPair.low, src, IR::IntConstOpnd::New(index, TyInt8, m_func, true), m_func));
-        instr->InsertBefore(IR::Instr::New(Js::OpCode::PEXTRD, dstPair.high, src, IR::IntConstOpnd::New(index + 1, TyInt8, m_func, true), m_func));
+        IR::Instr* loInstr = IR::Instr::New(Js::OpCode::PEXTRD, dstPair.low, src, IR::IntConstOpnd::New(index, TyInt8, m_func, true), m_func);
+        instr->InsertBefore(loInstr);
+        Legalize(loInstr);
+        IR::Instr* hiInstr = IR::Instr::New(Js::OpCode::PEXTRD, dstPair.high, src, IR::IntConstOpnd::New(index + 1, TyInt8, m_func, true), m_func);
+        instr->InsertBefore(hiInstr);
+        Legalize(hiInstr);
 #else
-        instr->InsertBefore(IR::Instr::New(Js::OpCode::PEXTRQ, dst, src, IR::IntConstOpnd::New(index, TyInt8, m_func, true), m_func));
+        IR::Instr* extInstr = IR::Instr::New(Js::OpCode::PEXTRQ, dst, src, IR::IntConstOpnd::New(index, TyInt8, m_func, true), m_func);
+        instr->InsertBefore(extInstr);
+        Legalize(extInstr);
 #endif
     }
     else
@@ -2784,6 +2801,9 @@ IR::Instr* LowererMD::Simd128AsmJsLowerLoadElem(IR::Instr *instr)
         if (((int64)dataWidth + (int64)offset) >= Js::ArrayBuffer::MaxArrayBufferLength)
         {
             m_lowerer->GenerateRuntimeError(instr, WASMERR_ArrayIndexOutOfRange, IR::HelperOp_WebAssemblyRuntimeError);
+            IR::Instr* zeroInstr = IR::Instr::New(Js::OpCode::MOVUPS, dst, IR::MemRefOpnd::New(m_func->GetThreadContextInfo()->GetX86AllZerosAddr(), dst->GetType(), m_func), m_func);
+            instr->InsertBefore(zeroInstr);
+            Legalize(zeroInstr);
             instr->Remove();
             return instrPrev;
         }
@@ -2806,6 +2826,9 @@ IR::Instr* LowererMD::Simd128AsmJsLowerLoadElem(IR::Instr *instr)
         if (src2->IsIntConstOpnd() && (((uint64)(uint32)indirOpnd->GetOffset() + dataWidth) > src2->AsIntConstOpnd()->AsUint32()))
         {
             m_lowerer->GenerateRuntimeError(instr, JSERR_ArgumentOutOfRange, IR::HelperOp_RuntimeRangeError);
+            IR::Instr* zeroInstr = IR::Instr::New(Js::OpCode::MOVUPS, dst, IR::MemRefOpnd::New(m_func->GetThreadContextInfo()->GetX86AllZerosAddr(), dst->GetType(), m_func), m_func);
+            instr->InsertBefore(zeroInstr);
+            Legalize(zeroInstr);
             instr->Remove();
             return instrPrev;
         }
@@ -3036,35 +3059,50 @@ LowererMD::Simd128ConvertToStore(IR::Opnd *dst, IR::Opnd *src1, uint8 dataWidth,
         dst->AsIndirOpnd()->SetScale(scaleFactor);
     }
 
+    IR::Instr * newInstr = nullptr;
     switch (dataWidth)
     {
     case 16:
         // MOVUPS dst([arrayBuffer + indexOpnd]), src1
-        instr->InsertBefore(IR::Instr::New(LowererMDArch::GetAssignOp(src1->GetType()), dst, src1, instr->m_func));
+        newInstr = IR::Instr::New(LowererMDArch::GetAssignOp(src1->GetType()), dst, src1, instr->m_func);
+        if (m_func->GetJITFunctionBody()->UsesWAsmJsFastVirtualBuffer())
+        {
+            newInstr->hasSideEffects = true;
+        }
+        instr->InsertBefore(newInstr);
+        Legalize(newInstr);
         break;
     case 12:
     {
-               IR::RegOpnd *temp = IR::RegOpnd::New(src1->GetType(), instr->m_func);
-               IR::Instr *movss;
-               // MOVAPS temp, src
-               instr->InsertBefore(IR::Instr::New(Js::OpCode::MOVAPS, temp, src1, instr->m_func));
-               // MOVSD dst([arrayBuffer + indexOpnd]), temp
-               instr->InsertBefore(IR::Instr::New(Js::OpCode::MOVSD, dst, temp, instr->m_func));
-               // PSRLDQ temp, 0x08
-               instr->InsertBefore(IR::Instr::New(Js::OpCode::PSRLDQ, temp, temp, IR::IntConstOpnd::New(8, TyInt8, m_func, true), instr->m_func));
-               // MOVSS dst([arrayBuffer + indexOpnd + 8]), temp
-               movss = IR::Instr::New(Js::OpCode::MOVSS, dst, temp, instr->m_func);
-               instr->InsertBefore(movss);
-               movss->GetDst()->AsIndirOpnd()->SetOffset(dst->AsIndirOpnd()->GetOffset() + 8, true);
-               break;
+        IR::RegOpnd *temp = IR::RegOpnd::New(src1->GetType(), instr->m_func);
+        // MOVAPS temp, src
+        newInstr = IR::Instr::New(Js::OpCode::MOVAPS, temp, src1, instr->m_func);
+        instr->InsertBefore(newInstr);
+        Legalize(newInstr);
+        // MOVSD dst([arrayBuffer + indexOpnd]), temp
+        newInstr = IR::Instr::New(Js::OpCode::MOVSD, dst, temp, instr->m_func);
+        instr->InsertBefore(newInstr);
+        Legalize(newInstr);
+        // PSRLDQ temp, 0x08
+        instr->InsertBefore(IR::Instr::New(Js::OpCode::PSRLDQ, temp, temp, IR::IntConstOpnd::New(8, TyInt8, m_func, true), instr->m_func));
+        // MOVSS dst([arrayBuffer + indexOpnd + 8]), temp
+        newInstr = IR::Instr::New(Js::OpCode::MOVSS, dst, temp, instr->m_func);
+        instr->InsertBefore(newInstr);
+        newInstr->GetDst()->AsIndirOpnd()->SetOffset(dst->AsIndirOpnd()->GetOffset() + 8, true);
+        Legalize(newInstr);
+        break;
     }
     case 8:
         // MOVSD dst([arrayBuffer + indexOpnd]), src1
-        instr->InsertBefore(IR::Instr::New(Js::OpCode::MOVSD, dst, src1, instr->m_func));
+        newInstr = IR::Instr::New(Js::OpCode::MOVSD, dst, src1, instr->m_func);
+        instr->InsertBefore(newInstr);
+        Legalize(newInstr);
         break;
     case 4:
         // MOVSS dst([arrayBuffer + indexOpnd]), src1
-        instr->InsertBefore(IR::Instr::New(Js::OpCode::MOVSS, dst, src1, instr->m_func));
+        newInstr = IR::Instr::New(Js::OpCode::MOVSS, dst, src1, instr->m_func);
+        instr->InsertBefore(newInstr);
+        Legalize(newInstr);
         break;
     default:;
         Assume(UNREACHED);

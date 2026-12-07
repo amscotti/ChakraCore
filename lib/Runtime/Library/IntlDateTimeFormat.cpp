@@ -2255,11 +2255,15 @@ namespace Js
             {
                 ThrowIcuFailure(scriptContext, status);
             }
+            const UDateTimePatternMatchOptions matchOpts =
+                (reqHour != nullptr && StringEqualsLiteral(reqHour, _u("2-digit")))
+                    ? UDATPG_MATCH_HOUR_FIELD_LENGTH
+                    : UDATPG_MATCH_NO_OPTIONS;
             int32_t patLen = udatpg_getBestPatternWithOptions(
                 dtpg,
                 cfg->intervalSkeleton,
                 cfg->intervalSkeletonLen,
-                UDATPG_MATCH_HOUR_FIELD_LENGTH,
+                matchOpts,
                 cfg->pattern,
                 static_cast<int32_t>(_countof(cfg->pattern)),
                 &status);
@@ -3520,12 +3524,14 @@ namespace Js
                 ThrowIcuFailure(scriptContext, status);
             }
 
+            const UDateTimePatternMatchOptions matchOpts =
+                (eff.hour == 2) ? UDATPG_MATCH_HOUR_FIELD_LENGTH : UDATPG_MATCH_NO_OPTIONS;
             UChar pattern[256];
             int32_t patLen = udatpg_getBestPatternWithOptions(
                 dtpg,
                 skel,
                 static_cast<int32_t>(skelLen),
-                UDATPG_MATCH_HOUR_FIELD_LENGTH,
+                matchOpts,
                 pattern,
                 static_cast<int32_t>(_countof(pattern)),
                 &status);

@@ -3637,7 +3637,11 @@ skipThunk:
         ArgSlot argCount = info->GetArgCount();
 
 #if _M_X64 && _WIN32
-        const bool useWin64FloatSpill = (m_asmJsReturn == nullptr || !m_asmJsReturn->isTailCallHop);
+        // Win64 InterpreterAsmThunk spills xmm1-xmm3 below m_inParams. Direct
+        // C++ interpreter entries (tail-call trampoline hops and multi-value
+        // AsmJsInterpreterMulti calls) pass all args flat in m_inParams instead.
+        const bool useWin64FloatSpill = (m_asmJsReturn == nullptr ||
+            (!m_asmJsReturn->isTailCallHop && m_asmJsReturn->multiRet == nullptr));
         uint homingAreaSize = 0;
 #endif
 

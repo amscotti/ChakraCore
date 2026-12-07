@@ -4573,26 +4573,14 @@ void IRBuilderAsmJs::BuildReg1Float32x4_1(Js::OpCodeAsmJs newOpcode, uint32 offs
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(src1RegSlot, TySimd128F4);
     srcOpnd->SetValueType(ValueType::Simd);
 
-    IR::Instr * instr = nullptr;
-    IR::Opnd * dstOpnd = nullptr;
-    StackSym * symDst = nullptr;
-
     if (newOpcode == Js::OpCodeAsmJs::Simd128_I_ArgOut_F4)
     {
-        symDst = StackSym::NewArgSlotSym((uint16)dstRegSlot, m_func, TySimd128F4);
-        symDst->m_allocated = true;
-        if ((uint16)(dstRegSlot) != (dstRegSlot))
-        {
-            AssertMsg(UNREACHED, "Arg count too big...");
-            Fatal();
-        }
-        dstOpnd = IR::SymOpnd::New(symDst, TySimd128F4, m_func);
-        dstOpnd->SetValueType(ValueType::Simd);
-
-        instr = IR::Instr::New(Js::OpCode::ArgOut_A, dstOpnd, srcOpnd, m_func);
-        AddInstr(instr, offset);
-
-        m_argStack->Push(instr);
+        BuildArgOut(srcOpnd, dstRegSlot, offset, TySimd128F4, ValueType::Simd);
+    }
+    else if (newOpcode == Js::OpCodeAsmJs::Simd128_ArgOut_F4)
+    {
+        // JS-import v128 param/return traps in the interpreter; never silently skip in JIT.
+        throw Js::OperationAbortedException();
     }
     else
     {
@@ -4898,27 +4886,9 @@ void IRBuilderAsmJs::BuildReg1Int32x4_1(Js::OpCodeAsmJs newOpcode, uint32 offset
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(src1RegSlot, TySimd128I4);
     srcOpnd->SetValueType(ValueType::Simd);
 
-    IR::Instr * instr = nullptr;
-    IR::Opnd * dstOpnd = nullptr;
-    StackSym * symDst = nullptr;
-
     if (newOpcode == Js::OpCodeAsmJs::Simd128_I_ArgOut_I4)
     {
-        symDst = StackSym::NewArgSlotSym((uint16)dstRegSlot, m_func, TySimd128I4);
-        symDst->m_allocated = true;
-        if ((uint16)(dstRegSlot) != (dstRegSlot))
-        {
-            AssertMsg(UNREACHED, "Arg count too big...");
-            Fatal();
-        }
-
-        dstOpnd = IR::SymOpnd::New(symDst, TySimd128I4, m_func);
-        dstOpnd->SetValueType(ValueType::Simd);
-
-        instr = IR::Instr::New(Js::OpCode::ArgOut_A, dstOpnd, srcOpnd, m_func);
-        AddInstr(instr, offset);
-
-        m_argStack->Push(instr);
+        BuildArgOut(srcOpnd, dstRegSlot, offset, TySimd128I4, ValueType::Simd);
     }
     else
     {
@@ -5182,26 +5152,9 @@ void IRBuilderAsmJs::BuildReg1Int8x16_1(Js::OpCodeAsmJs newOpcode, uint32 offset
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(src1RegSlot, TySimd128I16);
     srcOpnd->SetValueType(ValueType::Simd);
 
-    IR::Instr * instr = nullptr;
-    IR::Opnd * dstOpnd = nullptr;
-    StackSym * symDst = nullptr;
-
     if (newOpcode == Js::OpCodeAsmJs::Simd128_I_ArgOut_I16)
     {
-        symDst = StackSym::NewArgSlotSym((uint16)dstRegSlot, m_func, TySimd128I16);
-        symDst->m_allocated = true;
-        if (symDst == NULL || (uint16)(dstRegSlot) != (dstRegSlot))
-        {
-            AssertMsg(UNREACHED, "Arg count too big...");
-            Fatal();
-        }
-        dstOpnd = IR::SymOpnd::New(symDst, TySimd128I16, m_func);
-        dstOpnd->SetValueType(ValueType::Simd);
-
-        instr = IR::Instr::New(Js::OpCode::ArgOut_A, dstOpnd, srcOpnd, m_func);
-        AddInstr(instr, offset);
-
-        m_argStack->Push(instr);
+        BuildArgOut(srcOpnd, dstRegSlot, offset, TySimd128I16, ValueType::Simd);
     }
     else
     {
@@ -5594,26 +5547,9 @@ void IRBuilderAsmJs::BuildReg1Float64x2_1(Js::OpCodeAsmJs newOpcode, uint32 offs
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(src1RegSlot, TySimd128D2);
     srcOpnd->SetValueType(ValueType::Simd);
 
-    IR::Instr * instr = nullptr;
-    IR::Opnd * dstOpnd = nullptr;
-    StackSym * symDst = nullptr;
-
     if (newOpcode == Js::OpCodeAsmJs::Simd128_I_ArgOut_D2)
     {
-        symDst = StackSym::NewArgSlotSym((uint16)dstRegSlot, m_func, TySimd128D2);
-        symDst->m_allocated = true;
-        if ((uint16)(dstRegSlot) != (dstRegSlot))
-        {
-            AssertMsg(UNREACHED, "Arg count too big...");
-            Fatal();
-        }
-        dstOpnd = IR::SymOpnd::New(symDst, TySimd128D2, m_func);
-        dstOpnd->SetValueType(ValueType::Simd);
-
-        instr = IR::Instr::New(Js::OpCode::ArgOut_A, dstOpnd, srcOpnd, m_func);
-        AddInstr(instr, offset);
-
-        m_argStack->Push(instr);
+        BuildArgOut(srcOpnd, dstRegSlot, offset, TySimd128D2, ValueType::Simd);
     }
     else
     {
@@ -5647,27 +5583,9 @@ void IRBuilderAsmJs::BuildReg1Int16x8_1(Js::OpCodeAsmJs newOpcode, uint32 offset
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(src1RegSlot, TySimd128I8);
     srcOpnd->SetValueType(ValueType::Simd);
 
-    IR::Instr * instr = nullptr;
-    IR::Opnd * dstOpnd = nullptr;
-    StackSym * symDst = nullptr;
-
     if (newOpcode == Js::OpCodeAsmJs::Simd128_I_ArgOut_I8)
     {
-        symDst = StackSym::NewArgSlotSym((uint16)dstRegSlot, m_func, TySimd128I8);
-        symDst->m_allocated = true;
-        if (symDst == nullptr || (uint16)(dstRegSlot) != (dstRegSlot))
-        {
-            AssertMsg(UNREACHED, "Arg count too big...");
-            Fatal();
-        }
-
-        dstOpnd = IR::SymOpnd::New(symDst, TySimd128I8, m_func);
-        dstOpnd->SetValueType(ValueType::Simd);
-
-        instr = IR::Instr::New(Js::OpCode::ArgOut_A, dstOpnd, srcOpnd, m_func);
-        AddInstr(instr, offset);
-
-        m_argStack->Push(instr);
+        BuildArgOut(srcOpnd, dstRegSlot, offset, TySimd128I8, ValueType::Simd);
     }
     else
     {
@@ -5897,27 +5815,9 @@ void IRBuilderAsmJs::BuildReg1Uint32x4_1(Js::OpCodeAsmJs newOpcode, uint32 offse
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(src1RegSlot, TySimd128U4);
     srcOpnd->SetValueType(ValueType::Simd);
 
-    IR::Instr * instr = nullptr;
-    IR::Opnd * dstOpnd = nullptr;
-    StackSym * symDst = nullptr;
-
     if (newOpcode == Js::OpCodeAsmJs::Simd128_I_ArgOut_U4)
     {
-        symDst = StackSym::NewArgSlotSym((uint16)dstRegSlot, m_func, TySimd128U4);
-        symDst->m_allocated = true;
-        if (symDst == nullptr || (uint16)(dstRegSlot) != (dstRegSlot))
-        {
-            AssertMsg(UNREACHED, "Arg count too big...");
-            Fatal();
-        }
-
-        dstOpnd = IR::SymOpnd::New(symDst, TySimd128U4, m_func);
-        dstOpnd->SetValueType(ValueType::Simd);
-
-        instr = IR::Instr::New(Js::OpCode::ArgOut_A, dstOpnd, srcOpnd, m_func);
-        AddInstr(instr, offset);
-
-        m_argStack->Push(instr);
+        BuildArgOut(srcOpnd, dstRegSlot, offset, TySimd128U4, ValueType::Simd);
     }
     else
     {
@@ -6138,27 +6038,9 @@ void IRBuilderAsmJs::BuildReg1Uint16x8_1(Js::OpCodeAsmJs newOpcode, uint32 offse
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(src1RegSlot, TySimd128U8);
     srcOpnd->SetValueType(ValueType::Simd);
 
-    IR::Instr * instr = nullptr;
-    IR::Opnd * dstOpnd = nullptr;
-    StackSym * symDst = nullptr;
-
     if (newOpcode == Js::OpCodeAsmJs::Simd128_I_ArgOut_U8)
     {
-        symDst = StackSym::NewArgSlotSym((uint16)dstRegSlot, m_func, TySimd128U8);
-        symDst->m_allocated = true;
-        if (symDst == nullptr || (uint16)(dstRegSlot) != (dstRegSlot))
-        {
-            AssertMsg(UNREACHED, "Arg count too big...");
-            Fatal();
-        }
-
-        dstOpnd = IR::SymOpnd::New(symDst, TySimd128U4, m_func);
-        dstOpnd->SetValueType(ValueType::Simd);
-
-        instr = IR::Instr::New(Js::OpCode::ArgOut_A, dstOpnd, srcOpnd, m_func);
-        AddInstr(instr, offset);
-
-        m_argStack->Push(instr);
+        BuildArgOut(srcOpnd, dstRegSlot, offset, TySimd128U8, ValueType::Simd);
     }
     else
     {
@@ -6401,27 +6283,9 @@ void IRBuilderAsmJs::BuildReg1Uint8x16_1(Js::OpCodeAsmJs newOpcode, uint32 offse
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(src1RegSlot, TySimd128U16);
     srcOpnd->SetValueType(ValueType::Simd);
 
-    IR::Instr * instr = nullptr;
-    IR::Opnd * dstOpnd = nullptr;
-    StackSym * symDst = nullptr;
-
     if (newOpcode == Js::OpCodeAsmJs::Simd128_I_ArgOut_U16)
     {
-        symDst = StackSym::NewArgSlotSym((uint16)dstRegSlot, m_func, TySimd128U16);
-        symDst->m_allocated = true;
-        if (symDst == nullptr || (uint16)(dstRegSlot) != (dstRegSlot))
-        {
-            AssertMsg(UNREACHED, "Arg count too big...");
-            Fatal();
-        }
-
-        dstOpnd = IR::SymOpnd::New(symDst, TySimd128U16, m_func);
-        dstOpnd->SetValueType(ValueType::Simd);
-
-        instr = IR::Instr::New(Js::OpCode::ArgOut_A, dstOpnd, srcOpnd, m_func);
-        AddInstr(instr, offset);
-
-        m_argStack->Push(instr);
+        BuildArgOut(srcOpnd, dstRegSlot, offset, TySimd128U16, ValueType::Simd);
     }
     else
     {
@@ -6750,27 +6614,9 @@ void IRBuilderAsmJs::BuildReg1Bool32x4_1(Js::OpCodeAsmJs newOpcode, uint32 offse
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(src1RegSlot, TySimd128B4);
     srcOpnd->SetValueType(ValueType::Simd);
 
-    IR::Instr * instr = nullptr;
-    IR::Opnd * dstOpnd = nullptr;
-    StackSym * symDst = nullptr;
-
     if (newOpcode == Js::OpCodeAsmJs::Simd128_I_ArgOut_B4)
     {
-        symDst = StackSym::NewArgSlotSym((uint16)dstRegSlot, m_func, TySimd128B4);
-        symDst->m_allocated = true;
-        if ((uint16)(dstRegSlot) != (dstRegSlot))
-        {
-            AssertMsg(UNREACHED, "Arg count too big...");
-            Fatal();
-        }
-
-        dstOpnd = IR::SymOpnd::New(symDst, TySimd128B4, m_func);
-        dstOpnd->SetValueType(ValueType::Simd);
-
-        instr = IR::Instr::New(Js::OpCode::ArgOut_A, dstOpnd, srcOpnd, m_func);
-        AddInstr(instr, offset);
-
-        m_argStack->Push(instr);
+        BuildArgOut(srcOpnd, dstRegSlot, offset, TySimd128B4, ValueType::Simd);
     }
     else
     {
@@ -6834,27 +6680,9 @@ IRBuilderAsmJs::BuildReg1Bool16x8_1(Js::OpCodeAsmJs newOpcode, uint32 offset, BU
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(src1RegSlot, TySimd128B8);
     srcOpnd->SetValueType(ValueType::Simd);
 
-    IR::Instr * instr = nullptr;
-    IR::Opnd * dstOpnd = nullptr;
-    StackSym * symDst = nullptr;
-
     if (newOpcode == Js::OpCodeAsmJs::Simd128_I_ArgOut_B8)
     {
-        symDst = StackSym::NewArgSlotSym((uint16)dstRegSlot, m_func, TySimd128B8);
-        symDst->m_allocated = true;
-        if ((uint16)(dstRegSlot) != (dstRegSlot))
-        {
-            AssertMsg(UNREACHED, "Arg count too big...");
-            Fatal();
-        }
-
-        dstOpnd = IR::SymOpnd::New(symDst, TySimd128B8, m_func);
-        dstOpnd->SetValueType(ValueType::Simd);
-
-        instr = IR::Instr::New(Js::OpCode::ArgOut_A, dstOpnd, srcOpnd, m_func);
-        AddInstr(instr, offset);
-
-        m_argStack->Push(instr);
+        BuildArgOut(srcOpnd, dstRegSlot, offset, TySimd128B8, ValueType::Simd);
     }
     else
     {
@@ -6925,27 +6753,9 @@ void IRBuilderAsmJs::BuildReg1Bool8x16_1(Js::OpCodeAsmJs newOpcode, uint32 offse
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(src1RegSlot, TySimd128B16);
     srcOpnd->SetValueType(ValueType::Simd);
 
-    IR::Instr * instr = nullptr;
-    IR::Opnd * dstOpnd = nullptr;
-    StackSym * symDst = nullptr;
-
     if (newOpcode == Js::OpCodeAsmJs::Simd128_I_ArgOut_B16)
     {
-        symDst = StackSym::NewArgSlotSym((uint16)dstRegSlot, m_func, TySimd128B16);
-        symDst->m_allocated = true;
-        if ((uint16)(dstRegSlot) != (dstRegSlot))
-        {
-            AssertMsg(UNREACHED, "Arg count too big...");
-            Fatal();
-        }
-
-        dstOpnd = IR::SymOpnd::New(symDst, TySimd128B16, m_func);
-        dstOpnd->SetValueType(ValueType::Simd);
-
-        instr = IR::Instr::New(Js::OpCode::ArgOut_A, dstOpnd, srcOpnd, m_func);
-        AddInstr(instr, offset);
-
-        m_argStack->Push(instr);
+        BuildArgOut(srcOpnd, dstRegSlot, offset, TySimd128B16, ValueType::Simd);
     }
     else
     {

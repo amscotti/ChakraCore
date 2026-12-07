@@ -562,6 +562,7 @@ WasmBytecodeGenerator::WasmBytecodeGenerator(Js::ScriptContext* scriptContext, W
     m_hasTailCall(false),
 #ifdef ENABLE_WASM_SIMD
     m_hasSimdCall(false),
+    m_hasJsV128Import(false),
 #endif
     m_multiRetCallSites(&m_alloc),
     m_multiRetDstRegs(&m_alloc)
@@ -678,6 +679,7 @@ void WasmBytecodeGenerator::GenerateFunction()
         mTypedRegisterAllocator.CommitToFunctionInfo(info, GetFunctionBody());
 #ifdef ENABLE_WASM_SIMD
         info->SetHasSimdCall(m_hasSimdCall);
+        info->SetHasJsV128Import(m_hasJsV128Import);
 #endif
         GetFunctionBody()->CheckAndSetOutParamMaxDepth(m_maxArgOutDepth);
         info->SetCallsMultiValue(m_callsMultiValue);
@@ -1558,6 +1560,10 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
 #ifdef ENABLE_WASM_SIMD
         case WasmTypes::V128:
             Simd::EnsureSimdIsEnabled();
+            if (isImportCall)
+            {
+                m_hasJsV128Import = true;
+            }
             argOp = isImportCall ? Js::OpCodeAsmJs::Simd128_ArgOut_F4 : Js::OpCodeAsmJs::Simd128_I_ArgOut_F4;
             break;
 #endif
@@ -1649,6 +1655,7 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitCall()
         if (hasV128Result)
         {
             Simd::EnsureSimdIsEnabled();
+            m_hasJsV128Import = true;
             // Per WebAssembly JS API, calling a host JS function whose signature
             // returns v128 throws TypeError before invoking the JS function.
             // WASM-to-WASM imports bypass ImportThunk and call the WasmScriptFunction directly.

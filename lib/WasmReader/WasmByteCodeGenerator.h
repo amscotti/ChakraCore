@@ -315,6 +315,7 @@ namespace Wasm
         bool m_hasTailCall;
 #ifdef ENABLE_WASM_SIMD
         bool m_hasSimdCall;
+        bool m_hasJsV128Import;
 #endif
         WasmLocal* m_locals;
 

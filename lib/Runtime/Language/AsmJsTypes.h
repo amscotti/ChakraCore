@@ -924,6 +924,7 @@ namespace Js
         Field(bool) mUsesHeapBuffer;
 #ifdef ENABLE_WASM_SIMD
         Field(bool) mHasSimdCall;
+        Field(bool) mHasJsV128Import;
 #endif
 
         Field(FunctionBody*) asmJsModuleFunctionBody;
@@ -951,6 +952,7 @@ namespace Js
                               mUsesHeapBuffer(false),
 #ifdef ENABLE_WASM_SIMD
                               mHasSimdCall(false),
+                              mHasJsV128Import(false),
 #endif
                               mArgType(nullptr),
                               mArgSizes(nullptr) {}
@@ -987,6 +989,8 @@ namespace Js
 #ifdef ENABLE_WASM_SIMD
         inline void SetHasSimdCall(bool val) { mHasSimdCall = val; }
         inline bool HasSimdCall() const { return mHasSimdCall; }
+        inline void SetHasJsV128Import(bool val) { mHasJsV128Import = val; }
+        inline bool HasJsV128Import() const { return mHasJsV128Import; }
 #endif
 
         Js::JavascriptError * GetLazyError() const { return mLazyError; }

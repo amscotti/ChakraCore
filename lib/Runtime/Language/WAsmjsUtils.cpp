@@ -163,7 +163,11 @@ namespace WAsmJs
             if (info != nullptr)
             {
                 const Wasm::WasmSignature* wasmSig = info->GetWasmSignature();
-                if ((wasmSig != nullptr && wasmSig->IsMultiValue()) || info->CallsMultiValue() || info->HasTailCall())
+                if ((wasmSig != nullptr && wasmSig->IsMultiValue()) || info->CallsMultiValue() || info->HasTailCall()
+#ifdef ENABLE_WASM_SIMD
+                    || info->HasJsV128Import()
+#endif
+                    )
                 {
                     return false;
                 }

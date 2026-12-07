@@ -86,7 +86,7 @@ Js::JavascriptMethod Js::WasmLibrary::EnsureWasmEntrypoint(Js::ScriptFunction* f
         }
         else
         {
-            entrypointInfo->jsMethod = AsmJsDefaultEntryThunk;
+            entrypointInfo->jsMethod = body->GetOriginalEntryPoint();
         }
 
         Assert(body->HasValidEntryPoint());

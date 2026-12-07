@@ -63,24 +63,31 @@ NESTED_ENTRY _ZN19NativeCodeGenerator22CheckAsmJsCodeGenThunkEPN2Js16RecyclableO
         push r8
         push r9
 
-        sub rsp, 0x40
+        sub rsp, 0x80
 
-        // ----- TODO: potentially xmm0-xmm7 args
-        // spill potential floating point arguments to stack
+        // spill potential floating point / SIMD arguments to stack
         movaps xmmword ptr [rsp + 0x00], xmm0
         movaps xmmword ptr [rsp + 0x10], xmm1
         movaps xmmword ptr [rsp + 0x20], xmm2
         movaps xmmword ptr [rsp + 0x30], xmm3
+        movaps xmmword ptr [rsp + 0x40], xmm4
+        movaps xmmword ptr [rsp + 0x50], xmm5
+        movaps xmmword ptr [rsp + 0x60], xmm6
+        movaps xmmword ptr [rsp + 0x70], xmm7
 
         call C_FUNC(_ZN19NativeCodeGenerator17CheckAsmJsCodeGenEPN2Js14ScriptFunctionE)
 
-        // restore potential floating point arguments from stack
+        // restore potential floating point / SIMD arguments from stack
         movaps xmm0, xmmword ptr [rsp + 0x00]
         movaps xmm1, xmmword ptr [rsp + 0x10]
         movaps xmm2, xmmword ptr [rsp + 0x20]
         movaps xmm3, xmmword ptr [rsp + 0x30]
+        movaps xmm4, xmmword ptr [rsp + 0x40]
+        movaps xmm5, xmmword ptr [rsp + 0x50]
+        movaps xmm6, xmmword ptr [rsp + 0x60]
+        movaps xmm7, xmmword ptr [rsp + 0x70]
 
-        add rsp, 0x40
+        add rsp, 0x80
 
         pop r9
         pop r8

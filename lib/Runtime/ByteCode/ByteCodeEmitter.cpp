@@ -6044,6 +6044,9 @@ static void EmitGetBindingValueWithObject(
     if (funcInfo->GetIsStrictMode() || byteCodeGenerator->forceStrictModeForClassComputedPropertyName)
     {
         byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_CantAssignTo));
+        // Define lhsLocation before Br(doneLabel) so BackwardPass liveness at
+        // the join does not leak an undefined use backward through this throw block.
+        byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef_ReuseLoc, lhsLocation);
     }
     else
     {
@@ -8931,6 +8934,7 @@ void EmitLoad(
         if (funcInfo->GetIsStrictMode() || byteCodeGenerator->forceStrictModeForClassComputedPropertyName)
         {
             byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_CantAssignTo));
+            byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef_ReuseLoc, lhs->location);
         }
         else
         {
@@ -10143,6 +10147,7 @@ void EmitCallTarget(
                     if (funcInfo->GetIsStrictMode() || byteCodeGenerator->forceStrictModeForClassComputedPropertyName)
                     {
                         byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_CantAssignTo));
+                        byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef_ReuseLoc, pnodeNameTarget->location);
                         byteCodeGenerator->Writer()->Br(doneLabel);
                     }
                     else
@@ -10155,6 +10160,7 @@ void EmitCallTarget(
                         byteCodeGenerator->Writer()->Br(doneLabel);
                         byteCodeGenerator->Writer()->MarkLabel(errorLabel);
                         byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_CantAssignTo));
+                        byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef_ReuseLoc, pnodeNameTarget->location);
                         byteCodeGenerator->Writer()->Br(doneLabel);
                     }
                     byteCodeGenerator->Writer()->MarkLabel(doneLabel);

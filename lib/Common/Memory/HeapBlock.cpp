@@ -141,9 +141,13 @@ SmallHeapBlockT<MediumAllocationBlockAttributes>::SmallHeapBlockT(HeapBucket * b
 template <class TBlockAttributes>
 SmallHeapBlockT<TBlockAttributes>::~SmallHeapBlockT()
 {
+    // Match ReleasePagesShutdown: during Recycler::~Recycler() ->
+    // RecyclerSweep::ShutdownCleanup(), blocks still on pendingSweepList are
+    // deleted before autoHeap.Close() marks the PageAllocator closed.
     Assert((this->segment == nullptr && this->address == nullptr) ||
         (this->IsLeafBlock()) ||
-        this->GetPageAllocator()->IsClosed());
+        this->GetPageAllocator()->IsClosed() ||
+        this->isPendingConcurrentSweep);
 
 #if defined(RECYCLER_SLOW_CHECK_ENABLED)
     heapBucket->heapInfo->heapBlockCount[this->GetHeapBlockType()]--;

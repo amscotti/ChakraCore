@@ -251,21 +251,12 @@
 // instead hand the reparse a fresh FunctionBody, leaving the suspended frame's
 // body whole -- see doc/dbg-async-attach.md).
 //
-// The GLOBAL_ENABLE_WRITE_BARRIER term below is load-bearing, not incidental:
-// the guard's release path for the frame count runs from JavascriptGenerator's
-// finalizer, and the finalized-allocation arm that installs it
-// (JavascriptGenerator::New) is compiled only under GLOBAL_ENABLE_WRITE_BARRIER.
-// Enabling the guard where that arm is absent would count frames that never
-// decrement, permanently pinning the FunctionBody's bytecode. Non-Windows
-// builds define the write barrier (and therefore the finalizer), so they all
-// get the guard. Windows defines it only for ForceSWB builds; those have the
-// same finalizer, so the pairing still holds, and default Windows builds keep
-// the guard off.
-#if GLOBAL_ENABLE_WRITE_BARRIER
+// Enabled on all platforms (including Windows hardware write-watch builds where
+// GLOBAL_ENABLE_WRITE_BARRIER is 0): JavascriptGenerator::New allocates a
+// finalized object and compiles JavascriptGenerator::Finalize whenever
+// ENABLE_SUSPENDED_COROUTINE_REPARSE_GUARD is 1 so collected suspended frames
+// always release their FunctionBody guard count.
 #define ENABLE_SUSPENDED_COROUTINE_REPARSE_GUARD 1
-#else
-#define ENABLE_SUSPENDED_COROUTINE_REPARSE_GUARD 0
-#endif
 
 #if ENABLE_BACKGROUND_PAGE_ZEROING && !ENABLE_BACKGROUND_PAGE_FREEING
 #error "Background page zeroing can't be turned on if freeing pages in the background is disabled"

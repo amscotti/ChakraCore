@@ -105,14 +105,14 @@ JavascriptGenerator* JavascriptGenerator::New(
 
     Arguments heapArgs(args.Info, unsafe_write_barrier_cast<Var*>(argValuesCopy));
 
+#if GLOBAL_ENABLE_WRITE_BARRIER || ENABLE_SUSPENDED_COROUTINE_REPARSE_GUARD
+    // The reparse guard needs Finalize to run for a collected suspended
+    // generator on every platform (including Windows hardware write-watch
+    // builds where GLOBAL_ENABLE_WRITE_BARRIER is 0) so finalization drops
+    // the FunctionBody's live frame count.
 #if GLOBAL_ENABLE_WRITE_BARRIER
-    // On Apple ARM64 the reparse guard also needs Finalize to run for a
-    // collected suspended generator even if the software write barrier is
-    // disabled at runtime. Finalization is what drops the FunctionBody's live
-    // frame count in that case. The extra finalizer for non-generator
-    // JavascriptGenerator users is a no-op; keeping it unconditional avoids
-    // relying on flags that are not final yet at allocation time.
     if (CONFIG_FLAG(ForceSoftwareWriteBarrier) || ENABLE_SUSPENDED_COROUTINE_REPARSE_GUARD)
+#endif
     {
         JavascriptGenerator* obj = RecyclerNewFinalized(
             recycler,
@@ -121,6 +121,7 @@ JavascriptGenerator* JavascriptGenerator::New(
             heapArgs,
             scriptFunction);
 
+#if GLOBAL_ENABLE_WRITE_BARRIER
         if (CONFIG_FLAG(ForceSoftwareWriteBarrier) && obj->args.Values != nullptr)
         {
             recycler->RegisterPendingWriteBarrierBlock(
@@ -131,12 +132,15 @@ JavascriptGenerator* JavascriptGenerator::New(
                 &obj->args.Values,
                 sizeof(Var*));
         }
+#endif
 
         return obj;
     }
 #endif
 
+#if !ENABLE_SUSPENDED_COROUTINE_REPARSE_GUARD
     return RecyclerNew(recycler, JavascriptGenerator, generatorType, heapArgs, scriptFunction);
+#endif
 }
 
 template<>
@@ -243,7 +247,7 @@ void JavascriptGenerator::ReleaseLiveCoroutineFrame()
 }
 #endif
 
-#if GLOBAL_ENABLE_WRITE_BARRIER
+#if GLOBAL_ENABLE_WRITE_BARRIER || ENABLE_SUSPENDED_COROUTINE_REPARSE_GUARD
 void JavascriptGenerator::Finalize(bool isShutdown)
 {
     if (!isShutdown)

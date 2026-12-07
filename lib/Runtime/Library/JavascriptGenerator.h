@@ -144,7 +144,7 @@ public:
     void SetFrame(InterpreterStackFrame* frame, size_t bytes);
     void SetFrameSlots(uint slotCount, Field(Var)* frameSlotArray);
 
-#if GLOBAL_ENABLE_WRITE_BARRIER
+#if GLOBAL_ENABLE_WRITE_BARRIER || ENABLE_SUSPENDED_COROUTINE_REPARSE_GUARD
     virtual void Finalize(bool isShutdown) override;
 #endif
 

@@ -462,6 +462,23 @@ LowererMDArch::LowerCallArgs(IR::Instr *callInstr, ushort callFlags, Js::ArgSlot
     const Js::ArgSlot       argOffset       = 1;
     uint32                  argCount        = 0;
 
+    const bool              isAsmJsCallI    = (callInstr->m_opcode == Js::OpCode::AsmJsCallI);
+    uint32                  totalAsmJsStackSlots = 1; // slot 1 = function object
+    uint32                  nextAsmJsStackSlotEnd = 1;
+    uint32                  remainingAsmJsArgs = 0;
+    if (isAsmJsCallI)
+    {
+        IR::Opnd * scan = callInstr->GetSrc2();
+        while (scan->IsSymOpnd())
+        {
+            StackSym * sym = scan->AsSymOpnd()->m_sym->AsStackSym();
+            totalAsmJsStackSlots += IRType_IsSimd128(sym->GetType()) ? 2 : 1;
+            remainingAsmJsArgs++;
+            scan = sym->m_instrDef->GetSrc2();
+        }
+        nextAsmJsStackSlotEnd = totalAsmJsStackSlots;
+    }
+
     // Lower args and look for StartCall
 
     IR::Instr * argInstr = callInstr;
@@ -481,19 +498,57 @@ LowererMDArch::LowerCallArgs(IR::Instr *callInstr, ushort callFlags, Js::ArgSlot
 
         // Mov each arg to its argSlot
 
-        Js::ArgSlot     argPosition = argInstr->GetDst()->AsSymOpnd()->m_sym->AsStackSym()->GetArgSlotNum();
-        Js::ArgSlot     index       = argOffset + argPosition;
-        if(index < argPosition)
+        IR::Opnd *      dstOpnd     = nullptr;
+        if (isAsmJsCallI)
         {
-            Js::Throw::OutOfMemory();
-        }
-        index += extraParams;
-        if(index < extraParams)
-        {
-            Js::Throw::OutOfMemory();
-        }
+            IRType type = argLinkSym->GetType();
+            const uint32 slotWidth = IRType_IsSimd128(type) ? 2 : 1;
+            Assert(nextAsmJsStackSlotEnd >= slotWidth + 1);
+            const uint32 stackSlot = nextAsmJsStackSlotEnd - slotWidth + 1;
+            nextAsmJsStackSlotEnd -= slotWidth;
+            const uint32 logicalIndex = 1 + remainingAsmJsArgs;
+            remainingAsmJsArgs--;
 
-        IR::Opnd *      dstOpnd     = this->GetArgSlotOpnd(index, argLinkSym);
+            argLinkSym->m_offset = (stackSlot - 1) * MachPtr;
+            argLinkSym->m_allocated = true;
+
+#ifdef _WIN32
+            if (logicalIndex <= IntArgRegsCount)
+            {
+                const bool isFloatArg = IRType_IsFloat(type) || IRType_IsSimd128(type);
+                RegNum reg = GetRegFromArgPosition(isFloatArg, static_cast<uint16>(logicalIndex));
+                IR::RegOpnd *regOpnd = IR::RegOpnd::New(argLinkSym, reg, type, m_func);
+                regOpnd->m_isCallArg = true;
+                dstOpnd = regOpnd;
+            }
+            else
+            {
+                dstOpnd = IR::SymOpnd::New(argLinkSym, type, m_func);
+            }
+#else
+            // On SysV x64, AsmJs/WASM internal callees (both JITted and
+            // InterpreterAsmThunk) read all user arguments directly from the
+            // packed outgoing stack area; only slot 1 (function object) is
+            // passed in rdi and homed to [rsp + 0].
+            dstOpnd = IR::SymOpnd::New(argLinkSym, type, m_func);
+#endif
+        }
+        else
+        {
+            Js::ArgSlot     argPosition = argInstr->GetDst()->AsSymOpnd()->m_sym->AsStackSym()->GetArgSlotNum();
+            Js::ArgSlot     index       = argOffset + argPosition;
+            if(index < argPosition)
+            {
+                Js::Throw::OutOfMemory();
+            }
+            index += extraParams;
+            if(index < extraParams)
+            {
+                Js::Throw::OutOfMemory();
+            }
+
+            dstOpnd = this->GetArgSlotOpnd(index, argLinkSym);
+        }
 
         argInstr->ReplaceDst(dstOpnd);
 
@@ -552,7 +607,7 @@ LowererMDArch::LowerCallArgs(IR::Instr *callInstr, ushort callFlags, Js::ArgSlot
     }
     startCallInstr = this->LowerStartCall(startCallInstr);
 
-    const uint32 argSlots = argCount + 1 + extraParams; // + 1 for call flags
+    const uint32 argSlots = isAsmJsCallI ? totalAsmJsStackSlots : (argCount + 1 + extraParams); // + 1 for call flags / function obj
     this->m_func->m_argSlotsForFunctionsCalled = max(this->m_func->m_argSlotsForFunctionsCalled, argSlots);
 
     if (m_func->GetJITFunctionBody()->IsAsmJsMode())
@@ -560,6 +615,15 @@ LowererMDArch::LowerCallArgs(IR::Instr *callInstr, ushort callFlags, Js::ArgSlot
         IR::Opnd * functionObjOpnd = callInstr->UnlinkSrc1();
         GeneratePreCall(callInstr, functionObjOpnd, cfgInsertLoc->GetNextRealInstr());
     }
+
+#ifndef _WIN32
+    if (isAsmJsCallI)
+    {
+        // All user args are already placed in their packed stack slots above;
+        // tell LowerCall to home only slot 1 (rdi = function object).
+        return 1;
+    }
+#endif
 
     return argSlots;
 }
@@ -1047,7 +1111,7 @@ LowererMDArch::GetArgSlotOpnd(uint16 index, StackSym * argSym, bool isHelper /*=
 #ifndef _WIN32
     if (isFloatArg && argPosition <= XmmArgRegsCount)
     {
-        this->xplatCallArgs.SetFloat(argPosition);
+        this->xplatCallArgs.SetFloat(argPosition, type);
     }
 #endif
 
@@ -1132,16 +1196,36 @@ LowererMDArch::LowerWasmArrayBoundsCheck(IR::Instr * instr, IR::Opnd *addrOpnd)
     IR::Opnd *cmpOpnd;
     if (indexOpnd != nullptr)
     {
-        // Compare index + memop access length and array buffer length, and generate RuntimeError if greater
-        // Ensure 32-bit index is zero-extended (not sign-extended) to 64-bit.
+        // Compare index + memop access length and array buffer length, and generate RuntimeError if greater.
+        // Zero-extend the 32-bit index via MOV_TRUNC so upper 32 bits are always 0 before the 64-bit add.
+        IR::RegOpnd *idx32Opnd = IR::RegOpnd::New(TyUint32, m_func);
+        IR::Instr *movIdxInstr = IR::Instr::New(Js::OpCode::MOV_TRUNC, idx32Opnd, indexOpnd->UseWithNewType(TyUint32, m_func), m_func);
+        helperLabel->InsertBefore(movIdxInstr);
+        lowererMD->Legalize(movIdxInstr);
+
         cmpOpnd = IR::RegOpnd::New(TyInt64, m_func);
-        Lowerer::InsertAdd(true, cmpOpnd, indexOpnd->UseWithNewType(TyUint32, m_func), constOffsetOpnd, helperLabel);
+        Lowerer::InsertAdd(true, cmpOpnd, idx32Opnd->UseWithNewType(TyInt64, m_func), constOffsetOpnd, helperLabel);
     }
     else
     {
-        cmpOpnd = constOffsetOpnd;
+        cmpOpnd = IR::RegOpnd::New(TyInt64, m_func);
+        Lowerer::InsertMove(cmpOpnd, constOffsetOpnd, helperLabel);
     }
-    lowererMD->m_lowerer->InsertCompareBranch(cmpOpnd, arrayLenOpnd, Js::OpCode::BrGt_A, true, helperLabel, helperLabel);
+    // Zero-extend the 32-bit array length to 64-bit so the 64-bit CMP never reads garbage upper 32 bits.
+    IR::Opnd *cmpLenOpnd;
+    if (arrayLenOpnd->IsIntConstOpnd())
+    {
+        cmpLenOpnd = IR::Int64ConstOpnd::New((int64)arrayLenOpnd->AsIntConstOpnd()->AsUint32(), TyInt64, m_func);
+    }
+    else
+    {
+        IR::RegOpnd *len32Opnd = IR::RegOpnd::New(TyUint32, m_func);
+        IR::Instr *movLenInstr = IR::Instr::New(Js::OpCode::MOV_TRUNC, len32Opnd, arrayLenOpnd->UseWithNewType(TyUint32, m_func), m_func);
+        helperLabel->InsertBefore(movLenInstr);
+        lowererMD->Legalize(movLenInstr);
+        cmpLenOpnd = len32Opnd->UseWithNewType(TyInt64, m_func);
+    }
+    lowererMD->m_lowerer->InsertCompareBranch(cmpOpnd, cmpLenOpnd, Js::OpCode::BrGt_A, true, helperLabel, helperLabel);
     lowererMD->m_lowerer->GenerateThrow(IR::IntConstOpnd::New(WASMERR_ArrayIndexOutOfRange, TyInt32, m_func), loadLabel);
     Lowerer::InsertBranch(Js::OpCode::Br, loadLabel, helperLabel);
     return doneLabel;

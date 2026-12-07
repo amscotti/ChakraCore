@@ -143,6 +143,13 @@ void JsrtCallbackState::ObjectBeforeCallectCallbackWrapper(JsObjectBeforeCollect
 #endif
 
         HMODULE mod = GetModuleHandleW(NULL);
+#if defined(_WIN32) && defined(CHAKRA_STATIC_LIBRARY)
+        // Static Windows builds have no DllMain (ChakraCoreDllFunc.cpp); point
+        // g_hInstance at the host executable so BstrGetResourceString finds the
+        // embedded jserr.gen RT_STRING table linked into ch.exe.
+        extern HANDLE g_hInstance;
+        g_hInstance = mod;
+#endif
         AutoSystemInfo::SaveModuleFileName(mod);
 
     #if defined(_M_IX86) && !defined(__clang__)
@@ -151,6 +158,7 @@ void JsrtCallbackState::ObjectBeforeCallectCallbackWrapper(JsObjectBeforeCollect
         _set_SSE2_enable(TRUE);
     #endif
 
+        if (!ConfigParser::s_moduleConfigParser.HasReadConfig())
         {
             CmdLineArgsParser parser;
             ConfigParser::ParseOnModuleLoad(parser, mod);
