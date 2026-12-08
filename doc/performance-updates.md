@@ -775,3 +775,20 @@ numbers describe those sources, not the commit; the final cycle follows below.
   element that is a number -> direct conversion, as in change 5; anything else
   -> the existing `GetItem` + `DirectSetItem`) keeps prototype getters and
   detach-during-conversion observable without a whole-array density check.
+
+### Handing over to the next round
+
+- Round 2 is commit `a23ee5429`. For round 3 the reference binary ("A") is
+  that commit's build, frozen in `out/perf-round2/jit/` (`ch`
+  `190d760e2cdd2f39...`, dylib `87f44859adaa3f07...`); its full Test262 results
+  (`out/test262-round2-full`, `92,169 / 972 / 902 skipped`) are the "before"
+  for the next comparison.
+- Tooling notes that cost time this round: `tools/test262/run.py` takes
+  `--jobs=1`, not `--jobs 1` (the latter is rejected and leaves an empty
+  `results.json`), and `--binary` must exist exactly as given; `test/runtests.py`
+  wants `--binary` as an absolute path, `-t` or `-d`, and suite folders with
+  the `test/` prefix (`test/typedarray`); with `--sanitize address` it also
+  skips every test tagged `exclude_sanitize_address`; the debug gate runs ten
+  tests in parallel with a 60 s limit per test, and an assert-enabled
+  interpreted build is roughly twenty times slower than release for
+  element-by-element reference loops.
