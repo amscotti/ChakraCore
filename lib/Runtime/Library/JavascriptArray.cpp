@@ -4290,9 +4290,179 @@ using namespace Js;
         Throw::InternalError();
     }
 
+    // Widens one raw typed-array element the way DirectGetItem does.
+    template <typename T>
+    static double TypedArrayElementToDouble(T value)
+    {
+        return static_cast<double>(value);
+    }
+
+    static double TypedArrayElementToDouble(Float16Bits value)
+    {
+        return Float16::ToDouble(value.bits);
+    }
+
+    // Raw scan of a typed array's elements for a number. Every element of a
+    // typed array is a number and an out-of-bounds read is undefined, which
+    // never equals a number, so indexOf / lastIndexOf (strict equality) and
+    // includes (SameValueZero) reduce to a scan of the raw elements: +0 equals
+    // -0, indexOf never matches NaN, includes matches any NaN element. The
+    // scan covers [first, limit) upwards, or from limit - 1 downwards when
+    // 'reverse', and returns the index of the first match or -1.
+    template <typename T, bool includesAlgorithm, bool reverse>
+    static int64 TypedArrayRawSearch(const byte* buffer, uint32 first, uint32 limit, double searchValue)
+    {
+        const T* elements = reinterpret_cast<const T*>(buffer);
+        const bool findNaN = includesAlgorithm && NumberUtilities::IsNan(searchValue);
+        if (reverse)
+        {
+            // A plain decreasing index keeps the loop vectorizable, like the forward one.
+            for (uint32 index = limit; index-- > first;)
+            {
+                const double value = TypedArrayElementToDouble(elements[index]);
+                if (findNaN ? (value != value) : (value == searchValue))
+                {
+                    return index;
+                }
+            }
+            return -1;
+        }
+        for (uint32 index = first; index < limit; index++)
+        {
+            const double value = TypedArrayElementToDouble(elements[index]);
+            if (findNaN ? (value != value) : (value == searchValue))
+            {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    // Searches a typed array for a number primitive through its raw elements
+    // and returns true with *foundIndex set (-1 when absent). Returns false
+    // when the fast path does not apply -- the search value is not a number
+    // primitive, or the typed array kind is not a known element type -- and
+    // the caller runs the generic loop, which also owns the non-number cases
+    // (only an out-of-bounds undefined can match a non-number, and only for
+    // includes). 'limit' caps the captured length at the live length (0 when
+    // detached), which is what the generic loop's out-of-bounds reads see.
+    template <bool includesAlgorithm, bool reverse>
+    bool JavascriptArray::TypedArraySearch(TypedArrayBase * typedArray, Var search, uint32 first, uint32 limit, int64 * foundIndex)
+    {
+        double searchValue;
+        if (TaggedInt::Is(search))
+        {
+            searchValue = TaggedInt::ToInt32(search);
+        }
+        else if (JavascriptNumber::Is_NoTaggedIntCheck(search))
+        {
+            searchValue = JavascriptNumber::GetValue(search);
+        }
+        else
+        {
+            return false;
+        }
+
+        *foundIndex = -1;
+        if (!includesAlgorithm && NumberUtilities::IsNan(searchValue))
+        {
+            return true;
+        }
+
+        const uint32 liveLength = typedArray->GetLength();
+        if (limit > liveLength)
+        {
+            limit = liveLength;
+        }
+        if (first >= limit)
+        {
+            return true;
+        }
+
+        const byte* buffer = typedArray->GetByteBuffer();
+        Assert(buffer != nullptr);
+        switch (typedArray->GetTypeId())
+        {
+        case TypeIds_Int8Array:
+            *foundIndex = TypedArrayRawSearch<int8, includesAlgorithm, reverse>(buffer, first, limit, searchValue);
+            break;
+        case TypeIds_Uint8Array:
+        case TypeIds_Uint8ClampedArray:
+            *foundIndex = TypedArrayRawSearch<uint8, includesAlgorithm, reverse>(buffer, first, limit, searchValue);
+            break;
+        case TypeIds_Int16Array:
+            *foundIndex = TypedArrayRawSearch<int16, includesAlgorithm, reverse>(buffer, first, limit, searchValue);
+            break;
+        case TypeIds_Uint16Array:
+            *foundIndex = TypedArrayRawSearch<uint16, includesAlgorithm, reverse>(buffer, first, limit, searchValue);
+            break;
+        case TypeIds_Int32Array:
+            *foundIndex = TypedArrayRawSearch<int32, includesAlgorithm, reverse>(buffer, first, limit, searchValue);
+            break;
+        case TypeIds_Uint32Array:
+            *foundIndex = TypedArrayRawSearch<uint32, includesAlgorithm, reverse>(buffer, first, limit, searchValue);
+            break;
+        case TypeIds_Float32Array:
+            *foundIndex = TypedArrayRawSearch<float, includesAlgorithm, reverse>(buffer, first, limit, searchValue);
+            break;
+        case TypeIds_Float64Array:
+            *foundIndex = TypedArrayRawSearch<double, includesAlgorithm, reverse>(buffer, first, limit, searchValue);
+            break;
+        case TypeIds_Float16Array:
+            *foundIndex = TypedArrayRawSearch<Float16Bits, includesAlgorithm, reverse>(buffer, first, limit, searchValue);
+            break;
+        case TypeIds_Int64Array:
+        case TypeIds_Uint64Array:
+            // BigInt64Array / BigUint64Array: a number never equals a BigInt element.
+            break;
+        default:
+            return false;
+        }
+        return true;
+    }
+
+    // TemplatedIndexOfHelper<T> and LastIndexOfHelper<T> call the overload
+    // matching their array kind; only typed arrays take the raw path.
+    template <bool includesAlgorithm>
+    bool JavascriptArray::TypedArrayIndexOf(TypedArrayBase * typedArray, Var search, uint32 fromIndex, uint32 toIndex, Var * result, ScriptContext * scriptContext)
+    {
+        int64 foundIndex;
+        if (!TypedArraySearch<includesAlgorithm, false>(typedArray, search, fromIndex, toIndex, &foundIndex))
+        {
+            return false;
+        }
+        *result = includesAlgorithm
+            ? (foundIndex != -1 ? scriptContext->GetLibrary()->GetTrue() : scriptContext->GetLibrary()->GetFalse())
+            : JavascriptNumber::ToVar(foundIndex, scriptContext);
+        return true;
+    }
+
+    bool JavascriptArray::TypedArrayLastIndexOf(TypedArrayBase * typedArray, Var search, int64 fromIndex, Var * result, ScriptContext * scriptContext)
+    {
+        if (fromIndex < 0 || fromIndex >= MaxArrayLength)
+        {
+            return false;
+        }
+
+        int64 foundIndex;
+        if (!TypedArraySearch<false, true>(typedArray, search, 0, static_cast<uint32>(fromIndex) + 1, &foundIndex))
+        {
+            return false;
+        }
+        *result = JavascriptNumber::ToVar(foundIndex, scriptContext);
+        return true;
+    }
+
     template <bool includesAlgorithm, typename T, typename P>
     Var JavascriptArray::TemplatedIndexOfHelper(T * pArr, Var search, P fromIndex, P toIndex, ScriptContext * scriptContext)
     {
+        // Typed arrays with a number search value scan the raw elements.
+        Var fastResult = nullptr;
+        if (TypedArrayIndexOf<includesAlgorithm>(pArr, search, fromIndex, toIndex, &fastResult, scriptContext))
+        {
+            return fastResult;
+        }
+
         Var element = nullptr;
         bool isSearchTaggedInt = TaggedInt::Is(search);
         bool doUndefinedSearch = includesAlgorithm && JavascriptOperators::GetTypeId(search) == TypeIds_Undefined;
@@ -5225,6 +5395,13 @@ Case0:
     {
         Var element = nullptr;
         bool isSearchTaggedInt = TaggedInt::Is(search);
+
+        // Typed arrays with a number search value scan the raw elements.
+        Var fastResult = nullptr;
+        if (TypedArrayLastIndexOf(pArr, search, fromIndex, &fastResult, scriptContext))
+        {
+            return fastResult;
+        }
 
         // First handle the indices > 2^32
         while (fromIndex >= MaxArrayLength)

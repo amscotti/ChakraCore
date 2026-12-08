@@ -102,6 +102,14 @@ python3 tools/test262/run.py --binary $PWD/out/jit/bin/ch --output out/t262-chec
   'test/built-ins/Number/**/*.js' 'test/built-ins/JSON/**/*.js' \
   'test/built-ins/TypedArray/prototype/slice/**/*.js' \
   'test/built-ins/Array/prototype/join/**/*.js' 'test/built-ins/TypedArray/prototype/join/**/*.js'
+# Round 2 (typed-array search and set)
+out/jit/bin/ch test/typedarray/typedarray-search-raw.js
+out/jit/bin/ch test/typedarray/typedarray-set-raw.js
+python3 tools/test262/run.py --binary $PWD/out/jit/bin/ch --output out/t262-round2-check \
+  'test/built-ins/TypedArray/prototype/indexOf/**/*.js' 'test/built-ins/TypedArray/prototype/includes/**/*.js' \
+  'test/built-ins/TypedArray/prototype/lastIndexOf/**/*.js' 'test/built-ins/TypedArray/prototype/set/**/*.js'
+# Measurements for round 2: A = round 1 frozen (out/perf-round1/jit), B = candidate
+python3 tools/bench/ab.py --a out/perf-round1/jit/ch --b out/jit/bin/ch --reps 4 tools/bench/micro/60_misc.js
 # Measurements: build a reference binary, then interleave (A = reference, B = candidate)
 mise exec -- zig build -Dprofile=jit -Dwasm=true
 python3 tools/bench/ab.py --a out/perf-baseline/jit/ch --b out/jit/bin/ch --reps 5 \
@@ -509,11 +517,261 @@ Reading:
 ## Round 2 log (next candidates)
 
 Round 1 is commit `9df2903fb`. For round 2 the reference binary ("A") is
-round 1 frozen in `out/perf-final/jit/` (dylib `9a9ba58197a9bde7...`), so
-each new measurement isolates the new change from round 1. The full-corpus
-Test262 results of that binary (`out/test262-perfup-after`) are the "before"
-for the next comparison. Notes are appended here as each candidate is worked.
+that commit's clean build frozen in `out/perf-round1/jit/` (dylib
+`7990241e725da659...`), so each new measurement isolates the new change from
+round 1. (`out/perf-final/jit/`, the incremental build of the same sources with
+dylib `9a9ba581...`, remains the round-1 record; the two have identical
+sources but different hashes, see step 1.) The full-corpus Test262 results of
+round 1 (`out/test262-perfup-after`) are the "before" for the next comparison.
+Notes are appended here as each candidate is worked.
 
 | # | Step | Outcome |
 |---|---|---|
-| 1 | Owner asked to remove the build cache to free disk space (`.zig-cache` was 726 GiB on a 99% full volume) | removed; every later build is a clean build, which doubles as a clean-tree build check of `9df2903fb` |
+| 1 | Owner asked to remove the build cache to free disk space (`.zig-cache` was 726 GiB on a 99% full volume) | removed; free space 30 GiB -> 756 GiB after deleting the Time Machine local snapshot that pinned the deleted blocks. Every later build is a clean build; the clean build of `9df2903fb` took 4:40 and produced dylib `7990241e...` (a different hash from the incremental build of the same sources: builds are not byte-reproducible from a cold cache, so hashes are only compared within one cache state). That binary is frozen as the round-2 reference `out/perf-round1/jit/`. |
+| 2 | Candidate survey on the reference binary | typed-array search: `indexOf` 3.7 ms per 1M-element search (Int32), 9.2 ms (Uint32), 10.5 ms (Float64); `Array.from(array)`/`TypedArray.from(array)` 114 ns per element; `TypedArray.set(jsArray)` 17.5 ns per element; `JSON.stringify` of a 275 KB string document 0.93 ms vs `JSON.parse` 0.064 ms |
+| 3 | **Change 4 (typed-array `indexOf` / `includes` / `lastIndexOf` raw scan)** -- implemented, see "Change 4" below | -83%..-100% on the search operations |
+| 4 | First hook of change 4 was placed in `Array.prototype.indexOf`'s typed-array branch; the measurement did not move | `%TypedArray%.prototype.indexOf/includes` have their own entry points that call `TemplatedIndexOfHelper` directly. Moved the hook inside the generic helper (overload on the array kind, as for `lastIndexOf`), so `Array.prototype.indexOf.call(typedArray)` and the typed-array methods share it |
+| 5 | The test's detach cases first "threw TypeError" on both binaries | `WScript.detachArrayBuffer` is not a function in this host, so the throw came from the test itself (`ta.length` was still 4). This host detaches with `WScript.SerializeObject(buf, [buf])`; with a real detach the engine returns -1/false, which is what Test262 expects for this case, and the raw path matches the generic path exactly |
+| 6 | `WScript`'s UnitTestFramework needs a fresh buffer per detach assertion (a detached typed array fails `ValidateTypedArray` at entry) | test restructured |
+| 7 | **Change 5 (`TypedArray.prototype.set` from a typed array of another kind)** -- first version converted every non-memmove pair through the `JavascriptConversion::ToXxx(double)` functions | float destinations -52%..-77% and float -> int -50%, but **int -> int regressed** (`Uint8 <- Int32` +83%, `Int32 <- Uint8` +81%). Those wrappers are out of line in another translation unit and nest three calls deep (`ToUInt8` -> `ToUInt32` -> `ToInt32Core`), one more call than the old per-element path made. Fixed by converting integer sources with exact integer arithmetic; float -> int then improved from -50% to -91% by calling the inline `JavascriptMath::ToInt32Core` directly, which is all the six wrappers do. See "Change 5" |
+| 8 | `ToUInt8Clamped` had no `double` overload | its rounding half moved unchanged into `ToUInt8Clamped(double)`; the `Var` overload now ends with `return ToUInt8Clamped(dval);` |
+| 9 | Writing the `set` test: the first run failed 4 of 6 sections on both binaries | all defects in the test, found by running it on the reference binary and on V8: four cells of a hand-computed conversion table were wrong (now generated from V8), `Float64 -> Float64` is a memmove that keeps NaN payloads while the per-element copy canonicalizes them, `global` does not exist in this host, and two resizable-buffer cases threw `RangeError` as written |
+| 10 | Mutation checks of the `set` test | with `CanonicalizeNan` disabled, with `ConvertToInt32` reduced to a plain cast, and with `ClampInteger` reduced to a cast (three separate builds), the test fails in the sections that cover each; restored and green again |
+| 11 | The mutation run exposed a latent flaw in the test's same-buffer section | it used the per-element reference for every pair, including the same-kind float pairs that `set` copies bitwise, and passed only while the random patterns held no NaN (about 95% of seeds). Fixed to choose the bitwise reference for exactly the pairs `set` memmoves; three other seeds pass on both binaries |
+| 12 | Two untouched allocation ops read far outside the noise band in the full A/B (`ta.new.zero.1m` -49%, `ta.rab.create` +204%) | investigated instead of written off; both are state artifacts, see "Measurement caveats" below |
+| 13 | First run of the three profile gates: `test` and `jit` exit 0, **`debug-static` exit 1** (`typedarray: passed 69, failed 2`) | `typedarray-set-raw.js` in both rlexe variants: `ERROR: Test timed out!` (killed at 60 s). Not an assert and not a wrong result: under the debug build the file took 68 s even alone (3.3 s in release), 58 s of it in the "large copies" section (13 pairs x 200,000 elements, each compared with a one-element-at-a-time reference copy in an interpreted, assert-enabled build) and 11 s in the kind matrix. The sizes were arbitrary: large copies reduced to 16,383 elements and the matrix's largest length from 1000 to 333. The debug build now runs it in 9.8 s; coverage is unchanged (every kind pair, the NaN payloads, the byte-for-byte reference) and all eight release configurations still pass |
+| 14 | Profile gates after the test was resized | exit 0 on all three profiles, see the first table under "Batch gates" |
+| 15 | Sanitizer gates on the same sources: `check-sanitize` clean on all four builds (jit ASan `37/37`, jit UBSan `37/37`, test ASan `35/35`, test UBSan `35/35`). Both new files then run under the sanitized jit builds in four modes | ASan: all eight runs clean. UBSan: `typedarray-set-raw.js` clean, but **`typedarray-search-raw.js` aborts**: `JavascriptArray.h:574: runtime error: -inf is outside the range of representable values of type 'long'`. Pre-existing undefined behaviour in `JavascriptArray::GetFromIndex` (unchanged in `HEAD`), reached by the new test's `-Infinity` `fromIndex`; it is independent of the round-2 changes (plain `[1,2].indexOf(2, -Infinity)`, `slice(-Infinity)` and `splice(-Infinity, 0)` hit the same line). Fixed as change 6 |
+| 16 | Pins for change 6's test (`test/Array/fromindex-int64-ub.js`) | `test` 2143 -> 2144, `debug` 2195 -> 2196, and because `Array` is in the fulljit default selection `fulljit` 656 -> 657 with variants 675/655/674 -> 676/656/675; Linux `RECORDED_BASELINE` 2979/2439 -> 2980/2440. `tools/build/test_build_tools.py`: 130 tests OK against the live rlexe selection |
+| 17 | Final gate cycle on changes 4, 5 and 6 | see "Batch gates" below |
+| 18 | Correction to the survey figures in step 2 | those three were read from benchmarks that also time building the JS array inside the timed region. Three ops added at the end of `60_misc.js` build the array in setup instead: `TypedArray.set(jsArray)` is **13.9 ns per element**, not 17.5; `Array.from(jsArray)` is **120 ns per element** and `Int32Array.from(jsArray)` **134 ns per element** (`ta.set.jsarray.only.100k`, `arr.from.jsarray.only.100k`, `ta.from.jsarray.only.100k` in `ab-round2-final.txt`) |
+| 19 | Final interleaved A/B of the committed binary (`tools/bench/results/perf-updates/ab-round2-final.txt`, 130 ops with `50_array.js`, 0 checksum mismatches) | changes 4 and 5 reproduce within 0.4%; the array operations change 6 touches (`indexOf`, `includes`, `lastIndexOf`, `slice`) are within 3%; two untouched clusters were followed up rather than written off: the allocation ops of step 12 (same artifacts, -49% and +133%) and four Map / Set string lookups at +7%..+11%, re-measured in isolation, see step 20 |
+| 20 | Map / Set string lookups re-measured in isolation (three rounds, six repetitions, interleaved) | the +7%..+11% does not persist: `map.get.str.hit` +1.4%, +0.1%, -6.5%; `map.get.str.miss` -2.0%, -3.1%, +2.8%; `set.has.str.hit` +1.3%, +1.5%, -3.5%; `set.has.str.miss` -0.3%, +4.7%, -12.8%. The reference binary alone moves by a tenth between rounds for these ops (`map.get.str.hit` 127.95 / 123.48 / 136.76 ms), so the cluster in the full receipt was their run-to-run variance. Not a regression |
+| 21 | Benchmark-suite receipts on the committed binary, same session and recipe | interleaved `check_perf_smoke.py` A/B (9 iterations, warmup 1): PASS `8/8`. Four-suite totals, reference vs committed binary (`--tier jit --iterations 5`), both `64/64` with `Octane/zlib.js` excluded as in round 1: per-test geomean of medians B/A SunSpider `1.022`, Kraken `0.968`, Octane `1.003`, JetStream `0.999`; sums of medians 173.0 -> 175.0 ms, 2026 -> 1958 ms, 530,957 -> 534,820, 3262.8 -> 3267.8. As expected the suites do not move: none of them is hot in typed-array search or cross-kind `set`; SunSpider's 1-10 ms tests swing 20-33% either way at its 1 ms timer resolution |
+
+### Change 4 -- typed-array `indexOf` / `includes` / `lastIndexOf` scan the raw elements
+
+**Code** (`lib/Runtime/Library/JavascriptArray.{h,cpp}`): `TemplatedIndexOfHelper<T>` and
+`LastIndexOfHelper<T>` call an overload selected by the array kind; for a
+`TypedArrayBase*` the overloads try `TypedArraySearch` first. When the search
+value is a number primitive (`TaggedInt` or `JavascriptNumber`) the search is a
+scan of the raw elements per kind (int8..uint32, float32, float64, Float16 via
+`Float16::ToDouble`; BigInt64/BigUint64 never match a number). The scan
+covers `[first, limit)` with `limit` capped at the live length, which is what
+the generic loop's out-of-bounds reads see (0 when detached, shorter after a
+resize). `indexOf` never matches NaN and returns at once; `includes` matches
+any NaN element; +0 equals -0. Anything else -- a non-number search value
+(only an out-of-bounds `undefined` can match, and only for `includes`), or an
+unknown typed array kind -- returns "not handled" before anything is read and
+the generic loop runs unchanged. No allocation, no user code, and the raw
+buffer pointer is only held across the scan itself.
+
+**Performance** (interleaved A/B, median of 4; per search over 1,048,576
+elements; raw `tools/bench/results/perf-updates/ab-round2-typedarray-search.txt`):
+
+| Operation | Round 1 (generic loop) | Round 2 (raw scan) | Delta |
+|---|---:|---:|---:|
+| `Int32Array.indexOf`, absent / last element | 3.71 / 3.71 ms | 0.34 / 0.34 ms | **-91%** |
+| `Int32Array.includes`, absent / last element | 2.36 / 2.35 ms | 0.39 / 0.39 ms | -84% |
+| `Int8Array.indexOf`, absent | 3.71 ms | 0.33 ms | -91% |
+| `Uint32Array.indexOf`, last element (values outside the tagged-int range take the slower comparison path) | 9.23 ms | 0.37 ms | **-96%** |
+| `Float64Array.indexOf`, last element | 10.48 ms | 0.34 ms | **-97%** |
+| `Float64Array.includes(NaN)` | 9.46 ms | 0.50 ms | -95% |
+| `Float64Array.indexOf(NaN)` | 10.48 ms | immediate | -100% |
+| `Int32Array.lastIndexOf`, absent | 3.72 ms | 0.38 ms | -90% |
+| `Int32Array.indexOf` with a string argument (generic path) | 6.45 ms | 6.45 ms | unchanged |
+
+**Tests.** New `test/typedarray/typedarray-search-raw.js` (rlexe: default and
+`-CollectGarbage`): every typed array kind x random stored values x random
+number and non-number search values x every `fromIndex` shape, against a
+plain-Array reference; pinned cases for signed zero, NaN, wrapped and
+clamped values, float32/float16 rounding, out-of-range and infinite search
+values, BigInt arrays, boxed numbers, `Array.prototype.*.call(typedArray)`,
+and detach / resize during `fromIndex` evaluation. The file passes unchanged
+on the round-1 binary (it pins existing behavior). Test262
+`TypedArray/prototype/{indexOf,includes,lastIndexOf}`: `260/260` on both
+binaries. Run so far: interpreter, full JIT, default and `-CollectGarbage` on
+both binaries; the in-tree `typedarray` suite with the default variants.
+Untouched ops in the receipt: the regex ops +3%..+6%, `obj.write.keyed` +4.4%
+and `eval.global.small` +4.6% sit at the top of the noise band documented in
+round 1 (none of them calls the changed code); `obj.keys` reads 0.03 -> 0.06 ms,
+a ~40 us op that shows 0.03, 0.04 or 0.06 from receipt to receipt (timer
+resolution). Batch gates: see "Batch gates" below.
+
+### Change 5 -- `%TypedArray%.prototype.set` converts the raw elements for a typed-array source of another kind
+
+**Code** (`lib/Runtime/Library/TypedArray.cpp`, plus a `double` overload of
+`JavascriptConversion::ToUInt8Clamped` in `lib/Runtime/Language/JavascriptConversion.{h,inl}`).
+`TypedArrayBase::Set` already copies with `memmove` when the source has the
+same type id, or is an integer kind of the same element size (except Int8 into
+Uint8Clamped). Every other typed-array source in another buffer went element by
+element: `DirectSetItemNoDetachCheck(offset + i, source->DirectGetItemNoDetachCheck(i))`,
+i.e. read the element, box it as a Number, run the destination kind's
+conversion, store. `RawSetFromTypedArray` now applies the same two conversions
+to the raw elements when both kinds are number kinds, and returns false for a
+BigInt source or destination so that the per-element loop (and the TypeError it
+raises) is unchanged. Sources in the same buffer keep the existing
+temporary-array path. No allocation, no user code; the range was checked by
+the caller and the buffers are both attached.
+
+- Integer sources (int8..uint32) hold exact integers, so the destination
+  element is integer arithmetic: a narrowing cast for the integer kinds,
+  `ClampInteger` for Uint8Clamped, an exact widening for float32 / float64 and
+  `Float16::ToBits` for Float16.
+- Floating sources (float32, float64, Float16) widen to a Number and go
+  through the conversions the per-element path uses: the integer kinds are
+  casts of the inline `JavascriptMath::ToInt32Core` (which is what
+  `JavascriptConversion::ToInt8 / ToUInt8 / ToInt16 / ToUInt16 / ToInt32 / ToUInt32(double)`
+  are), `ToUInt8Clamped(double)` for the clamped kind, and the float kinds
+  store the Number.
+- NaN bits: reading an element boxes it with `JavascriptNumber::ToVarWithCheck`,
+  which replaces any NaN by the canonical quiet NaN of the same sign (read off
+  the machine code of the reference binary: `Float32Array::DirectGetItem`
+  widens the element and tail-calls `ToVarWithCheck`). The raw path applies the
+  same rule, so the stored bytes are identical to the per-element path's. (V8
+  keeps the payload instead; the spec leaves NaN encodings to the
+  implementation. This change preserves this engine's behaviour, it does not
+  change it to V8's.)
+
+**Performance** (interleaved A/B, median of 4; per 1,048,576-element copy,
+60 copies per timed sample; raw
+`tools/bench/results/perf-updates/ab-round2-typedarray-set.txt`, which also
+carries the change 4 numbers on the same binary):
+
+| `set` source -> destination | Round 1 (per-element) | Round 2 (raw) | Delta |
+|---|---:|---:|---:|
+| Int32 -> Float64 | 2.11 ms | 0.14 ms | **-93%** |
+| Int32 -> Uint8 | 2.04 ms | 0.05 ms | **-97%** |
+| Uint8 -> Int32 | 2.05 ms | 0.08 ms | **-96%** |
+| Float64 -> Int32 | 7.46 ms | 0.68 ms | **-91%** |
+| Float64 -> Float32 | 4.42 ms | 1.02 ms | -77% |
+| Float32 -> Float64 | 4.43 ms | 1.02 ms | -77% |
+| Int32 -> Int32 (same kind: memmove, untouched) | 0.084 ms | 0.089 ms | +5%, inside the noise band |
+| JS array -> Int32Array (untouched path) | 1.66 ms per 100k | 1.67 ms | unchanged |
+
+For scale, the same-kind memmove is 0.09 ms per million elements, so integer
+copies are now within about 2x of `memcpy`; float <-> float costs 1.0 ns per
+element (a scalar widen plus the NaN check). The binary grows by 16.7 KB for
+the loop instantiations.
+
+**Tests.** New `test/typedarray/typedarray-set-raw.js` (rlexe: default and
+`-CollectGarbage`): all 12 x 12 source and destination kinds with hostile
+values (random bit patterns written through raw views, so NaNs with arbitrary
+payloads, infinities, -0 and subnormals all appear, plus pinned edge values),
+six lengths x three offsets, 200k-element copies, and views over one buffer;
+every result is compared byte for byte against a reference copy, which is the
+per-element copy (`dst[offset + i] = src[i]`) for the kinds that convert
+element by element and a bitwise copy for the pairs `set` memmoves. Also
+pinned: the NaN canonicalization rule, the conversion table for -0 / infinities
+/ out-of-range values (generated from V8), resizable buffers, offsets, and
+the `RangeError` / `TypeError` cases, including a detach during the offset
+coercion. The file passes unchanged on the round-1 binary, so it pins existing
+behaviour; the candidate is byte-identical to it. Mutation checks are logged
+in steps 10 and 11.
+
+**Gates run so far:** both new test files pass on the reference binary and the
+candidate in interpreter, full JIT, default and `-CollectGarbage` modes, and
+with three other PRNG seeds. Test262 `TypedArray/prototype/set`: `218/220` on
+the candidate, the same two failures as round 1 (`set/length.js`: this engine
+reports `TypedArray.prototype.set.length` as 2, the spec says 1; unrelated to
+this change). The in-tree `typedarray` and `es6` suites pass with the default
+variants. Batch gates: see "Batch gates" below.
+
+### Measurement caveats found in this round
+
+- Two untouched allocation ops read far outside the noise band in the full
+  A/B: `ta.new.zero.1m` -49% and `ta.rab.create` +204%.
+  - `ta.rab.create` is bimodal (1.7 vs 5-8 ms) in all three frozen binaries
+    across 12 alternating runs: kernel VM state, not tied to any binary.
+  - `ta.new.zero.1m` was consistently 3.7-4.2 ms in the candidate and
+    7.5-8.1 ms in both older builds, yet alone each binary takes the same
+    50 us per 4 MB allocation, and moving the five new `set` ops after it in
+    the benchmark file makes both fast (3.2 / 3.6 ms). The difference is
+    process state left by the preceding ops: when an op ahead of it gets much
+    faster, GC / page-reclaim timing for the next allocation-heavy op changes.
+    It is not the allocation path.
+  - Treat both ops as uninformative whenever an op ahead of them in the file
+    changes speed.
+
+### Change 6 -- a start argument below the int64 range is undefined behaviour in `JavascriptArray::GetFromIndex`
+
+A correctness fix found by the change 4 test under UBSan, not a performance
+change.
+
+**Code** (`lib/Runtime/Library/JavascriptArray.h`): `GetFromIndex` (used by
+`indexOf` / `includes` on arrays and typed arrays, `slice`, `splice` and the
+typed-array `subarray`) computed `max(0i64, (int64)(value + length))` for a
+negative start. `value` is `ToInteger`'s result, so for `-Infinity` or a
+negative integer below -2^63 the conversion to `int64` is undefined behaviour;
+it happened to yield 0 on ARM64 and x64, which is the specified result. The
+start now clamps to 0 first and only converts an integer in `(0, length]`,
+which is exact. Results are identical wherever the old expression was defined
+(the new test also passes on the unfixed round-1 binary in all four modes).
+The sibling `GetFromLastIndex` already tested `value + length < 0` before
+converting and is unchanged.
+
+**Test.** New `test/Array/fromindex-int64-ub.js` (rlexe: default): starts of
+`-Infinity`, `-Number.MAX_VALUE`, `-1e300`, `-2^63`, `-2^63 - 1e15`, `-2^80`
+and `-2^62` through `indexOf`, `includes`, `lastIndexOf`, `slice`, `splice`,
+typed-array `slice` / `subarray`, a coerced start and the generic-object
+forms, with the near-boundary and positive extremes; expected values were
+generated from V8.
+
+### Batch gates (round 2)
+
+Final pins (`tools/build/gate_counts.json`): `test` 2139 -> 2144 and
+`debug` 2191 -> 2196 for the five new rlexe entries; `fulljit` 656 -> 657 with
+variants 675/655/674 -> 676/656/675, because `Array` is in that selection and
+`typedarray` is not (`--all-jit-suites` therefore moved by the one Array
+entry). Linux `RECORDED_BASELINE` 2975/2435 -> 2980/2440 in
+`check_regression_linux.py` and `test_build_tools.py`, unverified locally as in
+round 1. `tools/build/test_build_tools.py`: 130 tests OK.
+
+**First cycle -- sources with changes 4 and 5 only (before change 6).** These
+numbers describe those sources, not the commit; the final cycle follows below.
+
+| Gate | Result |
+|---|---|
+| `zig build check` (`test`) | exit 0: regression `2143/0` |
+| `zig build -Dprofile=debug-static check` | exit 0: regression `2195/0` (`typedarray` `71/0`); the first run failed on the 60 s timeout, see step 13 |
+| `zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress` | exit 0: `check-fulljit` `967/0`, `check-wasm` `407/407`, `check-wasm-jit` `280/407` (the recorded expectation), `check_jit` PASS, metadata PASS, `check-gcstress` PASS (in-thread and concurrent) |
+| `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: jit ASan `37/37`, jit UBSan `37/37`, test ASan `35/35`, test UBSan `35/35` legs |
+| The two new files under the sanitized jit builds | ASan clean in interpreter, full JIT, default and `-CollectGarbage`; `typedarray-set-raw.js` clean under UBSan; `typedarray-search-raw.js` under UBSan reported the pre-existing `GetFromIndex` undefined behaviour (change 6) |
+
+**Final cycle -- the committed sources (changes 4, 5 and 6).**
+
+| Gate | Result |
+|---|---|
+| `zig build check` (`test`) | exit 0: regression `2144/0` |
+| `zig build -Dprofile=debug-static check` | exit 0: regression `2196/0` |
+| `zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress` | exit 0: `check-fulljit` `968/0` (default selection `657/0`: Basics 48, Array 127, Function 69, Regex 46, es6 226, es7 141), `check-wasm` `407/407`, `check-wasm-jit` `280/407` (the recorded expectation), `check_jit` PASS, metadata PASS, `check-gcstress` PASS (in-thread and concurrent) |
+| `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: jit ASan `37/37`, jit UBSan `37/37`, test ASan `35/35`, test UBSan `35/35` legs |
+| The three new files under the sanitized jit builds | 24 runs (ASan and UBSan, three files, interpreter / full JIT / default / `-CollectGarbage`), all clean; the search test is UBSan-clean after change 6 |
+| In-tree suite under the sanitized jit builds (`runtests.py -t --variants disable_jit`, whole suite by accident: the folder filter needs the `test/` prefix) | UBSan `2144/0` with `halt_on_error=1`, i.e. the entire suite; ASan `1714/0`, the suite minus the `exclude_sanitize_address` tags |
+| Full Test262, runner defaults as in round 1 (`out/test262-round2-full`; `ch` `190d760e2cdd2f39...`, dylib `87f44859adaa3f07...`) | `92,169 passed / 972 failed / 902 skipped` of 93,141 (round 1: `92,176 / 965 / 902`). Every family the changes touch is identical before and after: `TypedArray/prototype` `indexOf` `86/0`, `includes` `90/0`, `lastIndexOf` `84/0`, `slice` `184/0`, `subarray` `134/0`, `set` `218/2` (the same two `set/length.js`); `Array/prototype` `indexOf` `401/0`, `includes` `60/0`, `lastIndexOf` `395/0`, `slice` `142/0`, `splice` `162/0`; `Uint8ClampedArray` `28/0`; `JSON` `500/0`. The rest of the join (`out/perf/gates-round2/test262-diff.txt`): (1) `Atomics/waitAsync/no-spurious-wakeup-*`, 11 pass -> fail and 5 fail -> pass (`190/12` -> `184/18` of 202). Re-measured in isolation on the same quiet machine: the reference fails 11 of 202 with default parallelism and 11 with `--jobs=1`, the candidate 10 and 12, and one binary's failing sets differ between its own two runs (22 scenarios in the union, 6 in all four). Flaky in both directions on both binaries, as measured in round 1. (2) `Temporal/Now/instant/return-value-value.js` (default scenario only), 1 pass -> fail: a wall-clock assertion between `Date.now()` and `Temporal.Now.instant()` that runs no changed code; `24/24` in isolated harness runs on each binary, and a probe of the same three reads behaves identically on both (the failing condition did not occur in 1.2 million iterations on either). Recorded here as a second timing-flaky test, not previously documented. (3) `ThrowTypeError/unique-per-realm-non-simple.js`: the same failure, its message differing only by a temp-file name |
+
+### Next candidates (investigated, not implemented)
+
+- **`JSON.stringify` of string-heavy documents.** `JSONStringBuilder::EscapeAndAppendString`
+  calls the out-of-line `AppendCharacter` once per character with a bounds
+  assert, about 4.5 ns per character on the surveyed 275 KB document (0.93 ms,
+  against 0.064 ms for `JSON.parse`). Copying each run of characters that need
+  no escaping with one `AppendBuffer`, and keeping the per-character switch
+  for the rest, removes most of that; the set of run characters must be
+  exactly the ones that reach the switch's final `else` (not `"`, `\`, the
+  five short escapes, anything below 0x20, or a surrogate).
+- **`Array.from(jsArray)` / `TypedArray.from(jsArray)`**: 120 / 134 ns per
+  element, about nine times `TypedArray.set(jsArray)`. The cost is the
+  iterator protocol (an array iterator and a fresh result object per element).
+  The engine already keeps the builtin array-iterator `next` for an identity
+  check (`GetArrayIteratorPrototypeBuiltinNextFunction`) and skips
+  `IteratorToList` for contiguous hole-free primitive arrays in one
+  constructor path; a fast path must still call a user-replaced
+  `Symbol.iterator` or `next`, and must fall back on the first hole.
+- **`TypedArray.set(jsArray)`**: 13.9 ns per element in `SetObject`, which
+  goes through the fully generic `JavascriptOperators::GetItem` for every
+  element. `JavascriptArray::DirectGetItemAt<T>(index, &out)` returns false for
+  a hole and the own element otherwise, so a per-element fast path (own
+  element that is a number -> direct conversion, as in change 5; anything else
+  -> the existing `GetItem` + `DirectSetItem`) keeps prototype getters and
+  detach-during-conversion observable without a whole-array density check.

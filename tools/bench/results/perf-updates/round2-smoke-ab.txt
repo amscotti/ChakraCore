@@ -1,0 +1,17 @@
+check_perf_smoke: mode=ab iterations=9 warmup=1 max_regression=15% timeout=60s
+check_perf_smoke: A (A): /Users/ascotti/Documents/code/ChakraCore/out/perf-round1/jit/ch sha256:190d760e2cdd2f39cada11e762b697be3cf2f4780c51fd5b32732498e67776f2 flags=(none)
+check_perf_smoke: B (B): /Users/ascotti/Documents/code/ChakraCore/out/jit/bin/ch sha256:190d760e2cdd2f39cada11e762b697be3cf2f4780c51fd5b32732498e67776f2 flags=(none)
+test                                 kind               A (A)              B (B)      B/A    delta    tol status
+------------------------------------------------------------------------------------------------------------------
+Kraken/stanford-crypto-ccm.js        time          65.0+/-1.0         63.0+/-1.0   0.969x    -3.1%  15.0% PASS
+Kraken/stanford-crypto-aes.js        time          84.0+/-2.0         84.0+/-1.0   1.000x    +0.0%  15.0% PASS
+Kraken/audio-fft.js                  time          88.0+/-1.0         89.0+/-1.0   1.011x    +1.1%  15.0% PASS
+Octane/crypto.js                     score    33551.0+/-427.0    33680.0+/-259.0   1.004x    +0.4%  15.0% PASS
+Octane/richards.js                   score    23719.0+/-152.0    23719.0+/-282.0   1.000x    +0.0%  15.0% PASS
+Octane/splay.js                      score    32084.0+/-700.0    31659.0+/-597.0   0.987x    -1.3%  15.0% PASS
+Micro/postfix-incr.js                time          52.0+/-0.0         52.0+/-0.0   1.000x    +0.0%  15.0% PASS
+Micro/prefix-incr.js                 time          52.0+/-0.0         53.0+/-1.0   1.019x    +1.9%  15.0% PASS
+------------------------------------------------------------------------------------------------------------------
+check_perf_smoke: micro j++/++j ratio: A=1.00x B=0.98x
+check_perf_smoke: PASS (8/8 tests within threshold)
+SMOKE_EXIT=0

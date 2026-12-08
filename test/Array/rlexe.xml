@@ -445,6 +445,12 @@
   </test>
   <test>
     <default>
+      <files>fromindex-int64-ub.js</files>
+      <compile-flags>-args summary -endargs</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
       <files>array_indexOfSparse.js</files>
       <baseline>array_indexOfSparse.baseline</baseline>
     </default>

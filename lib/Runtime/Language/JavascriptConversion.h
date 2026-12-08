@@ -57,6 +57,7 @@ namespace Js {
         static uint8 ToUInt8(Var aValue, ScriptContext* scriptContext);
         static uint8 ToUInt8(double aValue);
         static uint8 ToUInt8Clamped(Var aValue, ScriptContext* scriptContext);
+        static uint8 ToUInt8Clamped(double aValue);
         static int16 ToInt16(Var aValue, ScriptContext* scriptContext);
         static int16 ToInt16(double aValue);
         static float ToFloat(Var aValue, ScriptContext* scriptContext);

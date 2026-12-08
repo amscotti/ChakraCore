@@ -514,6 +514,15 @@ namespace Js
         static Var TemplatedIndexOfHelper(T* pArr, Var search, P fromIndex, P toIndex, ScriptContext * scriptContext);
         template <typename T>
         static Var LastIndexOfHelper(T* pArr, Var search, int64 fromIndex, ScriptContext * scriptContext);
+        template <bool includesAlgorithm, bool reverse>
+        static bool TypedArraySearch(TypedArrayBase * typedArray, Var search, uint32 first, uint32 limit, int64 * foundIndex);
+        template <bool includesAlgorithm, typename T, typename P>
+        static bool TypedArrayIndexOf(T * pArr, Var search, P fromIndex, P toIndex, Var * result, ScriptContext * scriptContext) { return false; }
+        template <bool includesAlgorithm>
+        static bool TypedArrayIndexOf(TypedArrayBase * typedArray, Var search, uint32 fromIndex, uint32 toIndex, Var * result, ScriptContext * scriptContext);
+        template <typename T>
+        static bool TypedArrayLastIndexOf(T * pArr, Var search, int64 fromIndex, Var * result, ScriptContext * scriptContext) { return false; }
+        static bool TypedArrayLastIndexOf(TypedArrayBase * typedArray, Var search, int64 fromIndex, Var * result, ScriptContext * scriptContext);
         template <typename T>
         static BOOL TemplatedGetItem(T *pArr, uint32 index, Var * element, ScriptContext * scriptContext, bool checkHasItem = true);
         template <typename T>
@@ -562,7 +571,16 @@ namespace Js
 
             if (value < 0)
             {
-                fromIndex = addWithLength ? (T)max(0i64, (int64)(value + length)) : 0;
+                fromIndex = 0;
+                // value is ToInteger's result (an integer or -Infinity), so value + length
+                // clamps to 0 unless it is an integer in (0, length]. Converting a double
+                // below the int64 range (-Infinity, or a negative integer below -2^63) to
+                // int64 is undefined behaviour; only ever convert the in-range value.
+                const double index = value + length;
+                if (addWithLength && index > 0)
+                {
+                    fromIndex = (T)(int64)index;
+                }
             }
             else
             {

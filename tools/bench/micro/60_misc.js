@@ -37,8 +37,32 @@
   bench("ta.indexOf.i32.absent", 20, function () { return i32; }, function (a) { return a.indexOf(-559038737); });
   bench("ta.includes.i32.absent", 20, function () { return i32; }, function (a) { return a.includes(-559038737); });
   bench("ta.indexOf.u8.absent", 100, function () { return u8; }, function (a) { return a.indexOf(254) + a.lastIndexOf(253); });
+  // Typed-array search (raw-scan candidate): match at the very end (worst case), absent, NaN, lastIndexOf.
+  var i8 = new Int8Array(N); for (i = 0; i < N; i++) i8[i] = (r() & 0xff) | 0x80;
+  var u32 = new Uint32Array(N); for (i = 0; i < N; i++) u32[i] = (r() >>> 1) & 0x3fffffff;
+  var f64nan = new Float64Array(N); for (i = 0; i < N; i++) f64nan[i] = (r() / 4294967296) * 100;
+  i32[N - 1] = -123456789; f64[N - 1] = 98765.4321; u32[N - 1] = 3000000000; f64nan[N - 1] = NaN;
+  bench("ta.indexOf.i32.end", 20, function () { return i32; }, function (a) { return a.indexOf(-123456789); });
+  bench("ta.includes.i32.end", 20, function () { return i32; }, function (a) { return a.includes(-123456789); });
+  bench("ta.indexOf.i8.absent", 20, function () { return i8; }, function (a) { return a.indexOf(5); });
+  bench("ta.indexOf.u32.end", 20, function () { return u32; }, function (a) { return a.indexOf(3000000000); });
+  bench("ta.indexOf.f64.end", 20, function () { return f64; }, function (a) { return a.indexOf(98765.4321); });
+  bench("ta.includes.f64.nan", 20, function () { return f64nan; }, function (a) { return a.includes(NaN); });
+  bench("ta.indexOf.f64.nan", 20, function () { return f64nan; }, function (a) { return a.indexOf(NaN); });
+  bench("ta.lastIndexOf.i32.absent", 20, function () { return i32; }, function (a) { return a.lastIndexOf(-559038737 - 1); });
+  bench("ta.lastIndexOf.f64.end", 20, function () { return f64; }, function (a) { return a.lastIndexOf(98765.4321); });
+  bench("ta.indexOf.str.arg", 40, function () { return i32; }, function (a) { var c = 0; for (var k = 0; k < 20; k++) c += a.indexOf("1"); return c; });
   bench("ta.set.array.100k", 60, function () { return null; }, function () { var a = []; for (var j = 0; j < 100000; j++) a.push(j); dst.set(a); return dst[99999]; });
   bench("ta.set.f64.from.i32.1m", 60, function () { return i32; }, function (a) { f64.set(a); return f64[7]; });
+  // Cross-kind copies through the raw element conversion (was: box each element, convert, store).
+  // Own PRNG and destination arrays, so every other op keeps its data unchanged.
+  var r2 = lcg(4242), u8dst = new Uint8Array(N), i32dst = new Int32Array(N), f32dst = new Float32Array(N), f64dst = new Float64Array(N), f32src = new Float32Array(N);
+  for (i = 0; i < N; i++) f32src[i] = (r2() / 4294967296) * 100 - 50;
+  bench("ta.set.u8.from.i32.1m", 60, function () { return i32; }, function (a) { u8dst.set(a); return u8dst[7]; });
+  bench("ta.set.i32.from.u8.1m", 60, function () { return u8; }, function (a) { i32dst.set(a); return i32dst[7]; });
+  bench("ta.set.f32.from.f64.1m", 60, function () { return f64; }, function (a) { f32dst.set(a); return f32dst[7]; });
+  bench("ta.set.f64.from.f32.1m", 60, function () { return f32src; }, function (a) { f64dst.set(a); return f64dst[7]; });
+  bench("ta.set.i32.from.f64.1m", 60, function () { return f64; }, function (a) { i32dst.set(a); return i32dst[7]; });
   bench("ta.set.offset.10k", 3000, function () { return i32; }, function (a) { dst.set(a.subarray(0, 10000), 500000); return dst[500000]; });
   bench("ta.sort.i32.100k", 4, function () { return i32; }, function (a) { var b = a.slice(0, 100000); b.sort(); return b[0]; });
   bench("ta.sort.f64.100k", 4, function () { return f64; }, function (a) { var b = a.slice(0, 100000); b.sort(); return b[0]; });
@@ -136,5 +160,12 @@
   bench("eval.global.small", 1000, function () { return null; }, function () { return eval("1 + 1"); });
   bench("new.Function.small", 2000, function () { return null; }, function () { return new Function("a", "b", "return a + b")(1, 2); });
 
+  // Array-source copies with the JS array built in setup, so only the builtin is timed
+  // (ta.set.array.100k and ta.from.array.100k above also time building the array).
+  var jsdst = new Int32Array(100000);
+  function jsArrayOf100k() { var a = []; for (var j = 0; j < 100000; j++) a.push(j); return a; }
+  bench("ta.set.jsarray.only.100k", 60, jsArrayOf100k, function (a) { jsdst.set(a); return jsdst[99999]; });
+  bench("ta.from.jsarray.only.100k", 20, jsArrayOf100k, function (a) { return Int32Array.from(a).length; });
+  bench("arr.from.jsarray.only.100k", 60, jsArrayOf100k, function (a) { return Array.from(a).length; });
   print("### TIME: " + total.toFixed(2) + " ms (checksum=" + totalCs + ")");
 })();

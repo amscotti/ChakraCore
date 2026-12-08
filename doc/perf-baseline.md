@@ -358,6 +358,10 @@ receipts so the numbers below stay discoverable from this file.
 | After changes 1-3, same recipe, 64/64 | `libChakraCore.dylib` `9a9ba58197a9bde7...` (`ch` is only the launcher) | `tools/bench/results/perf-updates-after-jit-darwin-arm64.json` |
 | Interleaved `check_perf_smoke.py` A/B (9 iterations, warmup 1), PASS 8/8 | A baseline, B after | `tools/bench/results/perf-updates-smoke-ab-darwin-arm64.json` |
 | Interleaved micro-benchmark A/B logs (`tools/bench/ab.py`) | A baseline, B after | `tools/bench/results/perf-updates/*.txt` |
+| Round 2 reference: clean build of the round-1 commit, `--tier jit --iterations 5`, 64/64 | `ch` `190d760e2cdd2f39...`, `libChakraCore.dylib` `7990241e725da659...` (`out/perf-round1/jit/`) | `tools/bench/results/perf-updates/round2-reference.json` |
+| Round 2 (typed-array search / `set`, `GetFromIndex` fix), same recipe, 64/64 | `ch` `190d760e2cdd2f39...` (launcher unchanged), `libChakraCore.dylib` `87f44859adaa3f07...` | `tools/bench/results/perf-updates/round2-after.json` |
+| Round 2 interleaved `check_perf_smoke.py` A/B (9 iterations, warmup 1), PASS 8/8 | A round-1 clean build, B round 2 | `tools/bench/results/perf-updates/round2-smoke-ab.txt` |
+| Round 2 interleaved micro-benchmark A/B logs | A round-1 clean build, B round 2 | `tools/bench/results/perf-updates/ab-round2-*.txt` (`ab-round2-final.txt` is the committed binary) |
 
 Suite geomeans, baseline -> after: SunSpider 161.0 -> 158.0 ms (sum; the
 1-9 ms tests are noise-dominated), Kraken 1915.0 -> 1904.0 ms (sum), Octane
@@ -368,6 +372,12 @@ the changes is in the micro-benchmarks: `toFixed(2)` `-83%`,
 `toExponential(3)` `-84%`, `toPrecision(10)` `-80%`, `String(x)` on
 non-integral doubles `-22%`..`-50%`, `JSON.stringify` of numbers `-51%`,
 `Int32Array(1M).slice()` `-94.5%`, `[100k ints].join(",")` `-41%`.
+
+Round 2, reference (round-1 clean build) -> after, same session: per-test
+geomean of medians B/A SunSpider 1.022, Kraken 0.968, Octane 1.003, JetStream
+0.999; the changed operations (typed-array search, cross-kind `set`) are not
+hot in these suites. Their own before/after is in the micro-benchmark logs
+above and in [performance-updates.md](performance-updates.md).
 
 Change 1 is also a conformance fix: the legacy shortest-digit generator did not
 produce the ES2021 `Number::toString` string (closest candidate, even on a

@@ -10,6 +10,9 @@
 #include "RuntimeLibraryPch.h"
 #include "AtomicsOperations.h"
 #include "../../ZigCodec/u8a_codec.h"
+// Inline JavascriptMath::ToInt32Core for the raw element conversions in set().
+#include "Math/JavascriptMath.h"
+#include "Math/JavascriptMath.inl"
 
 #define INSTANTIATE_BUILT_IN_ENTRYPOINTS(typeName) \
     template Var typeName::NewInstance(RecyclableObject* function, CallInfo callInfo, ...); \
@@ -1034,6 +1037,190 @@ namespace Js
         return arr && arr->IsDetachedBuffer();
     }
 
+    namespace
+    {
+        // %TypedArray%.prototype.set from a typed-array source of another
+        // element kind. The per-element path reads each source element as a
+        // Number (DirectGetItemNoDetachCheck boxes it) and stores it through
+        // the destination kind's element conversion. These helpers produce the
+        // same bytes without boxing. Nothing here allocates or runs user code.
+        //
+        // Integer sources hold exact integers, so the destination conversion is
+        // integer arithmetic (a narrowing cast, the clamp for Uint8Clamped, an
+        // exact widening for the float kinds). Floating sources go through the
+        // Number conversions the per-element path uses.
+
+        // Reading an element boxes it with JavascriptNumber::ToVarWithCheck,
+        // which replaces a NaN by the canonical quiet NaN of the same sign.
+        // Keep the stored bits identical to the per-element path.
+        inline double CanonicalizeNan(double value)
+        {
+            return NumberUtilities::IsNan(value)
+                ? (NumberUtilities::IsNegative(value) ? JavascriptNumber::NegativeNaN : JavascriptNumber::NaN)
+                : value;
+        }
+
+        // Raw floating source element -> the Number it reads as.
+        template <typename SrcT>
+        inline double LoadRawElement(const SrcT* elements, uint32 index)
+        {
+            return static_cast<double>(elements[index]);
+        }
+
+        inline double LoadRawElement(const Float16Bits* elements, uint32 index)
+        {
+            return Float16::ToDouble(elements[index].bits);
+        }
+
+        // Number -> destination element: the conversion DirectSetItem applies
+        // to the boxed value. JavascriptConversion::ToInt8 / ToUInt8 / ToInt16 /
+        // ToUInt16 / ToInt32 / ToUInt32 on a Number are casts of
+        // JavascriptMath::ToInt32Core, so call the core (inline) directly.
+        inline int8 ConvertToInt8(double value) { return static_cast<int8>(JavascriptMath::ToInt32Core(value)); }
+        inline uint8 ConvertToUInt8(double value) { return static_cast<uint8>(static_cast<uint32>(JavascriptMath::ToInt32Core(value))); }
+        inline uint8 ConvertToUInt8Clamped(double value) { return JavascriptConversion::ToUInt8Clamped(value); }
+        inline int16 ConvertToInt16(double value) { return static_cast<int16>(JavascriptMath::ToInt32Core(value)); }
+        inline uint16 ConvertToUInt16(double value) { return static_cast<uint16>(static_cast<uint32>(JavascriptMath::ToInt32Core(value))); }
+        inline int32 ConvertToInt32(double value) { return JavascriptMath::ToInt32Core(value); }
+        inline uint32 ConvertToUInt32(double value) { return static_cast<uint32>(JavascriptMath::ToInt32Core(value)); }
+        inline float ConvertToFloat32(double value) { return static_cast<float>(CanonicalizeNan(value)); }
+        inline double ConvertToFloat64(double value) { return CanonicalizeNan(value); }
+        inline Float16Bits ConvertToFloat16(double value) { return Float16Bits(Float16::ToBits(CanonicalizeNan(value))); }
+
+        // Integer source element (sign or zero extended) -> destination element.
+        template <typename DestT> inline DestT FromInteger(int64 value);
+        template <> inline int8 FromInteger<int8>(int64 value) { return static_cast<int8>(value); }
+        template <> inline uint8 FromInteger<uint8>(int64 value) { return static_cast<uint8>(value); }
+        template <> inline int16 FromInteger<int16>(int64 value) { return static_cast<int16>(value); }
+        template <> inline uint16 FromInteger<uint16>(int64 value) { return static_cast<uint16>(value); }
+        template <> inline int32 FromInteger<int32>(int64 value) { return static_cast<int32>(value); }
+        template <> inline uint32 FromInteger<uint32>(int64 value) { return static_cast<uint32>(value); }
+        // 32-bit integers widen to double exactly, so the float roundings agree with the Number path.
+        template <> inline float FromInteger<float>(int64 value) { return static_cast<float>(value); }
+        template <> inline double FromInteger<double>(int64 value) { return static_cast<double>(value); }
+        template <> inline Float16Bits FromInteger<Float16Bits>(int64 value) { return Float16Bits(Float16::ToBits(static_cast<double>(value))); }
+
+        inline uint8 ClampInteger(int64 value)
+        {
+            return value < 0 ? 0 : (value > 255 ? 255 : static_cast<uint8>(value));
+        }
+
+        template <typename DestT, typename SrcT, bool integerSource>
+        void StoreRawElements(DestT* destination, const SrcT* source, uint32 count, DestT (*convert)(double))
+        {
+            if constexpr (integerSource)
+            {
+                for (uint32 i = 0; i < count; i++)
+                {
+                    destination[i] = FromInteger<DestT>(source[i]);
+                }
+            }
+            else
+            {
+                for (uint32 i = 0; i < count; i++)
+                {
+                    destination[i] = convert(LoadRawElement(source, i));
+                }
+            }
+        }
+
+        template <typename SrcT, bool integerSource>
+        void StoreRawElementsClamped(uint8* destination, const SrcT* source, uint32 count)
+        {
+            if constexpr (integerSource)
+            {
+                for (uint32 i = 0; i < count; i++)
+                {
+                    destination[i] = ClampInteger(source[i]);
+                }
+            }
+            else
+            {
+                for (uint32 i = 0; i < count; i++)
+                {
+                    destination[i] = ConvertToUInt8Clamped(LoadRawElement(source, i));
+                }
+            }
+        }
+
+        template <typename SrcT, bool integerSource>
+        bool SetFromRawSource(TypedArrayBase* destination, uint32 offset, uint32 count, const SrcT* source)
+        {
+            byte* dest = destination->GetByteBuffer() + static_cast<size_t>(offset) * destination->GetBytesPerElement();
+            switch (destination->GetTypeId())
+            {
+            case TypeIds_Int8Array:
+                StoreRawElements<int8, SrcT, integerSource>(reinterpret_cast<int8*>(dest), source, count, ConvertToInt8);
+                break;
+            case TypeIds_Uint8Array:
+                StoreRawElements<uint8, SrcT, integerSource>(reinterpret_cast<uint8*>(dest), source, count, ConvertToUInt8);
+                break;
+            case TypeIds_Uint8ClampedArray:
+                StoreRawElementsClamped<SrcT, integerSource>(reinterpret_cast<uint8*>(dest), source, count);
+                break;
+            case TypeIds_Int16Array:
+                StoreRawElements<int16, SrcT, integerSource>(reinterpret_cast<int16*>(dest), source, count, ConvertToInt16);
+                break;
+            case TypeIds_Uint16Array:
+                StoreRawElements<uint16, SrcT, integerSource>(reinterpret_cast<uint16*>(dest), source, count, ConvertToUInt16);
+                break;
+            case TypeIds_Int32Array:
+                StoreRawElements<int32, SrcT, integerSource>(reinterpret_cast<int32*>(dest), source, count, ConvertToInt32);
+                break;
+            case TypeIds_Uint32Array:
+                StoreRawElements<uint32, SrcT, integerSource>(reinterpret_cast<uint32*>(dest), source, count, ConvertToUInt32);
+                break;
+            case TypeIds_Float32Array:
+                StoreRawElements<float, SrcT, integerSource>(reinterpret_cast<float*>(dest), source, count, ConvertToFloat32);
+                break;
+            case TypeIds_Float64Array:
+                StoreRawElements<double, SrcT, integerSource>(reinterpret_cast<double*>(dest), source, count, ConvertToFloat64);
+                break;
+            case TypeIds_Float16Array:
+                StoreRawElements<Float16Bits, SrcT, integerSource>(reinterpret_cast<Float16Bits*>(dest), source, count, ConvertToFloat16);
+                break;
+            default:
+                // BigInt64Array / BigUint64Array: ToBigInt on a Number throws,
+                // and the per-element path owns that throw.
+                return false;
+            }
+            return true;
+        }
+
+        // TypedArrayBase::Set, typed-array source in another buffer: converts
+        // the raw elements when both kinds are number kinds. Returns false for
+        // any other pair (a BigInt source or destination), which stays on the
+        // per-element path. The caller range-checked 'count' and offset.
+        bool RawSetFromTypedArray(TypedArrayBase* destination, TypedArrayBase* source, uint32 offset, uint32 count)
+        {
+            const byte* src = source->GetByteBuffer();
+            switch (source->GetTypeId())
+            {
+            case TypeIds_Int8Array:
+                return SetFromRawSource<int8, true>(destination, offset, count, reinterpret_cast<const int8*>(src));
+            case TypeIds_Uint8Array:
+            case TypeIds_Uint8ClampedArray:
+                return SetFromRawSource<uint8, true>(destination, offset, count, reinterpret_cast<const uint8*>(src));
+            case TypeIds_Int16Array:
+                return SetFromRawSource<int16, true>(destination, offset, count, reinterpret_cast<const int16*>(src));
+            case TypeIds_Uint16Array:
+                return SetFromRawSource<uint16, true>(destination, offset, count, reinterpret_cast<const uint16*>(src));
+            case TypeIds_Int32Array:
+                return SetFromRawSource<int32, true>(destination, offset, count, reinterpret_cast<const int32*>(src));
+            case TypeIds_Uint32Array:
+                return SetFromRawSource<uint32, true>(destination, offset, count, reinterpret_cast<const uint32*>(src));
+            case TypeIds_Float32Array:
+                return SetFromRawSource<float, false>(destination, offset, count, reinterpret_cast<const float*>(src));
+            case TypeIds_Float64Array:
+                return SetFromRawSource<double, false>(destination, offset, count, reinterpret_cast<const double*>(src));
+            case TypeIds_Float16Array:
+                return SetFromRawSource<Float16Bits, false>(destination, offset, count, reinterpret_cast<const Float16Bits*>(src));
+            default:
+                return false;
+            }
+        }
+    }
+
     void TypedArrayBase::Set(TypedArrayBase* source, uint32 offset)
     {
         uint32 sourceLength = source->GetLength();
@@ -1074,9 +1261,12 @@ namespace Js
         {
             if (source->GetArrayBuffer() != GetArrayBuffer())
             {
-                for (uint32 i = 0; i < sourceLength; i++)
+                if (!RawSetFromTypedArray(this, source, offset, sourceLength))
                 {
-                    DirectSetItemNoDetachCheck(offset + i, source->DirectGetItemNoDetachCheck(i));
+                    for (uint32 i = 0; i < sourceLength; i++)
+                    {
+                        DirectSetItemNoDetachCheck(offset + i, source->DirectGetItemNoDetachCheck(i));
+                    }
                 }
             }
             else

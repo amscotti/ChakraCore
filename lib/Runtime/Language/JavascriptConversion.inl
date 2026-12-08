@@ -139,6 +139,11 @@ namespace Js {
            dval = JavascriptConversion::ToNumber_Full(aValue, scriptContext);
        }
 
+       return ToUInt8Clamped(dval);
+   }
+
+   inline uint8 JavascriptConversion::ToUInt8Clamped(double dval)
+   {
        // This will also cover positive infinity
        // Note: This is strictly greater-than check because 254.5 rounds to 254
        if (dval > 254.5)
