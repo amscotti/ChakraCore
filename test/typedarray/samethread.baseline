@@ -8510,7 +8510,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 0 value 2 method setUint16
 results of little endian reads are: 
@@ -8548,7 +8548,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 0 value 2 method setInt32
 results of little endian reads are: 
@@ -8814,7 +8814,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 1 value 2 method setUint16
 results of little endian reads are: 
@@ -8852,7 +8852,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 1 value 2 method setInt32
 results of little endian reads are: 
@@ -9118,7 +9118,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 2 value 2 method setUint16
 results of little endian reads are: 
@@ -9156,7 +9156,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 2 value 2 method setInt32
 results of little endian reads are: 
@@ -9422,7 +9422,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 3 value 2 method setUint16
 results of little endian reads are: 
@@ -9460,7 +9460,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 3 value 2 method setInt32
 results of little endian reads are: 
@@ -9726,7 +9726,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 4 value 2 method setUint16
 results of little endian reads are: 
@@ -9764,7 +9764,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 4 value 2 method setInt32
 results of little endian reads are: 
@@ -10030,7 +10030,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 5 value 2 method setUint16
 results of little endian reads are: 
@@ -10068,7 +10068,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 5 value 2 method setInt32
 results of little endian reads are: 
@@ -10334,7 +10334,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 6 value 2 method setUint16
 results of little endian reads are: 
@@ -10372,7 +10372,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 6 value 2 method setInt32
 results of little endian reads are: 
@@ -10638,7 +10638,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 7 value 2 method setUint16
 results of little endian reads are: 
@@ -10676,7 +10676,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 7 value 2 method setInt32
 results of little endian reads are: 
@@ -10942,7 +10942,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 8 value 2 method setUint16
 results of little endian reads are: 
@@ -10980,7 +10980,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = 2.781342323134e-309
 set little endian value offset 8 value 2 method setInt32
 results of little endian reads are: 
@@ -11246,7 +11246,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = undefined
 set little endian value offset 9 value 2 method setUint16
 results of little endian reads are: 
@@ -11284,7 +11284,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = undefined
 set little endian value offset 9 value 2 method setInt32
 results of little endian reads are: 
@@ -11513,7 +11513,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = undefined
 set little endian value offset 10 value 2 method setUint16
 results of little endian reads are: 
@@ -11551,7 +11551,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = undefined
 set little endian value offset 10 value 2 method setInt32
 results of little endian reads are: 
@@ -11780,7 +11780,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = undefined
 set little endian value offset 11 value 2 method setUint16
 results of little endian reads are: 
@@ -11818,7 +11818,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = undefined
 set little endian value offset 11 value 2 method setInt32
 results of little endian reads are: 
@@ -12047,7 +12047,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = undefined
 set little endian value offset 12 value 2 method setUint16
 results of little endian reads are: 
@@ -12085,7 +12085,7 @@ getInt16 = 2
 getUint16 = 2
 getInt32 = 131072
 getUint32 = 131072
-getFloat32 = 1.8367099231598243e-40
+getFloat32 = 1.8367099231598242e-40
 getFloat64 = undefined
 set little endian value offset 12 value 2 method setInt32
 results of little endian reads are: 
@@ -12890,7 +12890,7 @@ getInt16 = 2112
 getUint16 = 2112
 getInt32 = 2112
 getUint32 = 2112
-getFloat32 = 2.9595423566540136e-42
+getFloat32 = 2.9595423566540137e-42
 getFloat64 = 1.0435e-320
 results of big endian reads are: 
 getInt8 = 64
@@ -13194,7 +13194,7 @@ getInt16 = 2112
 getUint16 = 2112
 getInt32 = 2112
 getUint32 = 2112
-getFloat32 = 2.9595423566540136e-42
+getFloat32 = 2.9595423566540137e-42
 getFloat64 = 1.0435e-320
 results of big endian reads are: 
 getInt8 = 64
@@ -13498,7 +13498,7 @@ getInt16 = 2112
 getUint16 = 2112
 getInt32 = 2112
 getUint32 = 2112
-getFloat32 = 2.9595423566540136e-42
+getFloat32 = 2.9595423566540137e-42
 getFloat64 = 1.0435e-320
 results of big endian reads are: 
 getInt8 = 64
@@ -13802,7 +13802,7 @@ getInt16 = 2112
 getUint16 = 2112
 getInt32 = 2112
 getUint32 = 2112
-getFloat32 = 2.9595423566540136e-42
+getFloat32 = 2.9595423566540137e-42
 getFloat64 = 1.0435e-320
 results of big endian reads are: 
 getInt8 = 64
@@ -14106,7 +14106,7 @@ getInt16 = 2112
 getUint16 = 2112
 getInt32 = 2112
 getUint32 = 2112
-getFloat32 = 2.9595423566540136e-42
+getFloat32 = 2.9595423566540137e-42
 getFloat64 = 1.0435e-320
 results of big endian reads are: 
 getInt8 = 64
@@ -14410,7 +14410,7 @@ getInt16 = 2112
 getUint16 = 2112
 getInt32 = 2112
 getUint32 = 2112
-getFloat32 = 2.9595423566540136e-42
+getFloat32 = 2.9595423566540137e-42
 getFloat64 = 1.0435e-320
 results of big endian reads are: 
 getInt8 = 64
@@ -14714,7 +14714,7 @@ getInt16 = 2112
 getUint16 = 2112
 getInt32 = 2112
 getUint32 = 2112
-getFloat32 = 2.9595423566540136e-42
+getFloat32 = 2.9595423566540137e-42
 getFloat64 = 1.0435e-320
 results of big endian reads are: 
 getInt8 = 64
@@ -15018,7 +15018,7 @@ getInt16 = 2112
 getUint16 = 2112
 getInt32 = 2112
 getUint32 = 2112
-getFloat32 = 2.9595423566540136e-42
+getFloat32 = 2.9595423566540137e-42
 getFloat64 = 1.0435e-320
 results of big endian reads are: 
 getInt8 = 64
@@ -15322,7 +15322,7 @@ getInt16 = 2112
 getUint16 = 2112
 getInt32 = 2112
 getUint32 = 2112
-getFloat32 = 2.9595423566540136e-42
+getFloat32 = 2.9595423566540137e-42
 getFloat64 = 1.0435e-320
 results of big endian reads are: 
 getInt8 = 64
@@ -16814,7 +16814,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 0 value 4 method setInt8
 results of little endian reads are: 
 getInt8 = 4
@@ -16833,7 +16833,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 0 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -16852,7 +16852,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 0 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -16871,7 +16871,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 0 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 4
@@ -16890,7 +16890,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 0 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 0
@@ -16928,7 +16928,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 0 value 4 method setUint16
 results of little endian reads are: 
 getInt8 = 0
@@ -16966,7 +16966,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 0 value 4 method setInt32
 results of little endian reads are: 
 getInt8 = 0
@@ -17004,7 +17004,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 0 value 4 method setUint32
 results of little endian reads are: 
 getInt8 = 0
@@ -17118,7 +17118,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 1 value 4 method setInt8
 results of little endian reads are: 
 getInt8 = 4
@@ -17137,7 +17137,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 1 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -17156,7 +17156,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 1 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -17175,7 +17175,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 1 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 4
@@ -17194,7 +17194,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 1 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 0
@@ -17232,7 +17232,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 1 value 4 method setUint16
 results of little endian reads are: 
 getInt8 = 0
@@ -17270,7 +17270,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 1 value 4 method setInt32
 results of little endian reads are: 
 getInt8 = 0
@@ -17308,7 +17308,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 1 value 4 method setUint32
 results of little endian reads are: 
 getInt8 = 0
@@ -17422,7 +17422,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 2 value 4 method setInt8
 results of little endian reads are: 
 getInt8 = 4
@@ -17441,7 +17441,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 2 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -17460,7 +17460,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 2 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -17479,7 +17479,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 2 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 4
@@ -17498,7 +17498,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 2 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 0
@@ -17536,7 +17536,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 2 value 4 method setUint16
 results of little endian reads are: 
 getInt8 = 0
@@ -17574,7 +17574,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 2 value 4 method setInt32
 results of little endian reads are: 
 getInt8 = 0
@@ -17612,7 +17612,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 2 value 4 method setUint32
 results of little endian reads are: 
 getInt8 = 0
@@ -17726,7 +17726,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 3 value 4 method setInt8
 results of little endian reads are: 
 getInt8 = 4
@@ -17745,7 +17745,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 3 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -17764,7 +17764,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 3 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -17783,7 +17783,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 3 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 4
@@ -17802,7 +17802,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 3 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 0
@@ -17840,7 +17840,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 3 value 4 method setUint16
 results of little endian reads are: 
 getInt8 = 0
@@ -17878,7 +17878,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 3 value 4 method setInt32
 results of little endian reads are: 
 getInt8 = 0
@@ -17916,7 +17916,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 3 value 4 method setUint32
 results of little endian reads are: 
 getInt8 = 0
@@ -18030,7 +18030,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 4 value 4 method setInt8
 results of little endian reads are: 
 getInt8 = 4
@@ -18049,7 +18049,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 4 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -18068,7 +18068,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 4 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -18087,7 +18087,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 4 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 4
@@ -18106,7 +18106,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 4 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 0
@@ -18144,7 +18144,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 4 value 4 method setUint16
 results of little endian reads are: 
 getInt8 = 0
@@ -18182,7 +18182,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 4 value 4 method setInt32
 results of little endian reads are: 
 getInt8 = 0
@@ -18220,7 +18220,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 4 value 4 method setUint32
 results of little endian reads are: 
 getInt8 = 0
@@ -18334,7 +18334,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 5 value 4 method setInt8
 results of little endian reads are: 
 getInt8 = 4
@@ -18353,7 +18353,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 5 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -18372,7 +18372,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 5 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -18391,7 +18391,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 5 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 4
@@ -18410,7 +18410,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 5 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 0
@@ -18448,7 +18448,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 5 value 4 method setUint16
 results of little endian reads are: 
 getInt8 = 0
@@ -18486,7 +18486,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 5 value 4 method setInt32
 results of little endian reads are: 
 getInt8 = 0
@@ -18524,7 +18524,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 5 value 4 method setUint32
 results of little endian reads are: 
 getInt8 = 0
@@ -18638,7 +18638,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 6 value 4 method setInt8
 results of little endian reads are: 
 getInt8 = 4
@@ -18657,7 +18657,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 6 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -18676,7 +18676,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 6 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -18695,7 +18695,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 6 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 4
@@ -18714,7 +18714,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 6 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 0
@@ -18752,7 +18752,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 6 value 4 method setUint16
 results of little endian reads are: 
 getInt8 = 0
@@ -18790,7 +18790,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 6 value 4 method setInt32
 results of little endian reads are: 
 getInt8 = 0
@@ -18828,7 +18828,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 6 value 4 method setUint32
 results of little endian reads are: 
 getInt8 = 0
@@ -18942,7 +18942,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 7 value 4 method setInt8
 results of little endian reads are: 
 getInt8 = 4
@@ -18961,7 +18961,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 7 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -18980,7 +18980,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 7 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -18999,7 +18999,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 7 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 4
@@ -19018,7 +19018,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 7 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 0
@@ -19056,7 +19056,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 7 value 4 method setUint16
 results of little endian reads are: 
 getInt8 = 0
@@ -19094,7 +19094,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 7 value 4 method setInt32
 results of little endian reads are: 
 getInt8 = 0
@@ -19132,7 +19132,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 7 value 4 method setUint32
 results of little endian reads are: 
 getInt8 = 0
@@ -19246,7 +19246,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 8 value 4 method setInt8
 results of little endian reads are: 
 getInt8 = 4
@@ -19265,7 +19265,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 8 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -19284,7 +19284,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 8 value 4 method setUint8
 results of little endian reads are: 
 getInt8 = 4
@@ -19303,7 +19303,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set little endian value offset 8 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 4
@@ -19322,7 +19322,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 8 value 4 method setInt16
 results of little endian reads are: 
 getInt8 = 0
@@ -19360,7 +19360,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 8 value 4 method setUint16
 results of little endian reads are: 
 getInt8 = 0
@@ -19398,7 +19398,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 8 value 4 method setInt32
 results of little endian reads are: 
 getInt8 = 0
@@ -19436,7 +19436,7 @@ getUint16 = 1024
 getInt32 = 67108864
 getUint32 = 67108864
 getFloat32 = 1.504632769052528e-36
-getFloat64 = 2.0522684006491882e-289
+getFloat64 = 2.0522684006491881e-289
 set big endian value offset 8 value 4 method setUint32
 results of little endian reads are: 
 getInt8 = 0

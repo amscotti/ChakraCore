@@ -81,4 +81,11 @@
       <compile-flags>-CollectGarbage</compile-flags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>number-tostring-verify.js</files>
+      <compile-flags>-VerifyNumberToString -args summary -endargs</compile-flags>
+      <timeout>300</timeout> <!-- differential double formatting over a 150k-value corpus; debug-static is unoptimized -->
+    </default>
+  </test>
 </regress-exe>

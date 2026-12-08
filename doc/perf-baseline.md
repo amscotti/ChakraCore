@@ -343,3 +343,40 @@ python3 tools/bench/check_perf_smoke.py --self-test
 python3 tools/bench/test_bench_tools.py
 ```
 
+---
+
+## Performance Updates Addendum (2026-12-08, `modernize/performance-updates`)
+
+Branch cut from `modernize/baseline` `989480b1a` on the same host (Apple M1 Max,
+macOS 26.6, `mise exec -- zig build -Dprofile=jit -Dwasm=true`). The full
+record is [perf-updates.md](perf-updates.md); this addendum only lists the
+receipts so the numbers below stay discoverable from this file.
+
+| Receipt | Binary | File |
+|---|---|---|
+| Baseline, `--tier jit --iterations 5`, 64/64 | `ch` `badcfe5a93c77101...`, `libChakraCore.dylib` `73a6585b03c85fad...` | `tools/bench/results/perf-updates-baseline-jit-darwin-arm64.json` |
+| After changes 1-3, same recipe, 64/64 | `libChakraCore.dylib` `9a9ba58197a9bde7...` (`ch` is only the launcher) | `tools/bench/results/perf-updates-after-jit-darwin-arm64.json` |
+| Interleaved `check_perf_smoke.py` A/B (9 iterations, warmup 1), PASS 8/8 | A baseline, B after | `tools/bench/results/perf-updates-smoke-ab-darwin-arm64.json` |
+| Interleaved micro-benchmark A/B logs (`tools/bench/ab.py`) | A baseline, B after | `tools/bench/results/perf-updates/*.txt` |
+
+Suite geomeans, baseline -> after: SunSpider 161.0 -> 158.0 ms (sum; the
+1-9 ms tests are noise-dominated), Kraken 1915.0 -> 1904.0 ms (sum), Octane
+33145.8 -> 33449.1, JetStream 283.5 -> 284.6; per-test geomean speedup
+`1.005x`, i.e. neutral within the layout band. The standard suites barely
+format non-integral doubles or join large number arrays, so the evidence for
+the changes is in the micro-benchmarks: `toFixed(2)` `-83%`,
+`toExponential(3)` `-84%`, `toPrecision(10)` `-80%`, `String(x)` on
+non-integral doubles `-22%`..`-50%`, `JSON.stringify` of numbers `-51%`,
+`Int32Array(1M).slice()` `-94.5%`, `[100k ints].join(",")` `-41%`.
+
+Change 1 is also a conformance fix: the legacy shortest-digit generator did not
+produce the ES2021 `Number::toString` string (closest candidate, even on a
+tie) for about 14% of doubles and for every exact tie. 17 baselines that print
+affected doubles were refreshed; see [open-cards.md](open-cards.md) section 36.
+
+Measurement caveats established on this branch and applied to every number
+above: a checksum that walks a large result string in the interpreter costs
+more than the code under test (use O(n/997) samples), operations in unchanged
+code move by about -7%..+10% between any two builds of the 24 MB engine (code
+layout), so only deltas well outside that band are reported; and `-g` embeds
+line information, so even comment edits change the dylib hash.

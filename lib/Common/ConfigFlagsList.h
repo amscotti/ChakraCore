@@ -1585,6 +1585,8 @@ FLAGNR(Boolean, Utf8                  , "Use UTF8 for file output", false)
 FLAGR (Number,  Version               , "Version in which to run the jscript engine. [one of 1,2,3,4,5,6]. Default is latest for jc/jshost, 1 for IE", 6 )
 FLAGR(Boolean, WERExceptionSupport    , "WER feature for extended exception support. Enabled when WinRT is enabled", false)
 FLAGNR(Boolean, ExtendedErrorStackForTestHost, "Enable passing extended error stack string to test host.", DEFAULT_CONFIG_ExtendedErrorStackForTestHost)
+FLAGNR(Boolean, LegacyNumberToString, "Format doubles (String(x), toFixed, toExponential, toPrecision) with the legacy digit generator instead of std::to_chars", false)
+FLAGNR(Boolean, VerifyNumberToString, "Compute every double-to-string result with both the std::to_chars and the legacy formatters and fail fast on any difference", false)
 FLAGNR(Boolean, errorStackTrace       , "error.StackTrace feature. Remove when feature complete", DEFAULT_CONFIG_errorStackTrace)
 FLAGNR(Boolean, DoHeapEnumOnEngineShutdown, "Perform a heap enumeration whenever shut a script engine down", false)
 #ifdef HEAP_ENUMERATION_VALIDATION

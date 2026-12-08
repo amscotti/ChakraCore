@@ -1,0 +1,1366 @@
+{
+ "mode": "ab",
+ "platform": "darwin",
+ "machine": "arm64",
+ "iterations": 9,
+ "warmup": 1,
+ "timeoutSec": 60.0,
+ "maxRegressionPct": 15.0,
+ "maxMadPct": 15.0,
+ "tolerances": {},
+ "a": {
+  "label": "baseline",
+  "binary": "/Users/ascotti/Documents/code/ChakraCore/out/perf-baseline/jit/ch",
+  "sha256": "badcfe5a93c771015550d10940de8bec7818c6c0db712ad8dd861ab36939f9ca",
+  "flags": []
+ },
+ "b": {
+  "label": "perf-updates",
+  "binary": "/Users/ascotti/Documents/code/ChakraCore/out/perf-final/jit/ch",
+  "sha256": "c6e5e5cc5b843e16ac486a770eb67f05e6c30083bc6c377d431e0a530768397f",
+  "flags": []
+ },
+ "results": [
+  {
+   "test": "Kraken/stanford-crypto-ccm.js",
+   "kind": "time",
+   "status": "pass",
+   "tolerancePct": 15.0,
+   "a": {
+    "median": 62.0,
+    "mad": 1.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 0.103,
+      "marker": "TIME",
+      "value": 62.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.102,
+      "marker": "TIME",
+      "value": 62.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.106,
+      "marker": "TIME",
+      "value": 63.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.103,
+      "marker": "TIME",
+      "value": 62.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.103,
+      "marker": "TIME",
+      "value": 62.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.103,
+      "marker": "TIME",
+      "value": 61.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.101,
+      "marker": "TIME",
+      "value": 61.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.104,
+      "marker": "TIME",
+      "value": 61.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.103,
+      "marker": "TIME",
+      "value": 63.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "b": {
+    "median": 61.0,
+    "mad": 1.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 0.106,
+      "marker": "TIME",
+      "value": 64.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.104,
+      "marker": "TIME",
+      "value": 63.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.102,
+      "marker": "TIME",
+      "value": 60.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.1,
+      "marker": "TIME",
+      "value": 59.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.103,
+      "marker": "TIME",
+      "value": 61.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.105,
+      "marker": "TIME",
+      "value": 63.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.102,
+      "marker": "TIME",
+      "value": 61.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.101,
+      "marker": "TIME",
+      "value": 60.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.102,
+      "marker": "TIME",
+      "value": 61.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "ratioBA": 0.9838709677419355,
+   "deltaPct": -1.6129032258064502,
+   "regressionPct": -1.6129032258064502,
+   "speedupRatio": 1.0163934426229508
+  },
+  {
+   "test": "Kraken/stanford-crypto-aes.js",
+   "kind": "time",
+   "status": "pass",
+   "tolerancePct": 15.0,
+   "a": {
+    "median": 79.0,
+    "mad": 1.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 0.124,
+      "marker": "TIME",
+      "value": 80.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.122,
+      "marker": "TIME",
+      "value": 79.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.12,
+      "marker": "TIME",
+      "value": 78.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.124,
+      "marker": "TIME",
+      "value": 80.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.12,
+      "marker": "TIME",
+      "value": 78.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.121,
+      "marker": "TIME",
+      "value": 78.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.121,
+      "marker": "TIME",
+      "value": 79.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.123,
+      "marker": "TIME",
+      "value": 80.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.12,
+      "marker": "TIME",
+      "value": 78.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "b": {
+    "median": 80.0,
+    "mad": 1.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 0.122,
+      "marker": "TIME",
+      "value": 80.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.122,
+      "marker": "TIME",
+      "value": 80.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.122,
+      "marker": "TIME",
+      "value": 80.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.121,
+      "marker": "TIME",
+      "value": 80.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.122,
+      "marker": "TIME",
+      "value": 79.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.124,
+      "marker": "TIME",
+      "value": 81.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.123,
+      "marker": "TIME",
+      "value": 81.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.121,
+      "marker": "TIME",
+      "value": 79.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.122,
+      "marker": "TIME",
+      "value": 79.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "ratioBA": 1.0126582278481013,
+   "deltaPct": 1.2658227848101333,
+   "regressionPct": 1.2658227848101333,
+   "speedupRatio": 0.9875
+  },
+  {
+   "test": "Kraken/audio-fft.js",
+   "kind": "time",
+   "status": "pass",
+   "tolerancePct": 15.0,
+   "a": {
+    "median": 82.0,
+    "mad": 0.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 0.118,
+      "marker": "TIME",
+      "value": 82.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.118,
+      "marker": "TIME",
+      "value": 83.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.118,
+      "marker": "TIME",
+      "value": 82.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.117,
+      "marker": "TIME",
+      "value": 82.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.12,
+      "marker": "TIME",
+      "value": 84.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.117,
+      "marker": "TIME",
+      "value": 82.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.117,
+      "marker": "TIME",
+      "value": 83.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.117,
+      "marker": "TIME",
+      "value": 82.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.118,
+      "marker": "TIME",
+      "value": 82.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "b": {
+    "median": 82.0,
+    "mad": 0.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 0.118,
+      "marker": "TIME",
+      "value": 82.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.116,
+      "marker": "TIME",
+      "value": 81.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.117,
+      "marker": "TIME",
+      "value": 82.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.117,
+      "marker": "TIME",
+      "value": 82.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.122,
+      "marker": "TIME",
+      "value": 85.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.118,
+      "marker": "TIME",
+      "value": 82.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.117,
+      "marker": "TIME",
+      "value": 82.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.117,
+      "marker": "TIME",
+      "value": 81.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.117,
+      "marker": "TIME",
+      "value": 81.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "ratioBA": 1.0,
+   "deltaPct": 0.0,
+   "regressionPct": 0.0,
+   "speedupRatio": 1.0
+  },
+  {
+   "test": "Octane/crypto.js",
+   "kind": "score",
+   "status": "pass",
+   "tolerancePct": 15.0,
+   "a": {
+    "median": 34823.0,
+    "mad": 113.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 4.045,
+      "marker": "SCORE",
+      "value": 34823.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.047,
+      "marker": "SCORE",
+      "value": 34308.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.043,
+      "marker": "SCORE",
+      "value": 34794.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.043,
+      "marker": "SCORE",
+      "value": 34657.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.043,
+      "marker": "SCORE",
+      "value": 34964.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.044,
+      "marker": "SCORE",
+      "value": 34560.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.05,
+      "marker": "SCORE",
+      "value": 34912.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.047,
+      "marker": "SCORE",
+      "value": 34880.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.048,
+      "marker": "SCORE",
+      "value": 34936.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "b": {
+    "median": 34833.0,
+    "mad": 43.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 4.046,
+      "marker": "SCORE",
+      "value": 34869.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.049,
+      "marker": "SCORE",
+      "value": 34876.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.045,
+      "marker": "SCORE",
+      "value": 34758.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.047,
+      "marker": "SCORE",
+      "value": 34752.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.044,
+      "marker": "SCORE",
+      "value": 34857.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.045,
+      "marker": "SCORE",
+      "value": 34833.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.049,
+      "marker": "SCORE",
+      "value": 34983.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.044,
+      "marker": "SCORE",
+      "value": 34677.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 4.048,
+      "marker": "SCORE",
+      "value": 34813.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "ratioBA": 1.0002871665278694,
+   "deltaPct": 0.02871665278694202,
+   "regressionPct": -0.02871665278694202,
+   "speedupRatio": 1.0002871665278694
+  },
+  {
+   "test": "Octane/richards.js",
+   "kind": "score",
+   "status": "pass",
+   "tolerancePct": 15.0,
+   "a": {
+    "median": 24542.0,
+    "mad": 53.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 2.032,
+      "marker": "SCORE",
+      "value": 24542.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.033,
+      "marker": "SCORE",
+      "value": 24549.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.034,
+      "marker": "SCORE",
+      "value": 24577.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.032,
+      "marker": "SCORE",
+      "value": 24517.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.031,
+      "marker": "SCORE",
+      "value": 24613.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.033,
+      "marker": "SCORE",
+      "value": 24422.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.034,
+      "marker": "SCORE",
+      "value": 24489.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.033,
+      "marker": "SCORE",
+      "value": 24482.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.033,
+      "marker": "SCORE",
+      "value": 24605.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "b": {
+    "median": 24500.0,
+    "mad": 38.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 2.031,
+      "marker": "SCORE",
+      "value": 24591.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.032,
+      "marker": "SCORE",
+      "value": 24468.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.032,
+      "marker": "SCORE",
+      "value": 24471.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.032,
+      "marker": "SCORE",
+      "value": 24538.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.032,
+      "marker": "SCORE",
+      "value": 24567.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.032,
+      "marker": "SCORE",
+      "value": 24475.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.033,
+      "marker": "SCORE",
+      "value": 24577.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.031,
+      "marker": "SCORE",
+      "value": 24500.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.031,
+      "marker": "SCORE",
+      "value": 24390.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "ratioBA": 0.9982886480319453,
+   "deltaPct": -0.17113519680547196,
+   "regressionPct": 0.17113519680547196,
+   "speedupRatio": 0.9982886480319453
+  },
+  {
+   "test": "Octane/splay.js",
+   "kind": "score",
+   "status": "pass",
+   "tolerancePct": 15.0,
+   "a": {
+    "median": 31376.0,
+    "mad": 164.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 2.074,
+      "marker": "SCORE",
+      "value": 31376.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.076,
+      "marker": "SCORE",
+      "value": 31621.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.076,
+      "marker": "SCORE",
+      "value": 31955.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.077,
+      "marker": "SCORE",
+      "value": 31249.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.074,
+      "marker": "SCORE",
+      "value": 31263.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.073,
+      "marker": "SCORE",
+      "value": 31261.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.082,
+      "marker": "SCORE",
+      "value": 30967.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.077,
+      "marker": "SCORE",
+      "value": 31540.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.079,
+      "marker": "SCORE",
+      "value": 31858.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "b": {
+    "median": 34330.0,
+    "mad": 304.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 2.077,
+      "marker": "SCORE",
+      "value": 34634.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.072,
+      "marker": "SCORE",
+      "value": 34184.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.09,
+      "marker": "SCORE",
+      "value": 32751.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.076,
+      "marker": "SCORE",
+      "value": 34330.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.076,
+      "marker": "SCORE",
+      "value": 34273.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.076,
+      "marker": "SCORE",
+      "value": 34885.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.081,
+      "marker": "SCORE",
+      "value": 34587.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.091,
+      "marker": "SCORE",
+      "value": 33240.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 2.075,
+      "marker": "SCORE",
+      "value": 34800.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "ratioBA": 1.0941483936766956,
+   "deltaPct": 9.414839367669558,
+   "regressionPct": -9.414839367669558,
+   "speedupRatio": 1.0941483936766956
+  },
+  {
+   "test": "Micro/postfix-incr.js",
+   "kind": "time",
+   "status": "pass",
+   "tolerancePct": 15.0,
+   "a": {
+    "median": 51.0,
+    "mad": 0.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.085,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.088,
+      "marker": "TIME",
+      "value": 54.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.085,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.085,
+      "marker": "TIME",
+      "value": 52.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.083,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.086,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "b": {
+    "median": 51.0,
+    "mad": 0.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 0.086,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.087,
+      "marker": "TIME",
+      "value": 53.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.085,
+      "marker": "TIME",
+      "value": 52.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.085,
+      "marker": "TIME",
+      "value": 52.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 52.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.085,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "ratioBA": 1.0,
+   "deltaPct": 0.0,
+   "regressionPct": 0.0,
+   "speedupRatio": 1.0
+  },
+  {
+   "test": "Micro/prefix-incr.js",
+   "kind": "time",
+   "status": "pass",
+   "tolerancePct": 15.0,
+   "a": {
+    "median": 51.0,
+    "mad": 0.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 52.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.085,
+      "marker": "TIME",
+      "value": 52.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.083,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.085,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.083,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 52.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "b": {
+    "median": 51.0,
+    "mad": 0.0,
+    "runs": [
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 52.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.085,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.085,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 51.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.086,
+      "marker": "TIME",
+      "value": 52.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.084,
+      "marker": "TIME",
+      "value": 52.0,
+      "ok": true,
+      "error": null
+     },
+     {
+      "rc": 0,
+      "wallSec": 0.085,
+      "marker": "TIME",
+      "value": 52.0,
+      "ok": true,
+      "error": null
+     }
+    ]
+   },
+   "ratioBA": 1.0,
+   "deltaPct": 0.0,
+   "regressionPct": 0.0,
+   "speedupRatio": 1.0
+  }
+ ],
+ "summary": {
+  "mode": "ab",
+  "passed": 8,
+  "failed": 0,
+  "inconclusive": 0,
+  "total": 8,
+  "excluded": 0,
+  "advisoryWarnings": [],
+  "inconclusives": [],
+  "microPostfixPrefixRatioA": 1.0,
+  "microPostfixPrefixRatioB": 1.0,
+  "verdict": "PASS"
+ }
+}

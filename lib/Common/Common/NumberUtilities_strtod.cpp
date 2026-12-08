@@ -1844,6 +1844,507 @@ static int FormatExactDouble(double dbl, NumberUtilities::FormatType ft, int nDi
     }
     return len + 1;
 }
+
+// ---------------------------------------------------------------------------
+// Fast formatting on top of std::to_chars (Ryu in libc++ >= 14, libstdc++ >= 11
+// and the MSVC STL). The requested-digit formats (toFixed, toExponential,
+// toPrecision with an argument) are bit-identical to the legacy formatter.
+// The shortest form (String(x)) is the ES2021 output: the candidate closest
+// to the value, the even one on an exact tie. The legacy generator produces a
+// shortest round-trip string too, but picks the farther candidate in about
+// 14% of cases and the odd one on every exact tie, so it is not a reference
+// for the shortest form.
+// -LegacyNumberToString restores the legacy generators and
+// -VerifyNumberToString checks every call in process (see VerifyShortestDigits
+// and the FDblToStr dispatcher).
+//
+// Two facts make the requested-digit paths exact rather than approximate:
+//
+//  1. The legacy formatter truncates the exact decimal expansion at the
+//     rounding position and then rounds away from zero when the next digit is
+//     5 or more ("pick the larger n"). That equals nearest-even rounding, as
+//     performed by a correctly rounded std::to_chars, for every value that is
+//     not exactly halfway between the two neighbours.
+//  2. A tie at scale 10^p means dbl * 2 * 10^(-p) is an odd integer, which is
+//     decidable from the binary representation. On a tie one more digit gives
+//     the exact expansion (nothing follows the 5), and the legacy rounding is
+//     applied to it.
+// ---------------------------------------------------------------------------
+
+// Any fixed result of the largest double is 309 integer digits, a point, 100
+// fractional digits and a NUL; the tie path requests one more digit.
+static const int kcchToCharsBuf = 512;
+// Largest significant-digit count produced on the fast paths: toFixed of a
+// tie is at most 2^74, toExponential/toPrecision keep at most 101 digits.
+static const int kcchToCharsDigits = 128;
+
+// True iff 'dbl' (finite, positive, non-zero) lies exactly halfway between the
+// two decimals that bracket it at scale 10^p, i.e. iff dbl * 2 * 10^(-p) is an
+// odd integer. Only there do the two formatters disagree: std::to_chars rounds
+// a tie to even while ECMAScript picks the larger value.
+static bool FExactDecimalTie(double dbl, int p)
+{
+    Assert(Js::NumberUtilities::IsFinite(dbl));
+    Assert(dbl > 0);
+
+    const uint32 luHi = Js::NumberUtilities::LuHiDbl(dbl);
+    const uint32 luLo = Js::NumberUtilities::LuLoDbl(dbl);
+    const int wExp2 = (int)((luHi >> 20) & 0x07FF);
+    uint64 mq = (0 != wExp2)
+        ? ((((uint64)(luHi & 0x000FFFFF)) << 32) | luLo) | (1ULL << 52)
+        : (((uint64)luHi << 32) | luLo);
+    const int wExp2Adj = (0 != wExp2) ? wExp2 - 1075 : -1074;
+
+    // dbl == mq * 2^(wExp2Adj); strip the trailing zero bits so that mq is odd.
+    int cTz = 0;
+    while (0 == (mq & 1))
+    {
+        mq >>= 1;
+        ++cTz;
+    }
+    Assert(0 != mq);
+
+    // dbl * 2 * 10^(-p) == mq * 5^(-p) * 2^(wExp2Adj + cTz + 1 - p): an odd
+    // integer only when the power of two is exactly 1.
+    if (wExp2Adj + cTz + 1 - p != 0)
+    {
+        return false;
+    }
+    if (p > 0)
+    {
+        // 5^23 exceeds 2^53, so no mantissa is divisible by it.
+        if (p > 22)
+        {
+            return false;
+        }
+        uint64 mq5 = 1;
+        for (int i = 0; i < p; ++i)
+        {
+            mq5 *= 5;
+        }
+        return 0 == (mq % mq5);
+    }
+    return true;
+}
+
+// Parse a std::to_chars scientific result "d.ddde+/-XX" (the point and the
+// fraction are absent at precision 0) into its significant digits and the
+// decimal exponent of the first digit: value == 0.d1d2...dn * 10^*pExp10.
+static bool FParseToCharsScientific(_In_reads_(pchEnd - pch) const char* pch, const char* pchEnd,
+                                    _Out_writes_(cdigits) char* digits, int cdigits, int* pn, int* pExp10)
+{
+    if (pchEnd - pch < 3 || *pch < '1' || *pch > '9')
+    {
+        return false;
+    }
+    int n = 0;
+    digits[n++] = *pch++;
+    if (pch < pchEnd && '.' == *pch)
+    {
+        ++pch;
+        while (pch < pchEnd && *pch >= '0' && *pch <= '9')
+        {
+            if (n >= cdigits)
+            {
+                return false;
+            }
+            digits[n++] = *pch++;
+        }
+    }
+    if (pch == pchEnd || 'e' != *pch)
+    {
+        return false;
+    }
+    ++pch;
+    bool fNeg = false;
+    if (pch < pchEnd && ('+' == *pch || '-' == *pch))
+    {
+        fNeg = ('-' == *pch);
+        ++pch;
+    }
+    if (pch == pchEnd)
+    {
+        return false;
+    }
+    int exp = 0;
+    while (pch < pchEnd && *pch >= '0' && *pch <= '9')
+    {
+        exp = exp * 10 + (*pch - '0');
+        ++pch;
+    }
+    if (pch != pchEnd)
+    {
+        return false;
+    }
+    *pn = n;
+    *pExp10 = (fNeg ? -exp : exp) + 1;
+    return true;
+}
+
+// Parse an exact std::to_chars fixed result "ddd.dd" / "0.00dd" into its
+// significant digits (leading and trailing zeros dropped) and the decimal
+// exponent of the first digit.
+static bool FParseToCharsFixed(_In_reads_(pchEnd - pch) const char* pch, const char* pchEnd,
+                               _Out_writes_(cdigits) char* digits, int cdigits, int* pn, int* pExp10)
+{
+    const char* pchStart = pch;
+    while (pch < pchEnd && *pch >= '0' && *pch <= '9')
+    {
+        ++pch;
+    }
+    const int cInt = (int)(pch - pchStart);
+    const char* pchFrac = pch;
+    int cFrac = 0;
+    if (pch < pchEnd)
+    {
+        if ('.' != *pch)
+        {
+            return false;
+        }
+        ++pch;
+        pchFrac = pch;
+        while (pch < pchEnd && *pch >= '0' && *pch <= '9')
+        {
+            ++pch;
+        }
+        cFrac = (int)(pch - pchFrac);
+    }
+    if (pch != pchEnd || 0 == cInt)
+    {
+        return false;
+    }
+
+    int n = 0;
+    int exp10 = 0;
+    bool fStarted = false;
+    for (int k = 0; k < cInt + cFrac; ++k)
+    {
+        const char ch = (k < cInt) ? pchStart[k] : pchFrac[k - cInt];
+        if (!fStarted)
+        {
+            if ('0' == ch)
+            {
+                continue;
+            }
+            // The digit at concatenated index k has scale 10^(cInt - k - 1).
+            fStarted = true;
+            exp10 = cInt - k;
+        }
+        if (n >= cdigits)
+        {
+            return false;
+        }
+        digits[n++] = ch;
+    }
+    if (!fStarted)
+    {
+        return false;
+    }
+    while (n > 1 && '0' == digits[n - 1])
+    {
+        --n;
+    }
+    *pn = n;
+    *pExp10 = exp10;
+    return true;
+}
+
+// FormatExactDouble's result via std::to_chars at the requested precision.
+// Returns the character count including the NUL, or 0 when std::to_chars
+// failed (the caller then falls back to FormatExactDouble).
+static int FormatExactDoubleFast(double dbl, NumberUtilities::FormatType ft, int nDigits, __out_ecount(cchDst) char16 *pchDst, int cchDst)
+{
+    const bool negative = dbl < 0;
+    if (negative)
+    {
+        dbl = -dbl;
+    }
+
+    char buf[kcchToCharsBuf];
+    char out[kcchToCharsBuf];
+    char digits[kcchToCharsDigits];
+    int len;
+
+    if (dbl == 0)
+    {
+        const bool exponential = (ft == NumberUtilities::FormatExponential);
+        const int fractionDigits = (ft == NumberUtilities::FormatPrecision) ? nDigits - 1 : nDigits;
+        len = RenderExactZero(out, negative, exponential, fractionDigits);
+    }
+    else if (ft == NumberUtilities::FormatFixed)
+    {
+        if (!FExactDecimalTie(dbl, -nDigits))
+        {
+            // Correctly rounded, which for a non-tie is the ECMAScript result.
+            std::to_chars_result res = std::to_chars(buf, buf + sizeof(buf), dbl, std::chars_format::fixed, nDigits);
+            if (res.ec != std::errc() || res.ptr == buf)
+            {
+                return 0;
+            }
+            len = (int)(res.ptr - buf);
+            if (len + 1 + (negative ? 1 : 0) > (int)sizeof(out))
+            {
+                return 0;
+            }
+            if (negative)
+            {
+                out[0] = '-';
+                js_memcpy_s(out + 1, sizeof(out) - 1, buf, len);
+                ++len;
+            }
+            else
+            {
+                js_memcpy_s(out, sizeof(out), buf, len);
+            }
+            out[len] = '\0';
+        }
+        else
+        {
+            // Tie: one more fractional digit exposes the exact expansion.
+            std::to_chars_result res = std::to_chars(buf, buf + sizeof(buf), dbl, std::chars_format::fixed, nDigits + 1);
+            if (res.ec != std::errc())
+            {
+                return 0;
+            }
+            int n = 0;
+            int exp10 = 0;
+            if (!FParseToCharsFixed(buf, res.ptr, digits, _countof(digits), &n, &exp10))
+            {
+                return 0;
+            }
+            const int keep = exp10 + nDigits;
+            if (keep < 0)
+            {
+                len = RenderExactZero(out, negative, false, nDigits);
+            }
+            else if (keep == 0)
+            {
+                // A tie has digits[0] == '5', but mirror the legacy branches.
+                if (digits[0] < '5')
+                {
+                    len = RenderExactZero(out, negative, false, nDigits);
+                }
+                else if (nDigits == 0)
+                {
+                    len = 0;
+                    if (negative)
+                    {
+                        out[len++] = '-';
+                    }
+                    out[len++] = '1';
+                    out[len] = '\0';
+                }
+                else
+                {
+                    len = 0;
+                    if (negative)
+                    {
+                        out[len++] = '-';
+                    }
+                    out[len++] = '0';
+                    out[len++] = '.';
+                    for (int i = 0; i < nDigits - 1; ++i)
+                    {
+                        out[len++] = '0';
+                    }
+                    out[len++] = '1';
+                    out[len] = '\0';
+                }
+            }
+            else
+            {
+                n = RoundExactDigits(digits, n, keep, &exp10);
+                len = RenderExactFixed(out, digits, n, exp10, nDigits, negative);
+            }
+        }
+    }
+    else
+    {
+        const int keep = (ft == NumberUtilities::FormatExponential) ? nDigits + 1 : nDigits;
+        std::to_chars_result res = std::to_chars(buf, buf + sizeof(buf), dbl, std::chars_format::scientific, keep - 1);
+        if (res.ec != std::errc())
+        {
+            return 0;
+        }
+        int n = 0;
+        int exp10 = 0;
+        if (!FParseToCharsScientific(buf, res.ptr, digits, _countof(digits), &n, &exp10) || n != keep)
+        {
+            return 0;
+        }
+        // exp10 is the exponent after rounding. A rounding carry can only flag
+        // a tie at a value that is exact at this precision (x * 2 * 10^(-p) is
+        // 5 * odd), so the exact redigitisation below is always carry-free.
+        if (FExactDecimalTie(dbl, exp10 - keep))
+        {
+            res = std::to_chars(buf, buf + sizeof(buf), dbl, std::chars_format::scientific, keep);
+            if (res.ec != std::errc())
+            {
+                return 0;
+            }
+            if (!FParseToCharsScientific(buf, res.ptr, digits, _countof(digits), &n, &exp10) || n != keep + 1)
+            {
+                return 0;
+            }
+            n = RoundExactDigits(digits, n, keep, &exp10);
+        }
+
+        if (ft == NumberUtilities::FormatExponential)
+        {
+            len = RenderExactExponential(out, digits, n, exp10, nDigits, negative);
+        }
+        else
+        {
+            Assert(ft == NumberUtilities::FormatPrecision);
+            const int exp = exp10 - 1;
+            if (exp < -6 || exp >= nDigits)
+            {
+                len = RenderExactExponential(out, digits, n, exp10, nDigits - 1, negative);
+            }
+            else
+            {
+                len = RenderExactFixed(out, digits, n, exp10, nDigits - exp10, negative);
+            }
+        }
+    }
+
+    Assert(len > 0 && len + 1 <= (int)sizeof(out));
+    if (cchDst >= len + 1)
+    {
+        for (int i = 0; i <= len; ++i)
+        {
+            pchDst[i] = (char16)out[i];
+        }
+    }
+    return len + 1;
+}
+
+// Shortest round-trip digits from std::to_chars, in the FDblToRgbFast form
+// ([prgb, *ppbLim) holds the digits and value == 0.d1d2...dn * 10^*pwExp10).
+static bool FShortestDigitsToChars(double dbl, _Out_writes_(kcbMaxRgb) byte *prgb, int *pwExp10, byte **ppbLim)
+{
+    char buf[64];
+    char digits[kcbMaxRgb + 1];
+    int n = 0;
+    int exp10 = 0;
+    std::to_chars_result res = std::to_chars(buf, buf + sizeof(buf), dbl, std::chars_format::scientific);
+    if (res.ec != std::errc())
+    {
+        return false;
+    }
+    if (!FParseToCharsScientific(buf, res.ptr, digits, _countof(digits), &n, &exp10) || n > kcbMaxRgb)
+    {
+        return false;
+    }
+    for (int i = 0; i < n; ++i)
+    {
+        prgb[i] = (byte)(digits[i] - '0');
+    }
+    *pwExp10 = exp10;
+    *ppbLim = prgb + n;
+    return true;
+}
+
+#ifdef ENABLE_DEBUG_CONFIG_OPTIONS
+// -VerifyNumberToString check for the shortest digits, run after
+// FShortestDigitsToChars produced (rgbFast, pbLimFast, wExp10Fast).
+//
+// The two generators legitimately differ: both strings are shortest and round
+// trip, but the legacy one is not always the candidate closest to the value
+// that ES2021 Number::toString requires (it picks the farther one in about 14%
+// of cases, up or down, and the odd one on every exact tie; V8, JavaScriptCore
+// and Python print the closer, and on a tie the even, candidate).
+// Fails fast unless the std::to_chars digits round trip, are no longer than
+// the legacy digits, and, when the two differ, are the closer candidate (or
+// the even one on an exact tie).
+static void VerifyShortestDigits(double dbl, const byte *rgbFast, const byte *pbLimFast, int wExp10Fast,
+                                 const byte *rgbLegacy, const byte *pbLimLegacy, int wExp10Legacy)
+{
+    char16 rgch[kcbMaxRgb + 32];
+    int n = FormatDigits(const_cast<byte *>(rgbFast), const_cast<byte *>(pbLimFast), wExp10Fast, rgch, _countof(rgch));
+    const char16 *pchEnd = nullptr;
+    LikelyNumberType likelyInt = LikelyNumberType::Int;
+    double dblT = Js::NumberUtilities::StrToDbl<char16>(rgch, &pchEnd, likelyInt);
+    AssertOrFailFast(n > 0 && 0 == *pchEnd && dblT == dbl);
+
+    const int cFast = (int)(pbLimFast - rgbFast);
+    const int cLegacy = (int)(pbLimLegacy - rgbLegacy);
+    AssertOrFailFast(cFast <= cLegacy);
+    if (cFast != cLegacy || 0 == memcmp(rgbFast, rgbLegacy, cFast))
+    {
+        return;
+    }
+    AssertOrFailFast(wExp10Fast == wExp10Legacy);
+    AssertOrFailFast(cFast <= 17);
+    if (cFast > 17)
+    {
+        return;
+    }
+
+    // Exact digits of dbl: dbl == 0.xd * 10^wExp10.
+    char digits[kcchExactSigDigits + 1];
+    int nExact = 0;
+    int exp10 = 0;
+    AssertOrFailFast(GetExactSignificantDigits(dbl, digits, &nExact, &exp10) && exp10 == wExp10Fast);
+
+    // The midpoint of the two candidates 0.rgbLo and 0.rgbHi (same length and
+    // exponent) is 0.rgbMid with Md == (DL + DH) * 5, exactly one digit longer.
+    const bool fFastIsLo = memcmp(rgbFast, rgbLegacy, cFast) < 0;
+    const byte *rgbLo = fFastIsLo ? rgbFast : rgbLegacy;
+    const byte *rgbHi = fFastIsLo ? rgbLegacy : rgbFast;
+    uint64 dl = 0;
+    uint64 dh = 0;
+    for (int i = 0; i < cFast; ++i)
+    {
+        dl = dl * 10 + rgbLo[i];
+        dh = dh * 10 + rgbHi[i];
+    }
+    uint64 mq = (dl + dh) * 5;
+    byte rgbMid[kcbMaxRgb + 2];
+    for (int i = cFast; i >= 0; --i)
+    {
+        rgbMid[i] = (byte)(mq % 10);
+        mq /= 10;
+    }
+    Assert(0 == mq);
+
+    // dbl is closer to rgbLo iff 0.xd < 0.rgbMid.
+    int cmp = 0;
+    for (int i = 0; i <= cFast; ++i)
+    {
+        const int xd = (i < nExact) ? (digits[i] - '0') : 0;
+        if (xd != rgbMid[i])
+        {
+            cmp = (xd < rgbMid[i]) ? -1 : 1;
+            break;
+        }
+    }
+    if (0 == cmp)
+    {
+        for (int i = cFast + 1; i < nExact; ++i)
+        {
+            if ('0' != digits[i])
+            {
+                cmp = 1;
+                break;
+            }
+        }
+    }
+    if (cmp < 0)
+    {
+        AssertOrFailFast(fFastIsLo);
+    }
+    else if (cmp > 0)
+    {
+        AssertOrFailFast(!fFastIsLo);
+    }
+    else
+    {
+        // ES2021: of two equally close candidates pick the even one.
+        AssertOrFailFast(0 == (rgbFast[cFast - 1] & 1));
+    }
+}
+#endif // ENABLE_DEBUG_CONFIG_OPTIONS
 #endif // NUMBERUTILS_EXACT_FORMATTING
 
 /*
@@ -1857,7 +2358,50 @@ static int FormatExactDouble(double dbl, NumberUtilities::FormatType ft, int nDi
 * is less than this number, no data is written to the buffer 'pchDst'.
 */
 
+// FDblToStr's body, shared by the legacy front end and the std::to_chars front
+// end (fUseToChars). Any std::to_chars failure falls through to the legacy
+// generator inside the same instantiation.
+template <bool fUseToChars>
+static int FDblToStrImpl(double dbl, Js::NumberUtilities::FormatType ft, int nDigits, __out_ecount(cchDst) char16 *pchDst, int cchDst);
+
+// FNonZeroFiniteDblToStr's body, shared by the legacy front end and the
+// std::to_chars front end (fUseToChars selects the shortest-digit generator).
+template <bool fUseToChars>
+static BOOL FNonZeroFiniteDblToStrImpl(double dbl, __out_ecount(cchDst) OLECHAR *pchDst, int cchDst);
+
 int Js::NumberUtilities::FDblToStr(double dbl, Js::NumberUtilities::FormatType ft, int nDigits, __out_ecount(cchDst) char16 *pchDst, int cchDst)
+{
+#if NUMBERUTILS_EXACT_FORMATTING
+#ifdef ENABLE_DEBUG_CONFIG_OPTIONS
+    if (CONFIG_FLAG(VerifyNumberToString) && nDigits >= 0)
+    {
+        // Requested-digit formats: the two formatters must agree exactly.
+        char16 rgchFast[kcchToCharsBuf];
+        char16 rgchLegacy[kcchToCharsBuf];
+        int nFast = FDblToStrImpl<true>(dbl, ft, nDigits, rgchFast, _countof(rgchFast));
+        int nLegacy = FDblToStrImpl<false>(dbl, ft, nDigits, rgchLegacy, _countof(rgchLegacy));
+        AssertOrFailFast(nFast == nLegacy && (nFast <= 0 || 0 == wcscmp(rgchFast, rgchLegacy)));
+        if (nLegacy > 0 && cchDst >= nLegacy)
+        {
+            js_memcpy_s(pchDst, cchDst * sizeof(char16), rgchLegacy, nLegacy * sizeof(char16));
+        }
+        return nLegacy;
+    }
+    if (CONFIG_FLAG(LegacyNumberToString))
+    {
+        return FDblToStrImpl<false>(dbl, ft, nDigits, pchDst, cchDst);
+    }
+#endif
+    return FDblToStrImpl<true>(dbl, ft, nDigits, pchDst, cchDst);
+#endif
+    return FDblToStrImpl<false>(dbl, ft, nDigits, pchDst, cchDst);
+}
+
+// FDblToStr's body, shared by the legacy front end and the std::to_chars front
+// end (fUseToChars). Any std::to_chars failure falls through to the legacy
+// generator inside the same instantiation.
+template <bool fUseToChars>
+static int FDblToStrImpl(double dbl, Js::NumberUtilities::FormatType ft, int nDigits, __out_ecount(cchDst) char16 *pchDst, int cchDst)
 {
     int n = 0; // the no. of chars in the result.
     int wExp10 = 0;
@@ -1896,13 +2440,15 @@ int Js::NumberUtilities::FDblToStr(double dbl, Js::NumberUtilities::FormatType f
     // fast path can return fewer), so they misround at any digit count when
     // the value sits near a boundary: 1.2345e27.toPrecision(4) rounded up,
     // 0.1.toExponential(16) lost a digit, and 5e-324.toExponential(1) read
-    // "5.0e-324". Exact formatting is ~181 ns/call for the 767-digit
-    // expansion, which is small relative to the builtin call overhead. The
-    // shortest -1 forms (toExponential() and toLocaleString's fixed form)
-    // stay on the legacy path.
+    // "5.0e-324". The shortest -1 forms (toExponential() and toLocaleString's
+    // fixed form) stay on the legacy path.
     if (nDigits >= 0)
     {
-        int nExact = FormatExactDouble(dbl, ft, nDigits, pchDst, cchDst);
+        int nExact = fUseToChars ? FormatExactDoubleFast(dbl, ft, nDigits, pchDst, cchDst) : 0;
+        if (0 == nExact)
+        {
+            nExact = FormatExactDouble(dbl, ft, nDigits, pchDst, cchDst);
+        }
         if (nExact > 0)
         {
             return nExact;
@@ -1929,8 +2475,29 @@ int Js::NumberUtilities::FDblToStr(double dbl, Js::NumberUtilities::FormatType f
             Js::NumberUtilities::LuHiDbl(dbl) &= 0x7FFFFFFF;
         }
 
+        BOOL fHaveDigits = FALSE;
+#if NUMBERUTILS_EXACT_FORMATTING
+        // The shortest forms (nDigits < 0) take the std::to_chars digits.
+        if (fUseToChars && nDigits < 0)
+        {
+            fHaveDigits = FShortestDigitsToChars(dbl, rgb, &wExp10, &pbLim);
+#ifdef ENABLE_DEBUG_CONFIG_OPTIONS
+            if (fHaveDigits && CONFIG_FLAG(VerifyNumberToString))
+            {
+                byte rgbLegacy[kcbMaxRgb];
+                int wExp10Legacy = 0;
+                byte *pbLimLegacy = nullptr;
+                if (FDblToRgbFast(dbl, rgbLegacy, &wExp10Legacy, &pbLimLegacy) ||
+                    FDblToRgbPrecise(dbl, rgbLegacy, &wExp10Legacy, &pbLimLegacy))
+                {
+                    VerifyShortestDigits(dbl, rgb, pbLim, wExp10, rgbLegacy, pbLimLegacy, wExp10Legacy);
+                }
+            }
+#endif
+        }
+#endif
         // in case we restrict the number of digits, do not push for a higher bound
-        if (!FDblToRgbFast(dbl, rgb, &wExp10, &pbLim, nDigits) &&
+        if (!fHaveDigits && !FDblToRgbFast(dbl, rgb, &wExp10, &pbLim, nDigits) &&
             !FDblToRgbPrecise(dbl, rgb, &wExp10, &pbLim, nDigits))
         {
             AssertMsg(FALSE, "Failure in FDblToRgbPrecise");
@@ -2029,6 +2596,23 @@ BOOL Js::NumberUtilities::FDblToStr(double dbl, __out_ecount(cchDst) char16 *pch
 
 BOOL Js::NumberUtilities::FNonZeroFiniteDblToStr(double dbl, __out_ecount(cchDst) OLECHAR *pchDst, int cchDst)
 {
+#if NUMBERUTILS_EXACT_FORMATTING
+#ifdef ENABLE_DEBUG_CONFIG_OPTIONS
+    if (CONFIG_FLAG(LegacyNumberToString))
+    {
+        return FNonZeroFiniteDblToStrImpl<false>(dbl, pchDst, cchDst);
+    }
+    return FNonZeroFiniteDblToStrImpl<true>(dbl, pchDst, cchDst);
+#endif
+#endif
+    return FNonZeroFiniteDblToStrImpl<false>(dbl, pchDst, cchDst);
+}
+
+// FNonZeroFiniteDblToStr's body, shared by the legacy front end and the
+// std::to_chars front end (fUseToChars selects the shortest-digit generator).
+template <bool fUseToChars>
+static BOOL FNonZeroFiniteDblToStrImpl(double dbl, __out_ecount(cchDst) OLECHAR *pchDst, int cchDst)
+{
     int wExp10;
     byte rgb[kcbMaxRgb];
     byte *pbLim;
@@ -2055,7 +2639,7 @@ BOOL Js::NumberUtilities::FNonZeroFiniteDblToStr(double dbl, __out_ecount(cchDst
         if (FormatDigits(rgb, pbLim, wExp10, pchDst, cchDst))
         {
             LikelyNumberType likelyInt = LikelyNumberType::Int;
-            dblT = StrToDbl<char16>(pchDst, &pch, likelyInt);
+            dblT = Js::NumberUtilities::StrToDbl<char16>(pchDst, &pch, likelyInt);
             Assert(0 == *pch);
             Assert(dblT == dbl);
         }
@@ -2066,7 +2650,27 @@ BOOL Js::NumberUtilities::FNonZeroFiniteDblToStr(double dbl, __out_ecount(cchDst
         AssertMsg(FALSE, "Failure in FDblToRgbPrecise");
 #endif //DBG
 
-    if (!FDblToRgbFast(dbl, rgb, &wExp10, &pbLim) &&
+    BOOL fHaveDigits = FALSE;
+#if NUMBERUTILS_EXACT_FORMATTING
+    if (fUseToChars)
+    {
+        fHaveDigits = FShortestDigitsToChars(dbl, rgb, &wExp10, &pbLim);
+#ifdef ENABLE_DEBUG_CONFIG_OPTIONS
+        if (fHaveDigits && CONFIG_FLAG(VerifyNumberToString))
+        {
+            byte rgbLegacy[kcbMaxRgb];
+            int wExp10Legacy = 0;
+            byte *pbLimLegacy = nullptr;
+            if (FDblToRgbFast(dbl, rgbLegacy, &wExp10Legacy, &pbLimLegacy) ||
+                FDblToRgbPrecise(dbl, rgbLegacy, &wExp10Legacy, &pbLimLegacy))
+            {
+                VerifyShortestDigits(dbl, rgb, pbLim, wExp10, rgbLegacy, pbLimLegacy, wExp10Legacy);
+            }
+        }
+#endif
+    }
+#endif
+    if (!fHaveDigits && !FDblToRgbFast(dbl, rgb, &wExp10, &pbLim) &&
         !FDblToRgbPrecise(dbl, rgb, &wExp10, &pbLim))
     {
         AssertMsg(FALSE, "Failure in FDblToRgbPrecise");
@@ -2081,7 +2685,7 @@ BOOL Js::NumberUtilities::FNonZeroFiniteDblToStr(double dbl, __out_ecount(cchDst
 
 #if DBG
     LikelyNumberType likelyInt = LikelyNumberType::Int;
-    dblT = StrToDbl<char16>(pchDst, &pch, likelyInt);
+    dblT = Js::NumberUtilities::StrToDbl<char16>(pchDst, &pch, likelyInt);
     Assert(0 == *pch);
     Assert(dblT == dbl);
 #endif //DBG
