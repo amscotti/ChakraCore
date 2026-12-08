@@ -21,6 +21,107 @@ real bug in an earlier version of change 2 (section "What the checks caught"),
 and the final A/B measurement caught a performance regression in an earlier
 version of change 3. Both were fixed before anything was recorded as a result.
 
+This file is written for a reviewer (human or agent) who was not present:
+the **work log** below is the chronological record of what was done and what
+it produced, the **review guide** says what to scrutinize and how to
+re-run every claim, and each change section carries its before/after numbers.
+
+## Work log (chronological)
+
+| # | Step | Outcome | Where |
+|---|---|---|---|
+| 1 | Created branch `modernize/performance-updates` from `modernize/baseline` `989480b1a`; built `jit -Dwasm=true`; froze the binary for A/B | baseline `ch` `badcfe5a93c7...`, dylib `73a6585b03c85...` in `out/perf-baseline/jit/` | Host section |
+| 2 | Mapped hot runtime code and its test coverage (string/number conversion, JSON, arrays, strings, typed arrays, RegExp, Zig codecs, gate membership) | input to candidate selection | -- |
+| 3 | Wrote micro-benchmarks for the native runtime paths and an interleaved A/B runner | `tools/bench/micro/*.js`, `tools/bench/ab.py` | New tooling |
+| 4 | Baseline numbers: full 4-suite receipt (64/64) + micro-benchmarks | receipts in `tools/bench/results/perf-updates-*` | Baseline numbers |
+| 5 | Calibrated the harness | a checksum walking a large string cost more than the code under test (`toLowerCase` 2.1 ms was the harness; engine 0.076 ms). All checksums became O(n/997) samples | Method |
+| 6 | Profiled outliers with `sample` | exceptions = macOS unwinder (F1); `toFixed` = 79% self time in `FDblToStr`; `String(x)` = legacy digit generator; `slice` = per-element boxing; `join` = one string per element | Findings, Changes |
+| 7 | Probed `std::to_chars` cost standalone: 25 ns shortest, 44 ns fixed(2), 141 ns at 767 digits | sized change 1 before writing engine code | -- |
+| 8 | Compared the legacy shortest generator with `to_chars` on 2,000,000 random doubles; cross-checked with Python `fractions`, Python `repr`, Node 22.22.3 and Node 26.5.0 | legacy not ES2021 (F2); decision: adopt the conformant output, keep the legacy generator behind a flag and verify in process | Findings F2 |
+| 9 | Implemented change 1 (`FormatExactDoubleFast`, `FShortestDigitsToChars`, `FExactDecimalTie`, `-VerifyNumberToString`, `-LegacyNumberToString`) | requested-digit formats bit-identical to legacy; shortest strings = ES2021 | Change 1 |
+| 10 | Wrote `test/Number/number-tostring-verify.js`; hand-written expectations were first checked against V8 (which corrected 10 of them) and exact arithmetic | pinned cases + corpus hash identical in Node and ChakraCore | Change 1 |
+| 11 | Ran the regression gates; 5 tests failed on `String(x)` output | all 5 were legacy non-conformance; verified each new string, then refreshed 5 baselines | Change 1 |
+| 12 | `check-wasm` failed 38 entries (AsmJs/wasm baselines printing doubles); 2 OOM tests also failed | 12 more baselines refreshed after whole-file "numbers only" verification; OOM tests fail identically on the baseline binary (F3) | Change 1, F3 |
+| 13 | Measured change 1 interleaved A/B | -22%..-84% on formatting; standard suites neutral | Change 1 |
+| 14 | Implemented change 2 (`slice` byte copy); gates green on all profiles | `slice` -94% | Change 2 |
+| 15 | Layout-noise investigation: two size-only probe builds and a perturbed real build in a temporary worktree | untouched ops move -7%..+10% between any two builds | Noise floor |
+| 16 | Full Test262 before/after | **caught a real bug**: overlap case of `slice`; fixed | What the checks caught |
+| 17 | Implemented change 3 (`join` flat path). First version crashed on a prototype getter (measuring pass consulted the prototype chain); fixed with own-element reads | -- | What the checks caught |
+| 18 | A/B measurement of change 3 | **caught a 2.2x regression** on string arrays; restricted to numbers | What the checks caught, Change 3 |
+| 19 | Final gates on three profiles, gcstress, full Test262, four sanitizer builds | all green; Test262 differences confined to the flaky `Atomics/waitAsync` family (distribution measured) | Gates |
+| 20 | Recorded everything, updated pins/docs, committed | `9df2903fb` | -- |
+| 21 | Round 2 started: cache removed at the owner's request (clean rebuild), next candidates measured | see "Round 2 log" | below |
+
+## Review guide
+
+**What to scrutinize, per change.**
+
+- *Change 1.* (a) The tie test `FExactDecimalTie`: `x * 2 * 10^(-p)` is an odd
+  integer iff `wExp2Adj + cTz + 1 - p == 0` and, for `p > 0`, `5^p` divides the
+  odd mantissa; convince yourself of this on `0.5.toFixed(0)`, `(1.25).toFixed(1)`,
+  `150.toPrecision(1)` (a tie at a positive scale), and a non-tie such as
+  `(2.675).toFixed(2)`. (b) The claim "legacy truncation + half-up == correctly
+  rounded nearest-even except on an exact tie"; the in-process
+  `-VerifyNumberToString` check asserts it on every call. (c) That the shortest
+  form is intentionally *not* checked for equality with legacy, only for
+  round trip, minimality and closeness (ES2021); the Node cross-checks are
+  the oracle for "closest". (d) The 17 baseline diffs: every changed line must
+  differ only in a number token.
+- *Change 2.* The fast path only runs when the species result has the source's
+  exact type id. Three cases: no overlap (`memmove_s`), destination below the
+  source or disjoint (same as the spec's forward loop), and destination above
+  and overlapping inside one buffer (the forward-loop result: the first
+  `destination - source` bytes repeat). Destinations that are immutable,
+  detached or out of bounds must receive nothing.
+- *Change 3.* Two passes over the same elements with no user code in between:
+  every read goes through `JoinFlatOwnItem`, which is the own element only
+  (`DirectGetItemAt`), never `DirectGetItemAtFull` (which consults the
+  prototype). Anything that is not a number, `undefined` or `null` returns
+  `nullptr` before the single allocation. The builder and the separator are
+  pinned (`ENTER_PINNED_SCOPE`) because boxing a float/typed-array element can
+  allocate during pass 2.
+
+**Re-run every claim (macOS ARM64, from the repository root).**
+
+```sh
+# Gates (pins live in tools/build/gate_counts.json)
+mise exec -- zig build check
+mise exec -- zig build -Dprofile=debug-static check
+mise exec -- zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress
+# Sanitizers
+mise exec -- zig build -Dsanitize=address check-sanitize
+mise exec -- zig build -Dsanitize=undefined check-sanitize
+mise exec -- zig build -Dprofile=jit -Dwasm=true -Dsanitize=address check-sanitize
+mise exec -- zig build -Dprofile=jit -Dwasm=true -Dsanitize=undefined check-sanitize
+# Focused tests for the three changes (any profile; add -VerifyNumberToString to the first)
+out/jit/bin/ch -VerifyNumberToString test/Number/number-tostring-verify.js
+out/jit/bin/ch test/Array/join-flat-fastpath.js
+out/jit/bin/ch -CollectGarbage -args summary gc -endargs test/Array/join-flat-fastpath.js
+# Test262 before/after on the affected suites (needs out/test262 prepared, see tools/test262/README.md)
+python3 tools/test262/run.py --binary $PWD/out/jit/bin/ch --output out/t262-check \
+  'test/built-ins/Number/**/*.js' 'test/built-ins/JSON/**/*.js' \
+  'test/built-ins/TypedArray/prototype/slice/**/*.js' \
+  'test/built-ins/Array/prototype/join/**/*.js' 'test/built-ins/TypedArray/prototype/join/**/*.js'
+# Measurements: build a reference binary, then interleave (A = reference, B = candidate)
+mise exec -- zig build -Dprofile=jit -Dwasm=true
+python3 tools/bench/ab.py --a out/perf-baseline/jit/ch --b out/jit/bin/ch --reps 5 \
+  tools/bench/micro/20_number.js tools/bench/micro/30_json.js
+python3 tools/bench/ab.py --a out/perf-baseline/jit/ch --b out/jit/bin/ch --reps 4 \
+  tools/bench/micro/60_misc.js tools/bench/micro/50_array.js tools/bench/micro/40_string.js
+python3 tools/bench/check_perf_smoke.py --binary-a out/perf-baseline/jit/ch --binary-b out/jit/bin/ch --iterations 9 --warmup 1
+python3 tools/bench/run.py --binary out/jit/bin/ch --tier jit --iterations 5 --timeout 120 -o after.json
+```
+
+`tools/bench/ab.py` prints one line per operation (`B/A` below 1 = candidate
+faster) and `cs=MISMATCH` when the two binaries printed different checksums;
+that is expected only for the number-formatting operations whose output
+changed on purpose (ES2021).
+
+**Reading the numbers.** All percentages are interleaved medians on one host.
+The layout band (Noise floor) is about -8%..+5% for untouched code; single
+SunSpider/Kraken tests move 1-3% run to run; `Atomics/waitAsync` Test262
+scenarios are wall-clock flaky.
+
 ## Host, toolchain and provenance
 
 | Field | Value |
@@ -404,3 +505,15 @@ Reading:
 | `Array.from(array)` / `TypedArray.from(array)` | about 114 ns per element: generic iterator protocol, one iterator-result allocation per element | a fast path needs identity checks on `%Array.prototype.values%`, its prototype and `next`, plus hole handling; iterator semantics deserve their own slice and Test262 pass |
 | `Array.prototype.filter` / `reduce` on native arrays | `HasItem` + `GetItem` per element, no native fast path | same shape as above |
 | `toLowerCase`/`toUpperCase` | 0.38 ns/char on ASCII (fast path works) | none needed; the 2 ms reading was the harness |
+
+## Round 2 log (next candidates)
+
+Round 1 is commit `9df2903fb`. For round 2 the reference binary ("A") is
+round 1 frozen in `out/perf-final/jit/` (dylib `9a9ba58197a9bde7...`), so
+each new measurement isolates the new change from round 1. The full-corpus
+Test262 results of that binary (`out/test262-perfup-after`) are the "before"
+for the next comparison. Notes are appended here as each candidate is worked.
+
+| # | Step | Outcome |
+|---|---|---|
+| 1 | Owner asked to remove the build cache to free disk space (`.zig-cache` was 726 GiB on a 99% full volume) | removed; every later build is a clean build, which doubles as a clean-tree build check of `9df2903fb` |

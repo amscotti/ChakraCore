@@ -9,7 +9,7 @@ Runs each benchmark file alternately on binary A and binary B (--reps times
 each, same host), parses the `OP <name> <ms> <checksum>` lines every file
 prints, compares per-operation medians and checks that every checksum is
 identical on both binaries. A checksum mismatch is expected only when an
-intended output change is being measured (see doc/perf-updates.md).
+intended output change is being measured (see doc/performance-updates.md).
 
 Usage:
   python3 tools/bench/ab.py --a out/baseline/ch --b out/jit/bin/ch \

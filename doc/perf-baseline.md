@@ -349,7 +349,7 @@ python3 tools/bench/test_bench_tools.py
 
 Branch cut from `modernize/baseline` `989480b1a` on the same host (Apple M1 Max,
 macOS 26.6, `mise exec -- zig build -Dprofile=jit -Dwasm=true`). The full
-record is [perf-updates.md](perf-updates.md); this addendum only lists the
+record is [performance-updates.md](performance-updates.md); this addendum only lists the
 receipts so the numbers below stay discoverable from this file.
 
 | Receipt | Binary | File |

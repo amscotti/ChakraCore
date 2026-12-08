@@ -21,4 +21,4 @@ code under test.
 | `50_array.js` | `Array.prototype` builtins |
 | `60_misc.js` | typed arrays, `Map`/`Set`, `RegExp`, objects, exceptions, calls |
 
-Receipts and the investigation record: [doc/perf-updates.md](../../doc/perf-updates.md).
+Receipts and the investigation record: [doc/performance-updates.md](../../doc/performance-updates.md).
