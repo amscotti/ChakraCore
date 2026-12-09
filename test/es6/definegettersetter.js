@@ -289,9 +289,9 @@ var tests = {
             WScript.Echo(o.__lookupGetter__("geta"));
 
             assert.isTrue(o.__lookupGetter__("geta") === undefined, "accessor property on o shadows accessor property on prototype but it is set-only so looking up a getter should return undefined");
-            assert.isTrue(o.__lookupGetter__("getb") === getfn, "data property on o shadows accessor property on prototype but __lookupGetter__ looks for the first accessor property, skipping all others, so should return getfn");
+            assert.isTrue(o.__lookupGetter__("getb") === undefined, "data property on o shadows the accessor property on the prototype: the first own property ends the lookup, so the getter is undefined");
             assert.isTrue(o.__lookupSetter__("seta") === undefined, "accessor property on o shadows accessor property on prototype but it is get-only so looking up a setter should return undefined");
-            assert.isTrue(o.__lookupSetter__("setb") === setfn, "data property on o shadows accessor property on prototype but __lookupGetter__ looks for the first accessor property, skipping all others, so should return setfn");
+            assert.isTrue(o.__lookupSetter__("setb") === undefined, "data property on o shadows the accessor property on the prototype: the first own property ends the lookup, so the setter is undefined");
         }
     },
     test14: {

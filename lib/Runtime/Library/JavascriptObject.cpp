@@ -1741,6 +1741,38 @@ Var JavascriptObject::EntryDefineSetter(RecyclableObject* function, CallInfo cal
     return obj->GetLibrary()->GetUndefined();
 }
 
+    // B.2.2.2 / B.2.2.3 Object.prototype.__lookupGetter__ / __lookupSetter__:
+    // walk the prototype chain; the first own property ends the search, and
+    // only an accessor property yields a function (its [[Get]] or [[Set]],
+    // which may be undefined).
+    static Var LookupAccessor(RecyclableObject* obj, PropertyId propertyId, bool lookupGetter, ScriptContext* scriptContext)
+    {
+        RecyclableObject* object = obj;
+        while (!JavascriptOperators::IsNull(object))
+        {
+            PropertyDescriptor propertyDescriptor;
+            if (JavascriptOperators::GetOwnPropertyDescriptor(object, propertyId, scriptContext, &propertyDescriptor))
+            {
+                if (propertyDescriptor.IsAccessorDescriptor())
+                {
+                    // An accessor slot with no function holds the library's placeholder.
+                    Var accessor = lookupGetter ? propertyDescriptor.GetGetter() : propertyDescriptor.GetSetter();
+                    return accessor == nullptr || JavascriptOperators::IsUndefinedAccessor(accessor, scriptContext)
+                        ? scriptContext->GetLibrary()->GetUndefined()
+                        : accessor;
+                }
+                // A data property shadows any accessor further up the chain.
+                break;
+            }
+            if (object->SkipsPrototype())
+            {
+                break;
+            }
+            object = JavascriptOperators::GetPrototype(object);
+        }
+        return scriptContext->GetLibrary()->GetUndefined();
+    }
+
 // args[1] property name.
 Var JavascriptObject::EntryLookupGetter(RecyclableObject* function, CallInfo callInfo, ...)
 {
@@ -1761,17 +1793,7 @@ Var JavascriptObject::EntryLookupGetter(RecyclableObject* function, CallInfo cal
     const PropertyRecord* propertyRecord;
     JavascriptConversion::ToPropertyKey(propertyKey, scriptContext, &propertyRecord, nullptr);
 
-    Var getter = nullptr;
-    Var unused = nullptr;
-    if (JavascriptOperators::GetAccessors(obj, propertyRecord->GetPropertyId(), scriptContext, &getter, &unused))
-    {
-        if (getter != nullptr)
-        {
-            return getter;
-        }
-    }
-
-    return obj->GetLibrary()->GetUndefined();
+    return LookupAccessor(obj, propertyRecord->GetPropertyId(), true, scriptContext);
 }
 
 // args[1] property name.
@@ -1794,17 +1816,7 @@ Var JavascriptObject::EntryLookupSetter(RecyclableObject* function, CallInfo cal
     const PropertyRecord* propertyRecord;
     JavascriptConversion::ToPropertyKey(propertyKey, scriptContext, &propertyRecord, nullptr);
 
-    Var unused = nullptr;
-    Var setter = nullptr;
-    if (JavascriptOperators::GetAccessors(obj, propertyRecord->GetPropertyId(), scriptContext, &unused, &setter))
-    {
-        if (setter != nullptr)
-        {
-            return setter;
-        }
-    }
-
-    return obj->GetLibrary()->GetUndefined();
+    return LookupAccessor(obj, propertyRecord->GetPropertyId(), false, scriptContext);
 }
 
 Var JavascriptObject::EntryIs(RecyclableObject* function, CallInfo callInfo, ...)

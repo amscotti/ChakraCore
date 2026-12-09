@@ -934,3 +934,64 @@ build, frozen in `out/perf-conformance/jit/` (same `ch`, dylib
 `916e103cbfcb77b8e...`); its full Test262 results (`out/test262-conformance-full`,
 `92,179 / 962 / 902 skipped`) are the "before" for the next comparison. It
 supersedes the handover paragraph above, which named `out/perf-round2/jit/`.
+
+## Out-of-spec behaviour: triage and fixes
+
+**Mandate.** After the typed-array `length` fix the owner instructed: continue
+the performance work, and fix anything found to be out of specification as
+its own individual commit, with a note here. Each fix has its own subsection
+below with what the specification requires, the change, and its verification.
+
+**Triage of the full Test262 run of `5ef680c63`** (962 failing scenarios of
+93,141; `out/test262-conformance-full`), by family. This is the list the fixes
+are worked from; "status" is updated as each is resolved.
+
+| Family | Scenarios | Classification | Status |
+|---|---:|---|---|
+| `language` (source-phase imports, import-defer, decorators, unicode property escapes, tail calls, top-level await, ...) | 523 | unimplemented features or feature-level gaps | not attempted; each is a project of its own |
+| `ShadowRealm`, `AbstractModuleSource` | 132 | not defined: unimplemented features | not attempted |
+| `RegExp` unicode property escapes, `annexB` legacy regexp | 173 | feature-level gaps | not attempted |
+| `Error` stack accessor (`error-stack-accessor`) | 70 | feature-level gap (accessor `stack`) | not attempted |
+| `Atomics/waitAsync` no-spurious-wakeup, timeouts | ~14 | wall-clock flaky (measured: 10-12 of 202 fail on any binary) | not a bug |
+| `Symbol.prototype.description` | 5 | spec bug: `Symbol().description` is `""`, must be `undefined` | see below |
+| `Object.prototype.__lookupGetter__` / `__lookupSetter__` | 8 | spec bug: walks past an own data property to a prototype accessor | **fixed, C1** |
+| `Proxy` | 16 | spec bugs: a revoked proxy is rejected as `new Proxy` target/handler (6); null or missing trap with a proxy as target (10) | see below |
+| `Object.preventExtensions` with a proxy trap returning false | 2 | spec bug: must throw `TypeError` | see below |
+| TypedArray `[[Set]]` with an invalid canonical numeric index | 4 | spec bug: creates the property on a receiver in the prototype chain | see below |
+| `ThrowTypeError` identity for unmapped `arguments` | 1 | spec bug: `callee` accessor is not the realm's `[[ThrowTypeError]]` function | see below |
+| `ArrayIteratorPrototype.next` on an object without own iterator slots | 2 | to classify against the specification text | see below |
+| `String.prototype.search` with a searcher whose `@@search` is undefined | 2 | spec bug: the builtin receives the wrapper, not the string | see below |
+| `SharedArrayBuffer` from another realm's constructor | 2 | to classify | see below |
+| `Symbol.prototype[Symbol.toPrimitive]` on a wrapper | 2 | to classify | see below |
+| `Atomics/notify/undefined-index-defaults-to-zero.js` | 1 | host killed after timeout: to investigate (hang?) | see below |
+| `TypedArray/prototype/sort/sort-tonumber.js`, `ArrayBuffer/prototype/immutable/return-immutable.js` | 2 each | `WScript.SerializeObject failed`: harness detach helper or engine, to classify | see below |
+| `ThrowTypeError/unique-per-realm-non-simple.js` (negative-phase record) | 1 | harness classification of the same test as above | n/a |
+
+Method note: for each fix the required behaviour is taken from the Test262
+file's own quotation of the specification (its `info` block) and checked
+against V8; the ECMA-262 prose itself was not opened.
+
+### C1. `__lookupGetter__` / `__lookupSetter__` stop at the first own property
+
+- **Required** (Test262 `Object/prototype/__lookupGetter__/lookup-own-data.js`,
+  `lookup-proto-data.js` and the `__lookupSetter__` twins, quoting the
+  specification: "Repeat: a. Let desc be ? O.[[GetOwnProperty]](key). b. If
+  desc is not undefined, then i. If IsAccessorDescriptor(desc) is true,
+  return desc.[[Get]]. ii. Return undefined."). V8 agrees.
+- **Was:** both entry points used `JavascriptOperators::GetAccessors`, which
+  walks the whole chain for the first *accessor* and skips data properties, so
+  a data property shadowing a prototype accessor did not end the search.
+- **Change** (`lib/Runtime/Library/JavascriptObject.cpp`): one helper,
+  `LookupAccessor`, shared by both entry points. Per level it makes exactly
+  one `[[GetOwnProperty]]` call, as the specification does; combining the
+  accessor lookup with a separate own-property check would have called a
+  Proxy's `getOwnPropertyDescriptor` trap twice. An accessor yields its
+  getter or setter (possibly `undefined`); a data property ends the search.
+- **In-tree:** `test/es6/definegettersetter.js` asserted the old behaviour in
+  two places ("looks for the first accessor property, skipping all others");
+  both now assert `undefined`. Its baseline did not change.
+- **Verification:** Test262 `__lookupGetter__` / `__lookupSetter__` trees
+  `56 / 8` -> `64 / 0`, exactly those eight scenarios and none the other
+  way; in-tree `es6` suite `241/0` and `226/0` (default variants) on the jit
+  build. Full gates and the full Test262 join for this batch follow under
+  "Batch C gates".
