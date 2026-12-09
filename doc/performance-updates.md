@@ -1161,10 +1161,16 @@ test.
   `transferToImmutable()` has already detached, and it fails instead of
   being a no-op. Both are limitations of the test host.
 - **`Proxy/deleteProperty/trap-is-null-target-is-proxy.js`** (2 scenarios, the
-  last `Proxy` failures): with a null `deleteProperty` trap and a proxy as
-  target, deletion must report the target's result (false for
-  non-configurable properties, and a strict-mode `TypeError` then). Still
-  open.
+  last `Proxy` failures). Diagnosed to a more basic bug with no proxy
+  involved: deleting an index below the length of a String exotic object must
+  return `false` (those properties are non-configurable) and throw a
+  `TypeError` in strict mode; this engine returned `true` for
+  `delete s[0]`, `Reflect.deleteProperty(s, 0)` and `Reflect.deleteProperty(s, "0")`
+  alike, while `Object.getOwnPropertyDescriptor(s, "0")` already reports
+  `configurable: false`. `JavascriptStringObject` overrides both `DeleteProperty`
+  forms but only for `length`, has no `DeleteItem` override, and the base
+  reports success when no item is stored. The proxy tests merely forward to
+  it. Designed, not yet applied.
 
 ### Batch D gates, part 1 (head `cdbdd963e`: the `ProxyInProxy` correction and C5)
 
@@ -1208,3 +1214,16 @@ test.
   `notify(i32a, undefined, 1)` and `notify(i32a, 0, 1)` each wake one,
   `notify(i32a)` returns 0. In-tree `es7` and `es6` suites: see the batch D
   gates below.
+
+### Batch D gates, part 2 (head `84a6555f2`: C5, C6 and the two test corrections)
+
+| Gate | Result |
+|---|---|
+| `zig build check` (`test`) | exit 0: regression `2145/0` |
+| `zig build -Dprofile=debug-static check` | exit 0: regression `2197/0` |
+| `zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress` | exit 0: fulljit `968/0`, `check-wasm` `407/407`, `check-wasm-jit` `280/407`, `check-gcstress` PASS, metadata PASS, feature suites `28/28` |
+| `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: `37/37`, `37/37`, `35/35`, `35/35` |
+| Full Test262, joined per scenario against the batch C head | `92,196 / 945` -> `92,208 / 933` of 93,141. Fail -> pass outside the flaky family: the twelve revoked-proxy scenarios (C5) and the two `Atomics.notify` scenarios (C6). The other flips (3 fail -> pass, 5 pass -> fail) are all `Atomics/waitAsync` timing cases. Nothing else changed |
+
+For round 3 the reference binary is this commit's build; the full Test262
+results in `out/test262-batchd-full` are the "before" for the next comparison.
