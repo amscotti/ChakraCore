@@ -958,7 +958,7 @@ are worked from; "status" is updated as each is resolved.
 | `Proxy` | 16 | spec bugs: a revoked proxy is rejected as `new Proxy` target/handler (12 scenarios); null or missing trap with a proxy as target (4) | revoked: **fixed, C5**; `preventExtensions` missing trap (2): fixed by C2; `deleteProperty` null trap (2): **fixed, C7** (a String exotic object bug). The `Proxy` tree is now `607/0` |
 | `Object.preventExtensions` with a proxy trap returning false | 2 | spec bug: must throw `TypeError` | **fixed, C2** |
 | TypedArray `[[Set]]` with an invalid canonical numeric index | 4 | spec bug: creates the property on a receiver in the prototype chain | see below |
-| `ThrowTypeError` identity for unmapped `arguments` | 1 | spec bug: `callee` accessor is not the realm's `[[ThrowTypeError]]` function | see below |
+| `ThrowTypeError` identity for unmapped `arguments` | 1 | spec bug: `callee` accessor is not the realm's `[[ThrowTypeError]]` function | open, investigated (below) |
 | `ArrayIteratorPrototype.next` on an object without own iterator slots | 2 | spec bug, root cause in `Object.create`: `Object.create(iterator)` yields an object the engine accepts as an array iterator | open, diagnosed (below) |
 | `String.prototype.search` with a searcher whose `@@search` is undefined | 2 | spec bug: with a primitive regexp argument the builtin receives the raw receiver, not the string `S` (same in `match`) | **fixed, C3** |
 | `SharedArrayBuffer` from another realm's constructor | 2 | spec bug: takes the current realm's prototype instead of the constructor's realm | open |
@@ -1225,9 +1225,7 @@ test.
 | `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: `37/37`, `37/37`, `35/35`, `35/35` |
 | Full Test262, joined per scenario against the batch C head | `92,196 / 945` -> `92,208 / 933` of 93,141. Fail -> pass outside the flaky family: the twelve revoked-proxy scenarios (C5) and the two `Atomics.notify` scenarios (C6). The other flips (3 fail -> pass, 5 pass -> fail) are all `Atomics/waitAsync` timing cases. Nothing else changed |
 
-For round 3 the reference binary is this commit's build; the full Test262
-results in `out/test262-batchd-full` are the "before" for the next comparison.
-
+(Superseded for round 3 by the batch E note at the end of this file.)
 ### C7. Deleting a character index of a String exotic object returns false
 
 - **Found** through the last two `Proxy` failures
@@ -1266,3 +1264,46 @@ results in `out/test262-batchd-full` are the "before" for the next comparison.
 | Full Test262, joined per scenario against the batch D head | `92,208 / 933` -> `92,210 / 931`. The two flips outside the flaky family are the `Proxy/deleteProperty/trap-is-null-target-is-proxy.js` scenarios; the other movement (4 fail -> pass, 4 pass -> fail) is `Atomics/waitAsync` only |
 
 The start of this work was `92,169 / 972`; it is now `92,210 / 931`: 41 scenarios fixed, of which all but the two timing-flaky families' variation are accounted for by C1-C7 and the typed-array `length` fix.
+
+### Investigated, not fixed: `arguments.callee` for a non-simple parameter list in sloppy code
+
+- **Required:** a non-simple parameter list gives an *unmapped* arguments
+  object even in sloppy code, and its `callee` is the realm's restricted
+  accessor (`%ThrowTypeError%`), as for strict code. V8 does this. Test262
+  `ThrowTypeError/unique-per-realm-non-simple.js`.
+- **What holds already:** the object is unmapped in every other respect
+  (writing `arguments[0]` does not change the parameter; checked interpreted
+  and JIT'd, identical to V8), and for strict functions `callee.get ====
+  callee.set ==== the realm's %ThrowTypeError%`.
+- **What does not:** for `function f(a = 0) { return arguments; }` in sloppy
+  code, `callee` is a plain data property holding the function, and reading it
+  returns the function instead of throwing.
+- **Where the fix is not:** installing the accessor in
+  `JavascriptOperators::FillScopeObject`'s unmapping branch (the path the
+  interpreter's `letArgs` flag selects) had no effect, and instrumentation
+  showed that branch is not executed for this case. The creation path that
+  materialises this object was not found; the change was reverted rather than
+  left in place. Whoever picks this up should start by breaking on
+  `HeapArgumentsObject::ConvertToUnmappedArgumentsObject` for the function
+  above.
+
+### Handover after the conformance work
+
+- The last engine change is `879b1fcb6` (C7); every later commit is
+  documentation. All gates and the full Test262 run above were made on that
+  engine.
+- For the next performance round the reference binary ("A") is the build of
+  `879b1fcb6`, frozen in `out/perf-round3-reference/jit/`; its full Test262
+  results (`out/test262-batche-full`, `92,210 / 931 / 902 skipped`) are the
+  "before" for the next comparison. This supersedes the earlier handover notes
+  that named `out/perf-conformance/jit/`.
+- Open out-of-spec items, all recorded above with what was established:
+  `Object.create` on an array iterator; `SharedArrayBuffer` from another
+  realm's constructor; `ToPrimitive` / `ToString` shortcuts for Symbol
+  wrappers; `arguments.callee` for a non-simple parameter list in sloppy
+  code; `Symbol().description` (needs a representation change); typed-array
+  `[[Set]]` with an invalid canonical index on the prototype chain; and the
+  two test-host detach-helper limitations.
+- The performance candidates investigated before this work (JSON string
+  escaping, `Array.from` / `TypedArray.from`, `set(jsArray)`) are unchanged
+  and still queued.
