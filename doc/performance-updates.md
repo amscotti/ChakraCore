@@ -1254,3 +1254,15 @@ results in `out/test262-batchd-full` are the "before" for the next comparison.
   exactly those two scenarios; with them the whole `Proxy` tree passes
   (`607 / 0`). In-tree `Strings`, `es5`, `es6`, `es7`, `Bugs`, `Object`:
   `656 / 0` and `631 / 0`. Batch E gates follow.
+
+### Batch E gates (head `879b1fcb6`: C7)
+
+| Gate | Result |
+|---|---|
+| `zig build check` (`test`) | exit 0: regression `2145/0` |
+| `zig build -Dprofile=debug-static check` | exit 0: regression `2197/0` |
+| `zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress` | exit 0: fulljit `968/0`, `check-wasm` `407/407`, `check-wasm-jit` `280/407`, `check-gcstress` PASS, metadata PASS, feature suites `28/28` |
+| `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: `37/37`, `37/37`, `35/35`, `35/35` |
+| Full Test262, joined per scenario against the batch D head | `92,208 / 933` -> `92,210 / 931`. The two flips outside the flaky family are the `Proxy/deleteProperty/trap-is-null-target-is-proxy.js` scenarios; the other movement (4 fail -> pass, 4 pass -> fail) is `Atomics/waitAsync` only |
+
+The start of this work was `92,169 / 972`; it is now `92,210 / 931`: 41 scenarios fixed, of which all but the two timing-flaky families' variation are accounted for by C1-C7 and the typed-array `length` fix.
