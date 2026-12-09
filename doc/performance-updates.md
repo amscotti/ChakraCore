@@ -1447,7 +1447,7 @@ say whether another 0.1-0.2 ms is available here. I stopped at this change
 because the other surveyed candidates have a larger upside for the same
 effort (`Array.from` / `TypedArray.from` at 120 / 134 ns per element,
 `TypedArray.set(jsArray)` at 13.9 ns per element) and turned to those next.
-The four-suite benchmark receipts are run per batch head, not per change.
+The four-suite benchmark receipts for this batch follow change 8.
 
 | # | Step | Outcome |
 |---|---|---|
@@ -1560,3 +1560,30 @@ run) no longer fits in the one-hour limit I had been giving the background
 command. The first attempt was stopped after every build gate had passed and
 the Test262 run had reached about 70,000 of 93,141 scenarios; the Test262 run
 was repeated on its own (table above). Later cycles split the two.
+
+### Batch receipts for round 3 so far (changes 7 and 8; head `ca59fec71`)
+
+Four-suite totals, reference (`out/perf-round3-reference/jit`, dylib
+`0b9610b7cd8dbc6a3...`) vs the batch (dylib `792808bb8063bdb9e...`), same
+session, `--tier jit --iterations 5`, 64/64 on both (`Octane/zlib.js`
+excluded as always). Raw: `round3-reference.json`, `round3-after.json` in
+`tools/bench/results/perf-updates/`.
+
+| Suite | Per-test geomean B/A | Sum of medians, reference -> batch |
+|---|---:|---|
+| SunSpider | first run 0.863; three alternating re-runs 1.005, 0.947, 0.981 | first run 170 -> 151 ms; re-runs 156 -> 156, 160 -> 154, 157 -> 157 |
+| Kraken | 0.986 | 1921 -> 1902 ms |
+| Octane | 1.029 (regexp.js +5.6%) | 555,511 -> 572,211 |
+| JetStream | 1.002 | 3430 -> 3439 |
+
+**The SunSpider first run was not a gain, and I did not record it as one.**
+It read -14% with sixteen tests "faster", which is implausible on its face:
+none of SunSpider's tests use `JSON.stringify` or typed-array `set`, and the
+tests are 3-20 ms long at a 1 ms timer resolution, so nearly every difference
+was a single tick. Three alternating re-runs of that suite alone
+(`round3-sunspinner-alternating.json`) came out at 1.005, 0.947 and 0.981 with
+the "faster" and "slower" test lists changing every round, and the one
+suspicious test, `string-base64.js` (7 -> 4 ms in the receipt), at 4-5 ms on
+*both* binaries in every re-run: the reference had a slow session. The
+standard suites are neutral within their noise; the evidence for the two
+changes is in the micro-benchmarks above, as in earlier rounds.

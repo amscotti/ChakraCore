@@ -1,0 +1,2513 @@
+{
+ "binary": "/Users/ascotti/Documents/code/ChakraCore/out/jit/bin/ch",
+ "binarySha256": "190d760e2cdd2f39cada11e762b697be3cf2f4780c51fd5b32732498e67776f2",
+ "platform": "darwin",
+ "machine": "arm64",
+ "tier": "jit",
+ "flags": [],
+ "iterations": 5,
+ "timeoutSec": 120.0,
+ "results": [
+  {
+   "test": "SunSpider/3d-cube.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 9.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.051,
+     "marker": "TIME",
+     "value": 10.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.05,
+     "marker": "TIME",
+     "value": 9.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.05,
+     "marker": "TIME",
+     "value": 9.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.049,
+     "marker": "TIME",
+     "value": 9.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.049,
+     "marker": "TIME",
+     "value": 9.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/3d-morph.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 2.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.037,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.034,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.034,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.034,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.034,
+     "marker": "TIME",
+     "value": 2.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/3d-raytrace.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 9.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.042,
+     "marker": "TIME",
+     "value": 8.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.041,
+     "marker": "TIME",
+     "value": 9.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.041,
+     "marker": "TIME",
+     "value": 8.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.04,
+     "marker": "TIME",
+     "value": 9.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.041,
+     "marker": "TIME",
+     "value": 9.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/access-binary-trees.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 3.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 4.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 4.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/access-fannkuch.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 6.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.039,
+     "marker": "TIME",
+     "value": 6.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.039,
+     "marker": "TIME",
+     "value": 6.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.039,
+     "marker": "TIME",
+     "value": 6.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.038,
+     "marker": "TIME",
+     "value": 6.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.038,
+     "marker": "TIME",
+     "value": 6.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/access-nbody.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 3.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.037,
+     "marker": "TIME",
+     "value": 4.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 4.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.034,
+     "marker": "TIME",
+     "value": 3.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/access-nsieve.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 2.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.034,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.034,
+     "marker": "TIME",
+     "value": 3.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/bitops-3bit-bits-in-byte.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 1.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.033,
+     "marker": "TIME",
+     "value": 1.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.033,
+     "marker": "TIME",
+     "value": 1.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.033,
+     "marker": "TIME",
+     "value": 1.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.033,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.033,
+     "marker": "TIME",
+     "value": 1.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/bitops-bits-in-byte.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 2.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.033,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.033,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 2.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/bitops-bitwise-and.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 3.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 3.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/bitops-nsieve-bits.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 3.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 4.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.037,
+     "marker": "TIME",
+     "value": 4.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 3.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/controlflow-recursive.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 5.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 5.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.037,
+     "marker": "TIME",
+     "value": 5.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.039,
+     "marker": "TIME",
+     "value": 5.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.037,
+     "marker": "TIME",
+     "value": 5.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.038,
+     "marker": "TIME",
+     "value": 5.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/crypto-aes.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 7.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.04,
+     "marker": "TIME",
+     "value": 8.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.04,
+     "marker": "TIME",
+     "value": 7.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.04,
+     "marker": "TIME",
+     "value": 7.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.04,
+     "marker": "TIME",
+     "value": 8.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.04,
+     "marker": "TIME",
+     "value": 7.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/crypto-md5.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 5.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.042,
+     "marker": "TIME",
+     "value": 5.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.042,
+     "marker": "TIME",
+     "value": 5.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.043,
+     "marker": "TIME",
+     "value": 5.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.044,
+     "marker": "TIME",
+     "value": 5.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.045,
+     "marker": "TIME",
+     "value": 6.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/crypto-sha1.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 3.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.039,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.037,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.038,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.038,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.038,
+     "marker": "TIME",
+     "value": 4.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/date-format-tofte.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 12.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.043,
+     "marker": "TIME",
+     "value": 12.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.043,
+     "marker": "TIME",
+     "value": 11.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.044,
+     "marker": "TIME",
+     "value": 12.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.045,
+     "marker": "TIME",
+     "value": 12.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.044,
+     "marker": "TIME",
+     "value": 12.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/date-format-xparb.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 21.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.053,
+     "marker": "TIME",
+     "value": 21.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.054,
+     "marker": "TIME",
+     "value": 21.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.053,
+     "marker": "TIME",
+     "value": 21.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.054,
+     "marker": "TIME",
+     "value": 21.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.053,
+     "marker": "TIME",
+     "value": 21.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/math-cordic.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 5.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 5.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.034,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 5.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.033,
+     "marker": "TIME",
+     "value": 5.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.037,
+     "marker": "TIME",
+     "value": 5.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/math-partial-sums.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 3.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 4.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.037,
+     "marker": "TIME",
+     "value": 4.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 3.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/math-spectral-norm.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 2.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.034,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.034,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.034,
+     "marker": "TIME",
+     "value": 2.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.034,
+     "marker": "TIME",
+     "value": 2.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/regexp-dna.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 3.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.037,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 3.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 4.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.037,
+     "marker": "TIME",
+     "value": 4.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/string-base64.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 4.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 4.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.038,
+     "marker": "TIME",
+     "value": 4.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.036,
+     "marker": "TIME",
+     "value": 4.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.035,
+     "marker": "TIME",
+     "value": 4.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.037,
+     "marker": "TIME",
+     "value": 4.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/string-fasta.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 6.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.038,
+     "marker": "TIME",
+     "value": 6.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.039,
+     "marker": "TIME",
+     "value": 7.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.038,
+     "marker": "TIME",
+     "value": 6.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.037,
+     "marker": "TIME",
+     "value": 6.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.039,
+     "marker": "TIME",
+     "value": 6.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/string-tagcloud.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 11.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.045,
+     "marker": "TIME",
+     "value": 11.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.043,
+     "marker": "TIME",
+     "value": 10.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.044,
+     "marker": "TIME",
+     "value": 11.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.043,
+     "marker": "TIME",
+     "value": 10.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.043,
+     "marker": "TIME",
+     "value": 11.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/string-unpack-code.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 15.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.048,
+     "marker": "TIME",
+     "value": 14.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.047,
+     "marker": "TIME",
+     "value": 15.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.048,
+     "marker": "TIME",
+     "value": 15.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.048,
+     "marker": "TIME",
+     "value": 15.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.049,
+     "marker": "TIME",
+     "value": 15.0
+    }
+   ]
+  },
+  {
+   "test": "SunSpider/string-validate-input.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 6.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.039,
+     "marker": "TIME",
+     "value": 6.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.038,
+     "marker": "TIME",
+     "value": 6.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.039,
+     "marker": "TIME",
+     "value": 7.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.039,
+     "marker": "TIME",
+     "value": 6.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.039,
+     "marker": "TIME",
+     "value": 7.0
+    }
+   ]
+  },
+  {
+   "test": "Kraken/ai-astar.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 883.0,
+   "mad": 1.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.93,
+     "marker": "TIME",
+     "value": 882.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.931,
+     "marker": "TIME",
+     "value": 883.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.936,
+     "marker": "TIME",
+     "value": 891.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.93,
+     "marker": "TIME",
+     "value": 883.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.932,
+     "marker": "TIME",
+     "value": 885.0
+    }
+   ]
+  },
+  {
+   "test": "Kraken/audio-beat-detection.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 115.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.146,
+     "marker": "TIME",
+     "value": 115.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.148,
+     "marker": "TIME",
+     "value": 115.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.15,
+     "marker": "TIME",
+     "value": 115.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.148,
+     "marker": "TIME",
+     "value": 111.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.15,
+     "marker": "TIME",
+     "value": 115.0
+    }
+   ]
+  },
+  {
+   "test": "Kraken/audio-dft.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 28.0,
+   "mad": 1.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.063,
+     "marker": "TIME",
+     "value": 27.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.063,
+     "marker": "TIME",
+     "value": 29.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.061,
+     "marker": "TIME",
+     "value": 28.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.062,
+     "marker": "TIME",
+     "value": 26.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.063,
+     "marker": "TIME",
+     "value": 29.0
+    }
+   ]
+  },
+  {
+   "test": "Kraken/audio-fft.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 82.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.117,
+     "marker": "TIME",
+     "value": 83.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.118,
+     "marker": "TIME",
+     "value": 83.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.118,
+     "marker": "TIME",
+     "value": 82.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.118,
+     "marker": "TIME",
+     "value": 82.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.118,
+     "marker": "TIME",
+     "value": 82.0
+    }
+   ]
+  },
+  {
+   "test": "Kraken/audio-oscillator.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 209.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.244,
+     "marker": "TIME",
+     "value": 209.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.244,
+     "marker": "TIME",
+     "value": 209.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.245,
+     "marker": "TIME",
+     "value": 209.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.244,
+     "marker": "TIME",
+     "value": 208.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.246,
+     "marker": "TIME",
+     "value": 210.0
+    }
+   ]
+  },
+  {
+   "test": "Kraken/imaging-darkroom.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 73.0,
+   "mad": 1.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.136,
+     "marker": "TIME",
+     "value": 72.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.137,
+     "marker": "TIME",
+     "value": 75.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.138,
+     "marker": "TIME",
+     "value": 72.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.137,
+     "marker": "TIME",
+     "value": 73.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.137,
+     "marker": "TIME",
+     "value": 74.0
+    }
+   ]
+  },
+  {
+   "test": "Kraken/imaging-desaturate.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 76.0,
+   "mad": 1.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.139,
+     "marker": "TIME",
+     "value": 76.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.137,
+     "marker": "TIME",
+     "value": 74.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.14,
+     "marker": "TIME",
+     "value": 78.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.139,
+     "marker": "TIME",
+     "value": 75.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.14,
+     "marker": "TIME",
+     "value": 76.0
+    }
+   ]
+  },
+  {
+   "test": "Kraken/imaging-gaussian-blur.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 73.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.136,
+     "marker": "TIME",
+     "value": 73.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.135,
+     "marker": "TIME",
+     "value": 73.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.136,
+     "marker": "TIME",
+     "value": 73.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.137,
+     "marker": "TIME",
+     "value": 74.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.137,
+     "marker": "TIME",
+     "value": 74.0
+    }
+   ]
+  },
+  {
+   "test": "Kraken/json-parse-financial.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 25.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.059,
+     "marker": "TIME",
+     "value": 26.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.057,
+     "marker": "TIME",
+     "value": 25.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.06,
+     "marker": "TIME",
+     "value": 26.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.059,
+     "marker": "TIME",
+     "value": 25.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.058,
+     "marker": "TIME",
+     "value": 25.0
+    }
+   ]
+  },
+  {
+   "test": "Kraken/json-stringify-tinderbox.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 19.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.057,
+     "marker": "TIME",
+     "value": 19.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.056,
+     "marker": "TIME",
+     "value": 19.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.056,
+     "marker": "TIME",
+     "value": 18.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.056,
+     "marker": "TIME",
+     "value": 18.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.057,
+     "marker": "TIME",
+     "value": 19.0
+    }
+   ]
+  },
+  {
+   "test": "Kraken/stanford-crypto-aes.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 79.0,
+   "mad": 1.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.119,
+     "marker": "TIME",
+     "value": 78.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.122,
+     "marker": "TIME",
+     "value": 80.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.121,
+     "marker": "TIME",
+     "value": 80.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.121,
+     "marker": "TIME",
+     "value": 79.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.12,
+     "marker": "TIME",
+     "value": 79.0
+    }
+   ]
+  },
+  {
+   "test": "Kraken/stanford-crypto-ccm.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 60.0,
+   "mad": 1.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.102,
+     "marker": "TIME",
+     "value": 61.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.102,
+     "marker": "TIME",
+     "value": 61.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.1,
+     "marker": "TIME",
+     "value": 59.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.101,
+     "marker": "TIME",
+     "value": 60.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.097,
+     "marker": "TIME",
+     "value": 56.0
+    }
+   ]
+  },
+  {
+   "test": "Kraken/stanford-crypto-pbkdf2.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 135.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.17,
+     "marker": "TIME",
+     "value": 135.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.169,
+     "marker": "TIME",
+     "value": 134.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.168,
+     "marker": "TIME",
+     "value": 134.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.17,
+     "marker": "TIME",
+     "value": 135.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.17,
+     "marker": "TIME",
+     "value": 135.0
+    }
+   ]
+  },
+  {
+   "test": "Kraken/stanford-crypto-sha256-iterative.js",
+   "status": "pass",
+   "kind": "time",
+   "median": 45.0,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.081,
+     "marker": "TIME",
+     "value": 46.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.081,
+     "marker": "TIME",
+     "value": 45.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.081,
+     "marker": "TIME",
+     "value": 45.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.081,
+     "marker": "TIME",
+     "value": 46.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.081,
+     "marker": "TIME",
+     "value": 45.0
+    }
+   ]
+  },
+  {
+   "test": "Octane/box2d.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 67774.0,
+   "mad": 1222.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 1.051,
+     "marker": "SCORE",
+     "value": 66280.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.052,
+     "marker": "SCORE",
+     "value": 67774.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.052,
+     "marker": "SCORE",
+     "value": 68996.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.05,
+     "marker": "SCORE",
+     "value": 69540.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.057,
+     "marker": "SCORE",
+     "value": 66965.0
+    }
+   ]
+  },
+  {
+   "test": "Octane/code-load.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 30267.0,
+   "mad": 143.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 2.063,
+     "marker": "SCORE",
+     "value": 30211.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.068,
+     "marker": "SCORE",
+     "value": 30081.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.062,
+     "marker": "SCORE",
+     "value": 30267.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.063,
+     "marker": "SCORE",
+     "value": 30419.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.064,
+     "marker": "SCORE",
+     "value": 30410.0
+    }
+   ]
+  },
+  {
+   "test": "Octane/crypto.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 34584.0,
+   "mad": 138.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 4.043,
+     "marker": "SCORE",
+     "value": 34763.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 4.048,
+     "marker": "SCORE",
+     "value": 34446.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 4.047,
+     "marker": "SCORE",
+     "value": 34538.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 4.042,
+     "marker": "SCORE",
+     "value": 34584.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 4.043,
+     "marker": "SCORE",
+     "value": 34802.0
+    }
+   ]
+  },
+  {
+   "test": "Octane/deltablue.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 39446.0,
+   "mad": 139.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 2.037,
+     "marker": "SCORE",
+     "value": 39400.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.039,
+     "marker": "SCORE",
+     "value": 39585.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.033,
+     "marker": "SCORE",
+     "value": 39267.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.041,
+     "marker": "SCORE",
+     "value": 39446.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.038,
+     "marker": "SCORE",
+     "value": 39796.0
+    }
+   ]
+  },
+  {
+   "test": "Octane/earley-boyer.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 11123.0,
+   "mad": 9.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 5.108,
+     "marker": "SCORE",
+     "value": 11072.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 5.105,
+     "marker": "SCORE",
+     "value": 11155.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 5.11,
+     "marker": "SCORE",
+     "value": 11114.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 5.111,
+     "marker": "SCORE",
+     "value": 11130.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 5.12,
+     "marker": "SCORE",
+     "value": 11123.0
+    }
+   ]
+  },
+  {
+   "test": "Octane/gbemu.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 80928.0,
+   "mad": 321.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 1.079,
+     "marker": "SCORE",
+     "value": 80928.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.1,
+     "marker": "SCORE",
+     "value": 82071.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.081,
+     "marker": "SCORE",
+     "value": 80767.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.084,
+     "marker": "SCORE",
+     "value": 80607.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.099,
+     "marker": "SCORE",
+     "value": 82071.0
+    }
+   ]
+  },
+  {
+   "test": "Octane/mandreel.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 34119.0,
+   "mad": 229.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 1.359,
+     "marker": "SCORE",
+     "value": 33987.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.359,
+     "marker": "SCORE",
+     "value": 34119.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.345,
+     "marker": "SCORE",
+     "value": 34418.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.348,
+     "marker": "SCORE",
+     "value": 34351.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.362,
+     "marker": "SCORE",
+     "value": 33890.0
+    }
+   ]
+  },
+  {
+   "test": "Octane/navier-stokes.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 31694.0,
+   "mad": 116.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 2.042,
+     "marker": "SCORE",
+     "value": 31694.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.038,
+     "marker": "SCORE",
+     "value": 31578.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.046,
+     "marker": "SCORE",
+     "value": 31811.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.041,
+     "marker": "SCORE",
+     "value": 31694.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.037,
+     "marker": "SCORE",
+     "value": 31429.0
+    }
+   ]
+  },
+  {
+   "test": "Octane/pdfjs.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 37018.0,
+   "mad": 110.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 1.16,
+     "marker": "SCORE",
+     "value": 37018.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.157,
+     "marker": "SCORE",
+     "value": 37128.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.158,
+     "marker": "SCORE",
+     "value": 37091.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.166,
+     "marker": "SCORE",
+     "value": 36764.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.173,
+     "marker": "SCORE",
+     "value": 36800.0
+    }
+   ]
+  },
+  {
+   "test": "Octane/raytrace.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 63935.0,
+   "mad": 740.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 2.038,
+     "marker": "SCORE",
+     "value": 65045.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.041,
+     "marker": "SCORE",
+     "value": 64675.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.04,
+     "marker": "SCORE",
+     "value": 62393.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.038,
+     "marker": "SCORE",
+     "value": 63491.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.043,
+     "marker": "SCORE",
+     "value": 63935.0
+    }
+   ]
+  },
+  {
+   "test": "Octane/regexp.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 5637.0,
+   "mad": 11.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 2.105,
+     "marker": "SCORE",
+     "value": 5677.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.102,
+     "marker": "SCORE",
+     "value": 5626.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.104,
+     "marker": "SCORE",
+     "value": 5609.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.1,
+     "marker": "SCORE",
+     "value": 5637.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.096,
+     "marker": "SCORE",
+     "value": 5642.0
+    }
+   ]
+  },
+  {
+   "test": "Octane/richards.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 24602.0,
+   "mad": 35.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 2.031,
+     "marker": "SCORE",
+     "value": 24560.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.031,
+     "marker": "SCORE",
+     "value": 24602.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.032,
+     "marker": "SCORE",
+     "value": 24683.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.032,
+     "marker": "SCORE",
+     "value": 24567.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.032,
+     "marker": "SCORE",
+     "value": 24613.0
+    }
+   ]
+  },
+  {
+   "test": "Octane/splay.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 34550.0,
+   "mad": 108.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 2.074,
+     "marker": "SCORE",
+     "value": 33801.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.076,
+     "marker": "SCORE",
+     "value": 34182.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.071,
+     "marker": "SCORE",
+     "value": 34550.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.07,
+     "marker": "SCORE",
+     "value": 34658.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 2.077,
+     "marker": "SCORE",
+     "value": 34587.0
+    }
+   ]
+  },
+  {
+   "test": "Octane/typescript.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 76534.0,
+   "mad": 1451.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 1.663,
+     "marker": "SCORE",
+     "value": 80394.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.81,
+     "marker": "SCORE",
+     "value": 73660.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.712,
+     "marker": "SCORE",
+     "value": 77985.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.745,
+     "marker": "SCORE",
+     "value": 76534.0
+    },
+    {
+     "rc": 0,
+     "wallSec": 1.772,
+     "marker": "SCORE",
+     "value": 75269.0
+    }
+   ]
+  },
+  {
+   "test": "Octane/zlib.js",
+   "status": "excluded",
+   "reason": "asm.js/WASM backend is x86/x64-only (ENABLE_WASM); falls back to plain JS and times out. Run on Linux x64."
+  },
+  {
+   "test": "JetStream/bigfib.cpp.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 478.1767955801105,
+   "mad": 1.3245894614407803,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.441,
+     "marker": "SCORE",
+     "value": 474.24657534246575
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.438,
+     "marker": "SCORE",
+     "value": 478.1767955801105
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.437,
+     "marker": "SCORE",
+     "value": 479.50138504155126
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.438,
+     "marker": "SCORE",
+     "value": 478.1767955801105
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.436,
+     "marker": "SCORE",
+     "value": 479.50138504155126
+    }
+   ]
+  },
+  {
+   "test": "JetStream/cdjs.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 26.595744680851062,
+   "mad": 0.21390679367977228,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 14.176,
+     "marker": "SCORE",
+     "value": 26.595744680851062
+    },
+    {
+     "rc": 0,
+     "wallSec": 14.132,
+     "marker": "SCORE",
+     "value": 26.702269692923895
+    },
+    {
+     "rc": 0,
+     "wallSec": 14.007,
+     "marker": "SCORE",
+     "value": 26.178010471204185
+    },
+    {
+     "rc": 0,
+     "wallSec": 14.125,
+     "marker": "SCORE",
+     "value": 26.809651474530835
+    },
+    {
+     "rc": 0,
+     "wallSec": 14.297,
+     "marker": "SCORE",
+     "value": 26.31578947368421
+    }
+   ]
+  },
+  {
+   "test": "JetStream/container.cpp.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 363.9708319522705,
+   "mad": 1.681158577146789,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 3.094,
+     "marker": "SCORE",
+     "value": 363.9708319522705
+    },
+    {
+     "rc": 0,
+     "wallSec": 3.127,
+     "marker": "SCORE",
+     "value": 359.91478203867587
+    },
+    {
+     "rc": 0,
+     "wallSec": 3.086,
+     "marker": "SCORE",
+     "value": 365.30272787757815
+    },
+    {
+     "rc": 0,
+     "wallSec": 3.08,
+     "marker": "SCORE",
+     "value": 365.7894736842105
+    },
+    {
+     "rc": 0,
+     "wallSec": 3.109,
+     "marker": "SCORE",
+     "value": 362.2896733751237
+    }
+   ]
+  },
+  {
+   "test": "JetStream/dry.c.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 447.10526315789474,
+   "mad": 1.1796972642688388,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.418,
+     "marker": "SCORE",
+     "value": 447.10526315789474
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.417,
+     "marker": "SCORE",
+     "value": 448.2849604221636
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.422,
+     "marker": "SCORE",
+     "value": 443.6031331592689
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.416,
+     "marker": "SCORE",
+     "value": 448.2849604221636
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.427,
+     "marker": "SCORE",
+     "value": 436.7609254498715
+    }
+   ]
+  },
+  {
+   "test": "JetStream/float-mm.c.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 504.5368620037807,
+   "mad": 1.914750899445096,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.586,
+     "marker": "SCORE",
+     "value": 487.04379562043795
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.564,
+     "marker": "SCORE",
+     "value": 506.4516129032258
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.562,
+     "marker": "SCORE",
+     "value": 508.3809523809524
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.566,
+     "marker": "SCORE",
+     "value": 504.5368620037807
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.566,
+     "marker": "SCORE",
+     "value": 503.58490566037733
+    }
+   ]
+  },
+  {
+   "test": "JetStream/gcc-loops.cpp.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 384.8517175165351,
+   "mad": 0.9053397974084874,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 4.763,
+     "marker": "SCORE",
+     "value": 384.8517175165351
+    },
+    {
+     "rc": 0,
+     "wallSec": 4.753,
+     "marker": "SCORE",
+     "value": 385.75705731394356
+    },
+    {
+     "rc": 0,
+     "wallSec": 4.75,
+     "marker": "SCORE",
+     "value": 385.92212237911855
+    },
+    {
+     "rc": 0,
+     "wallSec": 4.768,
+     "marker": "SCORE",
+     "value": 384.11413969335604
+    },
+    {
+     "rc": 0,
+     "wallSec": 4.783,
+     "marker": "SCORE",
+     "value": 383.13508920985555
+    }
+   ]
+  },
+  {
+   "test": "JetStream/hash-map.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 340.3614457831325,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.201,
+     "marker": "SCORE",
+     "value": 338.32335329341316
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.199,
+     "marker": "SCORE",
+     "value": 340.3614457831325
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.199,
+     "marker": "SCORE",
+     "value": 340.3614457831325
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.199,
+     "marker": "SCORE",
+     "value": 340.3614457831325
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.199,
+     "marker": "SCORE",
+     "value": 342.42424242424244
+    }
+   ]
+  },
+  {
+   "test": "JetStream/n-body.c.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 300.98522167487687,
+   "mad": 1.1079210613799546,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.846,
+     "marker": "SCORE",
+     "value": 300.2457002457002
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.845,
+     "marker": "SCORE",
+     "value": 302.10135970333744
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.845,
+     "marker": "SCORE",
+     "value": 302.10135970333744
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.844,
+     "marker": "SCORE",
+     "value": 300.98522167487687
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.847,
+     "marker": "SCORE",
+     "value": 299.8773006134969
+    }
+   ]
+  },
+  {
+   "test": "JetStream/quicksort.c.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 316.62404092071614,
+   "mad": 0.8118565151813186,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.426,
+     "marker": "SCORE",
+     "value": 317.43589743589746
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.426,
+     "marker": "SCORE",
+     "value": 317.43589743589746
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.428,
+     "marker": "SCORE",
+     "value": 316.62404092071614
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.437,
+     "marker": "SCORE",
+     "value": 310.27568922305767
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.43,
+     "marker": "SCORE",
+     "value": 315.0127226463104
+    }
+   ]
+  },
+  {
+   "test": "JetStream/towers.c.js",
+   "status": "pass",
+   "kind": "score",
+   "median": 275.88652482269504,
+   "mad": 0.0,
+   "runs": [
+    {
+     "rc": 0,
+     "wallSec": 0.32,
+     "marker": "SCORE",
+     "value": 275.88652482269504
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.319,
+     "marker": "SCORE",
+     "value": 275.88652482269504
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.322,
+     "marker": "SCORE",
+     "value": 274.9116607773852
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.319,
+     "marker": "SCORE",
+     "value": 275.88652482269504
+    },
+    {
+     "rc": 0,
+     "wallSec": 0.318,
+     "marker": "SCORE",
+     "value": 276.8683274021352
+    }
+   ]
+  }
+ ]
+}
