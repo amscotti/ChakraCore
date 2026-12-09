@@ -8,6 +8,16 @@
 
 namespace Js
 {
+    namespace
+    {
+        // True for the characters that EscapeAndAppendString appends unchanged: the
+        // ones that reach the final branch of its switch.
+        inline bool NeedsNoEscaping(char16 character)
+        {
+            return character >= _u(' ') && character != _u('"') && character != _u('\\')
+                && !utf8::IsHighSurrogateChar(character) && !utf8::IsLowSurrogateChar(character);
+        }
+    }
 
 void
 JSONStringBuilder::AppendCharacter(char16 character)
@@ -67,9 +77,25 @@ JSONStringBuilder::EscapeAndAppendString(_In_ JavascriptString* str)
     // Strings should be surrounded by double quotes
     this->AppendCharacter(_u('"'));
     const char16* bufferStart = str->GetString();
-    for (const char16* index = bufferStart; index < bufferStart + strLength; ++index)
+    const char16* bufferEnd = bufferStart + strLength;
+    const char16* index = bufferStart;
+    while (index < bufferEnd)
     {
         char16 currentCharacter = *index;
+
+        // A run of characters that need no escaping is appended in one copy instead
+        // of one call per character. Every other character takes the switch below.
+        if (NeedsNoEscaping(currentCharacter))
+        {
+            const char16* runStart = index;
+            do
+            {
+                ++index;
+            } while (index < bufferEnd && NeedsNoEscaping(*index));
+            this->AppendBuffer(runStart, static_cast<charcount_t>(index - runStart));
+            continue;
+        }
+
         switch (currentCharacter)
         {
         case _u('"'):
@@ -126,6 +152,7 @@ JSONStringBuilder::EscapeAndAppendString(_In_ JavascriptString* str)
             }
             break;
         }
+        ++index;
     }
 
     this->AppendCharacter(_u('"'));

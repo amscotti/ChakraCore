@@ -106,12 +106,15 @@ python3 tools/test262/run.py --binary $PWD/out/jit/bin/ch --output out/t262-chec
 out/jit/bin/ch test/typedarray/typedarray-search-raw.js
 out/jit/bin/ch test/typedarray/typedarray-set-raw.js
 out/jit/bin/ch test/typedarray/typedarray-builtin-lengths.js   # out-of-scope conformance fix, see below
+out/jit/bin/ch test/JSON/stringify-escape-runs.js   # round 3, change 7
 python3 tools/test262/run.py --binary $PWD/out/jit/bin/ch --output out/t262-round2-check \
   'test/built-ins/TypedArray/prototype/indexOf/**/*.js' 'test/built-ins/TypedArray/prototype/includes/**/*.js' \
   'test/built-ins/TypedArray/prototype/lastIndexOf/**/*.js' 'test/built-ins/TypedArray/prototype/set/**/*.js'
 python3 tools/test262/run.py --binary $PWD/out/jit/bin/ch --output out/t262-talength 'test/built-ins/TypedArray/**/*.js'   # 2888/2 after the length fix
 # Measurements for round 2: A = round 1 frozen (out/perf-round1/jit), B = candidate
 python3 tools/bench/ab.py --a out/perf-round1/jit/ch --b out/jit/bin/ch --reps 4 tools/bench/micro/60_misc.js
+# Measurements for round 3: A = the last conformance commit's build (out/perf-round3-reference/jit), B = candidate
+python3 tools/bench/ab.py --a out/perf-round3-reference/jit/ch --b out/jit/bin/ch --reps 5 tools/bench/micro/30_json.js
 # Measurements: build a reference binary, then interleave (A = reference, B = candidate)
 mise exec -- zig build -Dprofile=jit -Dwasm=true
 python3 tools/bench/ab.py --a out/perf-baseline/jit/ch --b out/jit/bin/ch --reps 5 \
@@ -1307,3 +1310,111 @@ The start of this work was `92,169 / 972`; it is now `92,210 / 931`: 41 scenario
 - The performance candidates investigated before this work (JSON string
   escaping, `Array.from` / `TypedArray.from`, `set(jsArray)`) are unchanged
   and still queued.
+
+## Round 3 log (performance work resumed after the conformance fixes)
+
+Reference binary ("A") for this round: the build of `879b1fcb6`, the last
+engine change of the conformance work, frozen in `out/perf-round3-reference/jit/`
+(`ch` `190d760e2cdd2f39...`, dylib `0b9610b7cd8dbc6a3...`). Its full Test262
+results (`out/test262-batche-full`, `92,210 / 931 / 902 skipped`) are the
+"before" for the next comparison. Notes are appended as each candidate is
+worked.
+
+| # | Step | Outcome |
+|---|---|---|
+| 1 | Candidate survey on the reference (`tools/bench/micro/30_json.js`) | `JSON.stringify` of the string-heavy document 0.92 ms against 0.03 ms to parse the same document; the mixed document 6.6 ms, the number document 4.3 ms, the indented mixed document 7.8 ms |
+| 2 | **Change 7 (JSON.stringify copies runs of characters that need no escaping)** | -37% on the string-heavy document; see below |
+| 3 | Writing the change: two failed builds | my scripted edit left a duplicate helper and then a stray closing brace that ended `namespace Js` early; both were compile errors and were fixed before anything was measured. One "identical output" probe line printed during those failed builds came from the old binary and was not counted; the comparison was redone after a clean build |
+| 4 | Writing the test: three wrong expectations, all caught before the engine ran them | (a) I had pinned DEL (U+007F) as escaped; `JSON.stringify` escapes only code units below U+0020. (b) a hard-coded output length was simply wrong; now computed. (c) an exhaustive 1,048,576-pair loop would have been far too slow in the debug gate; now a 64 x 64 sample with all four corners. One further mistyped literal (a lone high surrogate before a pair) was caught by validating the whole file under V8 with stubbed framework objects |
+
+### Change 7 -- `JSON.stringify` copies runs of characters that need no escaping
+
+**Code** (`lib/Runtime/Library/JSONStringBuilder.cpp`):
+`EscapeAndAppendString` appended every code unit with its own out-of-line
+`AppendCharacter` call. It now copies each maximal run of code units that would
+have taken the final branch of its switch (U+0020 and above, other than `"` and
+`\`, and not a surrogate) with one `AppendBuffer`, and handles every other code
+unit exactly as before through the unchanged switch. The set of code units that
+take the copy is defined by one predicate, `NeedsNoEscaping`, written to match
+that branch and nothing else.
+
+**Correctness.** The output is meant to be byte-identical to before, and was
+checked that way: 7,329 dumped outputs (random strings over every character
+class, every interesting code unit alone and leading / inside / trailing a
+plain run, unpaired surrogates at run boundaries, 74,000-character runs and
+30,000 alternating runs) compared byte for byte between the reference and the
+candidate: identical. A 9,000-case checksum over random strings matches both
+the reference and V8. Test262 `JSON`: `332 / 0`, unchanged.
+
+**Performance** (interleaved A/B, median of 5; raw
+`tools/bench/results/perf-updates/ab-round3-json-escape.txt`):
+
+| Operation | Reference | Change 7 | Delta |
+|---|---:|---:|---:|
+| `JSON.stringify`, string-heavy document (4,000 strings, ~275 KB) | 0.92 ms | 0.58 ms | **-37%** |
+| `JSON.stringify`, mixed document | 6.56 ms | 6.47 ms | -1.5% |
+| `JSON.stringify`, number document | 4.30 ms | 4.27 ms | -0.6% |
+| `JSON.stringify`, mixed document with 2-space indent | 7.78 ms | 7.88 ms | +1.3% |
+| `JSON.parse` (four documents) | | | -2.6%..+1.0%, noise |
+
+An estimate of mine was wrong here: writing this candidate up in round 2 I
+expected "most of" the per-character cost to go away. The escape loop was
+about a third of the string-heavy document's time; the rest is elsewhere
+(the scanner pass over the same text, building the property list, the
+structural characters). Where exactly is not yet measured: profiling this
+document is the next step before touching `JSON.stringify` again.
+
+**Test.** New `test/JSON/stringify-escape-runs.js` (rlexe: default): a
+reference quoter written from the rules, compared with the engine on 1,500
+random strings in four shapes (plain, in an array, indented, as a property
+name); every BMP code unit alone and in a run (every second one above U+00FF
+outside the surrogate ranges, all of the rest); a 64 x 64 sample of surrogate
+pairs; and pinned outputs at the run boundaries. The whole file was first run
+under V8 with stubbed framework objects: 3 bodies, 0 mismatches. It passes on
+the reference binary and the candidate in interpreter, full JIT, default and
+`-CollectGarbage` modes, so it pins existing behaviour. It takes 0.4 s on the
+jit build, 4.2 s interpreted there, and 23.5 s in the `debug-static` build
+interpreted (a first version with 6,000 random strings took 81 s there, which
+would have hit the 60 s per-test limit of that gate; the volume was reduced
+without changing what is covered).
+
+Pins: `test` 2145 -> 2146, `debug` 2197 -> 2198 for the new entry; `fulljit`,
+its variants and `--all-jit-suites` unchanged (JSON is in none of those
+selections); Linux `RECORDED_BASELINE` 2981/2441 -> 2982/2442, unverified
+locally as before. In-tree `JSON`, `es6`, `es7` suites: `399 / 0` and `384 / 0`.
+
+**Gates for change 7** (candidate dylib from the build with the change; all run
+on the same sources):
+
+| Gate | Result |
+|---|---|
+| `zig build check` (`test`) | exit 0: regression `2146/0` |
+| `zig build -Dprofile=debug-static check` | exit 0: regression `2198/0` |
+| `zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress` | exit 0: fulljit `968/0`, `check-wasm` `407/407`, `check-wasm-jit` `280/407`, `check-gcstress` PASS, metadata PASS, feature suites `28/28` |
+| `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: `37/37`, `37/37`, `35/35`, `35/35` |
+| Full Test262, joined per scenario against `879b1fcb6` | `92,210 / 931` -> `92,213 / 928` of 93,141; every flip is an `Atomics/waitAsync` timing case (6 one way, 3 the other); nothing else changed |
+| Interleaved `check_perf_smoke.py` A/B (9 iterations, warmup 1) | PASS `8/8` (`round3-smoke-ab-json-escape.txt`) |
+| `tools/build/test_build_tools.py` | 130 tests OK against the moved pins |
+
+**Where the remaining time goes** (measured after the change, on both
+binaries; same 4,000-string document; `Date.now()` has 1 ms resolution, so
+only the figures above a few milliseconds per sample are quoted):
+
+| | Reference | Change 7 |
+|---|---:|---:|
+| `JSON.stringify(strs)` with the result unused (the call-time walk: property list, escaped lengths) | 0.17-0.20 ms | 0.17 ms |
+| the same, then materialising the text (the lazy build) | 0.83 ms | 0.43-0.47 ms |
+| one 275 KB string, stringify and materialise (pure per-character cost) | 0.57 ms | 0.23 ms |
+
+So the lazy build fell from about 0.63 ms to about 0.27 ms and is untouched by
+nothing further yet; the call-time walk did not move, as expected. What is
+left splits roughly 40 / 60 between the walk and the build. Two known
+per-character passes remain: `JSONStringifier::CalculateStringElementLength`
+(one table lookup and one add per character, at call time) and the run scan in
+`EscapeAndAppendString` (five comparisons per character, in the build).
+Lower bounds for each are not established; a profile of this document would
+say whether another 0.1-0.2 ms is available here. I stopped at this change
+because the other surveyed candidates have a larger upside for the same
+effort (`Array.from` / `TypedArray.from` at 120 / 134 ns per element,
+`TypedArray.set(jsArray)` at 13.9 ns per element) and turned to those next.
+The four-suite benchmark receipts are run per batch head, not per change.
