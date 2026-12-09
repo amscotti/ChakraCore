@@ -362,6 +362,7 @@ receipts so the numbers below stay discoverable from this file.
 | Round 2 (typed-array search / `set`, `GetFromIndex` fix), same recipe, 64/64 | `ch` `190d760e2cdd2f39...` (launcher unchanged), `libChakraCore.dylib` `87f44859adaa3f07...` | `tools/bench/results/perf-updates/round2-after.json` |
 | Round 2 interleaved `check_perf_smoke.py` A/B (9 iterations, warmup 1), PASS 8/8 | A round-1 clean build, B round 2 | `tools/bench/results/perf-updates/round2-smoke-ab.txt` |
 | Round 2 interleaved micro-benchmark A/B logs | A round-1 clean build, B round 2 | `tools/bench/results/perf-updates/ab-round2-*.txt` (`ab-round2-final.txt` is the committed binary) |
+| Typed-array `length` conformance fix (owner-requested, not a performance change; no timed path affected) | `ch` `190d760e2cdd2f39...`, `libChakraCore.dylib` `916e103cbfcb77b8e...` (`out/perf-conformance/jit/`): the reference binary for round 3 | [performance-updates.md](performance-updates.md), "Out-of-scope change requested by the owner" |
 
 Suite geomeans, baseline -> after: SunSpider 161.0 -> 158.0 ms (sum; the
 1-9 ms tests are noise-dominated), Kraken 1915.0 -> 1904.0 ms (sum), Octane

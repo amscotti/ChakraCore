@@ -16,7 +16,7 @@
             "caller": "Error 'arguments', 'callee' and 'caller' are restricted function properties and cannot be accessed in this context",
             "arguments": "Error 'arguments', 'callee' and 'caller' are restricted function properties and cannot be accessed in this context"
           },
-          "length": "number 3",
+          "length": "number 0",
           "name": "string TypedArray",
           "prototype": {
             "#__proto__": "Object {...}",

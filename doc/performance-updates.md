@@ -105,9 +105,11 @@ python3 tools/test262/run.py --binary $PWD/out/jit/bin/ch --output out/t262-chec
 # Round 2 (typed-array search and set)
 out/jit/bin/ch test/typedarray/typedarray-search-raw.js
 out/jit/bin/ch test/typedarray/typedarray-set-raw.js
+out/jit/bin/ch test/typedarray/typedarray-builtin-lengths.js   # out-of-scope conformance fix, see below
 python3 tools/test262/run.py --binary $PWD/out/jit/bin/ch --output out/t262-round2-check \
   'test/built-ins/TypedArray/prototype/indexOf/**/*.js' 'test/built-ins/TypedArray/prototype/includes/**/*.js' \
   'test/built-ins/TypedArray/prototype/lastIndexOf/**/*.js' 'test/built-ins/TypedArray/prototype/set/**/*.js'
+python3 tools/test262/run.py --binary $PWD/out/jit/bin/ch --output out/t262-talength 'test/built-ins/TypedArray/**/*.js'   # 2888/2 after the length fix
 # Measurements for round 2: A = round 1 frozen (out/perf-round1/jit), B = candidate
 python3 tools/bench/ab.py --a out/perf-round1/jit/ch --b out/jit/bin/ch --reps 4 tools/bench/micro/60_misc.js
 # Measurements: build a reference binary, then interleave (A = reference, B = candidate)
@@ -673,8 +675,8 @@ in steps 10 and 11.
 candidate in interpreter, full JIT, default and `-CollectGarbage` modes, and
 with three other PRNG seeds. Test262 `TypedArray/prototype/set`: `218/220` on
 the candidate, the same two failures as round 1 (`set/length.js`: this engine
-reports `TypedArray.prototype.set.length` as 2, the spec says 1; unrelated to
-this change). The in-tree `typedarray` and `es6` suites pass with the default
+reported `TypedArray.prototype.set.length` as 2 where Test262 requires 1;
+unrelated to that change, fixed afterwards in the out-of-scope change below). The in-tree `typedarray` and `es6` suites pass with the default
 variants. Batch gates: see "Batch gates" below.
 
 ### Measurement caveats found in this round
@@ -778,11 +780,15 @@ numbers describe those sources, not the commit; the final cycle follows below.
 
 ### Handing over to the next round
 
-- Round 2 is commit `a23ee5429`. For round 3 the reference binary ("A") is
-  that commit's build, frozen in `out/perf-round2/jit/` (`ch`
-  `190d760e2cdd2f39...`, dylib `87f44859adaa3f07...`); its full Test262 results
-  (`out/test262-round2-full`, `92,169 / 972 / 902 skipped`) are the "before"
-  for the next comparison.
+- Round 2 is commit `a23ee5429`, followed by the typed-array `length`
+  conformance fix (out-of-scope change, last section of this file). For round 3
+  the reference binary ("A") is the conformance commit's build, frozen in
+  `out/perf-conformance/jit/` (`ch` `190d760e2cdd2f39...`, dylib
+  `916e103cbfcb77b8e...`); its full Test262 results
+  (`out/test262-conformance-full`, `92,179 / 962 / 902 skipped`) are the
+  "before" for the next comparison. (`out/perf-round2/jit/`, dylib
+  `87f44859adaa3f07...`, is the pre-conformance-fix binary and
+  `out/test262-round2-full` its Test262 run.)
 - Tooling notes that cost time this round: `tools/test262/run.py` takes
   `--jobs=1`, not `--jobs 1` (the latter is rejected and leaves an empty
   `results.json`), and `--binary` must exist exactly as given; `test/runtests.py`
@@ -792,3 +798,139 @@ numbers describe those sources, not the commit; the final cycle follows below.
   tests in parallel with a 60 s limit per test, and an assert-enabled
   interpreted build is roughly twenty times slower than release for
   element-by-element reference loops.
+
+## Out-of-scope change requested by the owner: typed-array builtin `length`
+
+**Why a change that is not a performance change is in this record.** While
+verifying change 5 I reported a pre-existing conformance gap I had noticed:
+Test262 `TypedArray/prototype/set/length.js` requires
+`%TypedArray%.prototype.set.length === 1` and this engine reported 2. I left
+it alone as unrelated. The owner then instructed that non-compliance with the
+specification should be fixed, in its own commit, and that this record say why
+something outside the task's scope was changed. That is this section. It is a
+conformance fix to an observable property value, not a performance change; no
+benchmark in this record moves because of it.
+
+**What "the spec says" means here, and a correction.** The specification is
+ECMA-262, not an internal document. My evidence for the required values is the
+Test262 suite that accompanies it (each file names the specification clause)
+and V8; I did not open the ECMA-262 prose. For the abstract constructor the
+Test262 file quotes it: "The length property of the %TypedArray% constructor
+function is 0". For `set`, Test262's expectation and V8 agree on 1. My earlier
+wording in this log ("the spec says 1") was a paraphrase of that, and the
+precise statement is "Test262 requires 1 and V8 returns 1".
+
+**Checked before changing anything.**
+
+- How this engine defines a builtin's `length`: `AddFunctionToLibraryObject`
+  stores it as an ordinary property with `PropertyConfigurable`
+  (`{ [[Writable]]: false, [[Enumerable]]: false, [[Configurable]]: true }`),
+  which is already what the specification requires, and the number is used for
+  that property only. So the attributes were right and the fix could only be
+  a value.
+- The whole typed-array family against V8 (28 shared `%TypedArray%.prototype`
+  methods, the four `Uint8Array`-only methods, the four accessors, the statics,
+  the abstract and the concrete constructors): exactly two differences,
+  `%TypedArray%.prototype.set` (2, V8 1) and the abstract `%TypedArray%`
+  constructor (3, V8 0; it looked like the concrete constructors' `3` had been
+  reused). There is no JS-implemented builtin variant for typed arrays, so the
+  native registration is the only definition.
+- Test262's `length` / arity tests engine-wide, from the full run of the
+  pre-fix binary: 1,197 scenarios, 13 failing in 7 files. Nine are unimplemented
+  features rather than length bugs (`ShadowRealm` and `AbstractModuleSource`
+  are not defined). The other four scenarios are the two typed-array gaps
+  above, in default and strict mode.
+
+**The change** (`lib/Runtime/Library/JavascriptLibrary.cpp`, two constants):
+`%TypedArray%` constructor `length` 3 -> 0, and `%TypedArray%.prototype.set`
+2 -> 1; the concrete constructors keep 3 (`Int8Array ( object [ , byteOffset
+[ , length ] ] )`). Both are in the commit because they are the same defect
+class in the same registration block and both are Test262 failures.
+Observable consequences: the two property values, and the lengths
+`Function.prototype.bind` derives from `set.length` (`set.bind(ta).length` 2 ->
+1, `set.bind(ta, source).length` 1 -> 0, as V8). Calling `set` is unchanged
+(one or two arguments, the `TypeError` without a source, the `RangeError` for
+an out-of-range offset). One in-tree assertion had encoded the wrong value,
+`test/typedarray/Uint8ClampedArray.js` (`set.length === 2`), and now asserts 1.
+
+**Test.** New `test/typedarray/typedarray-builtin-lengths.js` (rlexe: default):
+the `length` value and attributes of every function in the family, the
+accessors, the statics, the abstract and the twelve concrete constructors, the
+bound-function lengths, and that `set` still behaves the same. Expected values
+were generated from V8. The file passes on the fixed build in interpreter, full
+JIT, default and `-CollectGarbage` modes and fails on the pre-fix binary with
+`expected: 1, actual: 2`.
+
+**Verification on these sources.**
+
+- In-tree `typedarray` suite, default variants: `71/0` in each (one more entry
+  than before, the new test).
+- Test262 `test/built-ins/TypedArray/**`: `2884 / 6` -> `2888 / 2` of 2,890
+  scenarios; the four flipped scenarios are exactly the two `length.js` files
+  in default and strict mode, nothing went from pass to fail, and the two
+  remaining failures (`prototype/sort/sort-tonumber.js`, a host detach helper
+  failing) failed before as well and are unrelated.
+
+**What the checks caught.** Before changing anything I had grepped the tests
+for the old values and written that no other test depended on them. The first
+gate cycle proved that wrong: three places recorded the non-conformant
+numbers, and all three profiles failed on two of them.
+
+- `test/es6/ES6TypedArrayExtensions.js` asserted `%TypedArray%.length === 3`
+  and `set` length 2 directly. Both assertions now carry the required values.
+- `test/typedarray/Uint8ClampedArray.js` asserted `set.length === 2` (this one
+  the grep did find).
+- `test/DebuggerCommon/TypedArray.js.dbg.baseline`: the debugger's inspection
+  of `Int8Array.__proto__` (the abstract `%TypedArray%`) records its
+  `length`. The debugger run wrote a `.rebase` file; compared structurally as
+  JSON against the committed baseline there was exactly one differing path,
+  `evaluate/Int8Array/#__proto__/length`: `number 3` -> `number 0`. The
+  committed baseline was changed at that one line with its CRLF format
+  intact, and the debugger run no longer produces a rebase.
+
+Lesson for whoever touches a builtin's `length` next: a grep for `.length ===`
+does not find the consumers; the suites do. Two false alarms are recorded so
+they are not repeated: the `check_feature_suites` lines ending in `OOPS` are
+the checker's negative self-tests (the real verdicts were `PASS 28/28` and
+`23/23`), and running the default test variants against `zig-out/bin/ch`
+fails every test when the last build installed there was a sanitizer build of
+the `test` profile (use an explicit non-sanitized build such as
+`out/jit/bin/ch`).
+
+**Sanitizers on this engine source** (the engine did not change afterwards,
+only tests and baselines): `check-sanitize` jit ASan `37/37`, jit UBSan
+`37/37`, test ASan `35/35`, test UBSan `35/35`, all exit 0.
+
+**Full Test262**, same runner defaults, per-scenario join against the full
+run of the pre-fix binary (`out/test262-conformance-full`):
+`92,169 / 972` -> `92,179 / 962` of 93,141 (902 skipped). Fourteen scenarios
+went from fail to pass: the four `length.js` scenarios that are the point of
+the change, nine in the `Atomics/waitAsync` flaky family, and the
+`Temporal/Now/instant/return-value-value.js` scenario that was flaky in the
+previous run. Four went from pass to fail, all in the `Atomics/waitAsync`
+family. No other scenario changed in either direction.
+
+**Gates on the committed sources** (`ch` `190d760e2cdd2f39...`, dylib
+`916e103cbfcb77b8e...`):
+
+| Gate | Result |
+|---|---|
+| `zig build check` (`test`) | exit 0: regression `2145/0`, feature suites `23/23` |
+| `zig build -Dprofile=debug-static check` | exit 0: regression `2197/0` |
+| `zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress` | exit 0: `check-fulljit` `968/0` (default selection `657/0`, `es6` `226/0`), `check-wasm` `407/407`, `check-wasm-jit` `280/407` (the recorded expectation), `check-gcstress` PASS, metadata PASS, feature suites `28/28` |
+| `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: `37/37`, `37/37`, `35/35`, `35/35` legs (engine source identical; run before the test and baseline corrections, which do not touch the engine) |
+| Full Test262 | `92,169 / 972` -> `92,179 / 962`; see above |
+
+Pins: `test` 2144 -> 2145 and `debug` 2196 -> 2197 for the new rlexe entry;
+`fulljit`, its variants and `--all-jit-suites` are unchanged (typedarray is in
+none of those selections; a first version of the lineage note said 968 -> 969
+and was corrected to what the gate reported). Linux `RECORDED_BASELINE`
+2980/2440 -> 2981/2441, unverified locally as before. `test_build_tools.py`
+130 OK, `test_bench_tools.py` 17 OK.
+
+No benchmark receipt changes: this commit alters two property values and
+nothing on any timed path. For round 3 the reference binary is this commit's
+build, frozen in `out/perf-conformance/jit/` (same `ch`, dylib
+`916e103cbfcb77b8e...`); its full Test262 results (`out/test262-conformance-full`,
+`92,179 / 962 / 902 skipped`) are the "before" for the next comparison. It
+supersedes the handover paragraph above, which named `out/perf-round2/jit/`.

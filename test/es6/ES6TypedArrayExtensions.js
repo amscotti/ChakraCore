@@ -33,7 +33,7 @@ var tests = [
             assert.areEqual('function', typeof typedArrayConstructor, "typeof %TypedArray% === 'function'");
 
             assert.areEqual('TypedArray', typedArrayConstructor.name, "%TypedArray%.name === 'TypedArray'");
-            assert.areEqual(3, typedArrayConstructor.length, "%TypedArray%.length === 3");
+            assert.areEqual(0, typedArrayConstructor.length, "%TypedArray%.length === 0: %TypedArray% ( ) takes no arguments");
 
             assert.isTrue(typedArrayConstructor === Uint8Array.__proto__, "All TypedArray constructors have their [[prototype]] slot set to the %TypedArray% intrinsic");
             assert.isTrue(typedArrayConstructor === Uint8ClampedArray.__proto__, "All TypedArray constructors have their [[prototype]] slot set to the %TypedArray% intrinsic");
@@ -113,7 +113,7 @@ var tests = [
             verifyTypedArrayPrototypePropertyAccessor(typedArrayPrototype, "length", "%TypedArrayPrototype%.length", "function get length() { [native code] }");
             verifyTypedArrayPrototypePropertyAccessor(typedArrayPrototype, Symbol.toStringTag, "%TypedArrayPrototype%[@@toStringTag]", "function get [Symbol.toStringTag]() { [native code] }");
 
-            verifyTypedArrayPrototypePropertyFunction(typedArrayPrototype, "set", 2, "%TypedArrayPrototype%.set");
+            verifyTypedArrayPrototypePropertyFunction(typedArrayPrototype, "set", 1, "%TypedArrayPrototype%.set");
             verifyTypedArrayPrototypePropertyFunction(typedArrayPrototype, "subarray", 2, "%TypedArrayPrototype%.subarray");
             verifyTypedArrayPrototypePropertyFunction(typedArrayPrototype, "copyWithin", 2, "%TypedArrayPrototype%.copyWithin");
             verifyTypedArrayPrototypePropertyFunction(typedArrayPrototype, "fill", 1, "%TypedArrayPrototype%.fill");

@@ -34,7 +34,7 @@ var tests = [
             assert.isTrue(Uint8ClampedArray.prototype.hasOwnProperty("set"), "Uint8ClampedArray prototype should have a set method");
             assert.isTrue(Uint8ClampedArray.prototype.hasOwnProperty("subarray"), "Uint8ClampedArray prototype should have a subarray method");
             
-            assert.isTrue(Uint8ClampedArray.prototype.set.length === 2, "set method has length of 2");
+            assert.isTrue(Uint8ClampedArray.prototype.set.length === 1, "set method has length of 1 (source [ , offset ])");
             assert.isTrue(Uint8ClampedArray.prototype.subarray.length === 2, "subarray method has length of 2");
         }
     },
