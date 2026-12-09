@@ -1079,3 +1079,26 @@ against V8; the ECMA-262 prose itself was not opened.
 - **Verification:** the 23-case differential probe is identical to V8;
   Test262 trees of C3 `1648 / 0` with no flips; in-tree `Strings`, `Regex`,
   `es6`, `es7`: `471 / 0` and `456 / 0`.
+
+### Batch C gates (C1-C4, head `6c340b8b1`)
+
+| Gate | Result |
+|---|---|
+| `zig build check` (`test`) | exit 0: regression `2145/0` |
+| `zig build -Dprofile=debug-static check` | first run exit 1: `es6/ProxyInProxy.js` `2196/1`; see below. After the test correction: `es6` suite `246/0` in that profile's variant; the three profile gates were re-run on the corrected head (follow-up commit) |
+| `zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress` | exit 0: fulljit `968/0` (`es6` `226/0`), `check-wasm` `407/407`, `check-wasm-jit` `280/407`, `check-gcstress` PASS, metadata PASS, feature suites `28/28` |
+| `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: `37/37`, `37/37`, `35/35`, `35/35` |
+| Full Test262, joined per scenario against `5ef680c63` | `92,179 / 962` -> `92,196 / 945` of 93,141. Fail -> pass: the eight `__lookupGetter__` / `__lookupSetter__`, the two `search`, the two `preventExtensions` scenarios, and `Proxy/preventExtensions/trap-is-missing-target-is-proxy.js` in both modes (repaired by C2: with no trap the operation is forwarded to a proxy target whose trap returns false, which must throw), plus six `Atomics/waitAsync` flakes. Pass -> fail: three `Atomics/waitAsync` flakes. Nothing else changed |
+
+**What the gates caught.** C2 turned `es6/ProxyInProxy.js` into a failure in
+the `debug-static` profile only (the file is tagged `exclude_test`, so the
+`test` and `jit` profile regressions never run it): line 163 calls
+`Object.preventExtensions` on an outer proxy whose inner proxy's
+`preventExtensions` trap returns `false`, and the baseline recorded the old
+silent acceptance. The specification requires a `TypeError` (the falsy result
+is forwarded through the outer proxy), and V8 throws one. The test now wraps
+the call in `try` / `catch` and prints the error, and the baseline gained that
+line. C2 had been committed before the in-tree suites were re-run; the same
+lesson as for the typed-array `length` fix: run every profile's suite before
+committing a conformance change, because tags decide which profile sees which
+test.

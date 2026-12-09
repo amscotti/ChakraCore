@@ -160,7 +160,9 @@ function test4() {
     Object.getPrototypeOf(getProxy("getPrototypeOf", {}, {}));
     Object.setPrototypeOf(getProxy("setPrototypeOf", true, {}), {});
     Object.isExtensible(getProxy("isExtensible", true, {}));
-    Object.preventExtensions(getProxy("preventExtensions", false, {}));
+    // A falsy preventExtensions result, forwarded through the outer proxy, is a TypeError.
+    try { Object.preventExtensions(getProxy("preventExtensions", false, {})); }
+    catch (e) { print("TypeError: " + e.message); }
     Object.getOwnPropertyDescriptor(getProxy("getOwnPropertyDescriptor", undefined, {}));
     Object.defineProperty(getProxy("defineProperty", true, {}), "prop", { value: 0 });
     "prop" in getProxy("has", true, {});
