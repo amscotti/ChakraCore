@@ -992,7 +992,7 @@ are worked from; "status" is updated as each is resolved.
 | `Object.preventExtensions` with a proxy trap returning false | 2 | spec bug: must throw `TypeError` | **fixed, C2** |
 | TypedArray `[[Set]]` with an invalid canonical numeric index | 4 | spec bug: creates the property on a receiver in the prototype chain | see below |
 | `ThrowTypeError` identity for unmapped `arguments` | 1 | spec bug: `callee` accessor is not the realm's `[[ThrowTypeError]]` function | open, investigated (below) |
-| `ArrayIteratorPrototype.next` on an object without own iterator slots | 2 | spec bug, root cause in `Object.create`: `Object.create(iterator)` yields an object the engine accepts as an array iterator | open, diagnosed (below) |
+| `ArrayIteratorPrototype.next` on an object without own iterator slots | 2 | spec bug, root cause in `Object.create`: `Object.create(iterator)` yields an object the engine accepts as an array iterator | open, diagnosed (below) | cause found later: the bundle's JavaScript iterator accepts it; the native `EntryNext` passes the test (round 3, continued) |
 | `String.prototype.search` with a searcher whose `@@search` is undefined | 2 | spec bug: with a primitive regexp argument the builtin receives the raw receiver, not the string `S` (same in `match`) | **fixed, C3** |
 | `SharedArrayBuffer` from another realm's constructor | 2 | spec bug: takes the current realm's prototype instead of the constructor's realm | open |
 | `String.prototype.replace` / `split` with a user `@@` method and no second argument | 0 (not in Test262; found by a differential probe) | spec bug: one argument passed instead of two | **fixed, C4** |
@@ -1000,10 +1000,14 @@ are worked from; "status" is updated as each is resolved.
 | `Atomics/notify/undefined-index-defaults-to-zero.js` | 2 | spec bug: `Atomics.notify(ta)` threw `RangeError`; index and count are optional. The timeout was a side effect (below) | **fixed, C6** |
 | `TypedArray/prototype/sort/sort-tonumber.js`, `ArrayBuffer/prototype/immutable/return-immutable.js` | 2 each | test-host detach helper, not the engine (below) | classified, not fixed |
 | `ThrowTypeError/unique-per-realm-non-simple.js` (negative-phase record) | 1 | harness classification of the same test as above | n/a |
+| Spread of an Array whose iterator method is another function from the JS-builtins bundle | 0 (not in Test262; found by reading the guard while attributing the array iterator's cost) | spec bug: only `values` may be short-cut; `keys`, `entries`, `forEach`, `Math.max`, another realm's `values` were skipped | **fixed, C8** (default library only; `-JsBuiltIn-` was right) |
 
 Method note: for each fix the required behaviour is taken from the Test262
 file's own quotation of the specification (its `info` block) and checked
-against V8; the ECMA-262 prose itself was not opened.
+against V8; the ECMA-262 prose itself was not opened at the time. In the
+verification pass it was opened for the `String.prototype` regexp methods
+(C3, C4) and `%ArrayIteratorPrototype%.next` (round 3, step 19): the fixes
+stand, and the C3 note needed the corrections recorded there.
 
 ### C1. `__lookupGetter__` / `__lookupSetter__` stop at the first own property
 
@@ -1080,6 +1084,30 @@ against V8; the ECMA-262 prose itself was not opened.
   without a Test262 test for it; the probe also surfaced C4 below. One
   assumption of mine was corrected by the probe: I expected the own-method
   path to pass the string too, but the specification and V8 pass the receiver.
+- **Re-verified in the verification pass, against the current text.** The
+  wording above is the edition Test262's file quotes. ECMA-262 today
+  (`spec.html`, read 2026-12-09) is:
+
+  > String.prototype.search ( regexpOrPattern ): 1. Let thisValue be the this
+  > value. 2. Perform ? RequireObjectCoercible(thisValue). 3. If
+  > regexpOrPattern is an Object, then a. Let searcher be ?
+  > GetMethod(regexpOrPattern, %Symbol.search%). b. If searcher is not
+  > undefined, then i. Return ? Call(searcher, regexpOrPattern, « thisValue »).
+  > 4. Let string be ? ToString(thisValue). 5. Let regexp be ?
+  > RegExpCreate(regexpOrPattern, undefined). 6. Return ? Invoke(regexp,
+  > %Symbol.search%, « string »).
+
+  Two corrections to this note follow from it. A searcher found on an Object
+  argument, own **or inherited**, is called on that argument with the raw
+  `thisValue`; "has its own" in the first bullet was wrong. And the string is
+  produced only on the `RegExpCreate` path, which a primitive argument, an
+  Object without the method, and `undefined` / `null` all take. The fix is in
+  that path and is right. The engine was compared with V8 on both paths for
+  `match`, `search`, `replace`, `split`, `matchAll` and `replaceAll`, with
+  object, wrapper, number and primitive receivers: identical, including that
+  `RegExpCreate(null)` yields `/null/` and `RegExpCreate({})` yields
+  `/[object Object]/` (RegExpInitialize: only `undefined` is the empty
+  pattern).
 - **Verification:** Test262 trees for `String/prototype/{match, search,
   replace, split, matchAll, replaceAll}` and `RegExp/prototype/*/*`:
   `1642 / 6` -> `1648 / 0` over the same 1,648 scenarios (the two
@@ -1298,6 +1326,119 @@ test.
 
 The start of this work was `92,169 / 972`; it is now `92,210 / 931`: 41 scenarios fixed, of which all but the two timing-flaky families' variation are accounted for by C1-C7 and the typed-array `length` fix.
 
+### C8. Spreading an Array skips any iterator method compiled from the JS-builtins bundle
+
+Found by reading, not by a failing test: while attributing the array
+iterator's cost (round 3, continued, steps 17 and 20) I read the guard that
+lets a spread read an array directly. Not covered by Test262.
+
+**Required.** `f(...arr)`, `[...arr]` and `new C(...arr)` use `GetIterator`:
+call `arr[Symbol.iterator]` with `this = arr`, then iterate what it returns,
+and throw `TypeError` if that is not an object. The engine may read the
+elements directly only when the method is the built-in `values` function and
+`%ArrayIteratorPrototype%.next` is unmodified.
+
+**What happened.** `JavascriptLibrary::IsDefaultArrayValuesFunction`, used by
+`OP_LdCustomSpreadIteratorList`, answered "yes" in the default library for
+any `ScriptFunction` whose code is `IsJsBuiltInCode()`. That mark is set on
+*every* function the bundle registers
+(`CreateLibraryCodeScriptFunction(..., isJsBuiltIn = true)`). So for a dense
+array whose iterator method was `keys`, `entries`, `forEach`, `indexOf`,
+`filter`, `some`, `reduce`, `every`, `includes`, `Math.max`, `Math.min`, or
+another realm's `values`, the array was spread as its own values: `[1,2,3]`
+instead of `[0,1,2]` for `keys`, and no exception where the method must throw.
+The native configuration (`-JsBuiltIn-`) compares entry points and is right.
+
+**Change** (`lib/Runtime/Library/JavascriptLibrary.cpp`): in the JS-builtins
+branch the test is now identity with the one function the library registered
+as `values` (`EnsureArrayPrototypeValuesFunction()`), the comparison the
+typed-array constructor's guard already makes. One comparison is replaced in
+place; the surrounding structure and the native branch are unchanged. Nothing
+is slower for a real `values` spread; the other cases now run the protocol
+they always had to run.
+
+**Form of the change, and what its first form cost.** My first version also
+removed the surrounding `TryFromVar<ScriptFunction>` block, which was
+equivalent (a function that is not a script function cannot be the bundle's
+`values`) and shorter. The per-change A/B of that version showed `JSON.parse`
+of a numeric array consistently about 5% slower than on the round-3 reference
+(+4.7%, +5.3%, +5.2% in three isolated interleaved rounds; reproduced at
++4.6% on a second build of the same source), with the other parse operations
++2-4%. C8 cannot reach the parser; the cause is the layout of the binary, most
+plausibly a function in `JavascriptLibrary.cpp` getting shorter and everything
+linked after it moving. I located it by building the tree with only C8's line
+reverted: `json.parse.nums` was then level with the reference (+1.1%, +0.5%).
+With the comparison made in place it is +1.9%, +2.2%. I kept the in-place form
+because it is the smaller diff and does not carry that cost. The lottery is
+recorded so that the JSON parse numbers of later builds are read with it in
+mind: a one-line change in an unrelated file moved this operation by 5%.
+
+**Test.** `test/Array/spread_iterator_identity.js`, registered twice in
+`test/Array/rlexe.xml` (default library and `-JsBuiltIn-`): nine
+`Array.prototype` methods and two `Math` functions as an own iterator method
+(must throw), `keys` and `entries` (must produce their own elements), the same
+on `Array.prototype` (every array affected), another realm's `values` with
+that realm's `next` replaced, and controls that must keep working: `values`
+itself, a user function, a replaced `next` in this realm, a typed array, and
+400 warmed rounds; each in the three spread forms. 62 checks. V8: 0 failures.
+Unfixed binary (`ca59fec71`): default library 40 of 62 fail, `-JsBuiltIn-` 0.
+
+**Verification before the gates.** Candidate: 62 / 0 in eight combinations
+(default, `-JsBuiltIn-`, forced full JIT with each, `-nonative` with each,
+`-CollectGarbage` with each); `debug-static` build (assertions on): 62 / 0 in
+both configurations, 3 s. Mutants: the unfixed binary is the reference itself;
+comparing identity against the registered `entries` function instead of
+`values` is caught by the test (the three `own entries` rows spread the values
+instead of the pairs). These ran on the first, compact form of the fix; the
+committed form makes the same comparison in place and was checked again on its
+own build (62 / 0 in both configurations, full gates below). Through the
+in-tree runner, folder `Array`: reference `129 / 1`, candidate `130 / 0`. Targeted Test262 (`built-ins/Array/**`,
+`built-ins/ArrayIteratorPrototype/**`, `for-of`, arrow functions, async arrow
+functions, async functions: 8,521 scenarios): reference `8,519 / 2`, candidate
+`8,519 / 2`, no flips.
+
+Three more of my own errors on the way, each caught before the gates: a
+compile error (`IsDefaultArrayValuesFunction` is a static member, so the
+library has to come through the script context); the test was silent on
+success, and the in-tree runner reports a test **without a baseline** as failed
+unless it prints a line `pass` or `passed` and nothing else, so both entries
+were "Failed" with exit code 0 and no output while passing by hand; and I ran
+the runner with `-d` (debug build) where I meant a directory.
+
+**Gates for C8** (logs `out/perf/gates-c8/`). Run first on the compact form
+of the fix, then again on the committed in-place form (dylib
+`bc0e28680b28e617...`), with identical verdicts:
+
+| Gate | Result |
+|---|---|
+| `zig build check` (`test`) | exit 0: regression `2150/0` |
+| `zig build -Dprofile=debug-static check` | exit 0: regression `2202/0` (both entries ran interpreted, with assertions) |
+| `zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress` | exit 0: fulljit `970/0` on the all-suites selection (`Array=129`, `+2`; the default selection is `659`), `check-wasm` `407/407`, `check-wasm-jit` `280/407`, `check-gcstress` PASS, metadata PASS, feature suites `28/28` |
+| `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: `37/37`, `37/37`, `35/35`, `35/35` |
+| Interleaved micro A/B against the round-3 reference (`tools/bench/results/perf-updates/ab-c8.txt`, 5 reps) | geomean of 190 operations `0.977` (changes 7 and 8 are in both differences), 0 checksum mismatches; of the operations beyond the noise band, three are the ones changes 7 and 8 made faster and the rest are inside the documented variance of unchanged code |
+| `check_perf_smoke.py` A/B (9 iterations, warmup 1) | PASS `8/8` (`tools/bench/results/perf-updates/round3-smoke-ab-c8.txt`) |
+| Full Test262, joined per scenario against the change-8 head run | `92,208 / 933` -> `92,214 / 927` of 93,141. All eight flips are `Atomics/waitAsync/no-spurious-wakeup-*` timing cases (1 one way, 7 the other); that family fails 8 of 202 in this run, the fewest seen (the band measured earlier was 10-18, and the first run of C8 had 9); no other Atomics failure, nothing else changed |
+
+Pins: `test` `2148 -> 2150`, `debug` `2200 -> 2202`, `fulljit` `657 -> 659`
+and every variant `+2` (`678 / 658 / 677`), the all-suites selection
+`968 -> 970`. Change 8's entries live in the `typedarray` folder, which no
+full-JIT selection includes; these are in `Array`, which the selection does
+include, so they moved the full-JIT pins too, four more numbers than I had
+expected, each set from the live selection (`check_fulljit.parse_rlexe_suite`),
+not by hand. Linux `RECORDED_BASELINE` `2984/2444 -> 2986/2446`, unverified
+locally as before. `tools/build/test_build_tools.py`: 130 OK.
+
+Two notes on reading these logs. The JIT gate log contains
+`check_feature_suites: FAIL ... final stdout line was 'OOPS'` lines: they are
+the checker's own negative controls run against a deliberately broken stub
+(`check_feature_suites self-test: ALL NEGATIVE CONTROLS BEHAVE`), present in
+every earlier green run as well; the verdict is the last line of each step.
+And my first Test262 attempt for this batch aborted before its control phase
+(`exit 2`, `No such file or directory: .../control-temp-...`) because I issued
+the clean-up of the output directory and the launch as two parallel commands
+and the clean-up landed after the runner had created the directory. No result
+was taken from it; the run was repeated from a single sequential command.
+
 ### Investigated, not fixed: `arguments.callee` for a non-simple parameter list in sloppy code
 
 - **Required:** a non-simple parameter list gives an *unmapped* arguments
@@ -1495,26 +1636,45 @@ every element of a fast stretch (step 12): a fast store needs an index within
 the target's live length, which is zero once detached. A missed refresh would
 otherwise be memory-unsafe without being observable.
 
-**Performance** (interleaved A/B, median of 5; raw
-`tools/bench/results/perf-updates/ab-round3-set-from-array.txt`, probes
-`round3-set-from-array-{probe,holes}-{reference,candidate}.txt`):
+**Performance.** Interleaved A/B, median of 5 (raw
+`tools/bench/results/perf-updates/ab-round3-set-from-array.txt`), and the
+probes `setarray.js` and `allholes.js` with their outputs
+(`round3-probes/setarray-{reference,final}.txt`,
+`round3-probes/allholes-{reference,final}.txt`), measured on the round-3
+reference and re-measured on the C8 head, whose `TypedArray.cpp` is that of
+change 8:
 
 | Operation | Reference | Change 8 | Delta |
 |---|---:|---:|---:|
-| `Int32Array.set(jsArray)`, 100,000 integers | 13.8 ms | 1.4 ms | **-90%** |
-| `set` of 100,000 integers -> `Int32Array` (per element) | 12.5 ns | below the probe's resolution | |
-| -> `Float64Array`, doubles | 15.5 ns | 2.25 ns | -86% |
-| every other element a hole | 21.6 ns | 13.7 ns | -37% |
+| `Int32Array.set(jsArray)`: one `set` of 100,000 integers (micro operation `ta.set.jsarray.only.100k` is 60 sets: 82.72 -> 8.11 ms) | 1.38 ms | 0.135 ms | **-90%** |
+| `ta.set.array.100k`: build the array with `push`, then `set` it (60 calls: 99.08 -> 24.59 ms) | 1.65 ms | 0.41 ms | -75% |
+| 100,000 integers -> `Int32Array` (`setarray.js`, per element) | 12.5 ns | below the probe's 1 ms resolution | |
+| doubles -> `Float64Array` (per element) | 15.75 ns | 2.25 ns | -86% |
+| every other element a hole (`allholes.js`, per element) | 21.6 ns | 13.8 ns | -36% |
 | one hole, then 99,999 numbers | 13.6 ns | 1.1 ns | -92% |
-| an object every 10th element | 17.5 ns | 7.0 ns | -60% |
-| `new Int32Array(jsArray)` | 11.3 ns | 0.5 ns | -96% |
-| 100,000 holes, one element at the end | 25.0 ns | 25.6 ns | **+2.7%** |
+| an object every 10th element | 17.75 ns | 7.0 ns | -61% |
+| `new Int32Array(ints)` (`setarray.js`, per element) | 11.5 ns | 0.25 ns | -98% |
+| 100,000 holes, one element at the end (`allholes.js`) | 24.9 ns | 25.6 ns | **+2.8%** |
+| 100,000 holes from `Array(N)` | 24.9 ns | 25.6 ns | +2.8% |
 
-The last row is the cost of the change on its degenerate input, an array made
-of holes: the generic path per element is unchanged, and writing the hole loop
-out explicitly (no lambda) made no difference (26.3 ns), so this is code
+**Erratum, found in the verification pass.** The first version of this table,
+and the commit message of `ca59fec71`, gave the first row as 13.8 -> 1.4 ms.
+The micro operation runs 60 `set` calls and the harness reports the total, so
+one set is 82.72 / 60 = 1.38 ms before and 8.11 / 60 = 0.135 ms after; 13.8
+and 1.35 are the per-element figures in nanoseconds. I had divided by 6. The
+ratio was right and the absolute figures were ten times too large. The other
+per-element rows had quoted readings from intermediate runs that were not
+committed (11.3 -> 0.5 for the constructor, 13.7 and 17.5 for two hole
+shapes); the table now quotes committed receipts only. The original receipts
+of this change (`round3-set-from-array-probe-*.txt`) agree with the
+re-measurement within 0.25 ns.
+
+The last two rows are the cost of the change on its degenerate input, an array
+made of holes: the generic path per element is unchanged, and writing the hole
+loop out explicitly (no lambda) made no difference (26.3 ns), so this is code
 placement rather than extra work. It was consistent over three interleaved
-rounds and is recorded rather than explained away. Everything else in the two
+rounds (25.0 -> 25.6 ns there, +2.7%) and is recorded rather than explained
+away. Everything else in the two
 micro files is inside the noise band (geomean of 130 operations -1.3%, 0
 checksum mismatches); `new.Function.small` read +14% once and -2.2%, -0.6%,
 +0.6% in three isolated interleaved rounds, i.e. the run-to-run variance of a
@@ -1587,3 +1747,186 @@ suspicious test, `string-base64.js` (7 -> 4 ms in the receipt), at 4-5 ms on
 *both* binaries in every re-run: the reference had a slow session. The
 standard suites are neutral within their noise; the evidence for the two
 changes is in the micro-benchmarks above, as in earlier rounds.
+
+### Round 3, continued: where the array iterator's cost comes from
+
+Worked on after the batch receipts above, starting from the `Array.from` /
+`TypedArray.from` candidate. No engine change came out of this part; it
+changed what the next candidates should be, and it produced one conformance
+fix (C8, in the conformance section above the round 3 log).
+
+| # | Step | Outcome |
+|---|---|---|
+| 13 | `Array.from` / `TypedArray.from` in isolation (`tools/bench/results/perf-updates/round3-probes/from.js`) | 111 / 108 ns per element. Two thirds of that is the iterator protocol itself: one array-iterator `next()` costs 70 ns, as much as a whole `for…of` step, and every `for…of`, spread and destructuring over an array pays it |
+| 14 | First attribution, by reading the code: wrong | `JavascriptArrayIterator::EntryNext` is a dozen lines and the result object is a two-slot `DynamicObject`, so I took allocation and the builtin call to be the cost. They cannot be: a JS function that creates the same object costs 3.9 ns and a builtin call that returns an existing object 11 ns |
+| 15 | Profiling, and why the first profiles misled | `sample` cannot unwind past a JIT frame here (every call graph ran into a stale `BailOutRecord` path), so only leaf frames were usable. They showed the `instanceof` slow path (`OP_IsInst`, an uncached `@@hasInstance` lookup, `EntrySymbolHasInstance`), and I did not believe them because the probe contains no `instanceof`. Bisection with one construct per run (`tools/bench/results/perf-updates/round3-probes/spin3.js`, outputs `spin3-{a,c,d,g}-reference-bundle.txt`; `tools/bench/results/perf-updates/round3-probes/spin2.js` isolated each construct for sampling) kept the cost tied to the array iterator's `next`: 67.9 ns, against 30.5 ns for the string iterator's `next`, 38.6 ns for the allocating `Object.create`, 11.2 ns for a builtin that does not allocate |
+| 16 | LLDB on `OP_IsInst` (2000 hits ignored; then the registers, the frames and the code before the return address; `tools/bench/results/perf-updates/round3-probes/isinst_receipt.lldb`, `tools/bench/results/perf-updates/round3-probes/isinst_receipt.py`; outputs `isinst-lldb-{reference,final}-bundle.txt`) | three JIT-compiled frames: the script, a loop function, and a `ScriptFunction` called with `this` = the array, whose code performs `x instanceof F` and then a property fetch. `exhausted.next` is not `EntryNext`: it is a function compiled from the JS-builtins bundle |
+| 17 | The configuration behind it | "JS-source built-ins are enabled by default", below |
+| 18 | Switching the bundle off wholesale, measured on the same binary | rejected: a net loss (table below) |
+| 19 | Checked and conformant, no change: `next()` on a detached or out-of-bounds typed array throws `TypeError` | the current specification calls `? ValidateTypedArrayBounds` there (I remembered an older edition that returned a done result); V8 throws; both of this engine's configurations throw (`tools/bench/results/perf-updates/round3-probes/iterdetached.js`, outputs `iterdetached-*`) |
+| 20 | Reading the spread guard that asks the same "is this the default `values` function" question | out of specification in the default configuration: C8 |
+| 21 | Writing the C8 test: two defects of my own, each caught by cross-checking against an isolated probe | (a) my replacement `next` used a one-shot counter, so the second and third spread form saw an exhausted iterator and returned `[]`; a probe that resets before each form showed the engine right, and I had briefly taken `[]` for a second engine bug. (b) for nine rows the helper was called without the array, so they spread `undefined` and "passed" by throwing for an unrelated reason. Both fixed; V8 then agreed on all 62 checks |
+| 22 | Two lookups I got wrong first | a grep truncated with `head -12` hid the line that defines `ENABLE_JS_BUILTINS`, so for a while I concluded the feature was not compiled in; and a profile taken 5 s into a run sampled the interpreted warm-up loop rather than the code being timed |
+
+#### JS-source built-ins are enabled by default
+
+`lib/Common/CommonDefines.h:123` defines `ENABLE_JS_BUILTINS` (inherited from
+upstream, `0b023ba02d`, 2018), which makes `DEFAULT_CONFIG_JsBuiltIn` true. So
+in every profile of this build some library functions are JavaScript, compiled
+from checked-in bytecode (`lib/Runtime/Library/InJavascript/JsBuiltIn*.bc.*.h`,
+injected by `JsBuiltInEngineInterfaceExtensionObject`). `-JsBuiltIn-` switches
+to the native implementations at run time. What the bundle provides, checked
+against the source and by diffing `Object.getOwnPropertyNames` of the builtins
+between the two configurations (`tools/bench/results/perf-updates/round3-probes/inventory.js`, outputs
+`inventory-{reference,final}-{bundle,native}.txt`):
+
+- three functions that **exist only with the bundle**: `Array.prototype.flat`,
+  `Array.prototype.flatMap` and `Object.fromEntries`;
+- `Array.prototype`: `indexOf`, `includes`, `entries`, `keys`, `values`,
+  `@@iterator`, `filter`, `forEach`, `some`, `reduce`, `every`, each of which
+  also has a native implementation that is installed only when the flag is off;
+- the array iterator, for Arrays **and typed arrays**
+  (`TypedArrayBase::GetKeysEntriesValuesHelper` calls the bundle's
+  `CreateArrayIterator` when the flag is on);
+- some `Math` functions: `max` and `min` are bundle code (verified through the
+  spread guard of C8), `abs`, `round` and `trunc` are not.
+
+How to tell which is which: not from the script surface. I first took "owns a
+`prototype` property" as the mark of a bundle function because the iterator's
+`next` has one (`function value() { [native code] }`), but the bundle's
+*methods* such as `forEach` and `Math.max` do not, and `Function.prototype.toString`
+prints `[native code]` for both kinds. What is reliable: the flag (`-JsBuiltIn-`),
+the source (`IsJsBuiltInEnabled()` branches), and the debugger (a bundle
+function's vtable is `Js::ScriptFunction`). The in-tree suite already runs a few
+Array tests with `-JsBuiltIn-` (`array_indexOf.js`, `bug_gh5667.js`), so the
+native implementations are not dead code, but the gates of this project have
+otherwise only exercised the bundle.
+
+The engine's guarded fast paths are alive in both configurations, because the
+bundle's injection registers its own iterator prototype and `next` as the
+"builtin" ones (`JsBuiltInEngineInterfaceExtensionObject::InitializePrototypes`).
+I expected a null pointer there and was wrong.
+
+**Per element, JIT'd, one binary and only the flag differs** (the round-3
+reference `879b1fcb6`; receipts `tools/bench/results/perf-updates/round3-probes/iter2-reference-{bundle,native}.txt` and
+`tools/bench/results/perf-updates/round3-probes/from-reference-{bundle,native}.txt`; the first readings, taken on the
+change-8 head, were within 3 ns of these):
+
+| Operation | Bundle (default) | `-JsBuiltIn-` (native) |
+|---|---:|---:|
+| array iterator `next()`, live (`iter2.js`) | 70.5 ns | 39.0 ns |
+| array iterator `next()`, exhausted | 65.2 ns | 28.4 ns |
+| `for…of` with `push` (`from.js`) | 72.0 ns | 40.0 ns |
+| `Array.from(array)` | 114.0 ns | 74.5 ns |
+| `Int32Array.from(array)` | 108.5 ns | 69.5 ns |
+
+**Switching the whole bundle off is not a performance win.** Interleaved A/B,
+same binary, only the flag differs (`tools/bench/results/perf-updates/round3-ab-jsbuiltin-off.txt`, 5 reps,
+0 checksum mismatches; geomean of 188 operations **+2.4%, i.e. slower**). The
+23 operations whose difference exceeds 4% and both error bars:
+
+| Operation | Bundle | Native | |
+|---|---:|---:|---:|
+| `arr.some.objs` | 45.6 | 742.4 | native ×16.3 slower |
+| `arr.reduce.ints` | 9.1 | 55.2 | ×6.1 |
+| `arr.indexOf.str.absent` | 37.1 | 137.1 | ×3.7 |
+| `arr.forEach.ints` | 15.4 | 33.4 | ×2.2 |
+| `arr.filter.ints` | 34.5 | 67.5 | ×2.0 |
+| `arr.filter.objs` | 24.4 | 40.8 | ×1.7 |
+| `arr.indexOf.str.present` | 171.8 | 251.7 | ×1.5 |
+| `arr.holey.indexOf` | 193.1 | 97.9 | native -49% |
+| `ta.from.jsarray.only.100k` | 258.2 | 138.4 | -46% |
+| `arr.from.jsarray.only.100k` | 693.5 | 446.6 | -36% |
+| `ta.from.array.100k` | 226.2 | 145.8 | -36% |
+| `arr.holey.forEach` | 52.5 | 34.4 | -35% |
+| `arr.from.array` | 339.8 | 227.8 | -33% |
+
+(`map.delete.readd`, `ta.rab.create`, `new.Function.small`, `ta.new.zero.1m`,
+`eval.global.small` and the regular-expression operations also moved by 4-15%;
+they are the known high-variance or timer-resolution operations and are not
+attributed to the flag.) The bundle's JavaScript implementations of the
+callback methods let the JIT inline them with their callbacks; the native ones
+go through a generic call per element. So the bundle stays, and the
+opportunity is narrower than "turn it off": only its **iterator** is slower
+than the native code the tree already has.
+
+**What this changes about the candidates.**
+
+- The `Array.from` / `TypedArray.from` fast path designed earlier in this log
+  is still valid, and cheaper to do than I thought: with the iterator at 70 ns
+  a step, bypassing it is most of the win. Its guards compare against the
+  functions the library registered, which in the default configuration are the
+  bundle's.
+- The larger lever is the iterator itself: 70 -> 38 ns per step for every
+  `for…of`, spread, destructuring, `Array.from` and typed-array iteration in
+  programs that never call `Array.from`, if the native array iterator is a
+  conformant drop-in for the bundle's. That needs (a) the native
+  `arrayIteratorPrototype`, `keys` / `values` / `entries` / `@@iterator` and
+  the typed-array iterator entry point installed after the bundle's injection,
+  and (b) evidence that the native iterator is as conformant. Not implemented
+  in this session; (b) was measured, see "The native library as a whole".
+
+**The native library as a whole is not a drop-in** (full Test262 with
+`-JsBuiltIn-` on the reference binary `ca59fec71`, `out/perf/ch-native` wrapper
+for the flag; `out/test262-round3-nativebuiltins-full`, joined against the
+default-library run of the same binary; the two file lists are committed as
+`tools/bench/results/perf-updates/round3-native-vs-bundle.json`):
+`92,208 / 933` -> `92,067 / 1,074` of 93,141: **147 scenarios stop passing, 6
+start** (76 and 3 test files). By cause:
+
+| Cause | Files | Examples |
+|---|---:|---|
+| `flat`, `flatMap`, `fromEntries` do not exist natively | 65 | the `Array/prototype/flat*` and `Object/fromEntries` tests, and `Iterator/zipKeyed/padding-iteration.js`, which needs `fromEntries` |
+| native `every`, `some`, `reduce` iterate past a typed array shrunk mid-iteration | 6 | `every/resizable-buffer-shrink-mid-iteration.js`: `[0, 2, undefined, undefined]` for `[0, 2]` |
+| `Atomics/waitAsync` timing (3), the `ThrowTypeError` record (1), one syntax test (1) | 5 | the first is the flaky family (2 of its files passed natively and 3 failed); the syntax test, `let-newline-await-in-async-function.js`, is a parser test I could not attribute to the flag and did not investigate |
+
+Fixed by the native library: `ArrayIteratorPrototype/next/non-own-slots.js` —
+the open triage item above ("an object without own iterator slots is accepted
+as an array iterator") is caused by the bundle's JavaScript iterator; the
+native `EntryNext` checks the type and passes it.
+
+So the flag stays on for three independent reasons: features that exist only
+there, conformance of the callback methods on resizable buffers, and speed.
+For the narrower candidate the evidence is favourable but indirect: with the
+whole native library in use, **no test in any iterator-related directory
+fails** (`for-of`, `ArrayIteratorPrototype`, `Array/prototype/keys|values|
+entries`, typed-array iteration), and one is fixed. A change that installs
+only the native iterator would still need its own full join, because it is a
+combination Test262 has not run: the bundle's methods with the native iterator.
+
+**Candidate, in priority order after this investigation.**
+
+1. `Array.from` / `TypedArray.from` without the iterator protocol when the
+   iterator method is the registered `values` function and `next` is
+   unmodified (guards that work in both configurations, as C8 shows). Local,
+   differential-testable against the old path. Expected: 111 -> a few ns per
+   element for dense sources.
+2. Native array iterator under the bundle: larger (70 -> 38 ns per step for
+   every iteration), touches library initialisation in one configuration and
+   the typed-array iterator entry point; needs the join described above.
+3. `OP_IsInst`: every `instanceof` in JIT'd or interpreted code does an
+   uncached `@@hasInstance` lookup and then calls that builtin, which performs
+   the ordinary check (seen in every profile in this session). A fast path for
+   the default `@@hasInstance` is a small change in `JavascriptOperators.cpp`,
+   measurable, and independent of the bundle. Read, not measured or changed.
+   What the reading established:
+
+   - `EntrySymbolHasInstance` calls `constructor->HasInstance(instance,
+     scriptContext, NULL)`: the engine's `instanceof` inline cache
+     (`IsInstInlineCache`, one per site: instance type, function, result) is
+     passed as null, so through the ordinary path it is never populated. It is
+     populated only when `@@hasInstance` is `undefined`, and the JIT's fast
+     path (`GenerateFastIsInst`) reads that cache, so a JIT'd `instanceof`
+     site always calls the helper. The fix would be to perform the ordinary
+     check in `OP_IsInst` itself when the method is the library's own
+     `@@hasInstance` function (`ScriptContext::GetBuiltInLibraryFunction`),
+     passing the cache.
+   - A cache keyed on the instance's type could go stale when a link
+     *between* the instance and the function's prototype is re-pointed, since
+     that changes the link's type and not the instance's. Probed
+     (`tools/bench/results/perf-updates/round3-probes/isinstcache.js`, outputs `isinstcache-*`): the branch that uses the cache gives the
+     right answer there, interpreted and JIT-warmed, as does V8. The
+     registered invalidation covers only the function's own `prototype` and
+     `@@hasInstance`; I have not found what makes the middle-link case correct,
+     and that must be understood before this cache is put on the ordinary
+     path.

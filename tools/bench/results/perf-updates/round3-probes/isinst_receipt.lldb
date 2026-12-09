@@ -1,0 +1,7 @@
+breakpoint set -r '^Js::JavascriptOperators::OP_IsInst'
+breakpoint modify --ignore-count 2000
+run
+command script import tools/bench/results/perf-updates/round3-probes/isinst_receipt.py
+describe
+kill
+quit

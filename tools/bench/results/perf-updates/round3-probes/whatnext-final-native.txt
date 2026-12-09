@@ -1,0 +1,9 @@
+it.next is            : function next() { [native code] }
+it.next own on proto  : true
+proto is %ArrayIteratorPrototype%? true
+Function.prototype.toString.call(it.next).length: 33
+arr[Symbol.iterator]  : function values() { [native code] }
+Array.prototype.values: function values() { [native code] }
+map/set iterator next : function next() { [native code] }
+proto own names       : next
+result ctor/prototype : true / true

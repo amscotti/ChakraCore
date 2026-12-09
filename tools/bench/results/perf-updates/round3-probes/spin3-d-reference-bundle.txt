@@ -1,0 +1,1 @@
+d: 38.6 ns per iteration

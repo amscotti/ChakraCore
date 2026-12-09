@@ -1,0 +1,42 @@
+(lldb) target create "out/jit/bin/ch"
+Current executable set to '/Users/ascotti/Documents/code/ChakraCore/out/jit/bin/ch' (arm64).
+(lldb) settings set -- target.run-args  "-forceNative" "-off:simpleJit" "-bgJitDelay:0" "out/perf/spin3.js" "-args" "a" "-endargs"
+(lldb) command source -s 0 'out/perf/isinst-receipt.lldb'
+Executing commands in '/Users/ascotti/Documents/code/ChakraCore/out/perf/isinst-receipt.lldb'.
+(lldb) breakpoint set -r '^Js::JavascriptOperators::OP_IsInst'
+Breakpoint 1: no locations (pending).
+WARNING:  Unable to resolve breakpoint to any actual locations.
+(lldb) breakpoint modify --ignore-count 2000
+(lldb) run
+5 locations added to breakpoint 1
+warning: libChakraCore.dylib was compiled with optimization - stepping may behave oddly; variables may not be available.
+Process 42593 launched: '/Users/ascotti/Documents/code/ChakraCore/out/jit/bin/ch' (arm64)
+Process 42593 stopped
+* thread #1, queue = 'com.apple.main-thread', stop reason = breakpoint 1.1
+    frame #0: 0x0000000109f41864 libChakraCore.dylib`Js::JavascriptOperators::OP_IsInst(instance=0x0000000100346120, aClass=0x0000000100344b90, scriptContext=0x0000000b0c020a00, inlineCache=0x0000000101634030) at JavascriptOperators.cpp:8613:13 [opt]
+   8610	    Var JavascriptOperators::OP_IsInst(Var instance, Var aClass, ScriptContext* scriptContext, IsInstInlineCache* inlineCache)
+   8611	    {
+   8612	        JIT_HELPER_REENTRANT_HEADER(ScrObj_OP_IsInst);
+-> 8613	        if (!VarIs<RecyclableObject>(aClass))
+    	            ^
+   8614	        {
+   8615	            JavascriptError::ThrowTypeError(scriptContext, JSERR_Operand_Invalid_NeedFunction, _u("instanceof"));
+   8616	        }
+Target 0: (ch) stopped.
+(lldb) command script import out/perf/isinst_receipt.py
+(lldb) describe
+stopped in: Js::JavascriptOperators::OP_IsInst(void*, void*, Js::ScriptContext*, Js::IsInstInlineCache*)
+instance (x0) class: vtable for Js::DynamicObject
+aClass    (x1) class: vtable for Js::ScriptFunction
+frame 0: pc 0x109f41864  Js::JavascriptOperators::OP_IsInst(void*, void*, Js::ScriptContext*, Js::IsInstInlineCache*)
+frame 1: pc 0x1015490d8  (JIT-compiled code, no symbol)
+frame 2: pc 0x101540e0c  (JIT-compiled code, no symbol)
+frame 3: pc 0x1015324a4  (JIT-compiled code, no symbol)
+frame 4: pc 0x10a31a574  (JIT-compiled code, no symbol)
+caller: 0x1015490d4 blr x30   (helper address assembled in x30 = 0x109f41840 = Js::JavascriptOperators::OP_IsInst(void*, void*, Js::ScriptContext*, Js::IsInstInlineCache*))
+the innermost JIT frame was called as the JavaScript function object 0x100344c30: class vtable for Js::ScriptFunction
+its call layout at entry (function, [argument count | call flags], this, ...): 0x100344c30 0x2000001 0x100346120 0x109c92f64
+so: the callee is JavaScript compiled at run time, not the native function JavascriptArrayIterator::EntryNext, and it executes `x instanceof F`
+(lldb) kill
+Process 42593 exited with status = 9 (0x00000009) killed
+(lldb) quit

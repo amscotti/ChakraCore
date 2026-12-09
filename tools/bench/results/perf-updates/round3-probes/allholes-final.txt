@@ -1,0 +1,5 @@
+100,000 holes, one element at the end  : 25.60 ns/element (1)
+100,000 holes from Array(N)            : 25.60 ns/element (0)
+every other element a hole             : 13.80 ns/element (99998)
+hole, then 99,999 numbers (one stretch): 1.10 ns/element (99999)
+an object every 10th element           : 7.00 ns/element (99999)

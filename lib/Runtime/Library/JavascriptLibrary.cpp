@@ -2184,7 +2184,10 @@ namespace Js
             if (scriptFunction)
             {
                 EnsureBuiltInEngineIsReady(JsBuiltInFile::Array_prototype, scriptContext);
-                return scriptFunction->GetFunctionProxy()->IsJsBuiltInCode();
+                // It is the default iterator method only if it is that one function object. Every other
+                // function compiled from the bundle (keys, entries, forEach, a Math function, another
+                // realm's values) carries the same IsJsBuiltInCode mark without iterating an array's values.
+                return function == scriptContext->GetLibrary()->EnsureArrayPrototypeValuesFunction();
             }
         }
 #endif

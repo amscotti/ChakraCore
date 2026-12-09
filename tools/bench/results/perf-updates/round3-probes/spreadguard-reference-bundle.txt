@@ -1,0 +1,15 @@
+values            spec [1,2,3]                  | f(...a): [1,2,3]                  | [...a]: [1,2,3]
+keys              spec [0,1,2]                  | f(...a): [1,2,3]                  | [...a]: [1,2,3]
+entries           spec [[0,1],[1,2],[2,3]]      | f(...a): [1,2,3]                  | [...a]: [1,2,3]
+forEach           spec TypeError                | f(...a): [1,2,3]                  | [...a]: [1,2,3]
+indexOf           spec TypeError                | f(...a): [1,2,3]                  | [...a]: [1,2,3]
+filter            spec TypeError                | f(...a): [1,2,3]                  | [...a]: [1,2,3]
+some              spec TypeError                | f(...a): [1,2,3]                  | [...a]: [1,2,3]
+reduce            spec TypeError                | f(...a): [1,2,3]                  | [...a]: [1,2,3]
+every             spec TypeError                | f(...a): [1,2,3]                  | [...a]: [1,2,3]
+includes          spec TypeError                | f(...a): [1,2,3]                  | [...a]: [1,2,3]
+Math.abs          spec TypeError                | f(...a): TypeError                | [...a]: TypeError
+Math.max          spec TypeError                | f(...a): [1,2,3]                  | [...a]: [1,2,3]
+Math.min          spec TypeError                | f(...a): [1,2,3]                  | [...a]: [1,2,3]
+Math.round        spec TypeError                | f(...a): TypeError                | [...a]: TypeError
+Math.trunc        spec TypeError                | f(...a): TypeError                | [...a]: TypeError

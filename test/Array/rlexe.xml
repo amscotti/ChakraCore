@@ -843,6 +843,17 @@
   </test>
   <test>
     <default>
+      <files>spread_iterator_identity.js</files>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>spread_iterator_identity.js</files>
+      <compile-flags>-JsBuiltIn-</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
       <files>array_sort_random.js</files>
       <tags>exclude_disable_jit,exclude_lite</tags>
     </default>

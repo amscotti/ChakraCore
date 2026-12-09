@@ -1,0 +1,7 @@
+ordinary: o instanceof F before                                   -> true
+ordinary: after setPrototypeOf(mid, null)   (spec: false)         -> false
+undefined handler: o instanceof H before                          -> true
+undefined handler: after setPrototypeOf(mid, null)   (spec: false)-> false
+JIT-warmed, undefined handler: before true; after the cut (spec: false): false,false,false,false,false
+undefined handler: new L() before true, after L.prototype = {} (spec: false): false
+fresh object under the cut link, ordinary path (spec: false)      -> false

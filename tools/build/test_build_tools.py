@@ -887,7 +887,7 @@ class GateCountsTests(unittest.TestCase):
             self.assertNotIsInstance(data[select]["failed"], bool)
             self.assertGreaterEqual(data[select]["passed"], 0)
             self.assertGreaterEqual(data[select]["failed"], 0)
-        self.assertEqual(data["fulljit"], {"passed": 657, "failed": 0})
+        self.assertEqual(data["fulljit"], {"passed": 659, "failed": 0})
         for key in ("debug", "win32_test", "win32_debug"):
             entry = data["fulljit_variants"][key]
             self.assertIsInstance(entry["passed"], int)
@@ -2345,7 +2345,7 @@ class GateIntegrityWave2Tests(unittest.TestCase):
     def test_fulljit_live_selection_matches_gate_counts_pin(self):
         with open(HERE / "gate_counts.json", encoding="utf-8") as f:
             data = json.load(f)
-        self.assertEqual(data["fulljit"], {"passed": 657, "failed": 0})
+        self.assertEqual(data["fulljit"], {"passed": 659, "failed": 0})
         test_root = ROOT / "test"
         folder_tags = check_fulljit.load_folder_tags(str(test_root))
         for select, plat, machine, want in (
@@ -2943,7 +2943,7 @@ class WorkflowHardeningTests(unittest.TestCase):
         # 6. Linux CI regression baseline & Node-API probe count parity
         self.assertEqual(
             check_regression_linux.RECORDED_BASELINE,
-            {"interpreted": (2984, 0), "dynapogo": (2444, 0)},
+            {"interpreted": (2986, 0), "dynapogo": (2446, 0)},
         )
         zig_linux_yml = (repo / ".github" / "workflows" / "zig-linux.yml").read_text(encoding="utf-8")
         self.assertIn('test "$probe_count" -eq 20', zig_linux_yml)
