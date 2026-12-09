@@ -955,7 +955,7 @@ are worked from; "status" is updated as each is resolved.
 | `Atomics/waitAsync` no-spurious-wakeup, timeouts | ~14 | wall-clock flaky (measured: 10-12 of 202 fail on any binary) | not a bug |
 | `Symbol.prototype.description` | 5 | spec bug: `Symbol().description` is `""`, must be `undefined` | see below |
 | `Object.prototype.__lookupGetter__` / `__lookupSetter__` | 8 | spec bug: walks past an own data property to a prototype accessor | **fixed, C1** |
-| `Proxy` | 16 | spec bugs: a revoked proxy is rejected as `new Proxy` target/handler (12 scenarios); null or missing trap with a proxy as target (4) | revoked: **fixed, C5**; `preventExtensions` missing trap (2): fixed by C2; `deleteProperty` null trap (2): open |
+| `Proxy` | 16 | spec bugs: a revoked proxy is rejected as `new Proxy` target/handler (12 scenarios); null or missing trap with a proxy as target (4) | revoked: **fixed, C5**; `preventExtensions` missing trap (2): fixed by C2; `deleteProperty` null trap (2): **fixed, C7** (a String exotic object bug). The `Proxy` tree is now `607/0` |
 | `Object.preventExtensions` with a proxy trap returning false | 2 | spec bug: must throw `TypeError` | **fixed, C2** |
 | TypedArray `[[Set]]` with an invalid canonical numeric index | 4 | spec bug: creates the property on a receiver in the prototype chain | see below |
 | `ThrowTypeError` identity for unmapped `arguments` | 1 | spec bug: `callee` accessor is not the realm's `[[ThrowTypeError]]` function | see below |
@@ -1170,7 +1170,7 @@ test.
   `configurable: false`. `JavascriptStringObject` overrides both `DeleteProperty`
   forms but only for `length`, has no `DeleteItem` override, and the base
   reports success when no item is stored. The proxy tests merely forward to
-  it. Designed, not yet applied.
+  it. Fixed as C7.
 
 ### Batch D gates, part 1 (head `cdbdd963e`: the `ProxyInProxy` correction and C5)
 
@@ -1227,3 +1227,30 @@ test.
 
 For round 3 the reference binary is this commit's build; the full Test262
 results in `out/test262-batchd-full` are the "before" for the next comparison.
+
+### C7. Deleting a character index of a String exotic object returns false
+
+- **Found** through the last two `Proxy` failures
+  (`Proxy/deleteProperty/trap-is-null-target-is-proxy.js`), which forward
+  `[[Delete]]` to a proxy whose target is a String object. Chasing them
+  showed the bug has nothing to do with proxies: `delete s[0]`,
+  `Reflect.deleteProperty(s, 0)` and `Reflect.deleteProperty(s, "0")` on a
+  String exotic object all returned `true`.
+- **Required** (10.4.4 String Exotic Objects: an index below the length is a
+  data property with `[[Configurable]]: false`; OrdinaryDelete then returns
+  `false`, and a strict-mode `delete` throws a `TypeError`). V8 does both.
+  The engine already reported `configurable: false` for that descriptor; only
+  the delete path ignored it.
+- **Change** (`lib/Runtime/Library/JavascriptStringObject.{h,cpp}`):
+  `JavascriptStringObject` gets the `DeleteItem` override its primitive
+  counterpart `JavascriptString` already had (an index below the string's
+  length is not deletable), and its property-id `DeleteProperty` now applies
+  the class's existing `IsValidIndex` test. Both defer to the base class for
+  every other key.
+- **Verification:** 13 direct cases (String object and proxy over one, index
+  and `"length"`, RegExp target, plain object target, strict and sloppy,
+  `Reflect.deleteProperty` with number and string keys) are identical to V8.
+  Test262 `Proxy` + `Reflect` + `String` trees `3354 / 2` -> `3356 / 0`,
+  exactly those two scenarios; with them the whole `Proxy` tree passes
+  (`607 / 0`). In-tree `Strings`, `es5`, `es6`, `es7`, `Bugs`, `Object`:
+  `656 / 0` and `631 / 0`. Batch E gates follow.

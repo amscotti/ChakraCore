@@ -318,7 +318,27 @@ namespace Js
 
             return FALSE;
         }
+        // An index below the string's length is a non-configurable own property of a
+        // String exotic object, so [[Delete]] returns false (and throws in strict mode).
+        if (IsValidIndex(propertyId, true))
+        {
+            JavascriptError::ThrowCantDeleteIfStrictMode(flags, this->GetScriptContext(), this->GetScriptContext()->GetPropertyName(propertyId)->GetBuffer());
+
+            return FALSE;
+        }
         return DynamicObject::DeleteProperty(propertyId, flags);
+    }
+
+    BOOL JavascriptStringObject::DeleteItem(uint32 index, PropertyOperationFlags propertyOperationFlags)
+    {
+        if (index < (uint32)this->InternalUnwrap()->GetLength())
+        {
+            JavascriptError::ThrowCantDeleteIfStrictMode(propertyOperationFlags, this->GetScriptContext(), TaggedInt::ToString(index, this->GetScriptContext())->GetString());
+
+            return FALSE;
+        }
+
+        return __super::DeleteItem(index, propertyOperationFlags);
     }
 
     BOOL JavascriptStringObject::DeleteProperty(JavascriptString *propertyNameString, PropertyOperationFlags propertyOperationFlags)
