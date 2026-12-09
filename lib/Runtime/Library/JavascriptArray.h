@@ -181,6 +181,9 @@ namespace Js
         template<> void ChangeArrayTypeToNativeArray<int32>(JavascriptArray * varArray, ScriptContext * scriptContext);
 
         template<typename T> inline BOOL DirectGetItemAt(uint32 index, T* outVal);
+        // The segment that holds 'index', or nullptr for a hole or an index past the length. The
+        // segment lookup DirectGetItemAt does, without reading the element.
+        SparseArraySegmentBase* FindSegmentOfIndex(uint32 index);
         virtual BOOL DirectGetVarItemAt(uint index, Var* outval, ScriptContext *scriptContext);
         virtual BOOL DirectGetItemAtFull(uint index, Var* outVal);
         virtual Var DirectGetItem(uint32 index);

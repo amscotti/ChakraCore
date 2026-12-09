@@ -500,6 +500,18 @@ Below test fails with difference in space. Investigate the cause and re-enable t
   </test>
   <test>
     <default>
+      <files>typedarray-set-from-array.js</files>
+      <compile-flags>-args summary -endargs</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>typedarray-set-from-array.js</files>
+      <compile-flags>-forceNative -off:simpleJit -bgJitDelay:0 -args summary -endargs</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
       <files>dataview_unaligned_ub.js</files>
       <tags>typedarray</tags>
     </default>

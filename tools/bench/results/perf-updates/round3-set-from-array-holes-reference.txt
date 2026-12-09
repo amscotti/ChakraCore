@@ -1,0 +1,1 @@
+holes+1 24.90 | Array(N) 24.95 | every 4th a number 24.60 ns/element

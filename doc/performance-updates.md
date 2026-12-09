@@ -107,6 +107,8 @@ out/jit/bin/ch test/typedarray/typedarray-search-raw.js
 out/jit/bin/ch test/typedarray/typedarray-set-raw.js
 out/jit/bin/ch test/typedarray/typedarray-builtin-lengths.js   # out-of-scope conformance fix, see below
 out/jit/bin/ch test/JSON/stringify-escape-runs.js   # round 3, change 7
+out/jit/bin/ch test/typedarray/typedarray-set-from-array.js            # round 3, change 8
+out/jit/bin/ch -forceNative -off:simpleJit -bgJitDelay:0 -args summary -endargs test/typedarray/typedarray-set-from-array.js
 python3 tools/test262/run.py --binary $PWD/out/jit/bin/ch --output out/t262-round2-check \
   'test/built-ins/TypedArray/prototype/indexOf/**/*.js' 'test/built-ins/TypedArray/prototype/includes/**/*.js' \
   'test/built-ins/TypedArray/prototype/lastIndexOf/**/*.js' 'test/built-ins/TypedArray/prototype/set/**/*.js'
@@ -766,13 +768,41 @@ numbers describe those sources, not the commit; the final cycle follows below.
   exactly the ones that reach the switch's final `else` (not `"`, `\`, the
   five short escapes, anything below 0x20, or a surrogate).
 - **`Array.from(jsArray)` / `TypedArray.from(jsArray)`**: 120 / 134 ns per
-  element, about nine times `TypedArray.set(jsArray)`. The cost is the
-  iterator protocol (an array iterator and a fresh result object per element).
-  The engine already keeps the builtin array-iterator `next` for an identity
-  check (`GetArrayIteratorPrototypeBuiltinNextFunction`) and skips
-  `IteratorToList` for contiguous hole-free primitive arrays in one
-  constructor path; a fast path must still call a user-replaced
-  `Symbol.iterator` or `next`, and must fall back on the first hole.
+  element. Read, not yet measured in isolation or changed:
+
+  - `Array.from` (`JavascriptArray::EntryFrom`, `JavascriptArray.cpp`) calls
+    `GetMethod(items, @@iterator)` (observable: a getter there must run once),
+    constructs the result through `constructor` when it is a constructor, and
+    then goes through the iterator protocol for every element: `next()`, its
+    fresh result object, and `CreateDataProperty` on the new array.
+  - `TypedArray.from` (`TypedArrayBase::EntryFrom`) always takes the iterator
+    route (`IteratorToList`, or `CreateNewInstanceFromIterator`) and then
+    stores element by element.
+  - The typed-array *constructor* already has a guarded fast path
+    (`TypedArray.cpp`, "Only skip IteratorToList for contiguous, hole-free
+    primitive arrays"): the iterator method is
+    `library->EnsureArrayPrototypeValuesFunction()`, the source is a non-ES5,
+    non-cross-site *unboxed* int or float array with
+    `IsFillFromPrototypes()` false, and
+    `!JavascriptLibrary::ArrayIteratorPrototypeHasUserDefinedNext(scriptContext)`.
+    A plain array of tagged values does not qualify, so it still pays the
+    full protocol.
+  - A fast path for `Array.from` and `TypedArray.from` over any non-ES5
+    array would reuse those three identity checks, and then per element:
+    read the live length, read `Get(items, k)` (own element from the
+    segments; hole or accessor through the generic path, which may run user
+    code), call the map function, and `CreateDataProperty(A, k, value)` -- a
+    define, not a store, because a setter-less accessor at that index on
+    `Array.prototype` must not make it fail. After any user code the source's
+    segments and length are read again (the pattern of change 8). It applies
+    only when `constructor` is absent or the built-in `Array` and the created
+    object is a plain non-ES5 array; everything else keeps the generic path.
+  - Hazards to test before trusting it: `%ArrayIteratorPrototype%.next`
+    replaced; `Symbol.iterator` replaced or behind a getter; accessors on the
+    array; prototype getters and data properties at indices; a map function
+    that truncates or grows the source or detaches a typed-array target; an
+    exception leaving a partially built result; a cross-realm source (no fast
+    path: another realm's `values` function is a different object).
 - **`TypedArray.set(jsArray)`**: 13.9 ns per element in `SetObject`, which
   goes through the fully generic `JavascriptOperators::GetItem` for every
   element. `JavascriptArray::DirectGetItemAt<T>(index, &out)` returns false for
@@ -1418,3 +1448,115 @@ because the other surveyed candidates have a larger upside for the same
 effort (`Array.from` / `TypedArray.from` at 120 / 134 ns per element,
 `TypedArray.set(jsArray)` at 13.9 ns per element) and turned to those next.
 The four-suite benchmark receipts are run per batch head, not per change.
+
+| # | Step | Outcome |
+|---|---|---|
+| 5 | **Change 8 (`TypedArray.set` and the typed array constructor with a plain Array source)** -- three designs | -90% on the benchmark; see below |
+| 6 | Design 1: read each element with the array's `DirectGetItemAt` | only -5%: on a large array that is a segment lookup per element (a B-tree find once the array has a segment map), as slow as the generic read it replaced |
+| 7 | Design 2: walk the segments, re-locate after every generic element | dense sources -98%, but sources made of holes got *slower* (every other element a hole +29%, one element at the end +42%): each hole paid a re-location from the head. Rejected |
+| 8 | Design 3 (kept): re-locate only when the generic read finds something | dense -98%, holey faster, all-hole sources +2.7% (see below) |
+| 9 | Writing the code: four failed builds in a row | patch-on-patch edits left unbalanced parentheses, an undeclared variable, a use of the protected `GetSegmentMap`, a missing `inline` and a condition that was not the store condition. Each was a compile error or a failed assertion of my own script, and each rewrite was done as one whole block. No measurement from those builds was counted |
+| 10 | The differential test found a real bug in the change | a hole inside a segment is stored as the engine's missing-item sentinel, and the first version tested that sentinel against "is this a number?" before screening it out, so holes were raw-stored as a *negative* NaN. The sentinel is now checked first and the bytes are pinned in the test |
+| 11 | Four errors in the test, none of them engine bugs | (a) logging from prototype getters with `log.push` threw: `push` sets that index on the log, and with a setter-less accessor at the same index on `Array.prototype` the specification makes that store throw a `TypeError` (the engine's wording for it, "object is not extensible", is misleading, the behaviour is right). (b) an "unboxed array with a hole" was built *after* the prototype accessors existed, so it never got its own elements at those indices (a sloppy store against a setter-less accessor fails silently). (c) a fixed-length view's expected bytes were the opposite of what the reference binary produces. (d) two array-like "mirrors" did not model array truncation or growth. All corrected against the reference binary and the specification |
+| 12 | Mutation check: "never re-read state after user code" | behaviour alone did not catch it: on the *source* side only under the JIT (unboxed arrays exist only there), and on the *target* side not at all, because a stale store into a shrunken or detached target lands outside anything a view can read and a resizable buffer's storage does not move on resize (checked). So the test cannot see it; a debug-only assertion can. Its first two versions were themselves wrong (one flagged an out-of-range but attached view, which must also not be stored into; one tested a flag instead of the store condition). The final one states the store condition itself and sits at every element of a fast stretch; with it the `debug-static` build stops the mutant in the target-change section and the full-JIT build stops it in the source-change section. The rlexe entry therefore has a full-JIT variant too |
+
+### Change 8 -- `TypedArray.set` and the typed array constructor copy a plain Array from its segments
+
+**Code** (`lib/Runtime/Library/TypedArray.cpp`, plus one small accessor,
+`JavascriptArray::FindSegmentOfIndex`, in `JavascriptArray.{h,inl}`: the segment
+lookup `DirectGetItemAt` does, without reading the element). `SetObject` and
+`SetObjectNoDetachCheck` (the `set` method and the constructor's array-source
+path) used one loop, `Get(src, k)` then `DirectSetItem`, for every element.
+When the source is a `JavascriptArray` and the destination is not a BigInt
+typed array, `CopyFromJavascriptArray` now walks the source's segments:
+
+- an own element holding a number is written straight to the destination's
+  raw buffer with the same element conversion `DirectSetItem` applies
+  (the functions of change 5); unboxed int and float segments are read
+  unboxed, nothing is boxed on the way;
+- an own primitive (`undefined`, `null`, a string, a boolean) goes to
+  `DirectSetItem` directly: its conversion runs no user code;
+- a hole, an accessor, an object or a symbol takes the unchanged generic
+  path (`Get` + `DirectSetItem`).
+
+The generic path is the only place user code can run (a prototype getter,
+`ToNumber` on an object), and it is also the only thing that can reshape the
+source or the target. The loop relies on cached state (the source's segment
+kind and segment pointer, the target's live length and buffer pointer) only
+across a stretch with no generic read that *finds* something: a hole whose
+generic read finds nothing (empty prototype chain) runs no user code, so a
+run of holes is finished with the old loop and the walk goes on. Whenever a
+generic read finds something, everything is read again before the next own
+element is used. BigInt destinations and non-array sources keep the old loop
+untouched.
+
+**Correctness.** The store condition itself is asserted in debug builds for
+every element of a fast stretch (step 12): a fast store needs an index within
+the target's live length, which is zero once detached. A missed refresh would
+otherwise be memory-unsafe without being observable.
+
+**Performance** (interleaved A/B, median of 5; raw
+`tools/bench/results/perf-updates/ab-round3-set-from-array.txt`, probes
+`round3-set-from-array-{probe,holes}-{reference,candidate}.txt`):
+
+| Operation | Reference | Change 8 | Delta |
+|---|---:|---:|---:|
+| `Int32Array.set(jsArray)`, 100,000 integers | 13.8 ms | 1.4 ms | **-90%** |
+| `set` of 100,000 integers -> `Int32Array` (per element) | 12.5 ns | below the probe's resolution | |
+| -> `Float64Array`, doubles | 15.5 ns | 2.25 ns | -86% |
+| every other element a hole | 21.6 ns | 13.7 ns | -37% |
+| one hole, then 99,999 numbers | 13.6 ns | 1.1 ns | -92% |
+| an object every 10th element | 17.5 ns | 7.0 ns | -60% |
+| `new Int32Array(jsArray)` | 11.3 ns | 0.5 ns | -96% |
+| 100,000 holes, one element at the end | 25.0 ns | 25.6 ns | **+2.7%** |
+
+The last row is the cost of the change on its degenerate input, an array made
+of holes: the generic path per element is unchanged, and writing the hole loop
+out explicitly (no lambda) made no difference (26.3 ns), so this is code
+placement rather than extra work. It was consistent over three interleaved
+rounds and is recorded rather than explained away. Everything else in the two
+micro files is inside the noise band (geomean of 130 operations -1.3%, 0
+checksum mismatches); `new.Function.small` read +14% once and -2.2%, -0.6%,
++0.6% in three isolated interleaved rounds, i.e. the run-to-run variance of a
+1 ms operation.
+
+**Test.** New `test/typedarray/typedarray-set-from-array.js` (rlexe: default
+and full JIT): the reference is the old generic path itself, an array-like
+object with the same own data and accessor properties on `Array.prototype`,
+compared byte for byte -- 600 random arrays into every numeric kind with and
+without holes at random offsets, ten array shapes (holes at both ends,
+alternating, far elements, 20,000 dense, long-then-hole, hole-then-long),
+array kinds (literals, unboxed int and float arrays, frozen, cross-realm),
+offsets and the `RangeError` cases, and the edge values of every destination
+conversion. With user code the expectations are stated from the specification
+and from the reference binary: holes under prototype data properties and
+getters, accessors on the array, `ToNumber` once per element in order,
+exceptions, and user code that truncates, grows or rewrites ahead in the
+source, turns an unboxed array into an ordinary one during the copy, detaches
+the target, or shrinks, regrows or puts a fixed view out of range. The file
+passes on the reference binary in all four modes, so it pins existing
+behaviour. Debug-build time: 25 s interpreted.
+
+Pins: `test` 2146 -> 2148, `debug` 2198 -> 2200 for the two new entries;
+`fulljit`, its variants and `--all-jit-suites` unchanged. Linux
+`RECORDED_BASELINE` 2982/2442 -> 2984/2444, unverified locally as before.
+In-tree `typedarray`, `es6`, `Array`, `JSON`: `459 / 0` and `443 / 0`.
+Test262 `TypedArray/prototype/set`, `TypedArrayConstructors`, `TypedArray/from`,
+`TypedArray/of`: `1720 / 4` before and after, no flips.
+
+**Gates for change 8:**
+
+| Gate | Result |
+|---|---|
+| `zig build check` (`test`) | exit 0: regression `2148/0` |
+| `zig build -Dprofile=debug-static check` | exit 0: regression `2200/0` (the new test ran interpreted with the store-condition assertion active and passed) |
+| `zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress` | exit 0: fulljit `968/0`, `check-wasm` `407/407`, `check-wasm-jit` `280/407`, `check-gcstress` PASS, metadata PASS, feature suites `28/28` |
+| `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: `37/37`, `37/37`, `35/35`, `35/35` |
+| Full Test262, joined per scenario against the change-7 run | `92,213 / 928` -> `92,208 / 933` of 93,141. All eleven flips are `Atomics/waitAsync/no-spurious-wakeup-*` timing cases (8 one way, 3 the other); that family fails 14 of 202 in this run, inside the 10-18 band measured earlier; no other Atomics failure, nothing else changed |
+| Interleaved `check_perf_smoke.py` A/B (9 iterations, warmup 1) | PASS `8/8` (`round3-smoke-ab-set-from-array.txt`) |
+
+Operational note: the whole cycle (seven build gates, then the full Test262
+run) no longer fits in the one-hour limit I had been giving the background
+command. The first attempt was stopped after every build gate had passed and
+the Test262 run had reached about 70,000 of 93,141 scenarios; the Test262 run
+was repeated on its own (table above). Later cycles split the two.

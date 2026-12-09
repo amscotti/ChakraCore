@@ -1219,6 +1219,284 @@ namespace Js
                 return false;
             }
         }
+
+        // ---- %TypedArray%.prototype.set and the typed array constructor with a JavascriptArray
+        // source. The specification reads each element with Get(src, k) and stores it with
+        // Set(target, offset + k, kValue).
+        //
+        // The copy walks the array's segments. An own element is in hand, so a number is
+        // stored directly without boxing and a primitive (undefined, null, a string, a boolean)
+        // goes to DirectSetItem, whose conversion runs no user code. A hole, an accessor or an
+        // object needs the generic element path, the unchanged Get + DirectSetItem. That path
+        // may run user code (a prototype getter, ToNumber on an object), which can change the
+        // source's shape, the target's length or detach the target; but only when it finds
+        // something. When the generic read finds nothing (a hole with an empty prototype chain)
+        // no user code ran, the segment walk simply goes on. When it finds something, kind,
+        // limits, buffer and segment are all read again before the next own element is used.
+        //
+        // A store into a detached or out-of-range typed array is silently dropped
+        // (IntegerIndexedElementSet), as the generic path already does.
+
+        template <typename DestT> inline DestT ConvertNumberToElement(double value);
+        template <> inline int8 ConvertNumberToElement<int8>(double value) { return ConvertToInt8(value); }
+        template <> inline uint8 ConvertNumberToElement<uint8>(double value) { return ConvertToUInt8(value); }
+        template <> inline int16 ConvertNumberToElement<int16>(double value) { return ConvertToInt16(value); }
+        template <> inline uint16 ConvertNumberToElement<uint16>(double value) { return ConvertToUInt16(value); }
+        template <> inline int32 ConvertNumberToElement<int32>(double value) { return ConvertToInt32(value); }
+        template <> inline uint32 ConvertNumberToElement<uint32>(double value) { return ConvertToUInt32(value); }
+        template <> inline float ConvertNumberToElement<float>(double value) { return ConvertToFloat32(value); }
+        template <> inline double ConvertNumberToElement<double>(double value) { return ConvertToFloat64(value); }
+        template <> inline Float16Bits ConvertNumberToElement<Float16Bits>(double value) { return ConvertToFloat16(value); }
+
+        // The element conversions DirectSetItem applies to a Number, written to the typed
+        // array's raw buffer: an exact integer with fromInteger true, a double otherwise. The
+        // caller made sure the index is within the live length and that the buffer is attached,
+        // and reads the buffer pointer again after anything that may run user code. BigInt
+        // destinations never take these paths (a number is not a BigInt).
+        template <bool fromInteger, typename NumberT>
+        void StoreNumberElement(TypedArrayBase* typedArray, byte* buffer, uint32 index, NumberT value)
+        {
+            switch (typedArray->GetTypeId())
+            {
+            case TypeIds_Int8Array:
+                reinterpret_cast<int8*>(buffer)[index] = fromInteger ? FromInteger<int8>(value) : ConvertNumberToElement<int8>(value);
+                break;
+            case TypeIds_Uint8Array:
+                reinterpret_cast<uint8*>(buffer)[index] = fromInteger ? FromInteger<uint8>(value) : ConvertNumberToElement<uint8>(value);
+                break;
+            case TypeIds_Uint8ClampedArray:
+                reinterpret_cast<uint8*>(buffer)[index] = fromInteger ? ClampInteger(value) : ConvertToUInt8Clamped(value);
+                break;
+            case TypeIds_Int16Array:
+                reinterpret_cast<int16*>(buffer)[index] = fromInteger ? FromInteger<int16>(value) : ConvertNumberToElement<int16>(value);
+                break;
+            case TypeIds_Uint16Array:
+                reinterpret_cast<uint16*>(buffer)[index] = fromInteger ? FromInteger<uint16>(value) : ConvertNumberToElement<uint16>(value);
+                break;
+            case TypeIds_Int32Array:
+                reinterpret_cast<int32*>(buffer)[index] = fromInteger ? FromInteger<int32>(value) : ConvertNumberToElement<int32>(value);
+                break;
+            case TypeIds_Uint32Array:
+                reinterpret_cast<uint32*>(buffer)[index] = fromInteger ? FromInteger<uint32>(value) : ConvertNumberToElement<uint32>(value);
+                break;
+            case TypeIds_Float32Array:
+                reinterpret_cast<float*>(buffer)[index] = fromInteger ? FromInteger<float>(value) : ConvertNumberToElement<float>(value);
+                break;
+            case TypeIds_Float64Array:
+                reinterpret_cast<double*>(buffer)[index] = fromInteger ? FromInteger<double>(value) : ConvertNumberToElement<double>(value);
+                break;
+            case TypeIds_Float16Array:
+                reinterpret_cast<Float16Bits*>(buffer)[index] = fromInteger ? FromInteger<Float16Bits>(value) : ConvertNumberToElement<Float16Bits>(value);
+                break;
+            default:
+                Assert(false);
+                break;
+            }
+        }
+
+        // Element kind of a JavascriptArray's segments.
+        enum class SourceKind { Var, Int32, Float64 };
+
+        SourceKind GetSourceKind(JavascriptArray* array)
+        {
+            if (VarIs<JavascriptNativeFloatArray>(array))
+            {
+                return SourceKind::Float64;
+            }
+            if (VarIs<JavascriptNativeIntArray>(array))
+            {
+                return SourceKind::Int32;
+            }
+            return SourceKind::Var;
+        }
+
+        // DirectSetItem converts these without running user code.
+        inline bool IsPrimitiveNonNumber(Var value, Var undefinedValue, Var nullValue, Var trueValue, Var falseValue)
+        {
+            return value == undefinedValue || value == nullValue || value == trueValue || value == falseValue || VarIs<JavascriptString>(value);
+        }
+
+        template <bool noDetachCheck>
+        void CopyFromJavascriptArray(TypedArrayBase* target, JavascriptArray* source, uint32 sourceLength, uint32 offset, ScriptContext* scriptContext)
+        {
+            JavascriptLibrary* library = scriptContext->GetLibrary();
+            Var const undefinedValue = library->GetUndefined();
+
+            // The generic element path, unchanged: Get, then the store (undefined for a hole).
+            // Returns true when the read found something, which is the only case in which user
+            // code may have run.
+            auto genericElement = [&](uint32 index) -> bool
+            {
+                Var itemValue;
+                const bool found = JavascriptOperators::GetItem(source, index, &itemValue, scriptContext);
+                if (!found)
+                {
+                    itemValue = undefinedValue;
+                }
+                if constexpr (noDetachCheck)
+                {
+                    target->DirectSetItemNoDetachCheck(offset + index, itemValue);
+                }
+                else
+                {
+                    target->DirectSetItem(offset + index, itemValue);
+                }
+                return found;
+            };
+
+            uint32 i = 0;
+            bool refresh = true;
+            SourceKind kind = SourceKind::Var;
+            uint32 sourceLimit = 0;     // elements of the source below its live length
+            uint32 inRange = 0;         // target elements [0, inRange) are within its live length
+            byte* buffer = nullptr;
+            SparseArraySegmentBase* segment = nullptr;
+            while (i < sourceLength)
+            {
+                if (refresh)
+                {
+                    // User code may have run: nothing cached about the source or the target holds.
+                    kind = GetSourceKind(source);
+                    sourceLimit = min(sourceLength, source->GetLength());
+                    inRange = 0;
+                    buffer = nullptr;
+                    if (!target->IsDetachedBuffer())
+                    {
+                        const uint32 liveLength = target->GetLength();
+                        if (liveLength > offset)
+                        {
+                            inRange = min(sourceLength, liveLength - offset);
+                            buffer = target->GetByteBuffer();
+                        }
+                    }
+                    segment = source->FindSegmentOfIndex(i);
+                    refresh = false;
+                }
+
+                // Move past segments that end before i (the walk itself runs no user code).
+                while (segment != nullptr && segment->left + segment->length <= i)
+                {
+                    segment = segment->next;
+                }
+
+                if (segment == nullptr || segment->left > i || i >= sourceLimit)
+                {
+                    // A hole: in a gap before the next segment, past the last one, or past the
+                    // source's live length. The rest of this run of holes is all holes too, and
+                    // while the generic read keeps finding nothing no user code runs, so the run
+                    // is finished with the same loop the copy had before.
+                    const uint32 holeEnd = (segment != nullptr && segment->left > i) ? min(segment->left, sourceLength) : sourceLength;
+                    for (; i < holeEnd; i++)
+                    {
+                        if (genericElement(i))
+                        {
+                            refresh = true;
+                            i++;
+                            break;
+                        }
+                    }
+                    continue;
+                }
+
+                const uint32 segmentEnd = min(segment->left + segment->length, sourceLimit);
+                // A fast store relies on the target state read at the last refresh. User code can
+                // only run in the generic path, which re-reads everything when it finds something.
+                // A missed refresh would store into a detached or out-of-range target, which no
+                // view can observe, so the invariant is checked in debug builds for every element
+                // of a stretch: a store needs an index within the live length (zero once detached).
+                // inRange is 0 exactly when no buffer was read, so it alone decides every store.
+                for (uint32 k = i - segment->left; i < segmentEnd; k++, i++)
+                {
+                    Assert(i >= inRange || offset + i < target->GetLength());
+                    switch (kind)
+                    {
+                    case SourceKind::Float64:
+                    {
+                        typedef SparseArraySegment<double> Segment;
+                        const double element = Segment::From(segment)->elements[k];
+                        if (!Segment::IsMissingItem(&Segment::From(segment)->elements[k]))
+                        {
+                            if (i < inRange)
+                            {
+                                StoreNumberElement<false, double>(target, buffer, offset + i, element);
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                    case SourceKind::Int32:
+                    {
+                        typedef SparseArraySegment<int32> Segment;
+                        const int32 element = Segment::From(segment)->elements[k];
+                        if (!Segment::IsMissingItem(&Segment::From(segment)->elements[k]))
+                        {
+                            if (i < inRange)
+                            {
+                                StoreNumberElement<true, int64>(target, buffer, offset + i, element);
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                    default:
+                    {
+                        // The missing-item sentinel must be recognised before any value test:
+                        // it is not a valid Var and does not pass for what it resembles.
+                        if (SparseArraySegment<Var>::IsMissingItem(&SparseArraySegment<Var>::From(segment)->elements[k]))
+                        {
+                            break; // a hole inside the segment: the generic read below
+                        }
+                        const Var element = SparseArraySegment<Var>::From(segment)->elements[k];
+                        if (TaggedInt::Is(element))
+                        {
+                            if (i < inRange)
+                            {
+                                StoreNumberElement<true, int64>(target, buffer, offset + i, TaggedInt::ToInt32(element));
+                            }
+                            continue;
+                        }
+                        if (JavascriptNumber::Is_NoTaggedIntCheck(element))
+                        {
+                            if (i < inRange)
+                            {
+                                StoreNumberElement<false, double>(target, buffer, offset + i, JavascriptNumber::GetValue(element));
+                            }
+                            continue;
+                        }
+                        if (IsPrimitiveNonNumber(element, undefinedValue, library->GetNull(), library->GetTrue(), library->GetFalse()))
+                        {
+                            if (i < inRange)
+                            {
+                                // No user code: the store's conversion is ToNumber of a primitive.
+                                if constexpr (noDetachCheck)
+                                {
+                                    target->DirectSetItemNoDetachCheck(offset + i, element);
+                                }
+                                else
+                                {
+                                    target->DirectSetItem(offset + i, element);
+                                }
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                    }
+
+                    // Not stored from the segment: a hole inside the segment, an accessor, an
+                    // object or a symbol.
+                    if (genericElement(i))
+                    {
+                        // Something was found: user code may have run.
+                        refresh = true;
+                        i++;
+                        break;
+                    }
+                    // A hole with nothing on the prototype chain: nothing changed.
+                }
+            }
+        }
+
     }
 
     void TypedArrayBase::Set(TypedArrayBase* source, uint32 offset)
@@ -1312,15 +1590,23 @@ namespace Js
         uint32 sourceLength = GetSourceLength(source, targetLength, offset);
         Assert(!this->IsDetachedBuffer());
 
-        Var itemValue;
-        Var undefinedValue = scriptContext->GetLibrary()->GetUndefined();
-        for (uint32 i = 0; i < sourceLength; i++)
+        JavascriptArray* arraySource = JavascriptOperators::TryFromVar<JavascriptArray>(source);
+        if (arraySource != nullptr && !IsBigIntElementType())
         {
-            if (!JavascriptOperators::GetItem(source, i, &itemValue, scriptContext))
+            CopyFromJavascriptArray<true>(this, arraySource, sourceLength, offset, scriptContext);
+        }
+        else
+        {
+            Var itemValue;
+            Var undefinedValue = scriptContext->GetLibrary()->GetUndefined();
+            for (uint32 i = 0; i < sourceLength; i++)
             {
-                itemValue = undefinedValue;
+                if (!JavascriptOperators::GetItem(source, i, &itemValue, scriptContext))
+                {
+                    itemValue = undefinedValue;
+                }
+                DirectSetItemNoDetachCheck(offset + i, itemValue);
             }
-            DirectSetItemNoDetachCheck(offset + i, itemValue);
         }
 
         if (this->IsDetachedBuffer())
@@ -1337,15 +1623,23 @@ namespace Js
         ScriptContext* scriptContext = GetScriptContext();
         uint32 sourceLength = GetSourceLength(source, targetLength, offset);
 
-        Var itemValue;
-        Var undefinedValue = scriptContext->GetLibrary()->GetUndefined();
-        for (uint32 i = 0; i < sourceLength; i ++)
+        JavascriptArray* arraySource = JavascriptOperators::TryFromVar<JavascriptArray>(source);
+        if (arraySource != nullptr && !IsBigIntElementType())
         {
-            if (!JavascriptOperators::GetItem(source, i, &itemValue, scriptContext))
+            CopyFromJavascriptArray<false>(this, arraySource, sourceLength, offset, scriptContext);
+        }
+        else
+        {
+            Var itemValue;
+            Var undefinedValue = scriptContext->GetLibrary()->GetUndefined();
+            for (uint32 i = 0; i < sourceLength; i ++)
             {
-                itemValue = undefinedValue;
+                if (!JavascriptOperators::GetItem(source, i, &itemValue, scriptContext))
+                {
+                    itemValue = undefinedValue;
+                }
+                DirectSetItem(offset + i, itemValue);
             }
-            DirectSetItem(offset + i, itemValue);
         }
     }
 

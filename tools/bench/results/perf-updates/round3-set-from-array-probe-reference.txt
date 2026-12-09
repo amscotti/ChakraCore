@@ -1,0 +1,6 @@
+set(ints)      -> Int32Array  : 12.25 ns/element  (99999)
+set(doubles)   -> Float64Array: 15.50 ns/element  (99999.5)
+set(holey)     -> Int32Array  : 20.50 ns/element  (0)
+set(sparse)    -> Int32Array  : 22.50 ns/element  (1)
+set(mixed objs)-> Int32Array  : 13.00 ns/element  (99999)
+new Int32Array(ints)          : 11.50 ns/element  (99999)

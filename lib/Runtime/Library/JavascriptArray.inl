@@ -566,6 +566,23 @@ namespace Js
     }
 #endif
 
+    inline SparseArraySegmentBase* JavascriptArray::FindSegmentOfIndex(uint32 index)
+    {
+        if (index >= length)
+        {
+            return nullptr;
+        }
+
+        for (SparseArraySegmentBase* segment = GetBeginLookupSegment(index); segment != nullptr && segment->left <= index; segment = segment->next)
+        {
+            if (index < segment->left + segment->length)
+            {
+                return segment;
+            }
+        }
+        return nullptr;
+    }
+
     template<typename T>
     inline BOOL JavascriptArray::DirectGetItemAt(uint32 index, T* outVal)
     {
