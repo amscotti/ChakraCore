@@ -1496,7 +1496,8 @@ case_2:
                 regExp = JavascriptRegExp::BoxIfStackInstance(regExp);
                 JavascriptRegExp * regExObj = JavascriptRegExp::CreateRegExNoCoerce(regExp, nullptr, scriptContext);
                 Var symbolFn = GetRegExSymbolFunction(regExObj, PropertyIds::_symbolMatch, scriptContext);
-                return CallRegExSymbolFunction<1>(symbolFn, regExObj, args, varName, scriptContext);
+                // RegExpCreate path: the method is invoked with the string S, not with the raw receiver.
+                return CallRegExSymbolFunctionCore(symbolFn, regExObj, stringObj, false, nullptr, varName, scriptContext);
             }
         };
         return DelegateToRegExSymbolFunction<1>(args, PropertyIds::_symbolMatch, fallback, varName, scriptContext);
@@ -2382,7 +2383,8 @@ case_2:
             {
                 JavascriptRegExp * regExObj = JavascriptRegExp::CreateRegExNoCoerce(regExp, nullptr, scriptContext);
                 Var symbolFn = GetRegExSymbolFunction(regExObj, PropertyIds::_symbolSearch, scriptContext);
-                return CallRegExSymbolFunction<1>(symbolFn, regExObj, args, varName, scriptContext);
+                // RegExpCreate path: the method is invoked with the string S, not with the raw receiver.
+                return CallRegExSymbolFunctionCore(symbolFn, regExObj, stringObj, false, nullptr, varName, scriptContext);
             }
         };
         return DelegateToRegExSymbolFunction<1>(args, PropertyIds::_symbolSearch, fallback, varName, scriptContext);

@@ -960,8 +960,9 @@ are worked from; "status" is updated as each is resolved.
 | TypedArray `[[Set]]` with an invalid canonical numeric index | 4 | spec bug: creates the property on a receiver in the prototype chain | see below |
 | `ThrowTypeError` identity for unmapped `arguments` | 1 | spec bug: `callee` accessor is not the realm's `[[ThrowTypeError]]` function | see below |
 | `ArrayIteratorPrototype.next` on an object without own iterator slots | 2 | to classify against the specification text | see below |
-| `String.prototype.search` with a searcher whose `@@search` is undefined | 2 | spec bug: the builtin receives the wrapper, not the string | see below |
+| `String.prototype.search` with a searcher whose `@@search` is undefined | 2 | spec bug: with a primitive regexp argument the builtin receives the raw receiver, not the string `S` (same in `match`) | **fixed, C3** |
 | `SharedArrayBuffer` from another realm's constructor | 2 | to classify | see below |
+| `String.prototype.replace` / `split` with a user `@@` method and no second argument | 0 (not in Test262; found by a differential probe) | spec bug: one argument passed instead of two | **fixed, C4** |
 | `Symbol.prototype[Symbol.toPrimitive]` on a wrapper | 2 | to classify | see below |
 | `Atomics/notify/undefined-index-defaults-to-zero.js` | 1 | host killed after timeout: to investigate (hang?) | see below |
 | `TypedArray/prototype/sort/sort-tonumber.js`, `ArrayBuffer/prototype/immutable/return-immutable.js` | 2 each | `WScript.SerializeObject failed`: harness detach helper or engine, to classify | see below |
@@ -1025,3 +1026,30 @@ against V8; the ECMA-262 prose itself was not opened.
   `462 / 2` -> `464 / 0`, exactly those two scenarios and none the other
   way; in-tree `es6` `241/0` and `226/0`, `es7` `141/0`, `Bugs` `110/0` and
   `105/0`. Batch gates follow under "Batch C gates".
+
+### C3. `String.prototype.match` / `search` pass the string `S` to a created regexp
+
+- **Required** (Test262 `String/prototype/search/invoke-builtin-search-searcher-undef.js`,
+  quoting the specification: a searcher that *has its own* `@@search` is
+  called with the original receiver `O`; otherwise "Let rx be
+  RegExpCreate(regexp, undefined). Return Invoke(rx, @@search, « S »)" with
+  `S` the string). The same two-case shape holds for `match`.
+- **Was:** when the regexp argument is a primitive (so the engine creates the
+  regexp and then invokes the method on it), the fallbacks of both `match` and
+  `search` forwarded the *original* arguments, so a `String` wrapper receiver
+  (or any non-string receiver) reached the method unconverted.
+- **Change** (`lib/Runtime/Library/JavascriptString.cpp`): both fallbacks now
+  call the method with the converted string. A searcher with its own method
+  still receives the raw receiver, as before and as the specification requires.
+- **Found by a differential probe** of `match` / `replace` / `search` /
+  `split` on wrapper and number receivers, on the primitive-regexp path and
+  the own-method path, against V8. `match` had the same bug as `search`
+  without a Test262 test for it; the probe also surfaced C4 below. One
+  assumption of mine was corrected by the probe: I expected the own-method
+  path to pass the string too, but the specification and V8 pass the receiver.
+- **Verification:** Test262 trees for `String/prototype/{match, search,
+  replace, split, matchAll, replaceAll}` and `RegExp/prototype/*/*`:
+  `1642 / 6` -> `1648 / 0` over the same 1,648 scenarios (the two
+  `search` scenarios flip, nothing the other way); in-tree `Strings` and
+  `Regex` suites `89/0` each in both default variants. Batch gates follow
+  under "Batch C gates".
