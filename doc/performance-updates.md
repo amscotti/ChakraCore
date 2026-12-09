@@ -1108,6 +1108,17 @@ stand, and the C3 note needed the corrections recorded there.
   `RegExpCreate(null)` yields `/null/` and `RegExpCreate({})` yields
   `/[object Object]/` (RegExpInitialize: only `undefined` is the empty
   pattern).
+- **Regression tests.** `test/es6/regex-symbols.js` already guards the
+  created-regexp path for an object receiver (its assertion, which had encoded
+  the bug, is the one corrected in C4's commit below), and failed on the
+  pre-fix build in 6 of its 122 cases. `test/es6/regex-symbol-dispatch.js`
+  (added in the verification pass) pins the whole dispatch rule on both paths:
+  four receivers (String wrapper, number, object with `toString`, primitive),
+  five arguments that take the `RegExpCreate` path, an inherited and an own
+  method, no `ToString` before an Object argument's method, and no lookup of a
+  method on a primitive argument's prototype. 228 checks, validated on V8;
+  the build before C1 fails 30 of them, all "the method did not get the
+  string".
 - **Verification:** Test262 trees for `String/prototype/{match, search,
   replace, split, matchAll, replaceAll}` and `RegExp/prototype/*/*`:
   `1642 / 6` -> `1648 / 0` over the same 1,648 scenarios (the two
@@ -1137,6 +1148,13 @@ stand, and the C3 note needed the corrections recorded there.
   creates a new regexp and invokes the method with `S`, and V8 passes
   `"string value"`. The check now compares against the converted string,
   which is what its message always claimed.
+- **Regression test** (added in the verification pass): until then nothing
+  in the tree or in Test262 called `replace` or `split` without a second
+  argument, so a relapse would have gone unnoticed.
+  `test/es6/regex-symbol-dispatch.js` now checks two arguments for `replace`,
+  `replaceAll` and `split` and one for `matchAll`, on the own-method path and
+  the inherited-method path; the build before C1 fails 8 of those checks
+  (`arguments.length` 1).
 - **Verification:** the 23-case differential probe is identical to V8;
   Test262 trees of C3 `1648 / 0` with no flips; in-tree `Strings`, `Regex`,
   `es6`, `es7`: `471 / 0` and `456 / 0`.
@@ -1313,6 +1331,14 @@ test.
   exactly those two scenarios; with them the whole `Proxy` tree passes
   (`607 / 0`). In-tree `Strings`, `es5`, `es6`, `es7`, `Bugs`, `Object`:
   `656 / 0` and `631 / 0`. Batch E gates follow.
+- **Regression test** (added in the verification pass): those in-tree folders
+  passed unchanged before the fix, so none of them guarded it; only the two
+  Test262 Proxy tests did. `test/Strings/string-object-delete.js` now pins 48
+  cases: every index form (`0`, `"0"`, `"00"`, `"-0"`, `1.5`, `NaN`,
+  `Infinity`), `length`, added and absent properties, strict mode,
+  `Reflect.deleteProperty`, proxies without traps, with a forwarding trap and
+  with a trap that claims success, a subclass instance, and warmed callers.
+  The build before C1 fails 16 of them.
 
 ### Batch E gates (head `879b1fcb6`: C7)
 
@@ -1438,6 +1464,71 @@ And my first Test262 attempt for this batch aborted before its control phase
 the clean-up of the output directory and the launch as two parallel commands
 and the clean-up landed after the runner had created the directory. No result
 was taken from it; the run was repeated from a single sequential command.
+
+### Regression coverage of the conformance fixes (measured in the verification pass)
+
+The owner asked for every change and every note to be checked. One question I
+had never answered directly was: for each fix, which test fails without it? I
+measured it instead of inferring it from commit contents: the folders that
+could plausibly hold such a test (`Strings`, `es5`, `Object`, `es6`, `es7`)
+were run with the in-tree runner on a build of `5ef680c63` (before C1) and on
+the round-3 reference. The first three are identical on both builds, so
+nothing in them guards any of C1-C7; five files differ.
+
+| Fix | Test that fails before and passes after | Scope |
+|---|---|---|
+| typed-array `length` | `typedarray/typedarray-builtin-lengths.js` (added) | every function of the family |
+| C1 `__lookupGetter__` / `__lookupSetter__` | `es6/definegettersetter.js` (two assertions corrected by the fix) | a data property on the object shadows an accessor on the prototype |
+| C2 `Object.preventExtensions` | `es6/proxybugs.js` (assertion corrected) | a falsy trap result |
+| C3 `match` / `search` receiver | `es6/regex-symbols.js` (assertion corrected in C4's commit); `es6/regex-symbol-dispatch.js` (added) | the old test covers the created-regexp path for an object receiver; the new one covers both paths, four receivers and five argument shapes |
+| C4 second argument | `es6/regex-symbol-dispatch.js` (added); before it nothing, in the tree or in Test262 | `replace`, `replaceAll`, `split` pass two arguments, `matchAll` one |
+| C5 revoked proxy | `es6/proxytest9.js` (test and baseline revised) | |
+| C6 `Atomics.notify(ta)` | `es7/atomics_test.js` (assertion corrected) | |
+| C7 String exotic `[[Delete]]` | `Strings/string-object-delete.js` (added); before it nothing in the tree, two Proxy tests in Test262 | 48 cases |
+| C8 spread guard | `Array/spread_iterator_identity.js` (added) | 62 cases |
+
+(My first reading of the commits said C3 had no test: its assertion travelled
+in C4's commit. The C4 note already said so.)
+
+The two added files: 228 and 48 checks, every expectation validated on V8
+first; both pass on the round-3 reference and on the C8 head in default,
+forced full JIT, `-nonative` and `-CollectGarbage` modes, and on the
+`debug-static` build; through the runner `es6` is `242 / 0` and `Strings`
+`44 / 0`. On the build before C1 they fail 39 and 16 checks, on exactly the
+rows the fixes changed. They print `pass` on success and the failing checks
+otherwise; that matters because `ch` exits 0 on an uncaught exception by
+design (`bin/ch/ch.cpp`: `if (FAILED(hr)) exit(0);`), so the runner judges a
+test without a baseline by its output.
+
+What I got wrong while writing them, each caught by running on V8 and on both
+engine builds before trusting the file: I first built the C3 test around a
+RegExp argument, which takes the *other* dispatch path, and expected the
+string there (V8, the build before the fix and the build after all disagreed
+with me identically, which is the signature of a wrong expectation; reading
+the current specification corrected the test and the C3 note); I expected
+`RegExpCreate(null)` to give the empty regexp and `RegExpCreate({})` an
+escaped source; a clean-up tried to restore a `String.prototype[@@search]`
+that never existed, so the test threw on every engine before reporting; one
+check compared a method's returned array with a fresh `[]`; in the C7 test an
+unexpected exception escaped my `expect` helper and ended the run, and a
+string I called 300 characters long had 299.
+
+Pins after adding them: `test` `2150 -> 2152`, `debug` `2202 -> 2204`,
+`fulljit` `659 -> 660` and each variant `+1` (`679 / 659 / 678`), the
+all-suites selection `970 -> 971` (`es6` is in both selections, `Strings` in
+neither), Linux `RECORDED_BASELINE` `2986/2446 -> 2988/2448`, unverified
+locally as before.
+
+**Gates for the commit that adds them** (logs `out/perf/gates-regtests/`): all
+exit 0: `test` `2152/0`, `debug-static` `2204/0`, full-JIT `971/0` on the
+all-suites selection (`es6=227`), feature suites `28/28`, gcstress PASS,
+metadata PASS, `check-wasm` `407/407`, `check-wasm-jit` `280/407`,
+`check-sanitize` `37/37`, `37/37`, `35/35`, `35/35`. Test262 was not re-run
+for this commit, and here is why that is sound rather than convenient: it
+changes no engine file (`git diff 9c7751d9b -- lib bin pal` is empty), and the
+gates did not rebuild the `jit` library, so the file is the one that ran
+Test262 for C8 (sha256 `bc0e28680b28e6179a16...`, modified 16:55, run
+17:59-18:14). `92,214 / 927` is this binary's result.
 
 ### Investigated, not fixed: `arguments.callee` for a non-simple parameter list in sloppy code
 

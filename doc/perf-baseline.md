@@ -391,3 +391,24 @@ more than the code under test (use O(n/997) samples), operations in unchanged
 code move by about -7%..+10% between any two builds of the 24 MB engine (code
 layout), so only deltas well outside that band are reported; and `-g` embeds
 line information, so even comment edits change the dylib hash.
+
+Round 3 (2026-12-09), reference (`out/perf-round3-reference/jit/`, the build of
+`879b1fcb6`) against the head with changes 7 and 8 (`ca59fec71`), same session,
+`--tier jit --iterations 5`, 64/64 on both; receipts `round3-reference.json`,
+`round3-after.json`, `round3-sunspinner-alternating.json` in
+`tools/bench/results/perf-updates/`:
+
+| Suite | Per-test geomean B/A | Sum of medians, reference -> head |
+|---|---:|---|
+| SunSpider | 1.005, 0.947, 0.981 in three alternating re-runs (a first run read 0.863: the reference had a slow session) | 156 -> 156, 160 -> 154, 157 -> 157 ms |
+| Kraken | 0.986 | 1921 -> 1902 ms |
+| Octane | 1.029 | 555,511 -> 572,211 |
+| JetStream | 1.002 | 3430 -> 3439 |
+
+Neutral within the noise band, as in the earlier rounds: the standard suites
+barely stringify large strings of escapes or set typed arrays from plain
+Arrays, so the evidence for the changes is in the micro-benchmarks (change 7:
+the string-heavy document 0.92 -> 0.58 ms; change 8: one `set` of 100,000
+integers 1.38 -> 0.135 ms). An erratum of the verification pass: the first
+published figure for change 8 was ten times too large in absolute terms
+(13.8 -> 1.4 ms); see [performance-updates.md](performance-updates.md), change 8.

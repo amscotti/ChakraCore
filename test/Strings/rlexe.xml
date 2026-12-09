@@ -280,4 +280,9 @@
       <compile-flags>-lic:1 -mic:1 -bgjit-</compile-flags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>string-object-delete.js</files>
+    </default>
+  </test>
 </regress-exe>

@@ -32,7 +32,8 @@ Run the LLDB receipt from the repository root:
 
     lldb --batch -s tools/bench/results/perf-updates/round3-probes/isinst_receipt.lldb -- <ch> -forceNative -off:simpleJit -bgJitDelay:0 tools/bench/results/perf-updates/round3-probes/spin3.js -args a -endargs
 
-The two regression tests added with C8's follow-up were also run, before they
-were added, on a build of `5ef680c63` (before the conformance fixes;
-`out/perf-conformance/jit/ch`, dylib `916e103cbfcb77b8e...`): they fail there
-and pass on `reference`, `final` and V8.
+The two regression tests added after C8 (`test/es6/regex-symbol-dispatch.js`
+and `test/Strings/string-object-delete.js`) were run on a build of `5ef680c63`
+(before the conformance fixes; `out/perf-conformance/jit/ch`, dylib
+`916e103cbfcb77b8e...`): they fail there, 39 of 228 and 16 of 48 checks, and
+pass on `reference`, `final` and V8.
