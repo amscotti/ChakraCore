@@ -959,13 +959,13 @@ are worked from; "status" is updated as each is resolved.
 | `Object.preventExtensions` with a proxy trap returning false | 2 | spec bug: must throw `TypeError` | **fixed, C2** |
 | TypedArray `[[Set]]` with an invalid canonical numeric index | 4 | spec bug: creates the property on a receiver in the prototype chain | see below |
 | `ThrowTypeError` identity for unmapped `arguments` | 1 | spec bug: `callee` accessor is not the realm's `[[ThrowTypeError]]` function | see below |
-| `ArrayIteratorPrototype.next` on an object without own iterator slots | 2 | to classify against the specification text | see below |
+| `ArrayIteratorPrototype.next` on an object without own iterator slots | 2 | spec bug, root cause in `Object.create`: `Object.create(iterator)` yields an object the engine accepts as an array iterator | open, diagnosed (below) |
 | `String.prototype.search` with a searcher whose `@@search` is undefined | 2 | spec bug: with a primitive regexp argument the builtin receives the raw receiver, not the string `S` (same in `match`) | **fixed, C3** |
-| `SharedArrayBuffer` from another realm's constructor | 2 | to classify | see below |
+| `SharedArrayBuffer` from another realm's constructor | 2 | spec bug: takes the current realm's prototype instead of the constructor's realm | open |
 | `String.prototype.replace` / `split` with a user `@@` method and no second argument | 0 (not in Test262; found by a differential probe) | spec bug: one argument passed instead of two | **fixed, C4** |
-| `Symbol.prototype[Symbol.toPrimitive]` on a wrapper | 2 | to classify | see below |
-| `Atomics/notify/undefined-index-defaults-to-zero.js` | 1 | host killed after timeout: to investigate (hang?) | see below |
-| `TypedArray/prototype/sort/sort-tonumber.js`, `ArrayBuffer/prototype/immutable/return-immutable.js` | 2 each | `WScript.SerializeObject failed`: harness detach helper or engine, to classify | see below |
+| `Symbol.prototype[Symbol.toPrimitive]` on a wrapper | 2 | spec bug: with the exotic method deleted a Symbol wrapper must use `OrdinaryToPrimitive`; the engine converts it as a primitive | open |
+| `Atomics/notify/undefined-index-defaults-to-zero.js` | 2 | spec bug: `Atomics.notify(ta)` threw `RangeError`; index and count are optional. The timeout was a side effect (below) | **fixed, C6** |
+| `TypedArray/prototype/sort/sort-tonumber.js`, `ArrayBuffer/prototype/immutable/return-immutable.js` | 2 each | test-host detach helper, not the engine (below) | classified, not fixed |
 | `ThrowTypeError/unique-per-realm-non-simple.js` (negative-phase record) | 1 | harness classification of the same test as above | n/a |
 
 Method note: for each fix the required behaviour is taken from the Test262
@@ -1129,3 +1129,82 @@ test.
   way. The two left are `deleteProperty/trap-is-null-target-is-proxy.js`.
   In-tree `es6`, `es7`, `Bugs`, `Strings`: `535 / 0` and `515 / 0`. Batch D
   gates follow.
+
+### Classified in this pass, not fixed (open)
+
+- **`ArrayIteratorPrototype/next/non-own-slots.js`.** `Object.create(iterator).next()`
+  must throw a `TypeError` (V8 does); this engine ran `next` on the created
+  object. The entry point already checks `VarIs<JavascriptArrayIterator>`, so
+  the check passed: `Object.create(arrayIterator)` produced an object with own
+  keys `__$nextIndex$__` / `__$internalDone$__` that the engine takes for an
+  array iterator. Every other special prototype behaves correctly
+  (`Object.create` of a `Date`, `Map`, `Set`, `RegExp`, `WeakMap`, `Promise`,
+  typed array, boxed string or number, and of a map / set / string iterator,
+  all match V8), so the cause is specific to the array iterator's type in
+  `Object.create`'s type selection. Left open: the fix belongs in that type
+  selection (core object creation), not in a receiver check.
+- **`SharedArrayBuffer/proto-from-ctor-realm.js`.** `Reflect.construct(SharedArrayBuffer, [], otherRealmFunction)`
+  must give an object whose prototype is the *constructor's realm's*
+  `SharedArrayBuffer.prototype`; the engine used the current realm's.
+- **`Symbol/prototype/Symbol.toPrimitive/removed-symbol-wrapper-ordinary-toprimitive.js`.**
+  With `Symbol.prototype[@@toPrimitive]` deleted, `ToPrimitive` on a Symbol
+  wrapper must fall back to `OrdinaryToPrimitive` (the test installs a
+  `valueOf` returning 123); the engine converted the wrapper as if it were a
+  primitive symbol.
+- **Test-host detach helper, not the engine.** The two files call
+  `$262.detachArrayBuffer`, which this host implements as
+  `WScript.SerializeObject(buffer, [buffer])`. In `sort-tonumber.js` the detach
+  runs inside a sort comparator and that call fails there for every typed
+  array kind (checked directly), while the same call works outside a
+  comparator; so the question the test asks cannot be posed with this host.
+  In `immutable/return-immutable.js` the helper is called on a buffer that
+  `transferToImmutable()` has already detached, and it fails instead of
+  being a no-op. Both are limitations of the test host.
+- **`Proxy/deleteProperty/trap-is-null-target-is-proxy.js`** (2 scenarios, the
+  last `Proxy` failures): with a null `deleteProperty` trap and a proxy as
+  target, deletion must report the target's result (false for
+  non-configurable properties, and a strict-mode `TypeError` then). Still
+  open.
+
+### Batch D gates, part 1 (head `cdbdd963e`: the `ProxyInProxy` correction and C5)
+
+| Gate | Result |
+|---|---|
+| `zig build check` (`test`) | exit 0: regression `2145/0` |
+| `zig build -Dprofile=debug-static check` | exit 0: regression `2197/0` |
+| `zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress` | exit 0: fulljit `968/0`, `check-wasm` `407/407`, `check-wasm-jit` `280/407`, `check-gcstress` PASS, metadata PASS, feature suites `28/28` |
+| `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: `37/37`, `37/37`, `35/35`, `35/35` |
+
+### C6. `Atomics.notify` with only a typed array
+
+- **Found:** `Atomics/notify/undefined-index-defaults-to-zero.js` had failed
+  in every full run with the host killed after its timeout, including 5 of 5
+  isolated runs. Not a flake.
+- **Diagnosis.** The test's first half, `Atomics.notify(i32a, undefined, 1)`
+  against two blocked agent threads, works (checked with a direct
+  reproduction on the host's thread API: one agent woken, report `"ok"`).
+  Its second half is `while (Atomics.notify(i32a) === 0);`, and the engine
+  threw `RangeError: Atomics.notify: function called with too few arguments`
+  there. The test had then failed, but its second agent was never notified
+  and stayed blocked in `Atomics.wait`, which kept the process alive until
+  the harness killed it. So the timeout was a side effect of one engine bug.
+- **Required** (specification, quoted by the test: `Atomics.notify (
+  typedArray [ , index [ , count ] ] )`; "If value is undefined, then let
+  index be 0"). V8 returns 0 for `Atomics.notify(ta)`.
+- **Was:** the entry point required a typed array *and* an index.
+- **Change** (`lib/Runtime/Library/AtomicsObject.cpp`): only the typed array
+  is required; an absent index is passed as `undefined`, which the existing
+  conversion already maps to 0. `Atomics.notify.length` stays 3, which is
+  what the specification's length rule and V8 give (checked before touching
+  it).
+- **In-tree:** `test/es7/atomics_test.js` asserted the old `RangeError` by
+  name ("Calling Atomics.notify with 1 param only is not valid"); it now
+  asserts the specified result, 0.
+- **Verification:** the test passes in 3 of 3 isolated runs; Test262
+  `Atomics` + `SharedArrayBuffer` trees `762 / 12` -> `766 / 8` over the
+  same 774 scenarios (the two `notify` scenarios pass; four `waitAsync`
+  flakes pass, two fail; the eight left are all `waitAsync` timing cases
+  that failed before too). Direct checks with two blocked agent threads:
+  `notify(i32a, undefined, 1)` and `notify(i32a, 0, 1)` each wake one,
+  `notify(i32a)` returns 0. In-tree `es7` and `es6` suites: see the batch D
+  gates below.

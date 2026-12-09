@@ -565,10 +565,13 @@ namespace Js
 
     Var AtomicsObject::EntryNotify(RecyclableObject* function, CallInfo callInfo, ...)
     {
-        ATOMICS_FUNCTION_ENTRY_CHECKS(2, "Atomics.notify");
+        // Atomics.notify ( typedArray [ , index [ , count ] ] ): index and count are optional
+        // (an absent index is ToIndex(undefined), i.e. 0).
+        ATOMICS_FUNCTION_ENTRY_CHECKS(1, "Atomics.notify");
 
         uint32 accessIndex = 0;
-        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(args[1], args[2], &accessIndex, scriptContext, true /*waitable*/);
+        Var indexArg = (args.Info.Count > 2) ? args[2] : scriptContext->GetLibrary()->GetUndefined();
+        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(args[1], indexArg, &accessIndex, scriptContext, true /*waitable*/);
         int32 count = INT_MAX;
         if (args.Info.Count > 3 && !JavascriptOperators::IsUndefinedObject(args[3]))
         {

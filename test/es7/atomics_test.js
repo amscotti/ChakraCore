@@ -207,7 +207,8 @@ var tests = [{
                 var sab = makeSharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * elements);
                 var view = new Int32Array(sab, offset * Int32Array.BYTES_PER_ELEMENT, length);
 
-                assert.throws(() => Atomics.notify(view), RangeError, "Calling Atomics.notify with 1 param only is not valid", "Atomics.notify: function called with too few arguments");
+                // Atomics.notify ( typedArray [ , index [ , count ] ] ): index and count are optional.
+                assert.areEqual(0, Atomics.notify(view), "Atomics.notify(view): index and count default to 0 and +Infinity; 0 with no waiters");
                 [undefined, 1.1, "hi", NaN, {}].forEach(function (index) {
                     Atomics.notify(view, index, 1);
                 });
