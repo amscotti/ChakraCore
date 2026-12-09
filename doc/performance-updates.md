@@ -955,7 +955,7 @@ are worked from; "status" is updated as each is resolved.
 | `Atomics/waitAsync` no-spurious-wakeup, timeouts | ~14 | wall-clock flaky (measured: 10-12 of 202 fail on any binary) | not a bug |
 | `Symbol.prototype.description` | 5 | spec bug: `Symbol().description` is `""`, must be `undefined` | see below |
 | `Object.prototype.__lookupGetter__` / `__lookupSetter__` | 8 | spec bug: walks past an own data property to a prototype accessor | **fixed, C1** |
-| `Proxy` | 16 | spec bugs: a revoked proxy is rejected as `new Proxy` target/handler (6); null or missing trap with a proxy as target (10) | see below |
+| `Proxy` | 16 | spec bugs: a revoked proxy is rejected as `new Proxy` target/handler (12 scenarios); null or missing trap with a proxy as target (4) | revoked: **fixed, C5**; `preventExtensions` missing trap (2): fixed by C2; `deleteProperty` null trap (2): open |
 | `Object.preventExtensions` with a proxy trap returning false | 2 | spec bug: must throw `TypeError` | **fixed, C2** |
 | TypedArray `[[Set]]` with an invalid canonical numeric index | 4 | spec bug: creates the property on a receiver in the prototype chain | see below |
 | `ThrowTypeError` identity for unmapped `arguments` | 1 | spec bug: `callee` accessor is not the realm's `[[ThrowTypeError]]` function | see below |
@@ -1102,3 +1102,30 @@ line. C2 had been committed before the in-tree suites were re-run; the same
 lesson as for the typed-array `length` fix: run every profile's suite before
 committing a conformance change, because tags decide which profile sees which
 test.
+
+### C5. `new Proxy` accepts a revoked proxy as target or handler
+
+- **Required** (Test262 `Proxy/create-{target,handler}-is-revoked-proxy.js`,
+  `create-target-is-revoked-function-proxy.js` and the three
+  `Proxy/revocable/` twins, quoting `ProxyCreate ( target, handler )`: "3.
+  Let P be ! MakeBasicObject(...). ... 6. Set P.[[ProxyTarget]] to target. ...
+  8. Return P."). Only "target and handler must be Objects" is checked, and a
+  revoked proxy is an Object. V8 accepts it; an operation that reaches the
+  revoked proxy through the new one throws.
+- **Was:** `JavascriptProxy::Create` explicitly threw "Proxy argument
+  target/handler is not a valid object" for a revoked proxy in either role.
+- **Change** (`lib/Runtime/Library/JavascriptProxy.cpp`): the two revoked
+  checks are removed. A non-object is still rejected.
+- **Probe** of six cases (revoked as handler, as target, a trap forwarded to
+  a revoked target, a revoked function proxy as target and calling through,
+  a revoked handler with a null handler, a non-object): identical to V8 apart
+  from message wording, which the specification leaves open.
+- **In-tree:** `test/es6/proxytest9.js`, section "Revoked proxy passed as
+  target/handler", printed the two old TypeErrors as expected output. It now
+  accepts both and prints the revoked-proxy `TypeError` that an operation
+  through the new proxy raises; two baseline lines changed.
+- **Verification:** Test262 `Proxy` + `Reflect` trees `899 / 14` ->
+  `911 / 2`: exactly the twelve revoked scenarios flip, nothing the other
+  way. The two left are `deleteProperty/trap-is-null-target-is-proxy.js`.
+  In-tree `es6`, `es7`, `Bugs`, `Strings`: `535 / 0` and `515 / 0`. Batch D
+  gates follow.

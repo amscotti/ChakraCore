@@ -393,16 +393,19 @@ function test22(){
     print(Object.prototype.hasOwnProperty.call(revokeFunction, "prototype"));
     print(Object.prototype.hasOwnProperty.call(revokeFunction, "name"));
 
-     //3. Revoked proxy passed as target/handler
+     //3. Revoked proxy passed as target/handler: a revoked proxy is still an Object,
+    //   so both are accepted; an operation that reaches the revoked proxy throws.
     revocable.revoke();
+    var x = new Proxy({}, revocable.proxy);
     try {
-        var x = new Proxy({}, revocable.proxy);
+        x.foo;
     } catch(e) {
         print('expected :' + e.message);
     }
 
-    try{
-        var x = new Proxy(revocable.proxy,{});
+    var y = new Proxy(revocable.proxy,{});
+    try {
+        y.foo;
     } catch(e) {
         print('expected :' + e.message);
     }

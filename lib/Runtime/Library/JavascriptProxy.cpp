@@ -78,26 +78,15 @@ namespace Js
 #if ENABLE_COPYONACCESS_ARRAY
         JavascriptLibrary::CheckAndConvertCopyOnAccessNativeIntArray<Var>(target);
 #endif
-        if (VarIs<JavascriptProxy>(target))
-        {
-            if (UnsafeVarTo<JavascriptProxy>(target)->IsRevoked())
-            {
-                JavascriptError::ThrowTypeError(scriptContext, JSERR_InvalidProxyArgument, _u("target"));
-            }
-        }
 
         if (!JavascriptOperators::IsObjectType(JavascriptOperators::GetTypeId(args[2])))
         {
             JavascriptError::ThrowTypeError(scriptContext, JSERR_InvalidProxyArgument, _u("handler"));
         }
         handler = VarTo<DynamicObject>(args[2]);
-        if (VarIs<JavascriptProxy>(handler))
-        {
-            if (UnsafeVarTo<JavascriptProxy>(handler)->IsRevoked())
-            {
-                JavascriptError::ThrowTypeError(scriptContext, JSERR_InvalidProxyArgument, _u("handler"));
-            }
-        }
+        // ProxyCreate ( target, handler ) only requires both to be Objects. A revoked
+        // proxy still is one, so it is accepted here; an operation that reaches it
+        // through the new proxy throws the revoked-proxy TypeError at that point.
 
         JavascriptProxy* newProxy = RecyclerNew(scriptContext->GetRecycler(), JavascriptProxy, scriptContext->GetLibrary()->GetProxyType(), scriptContext, target, handler);
         if (JavascriptConversion::IsCallable(target))
