@@ -1053,3 +1053,29 @@ against V8; the ECMA-262 prose itself was not opened.
   `search` scenarios flip, nothing the other way); in-tree `Strings` and
   `Regex` suites `89/0` each in both default variants. Batch gates follow
   under "Batch C gates".
+
+### C4. `replace` / `split` pass a missing second argument as `undefined`
+
+- **Required** (specification, as the Test262 `replace` / `split` files quote
+  it: "Return ? Call(replacer, searchValue, « O, replaceValue »)" and
+  "Return ? Invoke(splitter, @@split, « O, limit »)"): two arguments, the
+  second being `undefined` when the caller omitted it. V8: `arguments.length`
+  is 2.
+- **Was:** `CallRegExFunction<2>` fell back to a one-argument call whenever
+  the third call argument was absent, so a user `@@replace` / `@@split`
+  method saw `arguments.length === 1`. Not covered by Test262; found by the
+  differential probe made for C3.
+- **Change** (`lib/Runtime/Library/JavascriptString.cpp`): the second
+  argument is always passed, as `undefined` when absent.
+- **In-tree, carried by this commit though it belongs to C3:** C3 made
+  `test/es6/regex-symbols.js` fail (C3 was committed before the in-tree
+  suites were run, which is noted under "Batch C gates"). Its helper checked
+  `stringArg === string` — the unconverted receiver — under the message
+  "'string' argument is coerced to String". In that scenario (a regexp object
+  whose own `@@match` / `@@search` is `undefined`) the specification still
+  creates a new regexp and invokes the method with `S`, and V8 passes
+  `"string value"`. The check now compares against the converted string,
+  which is what its message always claimed.
+- **Verification:** the 23-case differential probe is identical to V8;
+  Test262 trees of C3 `1648 / 0` with no flips; in-tree `Strings`, `Regex`,
+  `es6`, `es7`: `471 / 0` and `456 / 0`.

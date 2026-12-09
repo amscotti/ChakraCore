@@ -2569,12 +2569,10 @@ case_2:
         // args[1]: RegExp (ignored since we need to create one when the argument is "undefined")
         // args[2]: Var
 
-        if (args.Info.Count < 3)
-        {
-            return CallRegExFunction<1>(fnObj, regExp, args, scriptContext);
-        }
-
-        return CallRegExSymbolFunctionCore(fnObj, regExp, args[0], true, args[2], _u(""), scriptContext);
+        // The specification passes both arguments (« O, replaceValue » / « O, limit »):
+        // an absent second argument is passed as undefined, not omitted.
+        Var arg2 = args.Info.Count >= 3 ? args[2] : scriptContext->GetLibrary()->GetUndefined();
+        return CallRegExSymbolFunctionCore(fnObj, regExp, args[0], true, arg2, _u(""), scriptContext);
     }
 
     Var JavascriptString::EntrySlice(RecyclableObject* function, CallInfo callInfo, ...)

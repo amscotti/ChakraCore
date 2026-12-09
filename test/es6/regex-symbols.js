@@ -63,7 +63,7 @@ function verifyBuiltInSymbolMethod(stringPropertyName, additionalArguments, symb
         var method = function (stringArg, ...rest) {
             callCount += 1;
             passedANewRegEx = this !== re && this instanceof RegExp;
-            coercedString = stringArg === string;
+            coercedString = stringArg === toStringValue;
             passedAdditionalArguments = arrayEquals(rest, additionalArguments);
             return symbolResult;
         }
