@@ -215,7 +215,9 @@ var tests = [
             };
 
             var obj = Proxy.revocable({}, handler);
-            Object.preventExtensions(obj.proxy);
+            // The trap returns undefined, so [[PreventExtensions]] returns false and
+            // Object.preventExtensions throws a TypeError (step 3).
+            assert.throws(function () { Object.preventExtensions(obj.proxy); }, TypeError, "a falsy preventExtensions trap result is a TypeError");
             assert.isTrue(trapCalled);
         }
     },

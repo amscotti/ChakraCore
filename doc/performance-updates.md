@@ -956,7 +956,7 @@ are worked from; "status" is updated as each is resolved.
 | `Symbol.prototype.description` | 5 | spec bug: `Symbol().description` is `""`, must be `undefined` | see below |
 | `Object.prototype.__lookupGetter__` / `__lookupSetter__` | 8 | spec bug: walks past an own data property to a prototype accessor | **fixed, C1** |
 | `Proxy` | 16 | spec bugs: a revoked proxy is rejected as `new Proxy` target/handler (6); null or missing trap with a proxy as target (10) | see below |
-| `Object.preventExtensions` with a proxy trap returning false | 2 | spec bug: must throw `TypeError` | see below |
+| `Object.preventExtensions` with a proxy trap returning false | 2 | spec bug: must throw `TypeError` | **fixed, C2** |
 | TypedArray `[[Set]]` with an invalid canonical numeric index | 4 | spec bug: creates the property on a receiver in the prototype chain | see below |
 | `ThrowTypeError` identity for unmapped `arguments` | 1 | spec bug: `callee` accessor is not the realm's `[[ThrowTypeError]]` function | see below |
 | `ArrayIteratorPrototype.next` on an object without own iterator slots | 2 | to classify against the specification text | see below |
@@ -995,3 +995,33 @@ against V8; the ECMA-262 prose itself was not opened.
   way; in-tree `es6` suite `241/0` and `226/0` (default variants) on the jit
   build. Full gates and the full Test262 join for this batch follow under
   "Batch C gates".
+
+### C2. `Object.preventExtensions` throws when `[[PreventExtensions]]` returns false
+
+- **Required** (Test262 `Object/preventExtensions/throws-when-false.js`,
+  quoting the specification: "2. Let status be ? O.[[PreventExtensions]]().
+  3. If status is false, throw a TypeError exception."). V8 throws a
+  `TypeError` ("trap returned falsish").
+- **Was:** `EntryPreventExtensions` called `object->PreventExtensions()` and
+  discarded the result, so a Proxy trap returning `false` (or anything falsy)
+  was silently accepted.
+- **Change** (`lib/Runtime/Library/JavascriptObject.cpp`): a `false` result now
+  throws `TypeError` "Proxy trap `preventExtensions` returned false"
+  (`JSERR_ProxyTrapReturnedFalse`, an existing code). The throw is gated by
+  `ThreadContext::RecordImplicitException()`, the pattern the proxy code
+  already uses: in the JIT's probe mode with implicit calls disabled, a
+  `false` only reports that the operation needs an implicit call and the
+  caller retries, so nothing is thrown then. Checked under 300,000
+  JIT-compiled iterations: the throw still happens and a conforming trap
+  (which also prevents extensions on its target) still passes.
+- **In-tree:** `test/es6/proxybugs.js`, "revoking the proxy in
+  preventExtensions trap", called `Object.preventExtensions` on a trap that
+  returns `undefined` and asserted that nothing was thrown; the specification
+  requires a `TypeError` there (the target is still extensible and the trap
+  result is falsy), and V8 throws one. It now asserts the throw and still
+  checks the trap ran.
+- **Verification:** Test262 `Object/preventExtensions`, `Object/seal`,
+  `Object/freeze`, `Object/isExtensible`, `Reflect/preventExtensions` trees
+  `462 / 2` -> `464 / 0`, exactly those two scenarios and none the other
+  way; in-tree `es6` `241/0` and `226/0`, `es7` `141/0`, `Bugs` `110/0` and
+  `105/0`. Batch gates follow under "Batch C gates".

@@ -1037,7 +1037,16 @@ Var JavascriptObject::EntryPreventExtensions(RecyclableObject* function, CallInf
         globalObject->PreventExtensions();
     }
 
-    object->PreventExtensions();
+    if (object->PreventExtensions() == FALSE)
+    {
+        // Step 3: a false result from [[PreventExtensions]] (a Proxy trap) is a TypeError.
+        // With implicit calls disabled, false only reports that the operation needs one
+        // and the caller retries, so RecordImplicitException decides whether to throw.
+        if (scriptContext->GetThreadContext()->RecordImplicitException())
+        {
+            JavascriptError::ThrowTypeError(scriptContext, JSERR_ProxyTrapReturnedFalse, _u("preventExtensions"));
+        }
+    }
 
     return object;
 }
