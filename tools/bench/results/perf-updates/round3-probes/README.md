@@ -26,7 +26,11 @@ prints its own unit; all take the best of several repetitions.
 | `spreadguard.js` | spreading an array whose iterator method is another function (C8) |
 | `iterdetached.js` | `next()` on a detached or out-of-bounds typed array, and related edge cases (checked, conformant) |
 | `isinstcache.js` | `instanceof` results around prototype-chain changes, on the path that uses the inline cache |
+| `symbol-description.js` | `Symbol().description` against `Symbol("").description` (an open conformance item) |
+| `typed-array-prototype-chain-set.js` | storing a canonical numeric index on an object whose prototype chain holds a typed array (an open conformance item) |
 | `isinst_receipt.lldb`, `isinst_receipt.py` | LLDB: breakpoint on `OP_IsInst` inside a JIT-compiled loop that only calls an array iterator's `next`; prints what the debugger sees |
+
+For the functional probes, `<probe>-v8.txt` is V8's output (Node 26.5) of the same script, for comparison.
 
 Run the LLDB receipt from the repository root:
 

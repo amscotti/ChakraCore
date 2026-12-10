@@ -986,11 +986,11 @@ are worked from; "status" is updated as each is resolved.
 | `RegExp` unicode property escapes, `annexB` legacy regexp | 173 | feature-level gaps | not attempted |
 | `Error` stack accessor (`error-stack-accessor`) | 70 | feature-level gap (accessor `stack`) | not attempted |
 | `Atomics/waitAsync` no-spurious-wakeup, timeouts | ~14 | wall-clock flaky (measured: 10-12 of 202 fail on any binary) | not a bug |
-| `Symbol.prototype.description` | 5 | spec bug: `Symbol().description` is `""`, must be `undefined` | see below |
+| `Symbol.prototype.description` | 5 | spec bug: `Symbol().description` is `""`, must be `undefined` | open, diagnosed ("Classified in this pass") |
 | `Object.prototype.__lookupGetter__` / `__lookupSetter__` | 8 | spec bug: walks past an own data property to a prototype accessor | **fixed, C1** |
 | `Proxy` | 16 | spec bugs: a revoked proxy is rejected as `new Proxy` target/handler (12 scenarios); null or missing trap with a proxy as target (4) | revoked: **fixed, C5**; `preventExtensions` missing trap (2): fixed by C2; `deleteProperty` null trap (2): **fixed, C7** (a String exotic object bug). The `Proxy` tree is now `607/0` |
 | `Object.preventExtensions` with a proxy trap returning false | 2 | spec bug: must throw `TypeError` | **fixed, C2** |
-| TypedArray `[[Set]]` with an invalid canonical numeric index | 4 | spec bug: creates the property on a receiver in the prototype chain | see below |
+| TypedArray `[[Set]]` with an invalid canonical numeric index | 4 | spec bug: with a typed array in an object's prototype chain, a store of an index that is not valid for it creates a property on the object | open, diagnosed ("Classified in this pass") |
 | `ThrowTypeError` identity for unmapped `arguments` | 1 | spec bug: `callee` accessor is not the realm's `[[ThrowTypeError]]` function | open, investigated (below) |
 | `ArrayIteratorPrototype.next` on an object without own iterator slots | 2 | spec bug, root cause in `Object.create`: `Object.create(iterator)` yields an object the engine accepts as an array iterator | open, diagnosed (below) | cause found later: the bundle's JavaScript iterator accepts it; the native `EntryNext` passes the test (round 3, continued) |
 | `String.prototype.search` with a searcher whose `@@search` is undefined | 2 | spec bug: with a primitive regexp argument the builtin receives the raw receiver, not the string `S` (same in `match`) | **fixed, C3** |
@@ -1250,6 +1250,42 @@ test.
   forms but only for `length`, has no `DeleteItem` override, and the base
   reports success when no item is stored. The proxy tests merely forward to
   it. Fixed as C7.
+
+- **`Symbol().description`** (diagnosed in the verification pass; 5 Test262
+  scenarios). `Symbol.prototype.description` returns `s.[[Description]]`,
+  which is `undefined` when no description was given. This engine returns `""`
+  for `Symbol().description`, for `Symbol(undefined).description` and for
+  `Object(Symbol()).description`, and so `Symbol().description ===
+  Symbol("").description` is `true` here; V8 gives `undefined` for the first
+  three. Everything next to it is right: `Symbol("").description` is `""`,
+  `Symbol("undefined").description` is the string, `String(Symbol())` is
+  `"Symbol()"`. Cause: a `JavascriptSymbol` keeps its description as a pointer
+  to a property record, and `Symbol()` uses the record of the empty string, so
+  the getter cannot tell the two apart. A conformant fix changes how a symbol
+  without a description is represented, and every reader of it; left open.
+  Probe and outputs (this engine and V8): `tools/bench/results/perf-updates/round3-probes/symbol-description*`.
+- **A typed array in an object's prototype chain: a store of an index that is
+  not valid for the typed array creates a property on the object** (diagnosed
+  in the verification pass; Test262
+  `TypedArrayConstructors/internals/Set/key-is-canonical-invalid-index-prototype-chain-set.js`
+  and its BigInt twin, 4 scenarios). The specification's `[[Set]]` (P, V,
+  Receiver), for a canonical numeric P and a Receiver other than the typed
+  array: if the index is not a valid integer index, return `true` and do
+  nothing; otherwise create a data property on Receiver with V as given. With
+  `o = Object.create(typedArray)`: `o[5] = 5` for an index past the length,
+  `o[0] = 5` after the buffer is detached, and the same in strict mode and for
+  a BigInt array, each create an own property on `o`; V8 creates nothing. Every
+  other shape matches V8: a valid index creates the property with the value
+  unconverted (`o[0] = "7"` gives the string `"7"`; `valueOf` is not called),
+  `"-1"` and `"1.5"` create nothing, `Reflect.set` with another receiver, and
+  the typed array's own stores. Cause: on an element store the engine walks the
+  prototype chain for a setter (`CheckPrototypesForAccessorOrNonWritableItem`);
+  a typed array answers "no setter, stop here" (`GetItemSetter` returns
+  `None_NoProto`) for every index alike, and the generic store then adds the
+  property to the original receiver, which is right for a valid index and wrong
+  for an invalid one. The generic path has no way to be told "succeeded, do
+  nothing", so the fix is a small addition to that contract rather than a
+  one-line change. Probe and outputs: `tools/bench/results/perf-updates/round3-probes/typed-array-prototype-chain-set*`.
 
 ### Batch D gates, part 1 (head `cdbdd963e`: the `ProxyInProxy` correction and C5)
 
@@ -2021,3 +2057,83 @@ combination Test262 has not run: the bundle's methods with the native iterator.
      `@@hasInstance`; I have not found what makes the middle-link case correct,
      and that must be understood before this cache is put on the ordinary
      path.
+
+### Four-suite receipts for the head after the verification pass (`bbc0c3c19`)
+
+Reference (`out/perf-round3-reference/jit/`, the build of `879b1fcb6`) against
+the head, same session, `--tier jit --iterations 5`, 64/64 on both. Raw:
+`tools/bench/results/perf-updates/round3-final-reference.json`, `tools/bench/results/perf-updates/round3-final-head.json`,
+`tools/bench/results/perf-updates/round3-sunspinner-alternating-final.json`.
+
+| Suite | Per-test geomean B/A | Sum of medians, reference -> head |
+|---|---:|---|
+| SunSpider | first run 0.991; three alternating re-runs 0.992, 0.960, 0.967 | first run 158 -> 155 ms; re-runs 163 -> 160, 164 -> 159, 160 -> 160 |
+| Kraken | 0.979 | 1924 -> 1899 ms |
+| Octane | 1.008 (`code-load.js` +5.2%) | 570,721 -> 576,022 |
+| JetStream | 1.001 | 3442 -> 3445 |
+
+The SunSpider first run read three tests 20-50% slower (`access-nsieve`,
+`controlflow-recursive`, `crypto-sha1`). That is one tick each at the suite's
+1 ms resolution: in three alternating re-runs those tests sit at the same
+medians on both binaries (2-3, 5-6 and 3-4 ms) and the lists of faster and
+slower tests change every round. The suites are neutral, as in the earlier
+rounds. (The reference's own Octane sum is 570,721 in this session against
+555,511 in the earlier receipt: the binaries vary between sessions by about as
+much as they differ from each other, which is why every comparison here is
+made within one session.)
+
+### Handover after round 3 and the verification pass
+
+- **Heads.** C8: `9c7751d9b`. The regression tests for C3, C4 and C7:
+  `bbc0c3c19`, which changes tests and notes only; its engine is `9c7751d9b`'s.
+- **Reference for the next round.** A frozen copy of the `bbc0c3c19` build:
+  `out/perf-round4-reference/jit/` (`ch` `190d760e2cdd2f39...`, dylib
+  `bc0e28680b28e617...`). This supersedes the handover notes that named
+  `out/perf-round3-reference/jit/`.
+- **Test262 "before" for the next comparison.** `out/test262-c8-full`:
+  `92,214 / 927 / 902 skipped` of 93,141, run on that very library file. Join
+  with `python3 out/perf/t262diff.py <before> <output>`.
+  `Atomics/waitAsync/no-spurious-wakeup-*` fails 8-18 of 202 from run to run;
+  a flip outside that family means something. `ThrowTypeError/unique-per-realm-
+  non-simple.js` appears as `CHANGED` in every join: it fails both ways and
+  only a temporary file name in its record differs.
+- **Pins.** `test` `2152/0`; `debug` `2204/0`; `check-fulljit` `660/0` (default
+  selection) and `971/0` (`--all-jit-suites`), variants `679/659/678`;
+  `check-wasm` `407/407`; `check-wasm-jit` `280/407`; Linux
+  `RECORDED_BASELINE` `2988/2448`, unverified until CI.
+- **Still open, out of specification**, each diagnosed where it is recorded:
+  the items under "Classified in this pass, not fixed (open)", which now
+  includes the two diagnosed in this pass (`Symbol().description`; a typed
+  array in an object's prototype chain); the unimplemented-feature families of
+  the triage table; and the two test-host detach-helper limitations.
+- **Candidates, in the order I would take them.** (1) `Array.from` /
+  `TypedArray.from` without the iterator protocol. (2) The native array
+  iterator under the bundle; it needs its own full join, because the bundle's
+  methods with the native iterator is a combination Test262 has not run.
+  (3) `OP_IsInst` and its inline cache, once it is understood why a re-pointed
+  middle link does not make the cache stale. Then the second pass of
+  `JSON.stringify` (`CalculateStringElementLength`).
+- **What this round added to the method**, each item paid for once:
+  - Check a figure's unit against the harness before writing it down: the
+    micro-benchmarks report the total over all iterations of an operation.
+  - A number in the log must be re-derivable from a file in the repository;
+    probes belong under `tools/bench/results/perf-updates/` with their outputs.
+  - Read gate logs by their verdict lines: every checker prints deliberate
+    `FAIL` lines while exercising its negative controls.
+  - A whole gate cycle no longer fits a one-hour command; build gates and the
+    full Test262 run are two commands. Clean up and launch in one command,
+    never in two parallel ones.
+  - The in-tree runner fails a test without a baseline unless it prints a line
+    `pass` (or `passed`) and nothing else, and `ch` exits 0 on an uncaught
+    exception, so a test's failure is detected through what it prints.
+  - Binary layout is a lottery on this engine: a one-line change in an
+    unrelated file moved `JSON.parse` of numbers by 5% (C8). When an operation
+    in unchanged code moves by about that much in a per-change A/B, build the
+    tree with only that line reverted before attributing it.
+  - The JS-builtins bundle is on by default and its functions look native from
+    script; before reasoning about a "builtin", establish which kind it is
+    (the flag, the source, or the debugger).
+  - When V8, the build before a fix and the build after it all disagree with a
+    new expectation identically, the expectation is wrong; open the
+    specification (`spec.html` in the ECMA-262 repository; the rendered pages
+    build their text by script).

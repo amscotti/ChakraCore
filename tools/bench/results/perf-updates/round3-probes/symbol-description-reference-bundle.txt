@@ -1,0 +1,9 @@
+Symbol().description === undefined                        -> false
+Symbol(undefined).description === undefined               -> false
+Symbol('').description === ''                             -> true
+Symbol('undefined').description                           -> "undefined"
+String(Symbol()) / String(Symbol(''))                     -> ["Symbol()","Symbol()"]
+description of a wrapper                                  -> [false,"x"]
+getter on a non-Symbol                                    -> throws TypeError
+JSON.stringify([Symbol(), Symbol('')])                    -> "[null,null]"
+Symbol().description keyFor / descriptions eq             -> ["","",true]

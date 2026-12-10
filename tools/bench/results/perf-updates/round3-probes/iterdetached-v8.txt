@@ -1,0 +1,7 @@
+array: next() after the array shrank below the index-> [null,true]
+typed array: next() after detach (spec: done)       -> throws TypeError
+typed array on a RAB: next() after shrink (spec: done)-> throws TypeError
+typed array on a GSAB: next() after shrink (spec: done)-> [0,false]
+next() borrowed and called on a plain object        -> "throws TypeError"
+next() with this undefined                          -> "throws TypeError"
+typed array, length tracking view over RAB: iteration-> [7,0,0,0,0,0,0,0,0,0]

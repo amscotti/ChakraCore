@@ -405,6 +405,13 @@ Round 3 (2026-12-09), reference (`out/perf-round3-reference/jit/`, the build of
 | Octane | 1.029 | 555,511 -> 572,211 |
 | JetStream | 1.002 | 3430 -> 3439 |
 
+The head after the verification pass (`bbc0c3c19`: C8 and the regression
+tests, no further performance change), same reference, new session
+(`round3-final-reference.json`, `round3-final-head.json`,
+`round3-sunspinner-alternating-final.json`): SunSpider 0.991 and 0.992, 0.960,
+0.967 in three alternating re-runs; Kraken 0.979 (1924 -> 1899 ms); Octane
+1.008 (570,721 -> 576,022); JetStream 1.001 (3442 -> 3445).
+
 Neutral within the noise band, as in the earlier rounds: the standard suites
 barely stringify large strings of escapes or set typed arrays from plain
 Arrays, so the evidence for the changes is in the micro-benchmarks (change 7:

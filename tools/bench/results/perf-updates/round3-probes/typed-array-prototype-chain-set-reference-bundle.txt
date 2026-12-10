@@ -1,0 +1,12 @@
+o[0] = '7': own on o, typeof o[0], the typed array unchanged            -> [true,"string",0]
+o[1] = {valueOf -> 42}: own, the object itself, valueOf calls           -> [true,"object",0]
+o[5] = 5, one index past the length: own on o (specification: false)    -> true
+strict o[5] = 5: no throw, own on o (specification: false)              -> ["no throw",true]
+o[5] = {valueOf -> 42}: valueOf calls (specification: 0)                -> 0
+o['-1'] = 5 / o['1.5'] = 5: own on o                                    -> [false,false]
+o[0] = 5 after the buffer is detached: own on o (specification: false)  -> [true,0]
+Reflect.set(t, '5', 5, {}) / ('0', '5', {}): result, receiver           -> [true,false,true,"string"]
+Reflect.set(t, '5', {valueOf}, proxy): result, own, valueOf calls       -> [true,false,0]
+accessor for '5' on Int32Array.prototype; o[5] = 7: accessor runs, own on o-> ["no throw",0,true]
+strict: t[5] = 6 on the typed array itself: no throw, no property       -> ["no throw",false]
+BigInt64Array in the chain: o[0] = 1n / o[5] = 1n: own on o             -> [true,"1",true]
