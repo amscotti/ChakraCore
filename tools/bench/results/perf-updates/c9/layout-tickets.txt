@@ -1,0 +1,82 @@
+Placements of the two typed-array helper definitions, each built and measured against the build
+before the fix (out/perf-round4-reference/jit/ch). Scripts: k.py (the K series; it writes each
+arrangement, builds it and measures), and for the two hand-made variants the commands are given.
+Columns: typeof = typeof.mixed.1e6, ms, reference -> this build (tools/bench/ab.py, --reps 7,
+out/perf/c9/typeof-only.js); includes = ta.includes.i32.absent, ms (ab.py --reps 5 or 7,
+out/perf/c9/solo-includes.js: 20 searches of a 2,000,000-element Int32Array; the timer's step is
+1 ms); indexOf = ta.indexOf.i32.absent, ms; keyed = obj.write.keyed, ms, this build only;
+exec = re.exec.literal.global, ms, this build only; test = the C9 test on that build.
+
+Arrangement (where the chain finder F = TypedArrayBase::FromPrototypeChainOf and the validity
+test V = TypedArrayBase::IsValidIntegerIndex(PropertyId, ScriptContext*) are defined):
+  F3            F and V in TypedArray.cpp, F before V, both before TypedArrayBase::SetProperty
+  K1            V before F, otherwise as F3
+  K2            V inline in TypedArray.h; F in TypedArray.cpp before SetProperty   <- kept
+  K3            F inline in TypedArray.h; V in TypedArray.cpp before SetProperty
+  K4            F and V after the last property method of TypedArrayBase (IsDetachedTypedArray)
+  K5            F and V both inline in TypedArray.h (TypedArray.cpp untouched)
+  K6            V inline; F after the last property method
+  K7            V inline; F at the top of the TypedArrayBase section of TypedArray.cpp
+  K8            V inline; F at the very end of TypedArray.cpp, before the closing brace
+  K9            F and V both inline, F declared after the property methods
+  end-of-file   F and V, in the F3 order, moved to the very end of TypedArray.cpp (hand-made)
+
+Run 1 (python3 out/perf/c9/k.py F3 K1 K2 K3 K4):
+F3   typeof 129.33->130.24 | includes 3.00->8.00 | indexOf 2.00->1.00 | keyed 67.45 | exec 48.66 | test pass
+K1   typeof 129.64->130.31 | includes 3.00->8.00 | indexOf 2.00->1.00 | keyed 67.39 | exec 48.43 | test pass
+K2   typeof 129.45->131.09 | includes 3.00->3.00 | indexOf 2.00->1.00 | keyed 67.08 | exec 49.40 | test pass
+K3   typeof 129.28->137.54 | includes 3.00->3.00 | indexOf 1.00->1.00 | keyed 68.53 | exec 46.97 | test pass
+K4   typeof 128.43->129.32 | includes 3.00->8.00 | indexOf 1.00->1.00 | keyed 66.73 | exec 47.68 | test pass
+
+Run 2 (python3 out/perf/c9/k.py K2), later the same day, with a backup loading the machine:
+K2   typeof 129.24->131.03 | includes 3.00->3.00 | indexOf 1.00->2.00 | keyed 67.15 | exec 49.41 | test pass
+
+Run 3 (python3 out/perf/c9/k.py K5 K6 K7 K8 K9), one operation per file, whole-suite step off:
+K5   typeof 129.50->136.83 | includes 3.00->3.00 | indexOf 1.00->1.00 | test pass
+K6   typeof 129.25->131.35 | includes 3.00->3.00 | indexOf 1.00->1.00 | test pass
+K7   typeof 129.61->131.16 | includes 3.00->3.00 | indexOf 1.00->1.00 | test pass
+K8   typeof 129.21->131.03 | includes 3.00->3.00 | indexOf 2.00->2.00 | test pass
+K9   typeof 129.43->137.32 | includes 3.00->3.00 | indexOf 2.00->2.00 | test pass
+
+Hand-made variant "end-of-file" (two rounds each):
+typeof round 1:  typeof.mixed.1e6 A= 129.74 (+/- 0.47) B= 130.39 (+/- 0.09) B/A=1.005 +0.5% cs=ok
+typeof round 2:  typeof.mixed.1e6 A= 129.67 (+/- 0.06) B= 130.25 (+/- 0.12) B/A=1.004 +0.4% cs=ok
+includes round 1:  ta.indexOf.i32.absent A= 2.00 (+/- 0.00) B= 1.00 (+/- 0.00) B/A=0.500 -50.0% cs=ok
+includes round 1:  ta.includes.i32.absent A= 3.00 (+/- 0.00) B= 8.00 (+/- 0.00) B/A=2.667 +166.7% cs=ok
+includes round 1:  ta.includes.i32.end A= 3.00 (+/- 0.00) B= 8.00 (+/- 0.00) B/A=2.667 +166.7% cs=ok
+includes round 2:  ta.indexOf.i32.absent A= 1.00 (+/- 0.00) B= 2.00 (+/- 0.00) B/A=2.000 +100.0% cs=ok
+includes round 2:  ta.includes.i32.absent A= 3.00 (+/- 0.00) B= 8.00 (+/- 0.00) B/A=2.667 +166.7% cs=ok
+includes round 2:  ta.includes.i32.end A= 3.00 (+/- 0.00) B= 8.00 (+/- 0.00) B/A=2.667 +166.7% cs=ok
+(The indexOf flips here are one tick of a 1 ms timer on a 1-2 ms operation.)
+
+A twelfth arrangement was attempted and not measured as designed: K2 with the store-decision
+functions moved in JavascriptOperators.cpp. The script's anchor in that file did not match, so
+the file was left unchanged and what was built and measured was K2 again:
+typeof round 1:  typeof.mixed.1e6 A= 129.40 (+/- 0.60) B= 130.92 (+/- 0.25) B/A=1.012 +1.2% cs=ok
+typeof round 2:  typeof.mixed.1e6 A= 129.55 (+/- 0.10) B= 130.98 (+/- 0.43) B/A=1.011 +1.1% cs=ok
+
+The kept form, rebuilt from the saved sources (out/perf/c9/*.c9final):
+test: pass | probe vs V8: identical | same-receiver vs V8: identical
+ ta.indexOf.i32.absent A= 2.00 (+/- 0.00) B= 2.00 (+/- 0.00) B/A=1.000 +0.0% cs=ok
+ ta.includes.i32.absent A= 2.00 (+/- 0.00) B= 3.00 (+/- 0.00) B/A=1.500 +50.0% cs=ok   (timer step)
+ ta.includes.i32.end A= 3.00 (+/- 0.00) B= 3.00 (+/- 0.00) B/A=1.000 +0.0% cs=ok
+ typeof.mixed.1e6 A= 129.69 (+/- 0.49) B= 131.03 (+/- 0.08) B/A=1.010 +1.0% cs=ok
+
+includes at ten times the iterations (out/perf/c9/solo-includes200.js: 200 searches), three rounds:
+round 1:  ta.indexOf.i32.absent A= 63.00 (+/- 0.00) B= 63.00 (+/- 0.00) B/A=1.000 +0.0% cs=ok
+round 1:  ta.includes.i32.absent A= 73.00 (+/- 1.00) B= 74.00 (+/- 0.00) B/A=1.014 +1.4% cs=ok
+round 1:  ta.includes.i32.end A= 74.00 (+/- 0.00) B= 74.00 (+/- 0.00) B/A=1.000 +0.0% cs=ok
+round 2:  ta.indexOf.i32.absent A= 63.00 (+/- 0.00) B= 63.00 (+/- 0.00) B/A=1.000 +0.0% cs=ok
+round 2:  ta.includes.i32.absent A= 74.00 (+/- 0.00) B= 73.00 (+/- 0.00) B/A=0.986 -1.4% cs=ok
+round 2:  ta.includes.i32.end A= 73.00 (+/- 0.00) B= 74.00 (+/- 0.00) B/A=1.014 +1.4% cs=ok
+round 3:  ta.indexOf.i32.absent A= 63.00 (+/- 0.00) B= 63.00 (+/- 0.00) B/A=1.000 +0.0% cs=ok
+round 3:  ta.includes.i32.absent A= 74.00 (+/- 0.00) B= 73.00 (+/- 0.00) B/A=0.986 -1.4% cs=ok
+round 3:  ta.includes.i32.end A= 73.00 (+/- 0.00) B= 74.00 (+/- 0.00) B/A=1.014 +1.4% cs=ok
+
+The loop of ta.includes (JavascriptArray::TemplatedIndexOfHelper<true, TypedArrayBase, ...> in the
+F3 build against the reference), instructions with addresses replaced:
+- 88 instructions in each library, streams identical (diff of the normalised `otool -tV` output).
+- function start 0x675308 in the reference, 0x675508 in the F3 build: 512 bytes apart, the same
+  alignment at every granularity up to 512.
+Raw disassemblies: dis-perf-round4-reference.txt, dis-jit.txt. Profiles of both binaries running
+the loop (sample, 5 s each): out/perf/c9/sample-inc-*.txt, not kept in the repository.

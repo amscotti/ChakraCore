@@ -990,7 +990,7 @@ are worked from; "status" is updated as each is resolved.
 | `Object.prototype.__lookupGetter__` / `__lookupSetter__` | 8 | spec bug: walks past an own data property to a prototype accessor | **fixed, C1** |
 | `Proxy` | 16 | spec bugs: a revoked proxy is rejected as `new Proxy` target/handler (12 scenarios); null or missing trap with a proxy as target (4) | revoked: **fixed, C5**; `preventExtensions` missing trap (2): fixed by C2; `deleteProperty` null trap (2): **fixed, C7** (a String exotic object bug). The `Proxy` tree is now `607/0` |
 | `Object.preventExtensions` with a proxy trap returning false | 2 | spec bug: must throw `TypeError` | **fixed, C2** |
-| TypedArray `[[Set]]` with an invalid canonical numeric index | 4 | spec bug: with a typed array in an object's prototype chain, a store of an index that is not valid for it creates a property on the object | open, diagnosed ("Classified in this pass") |
+| TypedArray `[[Set]]` with an invalid canonical numeric index | 4 | spec bug: with a typed array in an object's prototype chain, a store of an index that is not valid for it creates a property on the object | **fixed, C9** (diagnosed in the verification pass) |
 | `ThrowTypeError` identity for unmapped `arguments` | 1 | spec bug: `callee` accessor is not the realm's `[[ThrowTypeError]]` function | open, investigated (below) |
 | `ArrayIteratorPrototype.next` on an object without own iterator slots | 2 | spec bug, root cause in `Object.create`: `Object.create(iterator)` yields an object the engine accepts as an array iterator | open, diagnosed (below). Cause found later: the bundle's JavaScript iterator accepts it; the native `EntryNext` passes the test (round 3, continued) |
 | `String.prototype.search` with a searcher whose `@@search` is undefined | 2 | spec bug: with a primitive regexp argument the builtin receives the raw receiver, not the string `S` (same in `match`) | **fixed, C3** |
@@ -1266,7 +1266,7 @@ test.
   Probe and outputs (this engine and V8): `tools/bench/results/perf-updates/round3-probes/symbol-description*`.
 - **A typed array in an object's prototype chain: a store of an index that is
   not valid for the typed array creates a property on the object** (diagnosed
-  in the verification pass; Test262
+  in the verification pass, **then fixed as C9 below**; Test262
   `TypedArrayConstructors/internals/Set/key-is-canonical-invalid-index-prototype-chain-set.js`
   and its BigInt twin, 4 scenarios). The specification's `[[Set]]` (P, V,
   Receiver), for a canonical numeric P and a Receiver other than the typed
@@ -1286,6 +1286,9 @@ test.
   for an invalid one. The generic path has no way to be told "succeeded, do
   nothing", so the fix is a small addition to that contract rather than a
   one-line change. Probe and outputs: `tools/bench/results/perf-updates/round3-probes/typed-array-prototype-chain-set*`.
+  The last two sentences describe the state before the fix. The fix did not
+  need a change to the walkers' contract: they already stop at a typed array
+  with a flag nothing else produces, and the five store functions act on it.
 
 ### Batch D gates, part 1 (head `cdbdd963e`: the `ProxyInProxy` correction and C5)
 
@@ -1522,6 +1525,7 @@ nothing in them guards any of C1-C7; five files differ.
 | C6 `Atomics.notify(ta)` | `es7/atomics_test.js` (assertion corrected) | |
 | C7 String exotic `[[Delete]]` | `Strings/string-object-delete.js` (added); before it nothing in the tree, two Proxy tests in Test262 | 48 cases |
 | C8 spread guard | `Array/spread_iterator_identity.js` (added) | 62 cases |
+| C9 typed array in a prototype chain (fixed after this table was first written) | `typedarray/set-through-prototype-chain.js` (added); before it, the two Test262 files above and nothing in the tree | 74 cases: every store path, detached and shrunk buffers, proxies, primitive receivers, same-receiver, cached-property keys |
 
 (My first reading of the commits said C3 had no test: its assertion travelled
 in C4's commit. The C4 note already said so.)
@@ -1565,6 +1569,217 @@ changes no engine file (`git diff 9c7751d9b -- lib bin pal` is empty), and the
 gates did not rebuild the `jit` library, so the file is the one that ran
 Test262 for C8 (sha256 `bc0e28680b28e6179a16...`, modified 16:55, run
 17:59-18:14). `92,214 / 927` is this binary's result.
+
+### C9. A store that reaches a typed array through an object's prototype chain ends without effect
+
+**Found** in the triage of the full Test262 run (4 scenarios:
+`TypedArrayConstructors/internals/Set/key-is-canonical-invalid-index-prototype-chain-set.js`
+and its BigInt twin, default and strict mode), diagnosed in the verification
+pass (the second open item above), fixed here.
+
+**Required.** Integer-indexed `[[Set]] ( P, V, Receiver )`, as the
+immutable-buffer proposal's text gives it (the ECMA-262 algorithm plus the
+immutable step; read from `spec.emu` in `tc39/proposal-immutable-arraybuffer`):
+
+> 1.b. If numericIndex is not undefined, then
+> ii. If IsImmutableBuffer(O.[[ViewedArrayBuffer]]) is true, return false.
+> iii. If SameValue(O, Receiver) is true, then Perform ? TypedArraySetElement(O, numericIndex, V). Return true.
+> iv. If IsValidIntegerIndex(O, numericIndex) is false, return true.
+> 1.c. Return ? OrdinarySet(O, P, V, Receiver).
+
+OrdinarySet reaches that `[[Set]]` when the typed array is on the prototype
+chain of the assigned object ahead of anything that has the property: it asks
+each object for the property and, finding none, hands the store to the
+prototype with the original receiver. So for an index that is not valid (past
+the length, a detached buffer, a view out of bounds, `"-1"`, `"1.5"`) the
+store succeeds and creates nothing, without converting the value.
+
+**What happened.** With `o = Object.create(typedArray)`, every form of store
+added the property to `o`. Measured against V8 on 45 shapes
+(`tools/bench/results/perf-updates/c9/`): 29 differed before the fix and none
+after. Element store, property store, cached property store, `Reflect.set`,
+`Object.assign`, compound assignment, a proxy in the chain or as the
+receiver, an array receiver (whose `length` grew to 6 for `a[5] = 5`), a
+strict-mode store on a frozen receiver (`TypeError`, which must not be
+thrown), primitive receivers, JIT-compiled callers, a detached buffer, a view
+out of bounds after a resize, and an accessor or non-writable data for that key
+on the typed array's own prototype (correctly bypassed in both engines). An
+immutable view in the chain let the property be created where the store must
+fail. And a partial fix of October (`6589204ee`) covered only non-integer
+canonical numeric keys on one of the five store paths, by re-walking the chain
+on every property store and parsing each stored name.
+
+**Cause.** Each store walks the prototype chain for a setter, a non-writable
+property or a proxy. A typed array answers "nothing here, stop" with
+`None_NoProto`, which only a typed array's setter lookup produces; the generic
+store then added the property to the original receiver, right for a valid
+index and wrong for an invalid one.
+
+**Change** (`lib/Runtime/Language/JavascriptOperators.cpp`,
+`lib/Runtime/Library/TypedArray.{h,cpp}`). After a walk stopped at a typed
+array, each of the five store functions (numeric index, property, cached
+property, and the two for primitive receivers) finishes the store on that
+typed array's terms: an immutable buffer fails the store; a receiver that is
+the typed array itself goes on to its own store; an index that is not valid
+returns true and creates nothing; a valid index goes on to the ordinary store,
+which creates the property on the receiver with the value as given. The
+knowledge moved to the typed array: `TypedArrayBase::IsValidIntegerIndex`
+(two forms) and `TypedArrayBase::FromPrototypeChainOf`. The partial fix's
+per-store pre-check is gone. Nothing is added to the walk or to a store that
+does not meet a typed array.
+
+**A regression of mine, caught by the targeted Test262 trees before the
+gates.** My first version treated every typed array reached this way as
+"another receiver" and skipped the conversion of the value.
+`key-is-out-of-bounds-receiver-is-proto.js` passes the typed array itself as
+the receiver of `Reflect.set`: `SameValue(O, Receiver)` then holds and the
+value is converted exactly once. V8 agrees, on eleven such shapes; the
+condition is now explicit and they are pinned.
+
+**Test.** `test/typedarray/set-through-prototype-chain.js` (rlexe: default and
+full JIT): 74 checks. 70 expected values are V8's, produced by running the
+file's own case code on Node 26.5; the 4 immutable-buffer cases cannot run on
+V8 and state the proposal's text, skipped where the feature is absent. The
+file passes on the fixed build in default, forced full JIT, `-nonative` and
+`-CollectGarbage` modes and on the `debug-static` build; the build before the
+fix fails 42 of its checks. Its first version had a hole the mutation check
+found: none of its 55 cases reached the cached property store. Eight shapes
+now do (a key whose literal the function also uses as a property name, a
+`for…in` key, a proxy in front of the typed array).
+
+**Mutation check** (ten builds, each restored afterwards): each of the five
+store functions with its new branch disabled fails 35, 4, 6, 1 and 1 checks;
+`index <= length` fails 4; a validity test that accepts every non-symbol key
+fails 11; the immutable branch removed fails 3; the same-receiver condition
+removed fails 6; a finder that never finds a typed array fails 46.
+
+**Performance.** Two interleaved A/B runs of the whole micro suite against the
+build before the fix, 190 operations, 0 checksum mismatches in both: one on
+the link that ran the gates and Test262 (`ab-c9-gated-link.txt`, geometric
+mean 0.994), one on a relink of the same objects, kept as the frozen copy
+(`ab-c9-final.txt`, 0.998). Those geometric means say nothing on their own: the
+reference against itself in the same conditions gives 0.995 (`aa-c9.txt`). The
+readings that are stable across both runs:
+
+| Operation | gated link | relink |
+|---|---:|---:|
+| `obj.write.keyed` | -14.4% | -14.7% |
+| `re.exec.literal.global` | -15.3% | -16.0% |
+| `re.exec.class.global` | -16.4% | -15.8% |
+| `re.exec.word.global` | -17.0% | -17.7% |
+| `ta.includes.i32.absent`, `.end` | -1.4%, +0.1% | 0.0%, +0.3% |
+| `ta.indexOf.i32.absent`, `.end` | -0.4%, -0.2% | 0.0%, -0.1% |
+| `typeof.mixed.1e6` | +1.4% | +1.3% |
+| `obj.hasOwn` | +5.9% | +6.1% |
+| `arr.holey.forEach` | +4.1% | +2.7% |
+| `re.match.words` | +3.2% | +2.9% |
+| `str.includes` | +3.2% | +2.6% |
+
+Alone in a file, `obj.write.keyed` reads -16.7% and -16.1% (11 repetitions,
+twice). The gains come from the removed pre-check, which ran on every property
+store, including the `lastIndex` write inside `exec`.
+
+Every other operation that moved by 3% or more in one run moved differently or
+not at all in the other: 25 operations differ by more than 3% between the two
+runs of the same code, as many as between the reference and either build.
+`obj.json.roundtrip.small` read +19.0% and then +0.0%; `arr.reverse.100k`
++4.6% and -0.3%; `re.split` +4.5% and +0.6%; `ta.rab.create` -32.9% and +7.1%
+(the reference against itself, in the same conditions: -55.4%); `obj.keys`
++22.7% and -9.1%, on a 0.02-0.04 ms operation. No operation outside the table
+is attributed to the fix.
+
+The JSON round-trip was looked into because it also read +5% to +7% in a file
+of store operations. Over 40 or 60 successive blocks of 5,000 round-trips the
+two builds are level: in a fresh process (median 3.53-3.59 ms per block on
+both), after the keyed stores (3.16-3.20 on both) and in the store context
+after the change of tier at block 23 (`c9/json-roundtrip-timeline.txt`). The
+suite reads the best of five early rounds, taken before that change; the
+reading moves with the JIT's timing, not with the operation.
+
+`typeof` and `hasOwnProperty` are placement, and so, by the earlier noise
+floor, are the three at about +3%: code the fix does not touch, moved by 676
+bytes in the library. For the first two, the sources plus an irrelevant
+counter in a store function, built four times, give `typeof` +1.3% as
+committed, then -0.2%, +0.3%, 0.0%, +0.3%, and `hasOwnProperty` +6.1%, then
+-0.9%, +2.5%, -0.1%, +0.3%, while keyed stores keep their gain: -17.0%, then
+-16.0%, -16.7%, -15.9% (`c9/pad2.txt`). I took none of those builds: the
+counter is a pad. (The fourth, 64 increments, reads +35% on keyed stores
+because it puts real work in the store path.) Getting to the committed
+arrangement took most of the time of this fix, and what it exposed belongs in
+the record:
+
+- *Two operations in unchanged code are sensitive to where they are linked.*
+  With the fix first written, `typeof.mixed.1e6` read +5% while keyed stores
+  read -14%. The counter experiment above settles that one. Separately, with
+  two functions added to `TypedArray.cpp`, `ta.includes.i32.*` ran 2.7x slower
+  (3 -> 8 ms for 20 searches) although its loop's instructions are
+  byte-identical and its address moved by exactly 512 bytes, which keeps its
+  alignment (`c9/includes-loop/`). I did not find why.
+- *So the arrangement of the same logic was chosen by measurement.* I tried
+  eleven placements of two helper definitions (order, inline in the header or
+  in the `.cpp`, position in each file, including the very end of the file)
+  and kept the kind on which `includes` stays level with `typeof` closest to
+  level: the validity test inline in `TypedArray.h`, the chain finder in
+  `TypedArray.cpp`. I did not pad anything. The two variants with nothing
+  added to `TypedArray.cpp` cost +6% on `typeof`; the four with both
+  definitions in `TypedArray.cpp` put `includes` at 2.7x; the five with one
+  definition added to it keep `includes` level, at +1.0% to +1.6% on `typeof`
+  when the validity test is the one in the header (four variants) and +6.4%
+  when the chain finder is.
+- *For later:* both loops should be made insensitive to their address (align
+  them, or change their shape), so that the next change to either file does
+  not have to re-run this lottery. Not attempted here.
+
+**Gates for C9** (logs `out/perf/gates-c9/`), on the final form (dylib
+`a907e044d99806f5...`, the hash `out/test262-c9-full/summary.json` records for
+the library that ran Test262):
+
+| Gate | Result |
+|---|---|
+| `zig build check` (`test`) | exit 0: regression `2154/0` (the `--test` run and its `disable_jit` variant) |
+| `zig build -Dprofile=debug-static check` | exit 0: regression `2206/0` (the `--debug` run and its `disable_jit` variant: interpreted, with assertions) |
+| `zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress` | exit 0: full-JIT `971/0` on the all-suites selection (unchanged: the `typedarray` folder is in no full-JIT selection), feature suites `28/28`, `check-gcstress` PASS, metadata PASS, `check-wasm` `407/407`, `check-wasm-jit` `280/407` |
+| `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: `37/37`, `37/37`, `35/35`, `35/35` |
+| Targeted Test262 before the gates: `TypedArray/**`, `TypedArrayConstructors/**`, `ArrayBuffer/**`, `Reflect/set/**`, `expressions/assignment/**`, `Array/prototype/**` | `11,238 / 11` -> `11,242 / 7` of 11,249: exactly the four scenarios the fix is for, nothing else changed. The first version of the fix, before the same-receiver correction, also showed the two regressions that caught it |
+| Full Test262 after the gates, joined per scenario against `out/test262-c8-full` | `92,214 / 927 / 902 skipped` -> `92,218 / 923 / 902` of 93,141. Fail -> pass: the four scenarios the fix is for. One pass -> fail (`no-spurious-wakeup-no-operation.js`, default) and one fail -> pass (`no-spurious-wakeup-on-xor.js`, strict), both in the wall-clock flaky family; checked directly afterwards with six alternating runs of those two files on each binary: the build before the fix passed `2, 3, 4, 3, 4, 4` of 4, the fixed build `3, 3, 4, 4, 4, 2`, a different scenario failing each run. `ThrowTypeError/unique-per-realm-non-simple.js` is `CHANGED` as in every join. No other scenario differs |
+
+Pins: `test` `2152 -> 2154`, `debug` `2204 -> 2206`; the full-JIT pins do not
+move; Linux `RECORDED_BASELINE` `2988/2448 -> 2990/2450`, unverified locally as
+before. `tools/build/test_build_tools.py`: 130 OK.
+
+**Which binary.** The library that ran the gates and Test262
+(`a907e044d99806f5...`) was not copied, and a layout experiment replaced it
+with a relink of the same objects; two more relinks followed. Two links of the
+same objects differ only in the `LC_UUID` and the code signature, and their 17
+code and data sections are byte-identical (`c9/relink-check.txt`,
+`c9/codehash.py`). The frozen copy `out/perf-c9-build/jit/` (dylib
+`90fbd4d19f4f3861...`, code sections `3466c6b780a46ef2...`) is such a relink.
+That its code is the code of `a907e044...` rests on the sources being unchanged
+and the compiler giving the same object bytes for them, which was checked on
+two compiles; the first file itself no longer exists, so this is an inference
+and not a comparison. The readings of the two links agree where the readings
+are stable (the table above).
+
+**Not a quiet machine.** A backup ran all day (load average 5-12). The
+receipts above, and the smoke A/B (`smoke-c9-final.txt`), were taken in those
+conditions. As a calibration the reference binary was run against itself on
+the whole suite, interleaved, in the same conditions (`aa-c9.txt`): median
+0.50%, 90th percentile 2.0%, 95th 3.2%; 13 of 190 operations at 3% or more,
+among them `ta.rab.create` (-55.4%: the operation has two states), and none of
+the operations over 30 ms beyond 1.8%. They are not the quiet-machine receipts
+of the earlier rounds and should be read with that file.
+
+**Measurement caveats found on the way.** `ab.py --only` filters what is
+printed, not what is run: with every micro file listed it runs the whole
+suite. The two runs of the same code (the gated link and its relink) moved 25
+of 190 operations by more than 3% relative to each other: the best of five
+rounds is a reading of the JIT's and the collector's timing as much as of the
+operation, and a per-change difference below about 5% on one operation means
+nothing unless it repeats. `ta.reduce.f64.1e6` has two
+steady states on one contrived program (149 and 275 ms), entered by JIT timing:
+each of four engine builds, including two that predate this work by months,
+showed both. Whole-file runs took three times longer under the load, and one
+operation per file is the reliable way to isolate.
 
 ### Investigated, not fixed: `arguments.callee` for a non-simple parameter list in sloppy code
 
@@ -2086,26 +2301,32 @@ made within one session.)
 
 - **Heads.** C8: `9c7751d9b`. The regression tests for C3, C4 and C7:
   `bbc0c3c19`, which changes tests and notes only; its engine is `9c7751d9b`'s.
-- **Reference for the next round.** A frozen copy of the `bbc0c3c19` build:
-  `out/perf-round4-reference/jit/` (`ch` `190d760e2cdd2f39...`, dylib
-  `bc0e28680b28e617...`). This supersedes the handover notes that named
-  `out/perf-round3-reference/jit/`.
-- **Test262 "before" for the next comparison.** `out/test262-c8-full`:
-  `92,214 / 927 / 902 skipped` of 93,141, run on that very library file. Join
-  with `python3 out/perf/t262diff.py <before> <output>`.
+  C9: the commit that adds it ("C9. A store that reaches a typed array").
+- **Reference for the next comparison: the C9 build**, a frozen copy in
+  `out/perf-c9-build/jit/` (`ch` `190d760e2cdd2f39...`, dylib
+  `90fbd4d19f4f3861...`, code sections `3466c6b780a46ef2...`). It is a relink
+  of the objects of the library that ran the gates and Test262 for C9
+  (`a907e044d99806f5...`, not kept); see "Which binary" under C9. The round-4
+  reference `out/perf-round4-reference/jit/` (`bc0e28680b28e617...`) stays the
+  "before" of C9 itself.
+- **Test262 "before" for the next comparison.** `out/test262-c9-full`:
+  `92,218 / 923 / 902 skipped` of 93,141, run on the `a907e044...` library
+  file (its `summary.json` records the hash). Join with
+  `python3 out/perf/t262diff.py <before> <output>`.
   `Atomics/waitAsync/no-spurious-wakeup-*` fails 8-18 of 202 from run to run;
   a flip outside that family means something. `ThrowTypeError/unique-per-realm-
   non-simple.js` appears as `CHANGED` in every join: it fails both ways and
   only a temporary file name in its record differs.
-- **Pins.** `test` `2152/0`; `debug` `2204/0`; `check-fulljit` `660/0` (default
+- **Pins.** `test` `2154/0`; `debug` `2206/0`; `check-fulljit` `660/0` (default
   selection) and `971/0` (`--all-jit-suites`), variants `679/659/678`;
   `check-wasm` `407/407`; `check-wasm-jit` `280/407`; Linux
-  `RECORDED_BASELINE` `2988/2448`, unverified until CI.
+  `RECORDED_BASELINE` `2990/2450`, unverified until CI.
 - **Still open, out of specification**, each diagnosed where it is recorded:
-  the items under "Classified in this pass, not fixed (open)", which now
-  includes the two diagnosed in this pass (`Symbol().description`; a typed
-  array in an object's prototype chain); the unimplemented-feature families of
-  the triage table; and the two test-host detach-helper limitations.
+  the items under "Classified in this pass, not fixed (open)", plus
+  `Symbol().description` (diagnosed in the verification pass, to be fixed
+  next; the typed-array item diagnosed with it is C9); the
+  unimplemented-feature families of the triage table; and the two test-host
+  detach-helper limitations.
 - **Candidates, in the order I would take them.** (1) `Array.from` /
   `TypedArray.from` without the iterator protocol. (2) The native array
   iterator under the bundle; it needs its own full join, because the bundle's
@@ -2137,3 +2358,10 @@ made within one session.)
     new expectation identically, the expectation is wrong; open the
     specification (`spec.html` in the ECMA-262 repository; the rendered pages
     build their text by script).
+  - The sha256 of a dylib names a link, not a source tree. Linking the same
+    object files again changes the `LC_UUID` and the code signature, so a
+    rebuild of unchanged sources is a different file with the same 17 code and
+    data sections (`tools/bench/results/perf-updates/c9/relink-check.txt`,
+    `c9/codehash.py`). Copy a build to a frozen directory before any experiment
+    touches the tree. The C9 build that ran the gates and Test262 was not
+    copied and was replaced by a relink (see "Which binary" under C9).

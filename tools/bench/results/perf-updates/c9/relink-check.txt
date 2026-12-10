@@ -1,0 +1,11 @@
+Relinking the same object files: out/jit/bin/libChakraCore.dylib built twice in a row from the C9 sources unchanged (the source file rewritten with identical bytes, so that its object is compiled again and the library linked again).
+
+out/perf/c10/linkcheck/relink-1.dylib                sections 17  bytes  17218512  code-sha256 3466c6b780a46ef2  file-sha256 6c14275cde6d462b
+out/perf/c10/linkcheck/relink-2.dylib                sections 17  bytes  17218512  code-sha256 3466c6b780a46ef2  file-sha256 90fbd4d19f4f3861
+out/perf-c9-build/jit/libChakraCore.dylib            sections 17  bytes  17218512  code-sha256 3466c6b780a46ef2  file-sha256 90fbd4d19f4f3861
+out/perf-round4-reference/jit/libChakraCore.dylib    sections 17  bytes  17217640  code-sha256 4fe0efd265b49986  file-sha256 bc0e28680b28e617
+
+relink-1 against relink-2, byte by byte: same size (24,348,60 bytes), 1,467 bytes differ, all of them outside the 17 sections that have file bytes: the LC_UUID load command (FF08B8E0-05C9-3A44-9822-F84A47A3441B against 162AA61E-7629-38A7-A3DD-7BA90EDD1E5B) and, with it, the code signature in __LINKEDIT.
+__text, __stubs, __stub_helper, __const, __cstring, __gcc_except_tab, __ustring, __unwind_info, __eh_frame, __got, __mod_init_func, __la_symbol_ptr, __const (data), __data, __thread_ptrs, __thread_vars and __thread_data are byte-identical.
+
+The link that ran the gates and Test262 for C9 had dylib sha256 a907e044d99806f5... . It was replaced at 16:56 on 2026-12-10 by a relink of the same objects when a layout experiment restored the sources (the file was not copied first), and two more relinks followed; none of them is byte-identical to it. The frozen copy out/perf-c9-build/jit/ is such a relink: file sha256 90fbd4d19f4f3861..., code sections 3466c6b780a46ef2... .

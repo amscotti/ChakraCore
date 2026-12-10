@@ -1,0 +1,8 @@
+Columns: B/A of the build against out/perf-round4-reference/jit/ch, ab.py --reps 7, one file per family (out/perf/c9/solo-stores.js, out/perf/c9/typeof-only.js).
+C9 as committed (dylib a907e044d99806f5)             read.proto-chain -3.4 | write.keyed -17.0 | hasOwn +6.1 | json.roundtrip.small +4.7 | defineprop -0.2 | typeof.mixed +1.3
+C9 + an irrelevant volatile counter, 1 increment(s) (dylib eef759b866885192, test pass) read.proto-chain -3.8 | write.keyed -16.0 | hasOwn -0.9 | json.roundtrip.small +6.5 | defineprop -0.5 | typeof.mixed -0.2
+C9 + an irrelevant volatile counter, 4 increment(s) (dylib cdc9472b6ddc6413, test pass) read.proto-chain -1.9 | write.keyed -16.7 | hasOwn +2.5 | json.roundtrip.small +4.7 | defineprop +1.1 | typeof.mixed +0.3
+C9 + an irrelevant volatile counter, 16 increment(s) (dylib ece619195b8b226c, test pass) read.proto-chain -1.5 | write.keyed -15.9 | hasOwn -0.1 | json.roundtrip.small +8.6 | defineprop -0.4 | typeof.mixed +0.0
+C9 + an irrelevant volatile counter, 64 increment(s) (dylib 64c219ddc755a753, test pass) read.proto-chain -1.9 | write.keyed +35.3 | hasOwn +0.3 | json.roundtrip.small +7.9 | defineprop -1.2 | typeof.mixed +0.3
+restored: build ok, dylib 1e84feec7529f32b
+PAD_DONE

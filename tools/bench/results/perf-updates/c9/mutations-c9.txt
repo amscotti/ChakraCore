@@ -1,0 +1,26 @@
+Mutation check of test/typedarray/set-through-prototype-chain.js (74 checks): one build per mutant, the
+sources restored after each; script mutate2.py. Output of the two runs (the first stopped on a pattern
+that did not match; the second ran the remaining four and rebuilt the restored sources).
+
+Run 1 (mutate2.py, 2026-12-10):
+M1 S1 numeric-index store                            build ok (17 s) | Error: 35 of 74 checks failed: | 35 checks fail: 01 int literal key 02 string literal key 03 runtime string key 04 Reflect.set(o, '5', 7) 05 Reflect.set(o, '5', 7, o) 10 valueOf calls 12 o[2] = 5, o[4294967295] = 5, o[-0]... 13 strict o[5] = 5 14 strict o[k] = 5, k = '5' 15 strict Reflect.set(o, '5', 5) 16 detached 18 length-tracking view, buffer ...
+M1 S2 cached property store                          build ok (20 s) | Error: 4 of 74 checks failed: | 4 checks fail: cached store cached store cached store cached store
+M1 S3 property store                                 build ok (19 s) | Error: 6 of 74 checks failed: | 6 checks fail: 12 o[2] = 5, o[4294967295] = 5, o[-0]... 34 Object.assign(o, {5 35 '-1', '1.5', 'NaN' as int-path? o['-1'] etc. cached store cached store cached store
+M1 S4 numeric-index store, primitive receiver        build ok (23 s) | Error: 1 of 74 checks failed: | 1 checks fail: primitive
+M1 S5 property store, primitive receiver             build ok (16 s) | Error: 1 of 74 checks failed: | 1 checks fail: primitive
+M6 off by one: index <= length                       build ok (246 s) | Error: 4 of 74 checks failed: | 4 checks fail: 12 o[2] = 5, o[...
+
+Run 2 (mutate2.py M6b M7 M8 M9):
+M6b every non-symbol key treated as a valid index    build ok (253 s) | Error: 11 of 74 checks failed: | 11 checks fail: 12 o[2] = 5, o[4294967295] = 5, o[-0]... 34 Object.assign(o, {5 35 '-1', '1.5', 'NaN' as int-path? o['-1'] etc. cached store cached store cached store cached store cached store ca
+M7 immutable branch removed                          build ok (248 s) | Error: 3 of 74 checks failed: | 3 checks fail: immutable immutable immutable
+M8 same-receiver condition removed                   build ok (22 s) | Error: 6 of 74 checks failed: | 6 checks fail: same receiver same receiver same receiver same receiver same receiver same receiver
+M9 finder never finds a typed array                  build ok (19 s) | Error: 46 of 74 checks failed: | 46 checks fail: 01 int literal key 02 string literal key 03 runtime string key 04 Reflect.set(o, '5', 7) 05 Reflect.set(o, '5', 7, o) 10 valueOf calls 12 o[2] = 5, o[4294967295] = 5, o[-0]... 13 s
+restored [default]: build ok | pass
+restored [-forceNative -off:simpleJit -bgJitDelay:0]: build ok | pass
+
+M1 disables the new branch of one store function at a time (S1 SetItem, S2 SetPropertyWPCache, S3
+SetAccessorOrNonWritableProperty, S4 SetItemOnTaggedNumber, S5 SetPropertyOnTaggedNumber); M6 is
+`index <= GetLength()` in TypedArrayBase::IsValidIntegerIndex(uint32); M6b makes the PropertyId form
+accept every non-symbol key; M7 removes the immutable-buffer branch; M8 removes the same-receiver
+condition; M9 makes TypedArrayBase::FromPrototypeChainOf return null. Lines are cut where the terminal
+output was cut.

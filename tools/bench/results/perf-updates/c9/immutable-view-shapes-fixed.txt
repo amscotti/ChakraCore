@@ -1,0 +1,6 @@
+immutable view in chain: o[0] = 5 (valid) sloppy            -> [false,0]
+immutable view in chain: o[0] = 5 (valid) strict            -> throws TypeError
+immutable view in chain: o[5] = 5 (invalid) sloppy          -> [false]
+immutable view in chain: o[5] = 5 (invalid) strict          -> throws TypeError
+Reflect.set(t, '0', 5, o) / ('5', 5, o)                     -> [false,true,false,false]
+the view itself: t[0] = 5 sloppy / strict                   -> [0,"TypeError"]

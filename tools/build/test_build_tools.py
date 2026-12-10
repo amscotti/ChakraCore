@@ -2943,7 +2943,7 @@ class WorkflowHardeningTests(unittest.TestCase):
         # 6. Linux CI regression baseline & Node-API probe count parity
         self.assertEqual(
             check_regression_linux.RECORDED_BASELINE,
-            {"interpreted": (2988, 0), "dynapogo": (2448, 0)},
+            {"interpreted": (2990, 0), "dynapogo": (2450, 0)},
         )
         zig_linux_yml = (repo / ".github" / "workflows" / "zig-linux.yml").read_text(encoding="utf-8")
         self.assertIn('test "$probe_count" -eq 20', zig_linux_yml)

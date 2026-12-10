@@ -766,6 +766,18 @@ namespace Js
         return index < GetLength() ? PropertyQueryFlags::Property_Found : PropertyQueryFlags::Property_NotFound_NoProto;
     }
 
+    TypedArrayBase* TypedArrayBase::FromPrototypeChainOf(RecyclableObject* object)
+    {
+        for (RecyclableObject* prototype = object->GetPrototype(); prototype != nullptr; prototype = prototype->GetPrototype())
+        {
+            if (VarIs<TypedArrayBase>(prototype))
+            {
+                return UnsafeVarTo<TypedArrayBase>(prototype);
+            }
+        }
+        return nullptr;
+    }
+
     BOOL TypedArrayBase::SetProperty(PropertyId propertyId, Var value, PropertyOperationFlags flags, PropertyValueInfo* info)
     {
         ScriptContext *scriptContext = GetScriptContext();

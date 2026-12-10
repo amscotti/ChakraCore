@@ -1,0 +1,23 @@
+check_perf_smoke A/B for C9. A = out/perf-round4-reference/jit/ch (build before the fix), B = out/perf-c9-build/jit/ch (frozen copy of the C9 sources).
+NOT a quiet machine: a backup was running (load averages below).
+started: 2026-12-10 17:33:04
+load averages: 6.58 6.49 6.30
+check_perf_smoke: mode=ab iterations=9 warmup=1 max_regression=15% timeout=60s
+check_perf_smoke: A (A): /Users/ascotti/Documents/code/ChakraCore/out/perf-round4-reference/jit/ch sha256:190d760e2cdd2f39cada11e762b697be3cf2f4780c51fd5b32732498e67776f2 flags=(none)
+check_perf_smoke: B (B): /Users/ascotti/Documents/code/ChakraCore/out/perf-c9-build/jit/ch sha256:190d760e2cdd2f39cada11e762b697be3cf2f4780c51fd5b32732498e67776f2 flags=(none)
+test                                 kind               A (A)              B (B)      B/A    delta    tol status
+------------------------------------------------------------------------------------------------------------------
+Kraken/stanford-crypto-ccm.js        time          64.0+/-1.0         62.0+/-3.0   0.969x    -3.1%  15.0% PASS
+Kraken/stanford-crypto-aes.js        time          82.0+/-1.0         81.0+/-0.0   0.988x    -1.2%  15.0% PASS
+Kraken/audio-fft.js                  time          84.0+/-0.0         84.0+/-1.0   1.000x    +0.0%  15.0% PASS
+Octane/crypto.js                     score     34446.0+/-39.0     34319.0+/-39.0   0.996x    -0.4%  15.0% PASS
+Octane/richards.js                   score     24312.0+/-31.0     24252.0+/-50.0   0.998x    -0.2%  15.0% PASS
+Octane/splay.js                      score    33385.0+/-246.0    33606.0+/-544.0   1.007x    +0.7%  15.0% PASS
+Micro/postfix-incr.js                time          51.0+/-1.0         51.0+/-0.0   1.000x    +0.0%  15.0% PASS
+Micro/prefix-incr.js                 time          52.0+/-0.0         51.0+/-0.0   0.981x    -1.9%  15.0% PASS
+------------------------------------------------------------------------------------------------------------------
+check_perf_smoke: micro j++/++j ratio: A=0.98x B=1.00x
+check_perf_smoke: PASS (8/8 tests within threshold)
+SMOKE_EXIT=0
+finished: 2026-12-10 17:35:58
+load averages: 6.00 6.37 6.29

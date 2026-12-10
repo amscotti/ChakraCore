@@ -246,6 +246,21 @@ namespace Js
             return !lengthTracking && capturedLength > (bufferByteLength - byteOffset) / BYTES_PER_ELEMENT;
         }
 
+        // IsValidIntegerIndex (ES2025 10.4.5.3) for the two forms a store key takes. GetLength() is 0 for
+        // a detached buffer and for a view that is out of bounds; a canonical numeric string that is not
+        // an integer index ("-1", "1.5", "NaN") is never a valid index.
+        bool IsValidIntegerIndex(uint32 index) const { return index < GetLength(); }
+        bool IsValidIntegerIndex(PropertyId propertyId, ScriptContext* scriptContext) const
+        {
+            const PropertyRecord* propertyRecord = scriptContext->GetPropertyName(propertyId);
+            return !propertyRecord->IsSymbol() && propertyRecord->IsNumeric() && propertyRecord->GetNumericValue() < GetLength();
+        }
+
+        // The first typed array on the prototype chain of `object`, or null. OrdinarySet reaches a typed
+        // array there ahead of anything that has the property, and its integer-indexed [[Set]] then takes
+        // the store with the object as another receiver (see JavascriptOperators::FinishStoreOnTypedArrayPrototype).
+        static TypedArrayBase* FromPrototypeChainOf(RecyclableObject* object);
+
         uint32 GetByteLength() const { return GetLength() * BYTES_PER_ELEMENT; }
         uint32 GetByteOffset() const { return byteOffset; }
         // The byteOffset getter reports zero while the view is out of bounds.

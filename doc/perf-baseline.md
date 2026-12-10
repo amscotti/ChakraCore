@@ -419,3 +419,17 @@ the string-heavy document 0.92 -> 0.58 ms; change 8: one `set` of 100,000
 integers 1.38 -> 0.135 ms). An erratum of the verification pass: the first
 published figure for change 8 was ten times too large in absolute terms
 (13.8 -> 1.4 ms); see [performance-updates.md](performance-updates.md), change 8.
+
+C9 (`conformance,typedarray: a store that reaches a typed array through a
+prototype chain ends without effect`; dylib `a907e044d99806f5...`), a
+conformance fix that removes a check which ran on every property store.
+Whole-suite micro A/B against the round-4 reference, two runs (the gated link
+and a relink of the same objects): `obj.write.keyed` -14.4% / -14.7%, the
+three global-regexp `exec` operations -15.3% to -17.7%; geometric mean 0.994 /
+0.998, against 0.995 for the reference run against itself; 0 checksum
+mismatches. Receipts `ab-c9-gated-link.txt`, `ab-c9-final.txt`, `aa-c9.txt`
+and `smoke-c9-final.txt` in `tools/bench/results/perf-updates/`. A difference
+in conditions, not an erratum: they were taken while a backup loaded the
+machine (load average 5-12), which is not the quiet-machine condition of the
+receipts above, and `aa-c9.txt` is the calibration to read them by. No
+four-suite receipt was taken for C9 alone.

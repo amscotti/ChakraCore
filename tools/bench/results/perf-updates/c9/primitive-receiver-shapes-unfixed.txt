@@ -1,0 +1,3 @@
+strict (5).x = 1 (no typed array anywhere)                    -> throws TypeError
+typed array as Number.prototype's prototype: strict (5)[5] = 1-> ["throws TypeError","throws TypeError","ok",true,0]
+string receiver: 'ab'[5] = 1 strict with typed array behind   -> ["throws TypeError","throws TypeError",0]

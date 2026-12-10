@@ -2722,6 +2722,57 @@ CommonNumber:
         return globalObject->DynamicObject::SetProperty(propertyRecord->GetPropertyId(), value, PropertyOperation_None, NULL);
     }
 
+    // A store whose prototype-chain walk stopped at a typed array is decided by that typed array's
+    // integer-indexed [[Set]] (P, V, Receiver):
+    // - an immutable buffer returns false, whatever the index;
+    // - with the typed array itself as the receiver (Reflect.set(object, key, value, typedArray)),
+    //   its own store runs, which converts V even for an index it cannot store (the caller goes on
+    //   to the ordinary store on the receiver, which is the typed array);
+    // - with another receiver, an index that is not a valid integer index returns true and creates
+    //   nothing, without converting V;
+    // - with another receiver, a valid index continues with OrdinarySet, which creates a data property
+    //   on the receiver with V as given.
+    // Returns true with *result set when the store ends here.
+    static bool FinishStoreOnTypedArrayPrototype(TypedArrayBase* typedArray, Var receiver, bool isValidIndex, PropertyOperationFlags propertyOperationFlags,
+        ScriptContext* scriptContext, _Out_ BOOL* result)
+    {
+        if (typedArray == nullptr)
+        {
+            return false;
+        }
+        if (IsImmutableBuffer(typedArray->GetArrayBuffer()))
+        {
+            JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, scriptContext);
+            *result = FALSE;
+            return true;
+        }
+        if ((Var)typedArray == receiver)
+        {
+            return false;
+        }
+        if (!isValidIndex)
+        {
+            *result = TRUE;
+            return true;
+        }
+        return false;
+    }
+
+    static bool FinishStoreOnTypedArrayPrototype(RecyclableObject* object, Var receiver, uint32 index, PropertyOperationFlags propertyOperationFlags,
+        ScriptContext* scriptContext, _Out_ BOOL* result)
+    {
+        TypedArrayBase* typedArray = TypedArrayBase::FromPrototypeChainOf(object);
+        return FinishStoreOnTypedArrayPrototype(typedArray, receiver, typedArray != nullptr && typedArray->IsValidIntegerIndex(index),
+            propertyOperationFlags, scriptContext, result);
+    }
+
+    static bool FinishStoreOnTypedArrayPrototype(RecyclableObject* object, Var receiver, PropertyId propertyId, PropertyOperationFlags propertyOperationFlags,
+        ScriptContext* scriptContext, _Out_ BOOL* result)
+    {
+        TypedArrayBase* typedArray = TypedArrayBase::FromPrototypeChainOf(object);
+        return FinishStoreOnTypedArrayPrototype(typedArray, receiver, typedArray != nullptr && typedArray->IsValidIntegerIndex(propertyId, scriptContext),
+            propertyOperationFlags, scriptContext, result);
+    }
     template<typename PropertyKeyType>
     BOOL JavascriptOperators::SetPropertyWPCache(Var receiver, RecyclableObject* object, PropertyKeyType propertyKey, Var newValue, ScriptContext* requestContext, PropertyOperationFlags propertyOperationFlags, _Inout_ PropertyValueInfo * info)
     {
@@ -2731,6 +2782,7 @@ CommonNumber:
             Assert(!TaggedNumber::Is(receiver));
             Var setterValueOrProxy = nullptr;
             DescriptorFlags flags = None;
+            BOOL typedArrayResult = FALSE;
             if (JavascriptOperators::CheckPrototypesForAccessorOrNonWritableProperty(object, propertyKey, &setterValueOrProxy, &flags, info, requestContext))
             {
                 if ((flags & Accessor) == Accessor)
@@ -2784,6 +2836,10 @@ CommonNumber:
                     return FALSE;
                 }
             }
+            else if (flags == None_NoProto && FinishStoreOnTypedArrayPrototype(object, receiver, propertyKey, propertyOperationFlags, requestContext, &typedArrayResult))
+            {
+                return typedArrayResult;
+            }
             else if (!JavascriptOperators::IsObject(receiver))
             {
                 JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, requestContext);
@@ -2831,6 +2887,7 @@ CommonNumber:
 
         Var setterValueOrProxy = nullptr;
         DescriptorFlags flags = None;
+        BOOL typedArrayResult = FALSE;
         if (object == nullptr)
         {
             GetPropertyObject(receiver, requestContext, &object);
@@ -2865,6 +2922,10 @@ CommonNumber:
                 return FALSE;
             }
         }
+        else if (flags == None_NoProto && FinishStoreOnTypedArrayPrototype(object, receiver, index, propertyOperationFlags, requestContext, &typedArrayResult))
+        {
+            return typedArrayResult;
+        }
 
         JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, requestContext);
         return FALSE;
@@ -2878,6 +2939,7 @@ CommonNumber:
         Var setterValueOrProxy = nullptr;
         PropertyValueInfo info;
         DescriptorFlags flags = None;
+        BOOL typedArrayResult = FALSE;
         if (object == nullptr)
         {
             GetPropertyObject(receiver, requestContext, &object);
@@ -2911,6 +2973,10 @@ CommonNumber:
                 return FALSE;
             }
         }
+        else if (flags == None_NoProto && FinishStoreOnTypedArrayPrototype(object, receiver, propertyId, propertyOperationFlags, requestContext, &typedArrayResult))
+        {
+            return typedArrayResult;
+        }
 
         // Add implicit call flags, to bail out if field copy prop may propagate the wrong value.
         requestContext->GetThreadContext()->AddImplicitCallFlags(ImplicitCall_NoOpSet);
@@ -2933,46 +2999,6 @@ CommonNumber:
         return SetProperty_Internal<false>(instance, instance, true, propertyId, newValue, info, requestContext, propertyOperationFlags);
     }
 
-    // A canonical numeric string that is not an integer index is a no-op on a
-    // typed array's [[Set]] (IntegerIndexedElementSet). The receiver's ordinary
-    // [[Set]] delegates to the prototype before creating an own property, so
-    // this shape must not fall through to the receiver's SetProperty.
-    static bool IsTypedArrayCanonicalNumericNonIndexPrototype(
-        RecyclableObject* receiverObject, PropertyId propertyId, ScriptContext* requestContext)
-    {
-        const PropertyRecord* propertyRecord = requestContext->GetPropertyName(propertyId);
-        if (propertyRecord->IsSymbol() || propertyRecord->IsNumeric())
-        {
-            return false;
-        }
-
-        double numericIndex;
-        if (!JavascriptConversion::CanonicalNumericIndexString(
-                requestContext->GetPropertyString(propertyId), &numericIndex, requestContext))
-        {
-            return false;
-        }
-
-        if (VarIs<JavascriptProxy>(receiverObject) || receiverObject->HasOwnProperty(propertyId))
-        {
-            return false;
-        }
-
-        RecyclableObject* prototype = receiverObject->GetPrototype();
-        while (prototype != nullptr)
-        {
-            if (DynamicObject::IsAnyTypedArray(prototype))
-            {
-                return true;
-            }
-            if (prototype->HasOwnProperty(propertyId))
-            {
-                return false;
-            }
-            prototype = prototype->GetPrototype();
-        }
-        return false;
-    }
 
     // Returns true if a result was written.
     bool JavascriptOperators::SetAccessorOrNonWritableProperty(
@@ -2991,14 +3017,6 @@ CommonNumber:
         Var setterValueOrProxy = nullptr;
         DescriptorFlags flags = None;
         bool receiverNonWritable = false;
-
-        if (!isRoot && JavascriptOperators::IsObject(receiver) &&
-            IsTypedArrayCanonicalNumericNonIndexPrototype(
-                UnsafeVarTo<RecyclableObject>(receiver), propertyId, requestContext))
-        {
-            *result = TRUE;
-            return true;
-        }
 
         if (receiver != object && !isRoot)
         {
@@ -3072,6 +3090,11 @@ CommonNumber:
                     return true;
                 }
             }
+        }
+        if (!isRoot && flags == None_NoProto &&
+            FinishStoreOnTypedArrayPrototype(object, receiver, propertyId, propertyOperationFlags, requestContext, result))
+        {
+            return true;
         }
         return false;
     }
@@ -4243,6 +4266,7 @@ CommonNumber:
     {
         Var setterValueOrProxy = nullptr;
         DescriptorFlags flags = None;
+        BOOL typedArrayResult = FALSE;
         Assert(!TaggedNumber::Is(receiver));
 
         // Integer-indexed [[Set]] is false before OrdinarySet for any
@@ -4290,6 +4314,10 @@ CommonNumber:
                 JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, scriptContext);
                 return FALSE;
             }
+        }
+        else if (flags == None_NoProto && FinishStoreOnTypedArrayPrototype(object, receiver, index, propertyOperationFlags, scriptContext, &typedArrayResult))
+        {
+            return typedArrayResult;
         }
         else if (!JavascriptOperators::IsObject(receiver))
         {

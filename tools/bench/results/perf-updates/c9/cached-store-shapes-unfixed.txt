@@ -1,0 +1,8 @@
+A property-string key '1.5' via variable: true
+B property-string key '-1' via variable: true
+C property-string key '-0' via variable: true
+D property-string key '5' via variable: true
+E literal '1.5' in brackets: true
+F literal twice, two sites' results: true,true
+G proxy then typed array, key '1.5': true,false
+H for-in key '1.5': true
