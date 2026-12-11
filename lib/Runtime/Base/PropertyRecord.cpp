@@ -11,18 +11,19 @@ namespace Js
 
     // Constructor for runtime-constructed PropertyRecords
     PropertyRecord::PropertyRecord(DWORD byteCount, bool isNumeric, uint hash, bool isSymbol)
-        : pid(Js::Constants::NoProperty), hash(hash), isNumeric(isNumeric), byteCount(byteCount), isBound(false), isSymbol(isSymbol)
+        : pid(Js::Constants::NoProperty), hash(hash), isNumeric(isNumeric), byteCount(byteCount), isBound(false), isSymbol(isSymbol),
+          noDescription(false)
     {
     }
 
     // Constructor for built-in PropertyRecords
     PropertyRecord::PropertyRecord(PropertyId pid, uint hash, bool isNumeric, DWORD byteCount, bool isSymbol)
-        : pid(pid), hash(hash), isNumeric(isNumeric), byteCount(byteCount), isBound(true), isSymbol(isSymbol)
+        : pid(pid), hash(hash), isNumeric(isNumeric), byteCount(byteCount), isBound(true), isSymbol(isSymbol), noDescription(false)
     {
     }
 
     PropertyRecord::PropertyRecord(const WCHAR* buffer, const int length, DWORD bytelength, bool isSymbol)
-        : pid(Js::Constants::NoProperty), isSymbol(isSymbol), byteCount(bytelength)
+        : pid(Js::Constants::NoProperty), isSymbol(isSymbol), noDescription(false), byteCount(bytelength)
     {
         Assert(length >= 0 && buffer != nullptr);
 

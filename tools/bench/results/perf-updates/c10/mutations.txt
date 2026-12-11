@@ -1,0 +1,9 @@
+M1 Symbol() does not set the flag              build ok (17 s) | new test: fails 30 of 77 | es7 test: FAILED | TTD: replay no assert; replay from event 2 no assert
+M2 the getter ignores the flag                 build ok (18 s) | new test: fails 30 of 77 | es7 test: FAILED | TTD: replay no assert; replay from event 2 no assert
+M3 Symbol('') is marked as having no description too build ok (21 s) | new test: fails 19 of 77 | es7 test: FAILED | TTD: replay no assert; replay from event 2 no assert
+M4 a missing argument counts, Symbol(undefined) does not build ok (18 s) | new test: fails 5 of 77 | es7 test: FAILED | TTD: replay no assert; replay from event 2 no assert
+M5 the getter returns undefined for every empty description build ok (17 s) | new test: fails 20 of 77 | es7 test: FAILED | TTD: replay no assert; replay from event 2 no assert
+M6 the flag placed after byteCount (the record grows) BUILD FAILED lib/Runtime/./Base/PropertyRecord.h:80:27: error: static assertion failed due to requirement '__builtin_offsetof(Js::PropertyRecord, byteCount) + sizeof(unsigned int) == sizeof(Js::PropertyRecord)': noDescription takes the padding
+the fix as committed                           build ok (17 s) | new test: pass | es7 test: pass | TTD: replay no assert; replay from event 2 no assert
+restored: None
+MUTATIONS_DONE

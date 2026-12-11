@@ -1,0 +1,32 @@
+Error: 30 of 77 checks failed:
+Symbol().description: got "", expected undefined
+typeof Symbol().description: got "string", expected "undefined"
+Symbol(undefined).description: got "", expected undefined
+Symbol(void 0).description: got "", expected undefined
+Symbol(...[]).description (no argument at all): got "", expected undefined
+Symbol(undefined, 'x').description: got "", expected undefined
+Symbol().description is not the empty string: got true, expected false
+Symbol().description !== Symbol('').description: got true, expected false
+Object(Symbol()).description: got "", expected undefined
+Object(Symbol(undefined)).description: got "", expected undefined
+getter.call(Symbol()): got "", expected undefined
+getter.call(Object(Symbol())): got "", expected undefined
+other realm: Symbol().description: got "", expected undefined
+other realm: Object(Symbol()).description: got "", expected undefined
+other realm: our getter on their symbol: got "", expected undefined
+their symbol as a value: got "", expected undefined
+their boxed symbol: got "", expected undefined
+made there by a call from here: got "", expected undefined
+names of their object: getOwnPropertySymbols: got ["",""], expected ["undefined",""]
+their object's names through a proxy made here: got ["",""], expected ["undefined",""]
+names of their array: got [""], expected ["undefined"]
+names of their function: got [""], expected ["undefined"]
+names of the descriptors object of their object: got ["",""], expected ["undefined",""]
+names of an object they made at our request: got [""], expected ["undefined"]
+their names through a proxy made there: got ["",""], expected ["undefined",""]
+our object's names, listed there: got ["",""], expected ["undefined",""]
+our object behind a proxy made there, listed here: got ["",""], expected ["undefined",""]
+their object with our symbol as a key: got [""], expected ["undefined"]
+their symbols as keys of our object: got ["",""], expected ["undefined",""]
+after 400 rounds: got false, expected true
+   at Global code (/Users/ascotti/Documents/code/ChakraCore/test/es6/symbol-description.js:155:5)

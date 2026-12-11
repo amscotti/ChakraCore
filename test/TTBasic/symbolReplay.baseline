@@ -8,5 +8,15 @@ obj[xs]: 2
 obj[ys]: 2
 obj[zs]: 3
 obj[symObj]: 3
+ns.description: undefined
+nus.description: undefined
+es.description: 
+ns.description === undefined: true
+nus.description === undefined: true
+es.description === '': true
+String(ns): Symbol()
+obj[ns]: 4
+late.description: undefined
+lateObject.description: undefined
 
 Reached end of Execution -- Exiting.

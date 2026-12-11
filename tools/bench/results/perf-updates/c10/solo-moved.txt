@@ -1,0 +1,38 @@
+The operations of the whole-suite A/B (ab-c10.txt) that read 5% or more apart and looked stable, each
+alone in one file (solo-moved.js), ab.py --reps 11, interleaved. A = the first-named binary.
+
+== C9 against C10, round 1
+ ta.set.u8.from.i32.1m A= 3.25 B= 3.28 B/A=1.008 +0.8% cs=ok
+ ta.new.zero.1m A= 9.92 B= 9.98 B/A=1.006 +0.6% cs=ok
+ obj.hasOwn A= 12.36 B= 11.63 B/A=0.941 -5.9% cs=ok
+ fn.apply.array.100k A= 67.10 B= 61.55 B/A=0.917 -8.3% cs=ok
+ fn.reflect.apply.100k A= 69.15 B= 64.57 B/A=0.934 -6.6% cs=ok
+ obj.read.proto-chain A= 35.96 B= 36.56 B/A=1.017 +1.7% cs=ok
+== C9 against C10, round 2
+ ta.set.u8.from.i32.1m A= 3.20 B= 3.37 B/A=1.053 +5.3% cs=ok
+ ta.new.zero.1m A= 10.19 B= 10.05 B/A=0.987 -1.3% cs=ok
+ obj.hasOwn A= 12.30 B= 11.63 B/A=0.945 -5.5% cs=ok
+ fn.apply.array.100k A= 66.96 B= 61.51 B/A=0.918 -8.2% cs=ok
+ fn.reflect.apply.100k A= 69.10 B= 64.71 B/A=0.937 -6.3% cs=ok
+ obj.read.proto-chain A= 35.95 B= 36.66 B/A=1.020 +2.0% cs=ok
+== the round-4 reference against C9
+ obj.hasOwn A= 11.66 B= 12.37 B/A=1.061 +6.1% cs=ok
+ fn.apply.array.100k A= 67.09 B= 67.05 B/A=0.999 -0.1% cs=ok
+ fn.reflect.apply.100k A= 69.89 B= 69.01 B/A=0.987 -1.3% cs=ok
+== the round-4 reference against C10
+ obj.hasOwn A= 11.67 B= 11.63 B/A=0.997 -0.3% cs=ok
+ fn.apply.array.100k A= 67.07 B= 61.41 B/A=0.916 -8.4% cs=ok
+ fn.reflect.apply.100k A= 70.03 B= 64.68 B/A=0.924 -7.6% cs=ok
+== the same binary twice (C9 against itself; the reference against itself): every reading within 0.5%
+ obj.hasOwn A= 12.31 B= 12.37 B/A=1.005 +0.5% cs=ok
+ fn.apply.array.100k A= 66.90 B= 66.63 B/A=0.996 -0.4% cs=ok
+ fn.reflect.apply.100k A= 68.94 B= 68.91 B/A=1.000 -0.0% cs=ok
+ obj.hasOwn A= 11.63 B= 11.61 B/A=0.999 -0.1% cs=ok
+ fn.apply.array.100k A= 66.93 B= 66.83 B/A=0.998 -0.2% cs=ok
+ fn.reflect.apply.100k A= 69.97 B= 70.25 B/A=1.004 +0.4% cs=ok
+
+So: milliseconds per operation, reference / C9 / C10
+ obj.hasOwn             11.6-11.7 / 12.3-12.4 / 11.6
+ fn.apply.array.100k    66.8-67.1 / 66.6-67.1 / 61.4-61.6
+ fn.reflect.apply.100k  69.9-70.3 / 68.9-69.9 / 64.6-64.7
+ ta.set.u8.from.i32.1m  not stable in C10 (3.28, then 3.37);  ta.new.zero.1m level (9.98, 10.05 against 9.92, 10.19)

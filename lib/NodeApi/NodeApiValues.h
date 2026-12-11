@@ -134,17 +134,12 @@
 //     it; the provider pre-checks). The NULL path calls JS (Symbol())
 //     and this build tolerates the pending exception there
 //     (engine-verified), so the C-Yes row is honored.
-//     ENGINE DEVIATION (verified via script probe +
-//     lib/Runtime/Library/JavascriptSymbol.cpp EntrySymbol /
-//     EntryDescription): Chakra stores the EMPTY STRING as the
-//     description for Symbol() and its description getter returns ""
-//     for it, so `.description === undefined` is unreachable in this
-//     build (spec/Node: Symbol().description === undefined while
-//     Symbol('').description === ""). The intrinsic delegation is still
-//     the faithful route (provider == Symbol() once the engine is
-//     fixed); the vendored test_symbol.c never asserts .description,
-//     so this deviation has no vendored-conformance impact. The probe
-//     asserts the engine truth (NULL-desc description === "").
+//     Symbol().description is undefined here as in spec/Node, while
+//     Symbol('').description === "" (the engine used to give "" for
+//     both; an ENGINE DEVIATION note for it stood here until the engine
+//     was fixed). The vendored test_symbol.c never asserts .description;
+//     the probe asserts the spec behavior (NULL-desc description ===
+//     undefined).
 //   - Date: create via JsConstructObject on the global Date constructor
 //     (NaN/Infinity => Invalid Date, fractional times truncate -- engine
 //     semantics, matching the Date constructor); get via the

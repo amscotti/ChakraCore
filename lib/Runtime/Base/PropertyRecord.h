@@ -42,6 +42,15 @@ namespace Js
         Field(bool) isNumeric;
         Field(bool) isBound;
         Field(bool) isSymbol;
+        // True on the record of a symbol created without a description (Symbol(), Symbol(undefined)),
+        // whose [[Description]] is undefined where Symbol("") has the empty string. Both records are
+        // named by the empty string; only this tells them apart. Every script context that maps the
+        // record to a symbol reads the same flag. It occupies the byte of padding that precedes
+        // byteCount, so the record's size and the offset of its buffer do not move (GetBuffer checks
+        // that when it compiles). mutable, like hash: it is set right after the record is created,
+        // through the const pointer the thread context hands out. A TTD snapshot carries it
+        // (NSSnapType::SnapPropertyRecord) because a replay rebuilds records from name and flags.
+        mutable Field(bool) noDescription;
         // Have the length before the buffer so that the buffer would have a BSTR format
         Field(DWORD) byteCount;
 
@@ -68,6 +77,8 @@ namespace Js
 
         const char16* GetBuffer() const
         {
+            static_assert(offsetof(PropertyRecord, byteCount) + sizeof(DWORD) == sizeof(PropertyRecord),
+                "noDescription takes the padding before byteCount: the record's size and its buffer's offset must not move");
             return (const char16 *)(this + 1);
         }
 
@@ -76,6 +87,10 @@ namespace Js
 
         bool IsBound() const { return isBound; }
         bool IsSymbol() const { return isSymbol; }
+        bool HasNoDescription() const { Assert(!noDescription || isSymbol); return noDescription; }
+        // Setting it again on a record that has it is harmless: a replay restores a record from the
+        // snapshot with the flag, and the Symbol() it replays then sets it once more.
+        void SetNoDescription() const { Assert(isSymbol); noDescription = true; }
 
         bool ShouldDisableWriteCache() const;
 

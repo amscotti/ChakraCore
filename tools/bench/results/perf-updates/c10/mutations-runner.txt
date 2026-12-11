@@ -1,0 +1,29 @@
+The in-tree runner on engine mutants (test profile, runtests.py --test --variants=disable_jit, folders TTBasic es6 es7; script mutate-runner.py).
+First run: M1, M4, M5, then the fix restored. M4's first run shows TTBasic 145/0: the time-travel test then printed
+only the text of nus.description, which is the same for undefined and for the string "undefined". The line
+'nus.description === undefined' was added to test/TTBasic/symbol.js, and the second run (appended below) shows M4 caught by all three of its entries.
+
+== M1 Symbol() does not set the flag: builds ok
+   TTBasic: passed 142, failed 3 | es6: passed 242, failed 2 | es7: passed 139, failed 1
+   [149/384 0.05] Failed -> es6/symbol-description.js
+   [157/384 0.04] Failed -> es6/symbol-description.js
+   [372/384 0.03] Failed -> es7/symboldescription.js
+   Test threw exception: assert.areEqual failed at (symboldescription.js:34:13):
+   [478/529 0.09] Failed -> TTBasic/symbol.js
+== M4 a missing argument counts, Symbol(undefined) does not: builds ok
+   TTBasic: passed 145, failed 0 | es6: passed 241, failed 3 | es7: passed 139, failed 1
+   [149/384 0.04] Failed -> es6/symbol-description.js
+   [159/384 0.05] Failed -> es6/symbol-description.js
+   [372/384 0.03] Failed -> es7/symboldescription.js
+   Test threw exception: assert.areEqual failed at (symboldescription.js:35:13):
+   [381/384 0.04] Failed -> es6/ES6Symbol.js
+== M5 the getter returns undefined for every empty description: builds ok
+   TTBasic: passed 142, failed 3 | es6: passed 242, failed 2 | es7: passed 139, failed 1
+   [148/384 0.05] Failed -> es6/symbol-description.js
+   [159/384 0.05] Failed -> es6/symbol-description.js
+   [372/384 0.03] Failed -> es7/symboldescription.js
+   Test threw exception: assert.areEqual failed at (symboldescription.js:29:13):
+   [478/529 0.09] Failed -> TTBasic/symbol.js
+== the fix as committed: builds ok
+   TTBasic: passed 145, failed 0 | es6: passed 244, failed 0 | es7: passed 140, failed 0
+RUNNER_MUTATIONS_DONE

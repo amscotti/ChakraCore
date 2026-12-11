@@ -1,0 +1,2 @@
+node run-on-node.js ../../../test/es6/symbol-description.js  (Node v26.5.0)
+pass

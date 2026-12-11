@@ -986,7 +986,7 @@ are worked from; "status" is updated as each is resolved.
 | `RegExp` unicode property escapes, `annexB` legacy regexp | 173 | feature-level gaps | not attempted |
 | `Error` stack accessor (`error-stack-accessor`) | 70 | feature-level gap (accessor `stack`) | not attempted |
 | `Atomics/waitAsync` no-spurious-wakeup, timeouts | ~14 | wall-clock flaky (measured: 10-12 of 202 fail on any binary) | not a bug |
-| `Symbol.prototype.description` | 5 | spec bug: `Symbol().description` is `""`, must be `undefined` | open, diagnosed ("Classified in this pass") |
+| `Symbol.prototype.description` | 6 | spec bug: `Symbol().description` is `""`, must be `undefined` | **fixed, C10** (diagnosed in the verification pass; 5 scenarios as first counted, 6 in the full run) |
 | `Object.prototype.__lookupGetter__` / `__lookupSetter__` | 8 | spec bug: walks past an own data property to a prototype accessor | **fixed, C1** |
 | `Proxy` | 16 | spec bugs: a revoked proxy is rejected as `new Proxy` target/handler (12 scenarios); null or missing trap with a proxy as target (4) | revoked: **fixed, C5**; `preventExtensions` missing trap (2): fixed by C2; `deleteProperty` null trap (2): **fixed, C7** (a String exotic object bug). The `Proxy` tree is now `607/0` |
 | `Object.preventExtensions` with a proxy trap returning false | 2 | spec bug: must throw `TypeError` | **fixed, C2** |
@@ -1252,7 +1252,7 @@ test.
   it. Fixed as C7.
 
 - **`Symbol().description`** (diagnosed in the verification pass; 5 Test262
-  scenarios). `Symbol.prototype.description` returns `s.[[Description]]`,
+  scenarios as first counted, 6 in the full run; **fixed as C10 below**). `Symbol.prototype.description` returns `s.[[Description]]`,
   which is `undefined` when no description was given. This engine returns `""`
   for `Symbol().description`, for `Symbol(undefined).description` and for
   `Object(Symbol()).description`, and so `Symbol().description ===
@@ -1260,9 +1260,11 @@ test.
   three. Everything next to it is right: `Symbol("").description` is `""`,
   `Symbol("undefined").description` is the string, `String(Symbol())` is
   `"Symbol()"`. Cause: a `JavascriptSymbol` keeps its description as a pointer
-  to a property record, and `Symbol()` uses the record of the empty string, so
-  the getter cannot tell the two apart. A conformant fix changes how a symbol
-  without a description is represented, and every reader of it; left open.
+  to a property record, and `Symbol()` gets a record named by the empty
+  string, so the getter could not tell the two apart. (The last sentences of
+  this bullet describe the state before the fix.) C10 puts one flag on the
+  record; the reader that needed it was the getter alone, and the snapshot of
+  a time-travel record.
   Probe and outputs (this engine and V8): `tools/bench/results/perf-updates/round3-probes/symbol-description*`.
 - **A typed array in an object's prototype chain: a store of an index that is
   not valid for the typed array creates a property on the object** (diagnosed
@@ -1526,6 +1528,7 @@ nothing in them guards any of C1-C7; five files differ.
 | C7 String exotic `[[Delete]]` | `Strings/string-object-delete.js` (added); before it nothing in the tree, two Proxy tests in Test262 | 48 cases |
 | C8 spread guard | `Array/spread_iterator_identity.js` (added) | 62 cases |
 | C9 typed array in a prototype chain (fixed after this table was first written) | `typedarray/set-through-prototype-chain.js` (added); before it, the two Test262 files above and nothing in the tree | 74 cases: every store path, detached and shrunk buffers, proxies, primitive receivers, same-receiver, cached-property keys |
+| C10 `Symbol().description` (fixed after this table was first written) | `es6/symbol-description.js` (added), `es7/symboldescription.js` (two assertions corrected), `TTBasic/symbol.js` and its record and replay baselines (extended); before it, the one es7 test asserting the wrong value and the five Test262 scenarios | 77 cases: `Symbol()`, `Symbol(undefined)`, `Symbol("")`, wrappers, the getter, well-known and registered symbols, another script context as a value and as a property name, a JIT-compiled caller; and the time-travel record and replay | 74 cases: every store path, detached and shrunk buffers, proxies, primitive receivers, same-receiver, cached-property keys |
 
 (My first reading of the commits said C3 had no test: its assertion travelled
 in C4's commit. The C4 note already said so.)
@@ -1780,6 +1783,182 @@ steady states on one contrived program (149 and 275 ms), entered by JIT timing:
 each of four engine builds, including two that predate this work by months,
 showed both. Whole-file runs took three times longer under the load, and one
 operation per file is the reliable way to isolate.
+
+### C10. `Symbol()` has no description
+
+**Found** in the triage of the full Test262 run (6 scenarios:
+`Symbol/prototype/description/*.js`), diagnosed in the verification pass (the
+first open item above), fixed here.
+
+**Required.** `Symbol.prototype.description` is an accessor that returns
+`s.[[Description]]`. `Symbol(description)` does "If description is undefined,
+let descString be undefined", so `Symbol()` and `Symbol(undefined)` have no
+description and their `description` is `undefined`; `Symbol("")` has the empty
+string.
+
+**What happened.** `Symbol().description` was `""`, and so were
+`Symbol(undefined).description`, `Object(Symbol()).description` and the getter
+called on either; `Symbol().description === Symbol("").description` was
+`true`. Everything around it was right: `Symbol("")`, `Symbol("undefined")`,
+`String(Symbol())` is `"Symbol()"`. Two tests asserted the deviation
+(`test/es7/symboldescription.js`, with a comment pointing at an old issue; the
+Node-API coerce probe, with a comment calling it an engine deviation) and two
+comments in `lib/NodeApi` described it.
+
+**Cause.** A symbol keeps its description as the name of a property record,
+and `Symbol()` got a record named by the empty string, as `Symbol("")` does.
+The records are distinct (every call makes a fresh one, which is what makes
+two symbols with the same text different property keys); the getter returned
+the name and could not tell the two apart.
+
+**Change** (`lib/Runtime/Base/PropertyRecord.{h,cpp}`,
+`lib/Runtime/Library/JavascriptSymbol.cpp`,
+`lib/Runtime/Debug/TTSerializeEnum.h`, `lib/Runtime/Debug/TTSnapTypes.{h,cpp}`):
+
+- *The record carries one flag.* `Symbol()` sets it on its record right after
+  the record is created; the getter returns `undefined` when it is set. It
+  takes the byte of padding that preceded `byteCount`, so the record's size
+  and the offset of its buffer are unchanged, and a `static_assert` in
+  `GetBuffer()` says so at every build. No allocation, owner or release
+  mechanism changes: the same allocators, the same sizes.
+- *Why the record and not the symbol object.* One record serves every script
+  context of the runtime; each maps it to a symbol of its own. A symbol made
+  in one context reaches another as a value (`CloneToScriptContext`), and in
+  eleven shapes of the probe only as the name of a property of an object of
+  that context, where the other context has nothing but the record. With the
+  flag on the record all seventeen shapes give V8's answers
+  (`c10/cross-context-shapes*.txt`: 14 differed before the fix). The other
+  design was built for comparison, with the flag carried by the clone of a
+  value: its same-context behaviour is right, and six of the seventeen shapes,
+  all of the second kind, give `""`
+  (`c10/cross-context-shapes-flag-on-symbol-object.txt`); the other five of
+  that kind pass there only because an earlier shape had brought the same
+  symbol over as a value.
+- *Time travel.* A replay rebuilds every property record from the snapshot,
+  which keeps a record's name and three flags; the snapshot now carries this
+  one too. Without that, recording and a full replay are right, because the
+  replayed `Symbol()` sets the flag again, and a replay that starts from a
+  snapshot loses it: the time-travel test then says `TTD assert failed:
+  Telemetry messages differ` (`c10/ttd-no-carry-*.txt`).
+- *Left as it is:* `JsCreateSymbol(NULL)` still makes a symbol whose
+  description is the empty string. That is a host API's reading of a null
+  argument rather than the bug reported here; it is an open card.
+
+**Tests.**
+
+- `test/es6/symbol-description.js` (new; rlexe: default and full JIT): 77
+  checks. The file passes on V8 through `c10/run-on-node.js`, which supplies
+  `print` and `WScript.LoadScript(code, 'samethread')` on top of `vm`, so
+  every expectation is V8's answer to the file's own code. On the build before
+  the fix 30 of them fail. Twenty-one checks use a second script context of
+  the same runtime: its symbols read from here, and as the names of
+  properties of objects of either context, listed from here or from there.
+- `test/es7/symboldescription.js`: the two expectations that asserted `''` now
+  assert `undefined`; the test fails on the build before the fix.
+- `test/TTBasic/symbol.js`: ten lines on symbols without a description, made
+  before the snapshot and during the replay. Its three entries (record, replay
+  from the start, replay from event 2) run in the `test` and `debug` gates.
+- Node-API: the coerce probe asserts the specification's behaviour and two
+  comments were corrected. The probe passes on the fixed engine (`443/443`,
+  test and jit profiles); the probe as it was fails there (`441/443`), and
+  the new probe fails on the engine before the fix (`441/443`).
+
+**What the checks caught.** The `debug-static` gate caught an assertion of
+mine on the first run of the gates, after the `test` and `jit` gates had
+passed. The setter then asserted that the flag was not set yet. A replay
+restores a record from the snapshot with the flag and then replays the
+`Symbol()` that created it, which set it again: in both replay entries of
+`TTBasic`, `ASSERTION 14710` and `14714: (PropertyRecord.h, line 91)
+isSymbol && !noDescription` (`c10/debug-gate-first-run.txt`). The setter is
+idempotent now and asserts only that the record is a symbol's; the gates were
+run again on that.
+
+**Mutation check** (`c10/mutations.txt`, `c10/mutations-runner.txt`):
+
+| Mutant | `es6/symbol-description.js` | `es7/symboldescription.js` | in-tree runner, `test` profile |
+|---|---|---|---|
+| `Symbol()` does not set the flag | 30 of 77 fail | fails | TTBasic 142/3, es6 242/2, es7 139/1 |
+| the getter ignores the flag | 30 of 77 fail | fails | not run |
+| `Symbol("")` is marked as well | 19 of 77 fail | fails | not run |
+| `Symbol(undefined)` is not covered | 5 of 77 fail | fails | TTBasic 142/3, es6 241/3, es7 139/1 |
+| `undefined` for every empty description | 20 of 77 fail | fails | TTBasic 142/3, es6 242/2, es7 139/1 |
+| the flag placed where it grows the record | does not compile: the `static_assert` | | |
+| the snapshot does not carry the flag | passes | passes | record and full replay right; replay from event 2 fails |
+| the flag on the symbol object (the other design) | 6 of 77 fail | passes | not run |
+
+**Gates for C10** (logs `out/perf/gates-c10/`), on the frozen build
+`out/perf-c10-build/jit/` (dylib `ddd155f6adb18991...`):
+
+| Gate | Result |
+|---|---|
+| `zig build check` (`test`) | exit 0: regression `2156/0` (TTBasic 145, es6 244, es7 140) |
+| `zig build -Dprofile=debug-static check` | exit 0: regression `2208/0` (TTBasic 145, es6 249, es7 140) |
+| `zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress` | exit 0 on its third run: full-JIT `973/0` on the all-suites selection, `check-native` PASS, feature suites `28/28`, `check-gcstress` PASS, metadata PASS, `check-wasm` `407/407`, `check-wasm-jit` `280/407` |
+| `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: `37/37`, `37/37`, `35/35`, `35/35` |
+| Full Test262, joined per scenario against `out/test262-c9-full` | `92,218 / 923 / 902 skipped` -> `92,220 / 921 / 902` of 93,141, on the frozen build (its `summary.json` records the library's hash). Fail -> pass: the six scenarios under `Symbol/prototype/description/` (`get.js`, `wrapper.js`, `this-val-symbol.js`, default and strict). The six other flips are all in the wall-clock flaky family, five one way and one the other (`Atomics/waitAsync/no-spurious-wakeup-*`). `ThrowTypeError/unique-per-realm-non-simple.js` is `CHANGED` as in every join. No other scenario differs |
+
+*Why the jit gate ran three times.* The first run of the seven gates was on
+the version whose setter was too strict (above): `test`, `jit` and the
+sanitizers passed, `debug-static` failed. After the correction all seven ran
+again: six passed, and the jit gate failed in one step, `check-native`, where
+`test-shared-basic` printed "normal GC must finalize unrooted external
+ArrayBuffer once". That test fails by chance on any build. Its host program
+was linked against three engines and looped, one process per run
+(`c10/native-test-flake.txt`): 5 failures in 1,450 runs on the round-4
+reference, which predates both fixes; 1 in 158 on the C9 build; 2 in 164 on
+the C10 build. With one line added to the host to print the count, every
+failure on the reference build reads `finalizeCount=0 after 5 collections`
+(11 in 1,500 runs): the buffer is kept alive by something that looks like a
+reference to it, and is never finalized twice. The test was not changed; the
+third run of the jit gate passed.
+
+Pins: `test` `2154 -> 2156`, `debug` `2206 -> 2208`;
+`check-fulljit` `660 -> 662` on the default selection and `971 -> 973` on
+`--all-jit-suites`, variants `679/659/678 -> 681/661/680`: both entries of
+the new test are in the default selection and carry no exclusion tag. Linux
+`RECORDED_BASELINE` `2990/2450 -> 2992/2452`, unverified locally as before.
+`tools/build/check_fulljit.py` names the full-JIT pin in its own self-test and
+moved with it; `tools/build/test_build_tools.py`: 130 OK.
+
+**Performance.** Whole-suite interleaved A/B of the frozen C10 build against
+the frozen C9 build (`ab-c10.txt`: 190 operations, geometric mean 1.0002, 0
+checksum mismatches) and the smoke A/B (`smoke-c10.txt`, `8/8`, every reading
+within 3.3%), both in the loaded-machine conditions of C9 (`aa-c9.txt` is the
+calibration). The change adds a test to one getter and one store to each
+property record's construction. Nothing in the suite uses a symbol, and
+nothing was expected to move.
+
+24 operations read 3% or more apart and 13 of them 5% or more; between two
+runs of the same code in C9's receipts the counts were 25 and 12. Three
+operations that read 5% or more apart in the suite are stable alone in a file
+(11 repetitions, twice, with the same binary run against itself within 0.5%;
+`c10/solo-moved.txt`), in milliseconds per operation:
+
+| Operation | round-4 reference | C9 | C10 |
+|---|---:|---:|---:|
+| `obj.hasOwn` | 11.6-11.7 | 12.3-12.4 | 11.6 |
+| `fn.apply.array.100k` | 66.8-67.1 | 66.6-67.1 | 61.4-61.6 |
+| `fn.reflect.apply.100k` | 69.9-70.3 | 68.9-69.9 | 64.6-64.7 |
+
+- `obj.hasOwn` is C9's +6% undone: the C9 build had it slower than the
+  reference (shown there to be placement), and the C10 build has it at the
+  reference's speed.
+- The two `apply` operations are 8% faster in the C10 build than in the
+  reference, the C9 build and two C10 builds with an irrelevant counter added
+  to a store function (`c10/pad-apply.txt`), in every round and in steady
+  state, block after block (`c10/apply-timeline.txt`). Their code is not
+  touched: of every symbol in the two libraries, only the edited functions
+  differ in size (by 4 to 32 bytes), besides the padding after the last one.
+  I have not attributed the 8%. The object files the change enlarged shift the
+  code that follows them, and the experiment that would isolate that (the same
+  sources with the constructors' extra initializers removed) was not run.
+  Nothing is credited to the change on their account.
+- The other operations at 3% or more either moved between two runs of the same
+  code in C9's receipts (`obj.keys`, `obj.json.roundtrip.small`,
+  `ta.rab.create`, `ta.indexOf.u8.absent`, `obj.create.empty`, `re.exec.cached`,
+  `re.search`) or are inside that band (`ta.set.u8.from.i32.1m` read +0.8% and
+  +5.3% alone in two rounds; `ta.new.zero.1m` +0.6% and -1.3%).
+
 
 ### Investigated, not fixed: `arguments.callee` for a non-simple parameter list in sloppy code
 
@@ -2301,32 +2480,34 @@ made within one session.)
 
 - **Heads.** C8: `9c7751d9b`. The regression tests for C3, C4 and C7:
   `bbc0c3c19`, which changes tests and notes only; its engine is `9c7751d9b`'s.
-  C9: the commit that adds it ("C9. A store that reaches a typed array").
-- **Reference for the next comparison: the C9 build**, a frozen copy in
-  `out/perf-c9-build/jit/` (`ch` `190d760e2cdd2f39...`, dylib
-  `90fbd4d19f4f3861...`, code sections `3466c6b780a46ef2...`). It is a relink
-  of the objects of the library that ran the gates and Test262 for C9
-  (`a907e044d99806f5...`, not kept); see "Which binary" under C9. The round-4
-  reference `out/perf-round4-reference/jit/` (`bc0e28680b28e617...`) stays the
-  "before" of C9 itself.
-- **Test262 "before" for the next comparison.** `out/test262-c9-full`:
-  `92,218 / 923 / 902 skipped` of 93,141, run on the `a907e044...` library
-  file (its `summary.json` records the hash). Join with
+  C9: `0a7e96742`. C10: the commit that adds it ("C10. `Symbol()` has no
+  description").
+- **Reference for the next comparison: the C10 build**, a frozen copy in
+  `out/perf-c10-build/jit/` (dylib `ddd155f6adb18991...`, code sections `1ecae380427557ec...`),
+  the build the C10 gates and Test262 ran on. The C9 build it was measured
+  against is `out/perf-c9-build/jit/` (dylib `90fbd4d19f4f3861...`), and the
+  round-4 reference `out/perf-round4-reference/jit/` (`bc0e28680b28e617...`)
+  stays the "before" of C9.
+- **Test262 "before" for the next comparison.** `out/test262-c10-full`:
+  `92,220 / 921 / 902 skipped` of 93,141, run on the frozen C10 build (its
+  `summary.json` records the library's hash). Join with
   `python3 out/perf/t262diff.py <before> <output>`.
   `Atomics/waitAsync/no-spurious-wakeup-*` fails 8-18 of 202 from run to run;
   a flip outside that family means something. `ThrowTypeError/unique-per-realm-
   non-simple.js` appears as `CHANGED` in every join: it fails both ways and
   only a temporary file name in its record differs.
-- **Pins.** `test` `2154/0`; `debug` `2206/0`; `check-fulljit` `660/0` (default
-  selection) and `971/0` (`--all-jit-suites`), variants `679/659/678`;
+- **Pins.** `test` `2156/0`; `debug` `2208/0`; `check-fulljit` `662/0` (default
+  selection) and `973/0` (`--all-jit-suites`), variants `681/661/680`;
   `check-wasm` `407/407`; `check-wasm-jit` `280/407`; Linux
-  `RECORDED_BASELINE` `2990/2450`, unverified until CI.
+  `RECORDED_BASELINE` `2992/2452`, unverified until CI.
 - **Still open, out of specification**, each diagnosed where it is recorded:
-  the items under "Classified in this pass, not fixed (open)", plus
-  `Symbol().description` (diagnosed in the verification pass, to be fixed
-  next; the typed-array item diagnosed with it is C9); the
+  the items under "Classified in this pass, not fixed (open)" (the two
+  diagnosed in the verification pass are fixed: C9 and C10); the
   unimplemented-feature families of the triage table; and the two test-host
-  detach-helper limitations.
+  detach-helper limitations. One card for the owner, not a specification bug:
+  `JsCreateSymbol(NULL)` still makes a symbol whose description is the empty
+  string where `Symbol()` now has none; aligning it is two lines in
+  `JsCreateSymbol` if that is wanted.
 - **Candidates, in the order I would take them.** (1) `Array.from` /
   `TypedArray.from` without the iterator protocol. (2) The native array
   iterator under the bundle; it needs its own full join, because the bundle's
@@ -2358,6 +2539,19 @@ made within one session.)
     new expectation identically, the expectation is wrong; open the
     specification (`spec.html` in the ECMA-262 repository; the rendered pages
     build their text by script).
+  - Watch the size of `.zig-cache`. A full recompile (any change to a header
+    as widely included as `PropertyRecord.h`) writes about 20 GB per profile
+    into it; after two days of this work it held 777 GB and the disk was
+    full, and a link failed in `libtool` with "error writing file". Removing
+    the entries older than the final sources freed 727 GB but left manifests
+    in `.zig-cache/h` without their outputs, which makes `zig build` fail with
+    "failed to spawn configure script ... FileNotFound"; the whole directory
+    had to go (it is regenerable; the next build of a profile is a full one:
+    `jit -Dwasm=true` took 271 s and 6 GB). Check `df` before a gate cycle on
+    this machine. `out/jit/bin` is that full link of the C10 sources: it
+    differs from the frozen copy in the `LC_UUID`, the code signature and one
+    4-byte constant in `__const`, the compile-time hash `JsrtHelper.cpp`
+    embeds; the frozen copy is the one that was gated and measured.
   - The sha256 of a dylib names a link, not a source tree. Linking the same
     object files again changes the `LC_UUID` and the code signature, so a
     rebuild of unchanged sources is a different file with the same 17 code and

@@ -1,0 +1,17 @@
+A1 symbol made there, read here -> ""
+A2 Symbol('') made there -> ""
+A3 boxed there, read here -> ""
+A4 made there by a call from here -> ""
+A5 String() is unchanged -> Symbol() Symbol()
+B1 getOwnPropertySymbols(plain) -> ["",""]
+B2 the same names through a proxy made here -> ["",""]
+B3 an array from there -> [""]
+B4 a function from there -> [""]
+B5 getOwnPropertyDescriptors(plain): names of the result -> ["",""]
+B6 an object made there at our request -> [""]
+B7 names through a proxy made there over it -> ["",""]
+C1 getOwnPropertySymbols(local) called there, read here -> ["",""]
+C2 a proxy made there over our object, listed here -> ["",""]
+C3 their object with our symbol as a key, listed here -> [""]
+D1 getOwnPropertySymbols(our object) here -> ["",""]
+D2 Symbol.for('') and Symbol.for('x') are not affected -> "" "x"

@@ -20,6 +20,8 @@ namespace TTD
             bool IsNumeric;
             bool IsBound;
             bool IsSymbol;
+            //the record is of a symbol created without a description (Js::PropertyRecord::HasNoDescription)
+            bool NoDescription;
 
             //the name of the property
             TTString PropertyName;

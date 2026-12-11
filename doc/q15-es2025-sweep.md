@@ -267,7 +267,7 @@ Of the `355` remaining ES2025 edition failures in `out/test262-refresh-phase4-q1
 Items explicitly left untouched in `Q1.5` (either conflicting with mandatory legacy tests/baselines or requiring out-of-scope bytecode header regeneration / architectural changes):
 1. **Bytecode-header-pinned (`JsBuiltIn*.bc.*.h`):** `ArrayIteratorPrototype/next/non-own-slots.js` (`2`) -- `InJavascript/Array_prototype.js` compiled into frozen bytecode headers.
 2. **Legacy-test-conflicting items (`Q1.5` kept mandatory legacy tests green):**
-   - `Symbol/prototype/description/{get,this-val-symbol,wrapper}.js` (`6`): conflicts with `test/es7/symboldescription.js:35-36` (`Symbol().description === ''`).
+   - `Symbol/prototype/description/{get,this-val-symbol,wrapper}.js` (`6`): conflicts with `test/es7/symboldescription.js:35-36` (`Symbol().description === ''`). (Resolved 2026-12-10: the engine was fixed and the test's assertions corrected, C10 in [performance-updates.md](performance-updates.md).)
    - `String/prototype/search/invoke-builtin-search-searcher-undef.js` (`2`): conflicts with `test/es6/regex-symbols.js:66` (expects uncoerced `stringArg === string`).
    - `TypedArray/prototype/sort/sort-tonumber.js` (`2`): conflicts with `test/typedarray/sort.js` (detach throws).
    - `TypedArray/length.js` & `TypedArray/prototype/set/length.js` (`4`): conflicts with `test/es6/ES6TypedArrayExtensions.js:36,116`.

@@ -1350,10 +1350,8 @@ napi_status NAPI_CDECL napi_create_symbol(napi_env env, napi_value description,
   JsValueRef v = JS_INVALID_REFERENCE;
   if (description == nullptr) {
     /* Symbol() via the Symbol intrinsic (NOT JsCreateSymbol(NULL), whose
-     * NULL path yields an empty-string description). Note: this build's
-     * Symbol() also stores "" (Chakra engine deviation -- no symbol has
-     * a JS-visible undefined description here), but delegating to
-     * Symbol() is still the faithful route per plan/N2.6. */
+     * NULL path yields an empty-string description). Symbol() itself has no
+     * description: its .description is undefined, as in spec/Node. */
     JsValueRef symFn = JS_INVALID_REFERENCE;
     napi_status s = GetGlobalProp(env, "Symbol", &symFn, "create_symbol: Symbol");
     if (s != napi_ok) return s;

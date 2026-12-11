@@ -1,0 +1,26 @@
+The first run of the gates for C10 (2026-12-10, out/perf/gates-c10-first-run/), on a version of the fix whose setter asserted that the flag was not set yet:
+  check-test: exit 0 (regression 2156/0, TTBasic 145/0)   check-jit: exit 0 (full-JIT 973/0)   check-sanitize: 4 x exit 0
+  DEBUG_CHECK_EXIT=1
+
+--- check-debug.log, the two failing entries:
+1110:[2130/2208 0.27] Failed -> TTBasic/ttdSentinal.js
+1111-out/debug-static/bin/ch -ExtendedErrorStackForTestHost -BaselineMode -WERExceptionSupport -nonative -TTReplay=symbolTest /Users/ascotti/Documents/code/ChakraCore/test/TTBasic/ttdSentinal.js
+1112-
+1113-Output:
+1114-----------------------------
+1115-ASSERTION 14710: (lib/Runtime/./Base/PropertyRecord.h, line 91) isSymbol && !noDescription
+1121:[2131/2208 0.27] Failed -> TTBasic/ttdSentinal.js
+1122-out/debug-static/bin/ch -ExtendedErrorStackForTestHost -BaselineMode -WERExceptionSupport -nonative -TTReplay=symbolTest -TTDStartEvent=2 /Users/ascotti/Documents/code/ChakraCore/test/TTBasic/ttdSentinal.js
+1123-
+1124-Output:
+1125-----------------------------
+1126-typeof zs: symbol
+
+check_regression: running: /Users/ascotti/.local/share/mise/installs/python/3.12/bin/python3 ./test/runtests.py --debug --variants=disable_jit --binary=/Users/ascotti/Doc
+ASSERTION 14710: (lib/Runtime/./Base/PropertyRecord.h, line 91) isSymbol && !noDescription
+ASSERTION 14714: (lib/Runtime/./Base/PropertyRecord.h, line 91) isSymbol && !noDescription
+TTBasic: passed 143, failed 2
+es6: passed 249, failed 0
+es7: passed 140, failed 0
+check_regression: FAIL: runtests.py exited 1; count mismatch: got passed 2206 / failed 2, require passed 2208 / failed 0
+check_regression: exit=1 parsed=(2206, 2) require passed 2208 / failed 0

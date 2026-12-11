@@ -31,18 +31,17 @@ namespace Js
             JavascriptError::ThrowTypeError(scriptContext, JSERR_ErrorOnNew, _u("Symbol"));
         }
 
-        JavascriptString* description;
-
+        // Symbol(description): "If description is undefined, let descString be undefined", and the
+        // symbol's [[Description]] is then undefined. Such a symbol still gets a record named by the
+        // empty string, as Symbol("") does; the record's flag is what tells the two apart.
         if (args.Info.Count > 1 && !JavascriptOperators::IsUndefined(args[1]))
         {
-            description = JavascriptConversion::ToString(args[1], scriptContext);
-        }
-        else
-        {
-            description = scriptContext->GetLibrary()->GetEmptyString();
+            return scriptContext->GetLibrary()->CreateSymbol(JavascriptConversion::ToString(args[1], scriptContext));
         }
 
-        return scriptContext->GetLibrary()->CreateSymbol(description);
+        JavascriptSymbol* symbol = scriptContext->GetLibrary()->CreateSymbol(scriptContext->GetLibrary()->GetEmptyString());
+        symbol->GetValue()->SetNoDescription();
+        return symbol;
     }
 
     // Symbol.prototype.valueOf as described in ES 2015
@@ -236,6 +235,12 @@ namespace Js
         else
         {
             return TryInvokeRemotelyOrThrow(EntryDescription, scriptContext, args, JSERR_This_NeedSymbol, _u("Symbol.prototype.description"));
+        }
+
+        if (val->HasNoDescription())
+        {
+            // Symbol() and Symbol(undefined): s.[[Description]] is undefined, not the empty string.
+            return scriptContext->GetLibrary()->GetUndefined();
         }
 
         return scriptContext->GetPropertyString(val->GetPropertyId());

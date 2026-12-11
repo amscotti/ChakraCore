@@ -1,0 +1,13 @@
+typeof zs: symbol
+typeof symObj: object
+xs == ys: true
+xs == zs: false
+obj[x]: 1
+obj.Hello: 1
+obj[xs]: 2
+obj[ys]: 2
+obj[zs]: 3
+obj[symObj]: 3
+New Telemetry Msg: ns.description: 
+Original Telemetry Msg: ns.description: undefined
+TTD assert failed: Telemetry messages differ??

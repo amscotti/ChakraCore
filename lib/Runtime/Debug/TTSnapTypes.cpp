@@ -57,6 +57,11 @@ namespace TTD
                 {
                     newPropertyRecord = threadContext->UncheckedAddPropertyId(pname, plen, /*bind*/false, /*isSymbol*/true);
                 }
+
+                if(pRecord->NoDescription)
+                {
+                    newPropertyRecord->SetNoDescription();
+                }
             }
             else
             {
@@ -88,6 +93,7 @@ namespace TTD
             writer->WriteBool(NSTokens::Key::isNumeric, pRecord->IsNumeric(), NSTokens::Separator::CommaSeparator);
             writer->WriteBool(NSTokens::Key::isBound, pRecord->IsBound(), NSTokens::Separator::CommaSeparator);
             writer->WriteBool(NSTokens::Key::isSymbol, pRecord->IsSymbol(), NSTokens::Separator::CommaSeparator);
+            writer->WriteBool(NSTokens::Key::noDescription, pRecord->HasNoDescription(), NSTokens::Separator::CommaSeparator);
 
             writer->WriteKey(NSTokens::Key::name, NSTokens::Separator::CommaSeparator);
             writer->WriteInlinePropertyRecordName(pRecord->GetBuffer(), pRecord->GetLength());
@@ -104,6 +110,7 @@ namespace TTD
             writer->WriteBool(NSTokens::Key::isNumeric, sRecord->IsNumeric, NSTokens::Separator::CommaSeparator);
             writer->WriteBool(NSTokens::Key::isBound, sRecord->IsBound, NSTokens::Separator::CommaSeparator);
             writer->WriteBool(NSTokens::Key::isSymbol, sRecord->IsSymbol, NSTokens::Separator::CommaSeparator);
+            writer->WriteBool(NSTokens::Key::noDescription, sRecord->NoDescription, NSTokens::Separator::CommaSeparator);
 
             writer->WriteString(NSTokens::Key::name, sRecord->PropertyName, NSTokens::Separator::CommaSeparator);
 
@@ -119,6 +126,7 @@ namespace TTD
             sRecord->IsNumeric = reader->ReadBool(NSTokens::Key::isNumeric, true);
             sRecord->IsBound = reader->ReadBool(NSTokens::Key::isBound, true);
             sRecord->IsSymbol = reader->ReadBool(NSTokens::Key::isSymbol, true);
+            sRecord->NoDescription = reader->ReadBool(NSTokens::Key::noDescription, true);
 
             reader->ReadString(NSTokens::Key::name, alloc, sRecord->PropertyName, true);
 

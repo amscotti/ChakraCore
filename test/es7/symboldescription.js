@@ -28,12 +28,11 @@ var tests = [
             assert.areEqual('foo', Symbol('foo').description);
             assert.areEqual('', Symbol('').description);
             assert.areEqual('null', Symbol(null).description);
-            
-            // Symbol().description === undefined;
-            // Should be true but we have a limitation in ChakraCore right now.
-            // See ##5833
-            assert.areEqual('', Symbol().description);
-            assert.areEqual('', Symbol(undefined).description);
+
+            // A symbol created without a description has undefined for its description;
+            // Symbol('') has the empty string. (The engine gave '' for both until this was fixed.)
+            assert.areEqual(undefined, Symbol().description);
+            assert.areEqual(undefined, Symbol(undefined).description);
         }
     },
 ];

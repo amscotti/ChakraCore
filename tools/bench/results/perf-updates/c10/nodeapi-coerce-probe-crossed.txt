@@ -1,0 +1,11 @@
+sh probe-vs-engine.sh <coerce_probe.cpp as before the fix> <fixed engine, out/jit/bin> (expected: fails; it asserted the empty string)
+== old probe x fixed engine: exit 1
+FAIL symbol NULL-desc: description not undefined (ENGINE DEVIATION: Chakra Symbol() => '')
+FAIL symbol NULL-desc: description === '' (Chakra Symbol() == Symbol('') here)
+COERCE_PROBE: FAIL (441/443)
+
+sh probe-vs-engine.sh <the new coerce_probe.cpp> <engine before the fix, out/perf-c9-build> (expected: fails; the description is the empty string)
+== new probe x engine before the fix: exit 1
+FAIL symbol NULL-desc: description is undefined (Symbol())
+FAIL symbol NULL-desc: description is not the empty string (that is Symbol(''))
+COERCE_PROBE: FAIL (441/443)

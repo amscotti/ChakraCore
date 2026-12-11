@@ -1,0 +1,21 @@
+pad-apply.py: the C10 sources plus an irrelevant volatile counter in a store function (not on the apply or
+hasOwnProperty paths), built twice; each build against the round-4 reference and against the C9 build,
+solo-moved.js, ab.py --reps 9. The counter did not move either reading back.
+
+C10 + counter x1 (build ok)        obj.hasOwn: ref +0.2 c9 -5.4 | fn.apply.array: ref -6.1 c9 -6.8 | fn.reflect.apply: ref -6.1 c9 -4.5
+                                   obj.hasOwn: ms 11.65 | fn.apply.array: ms 62.64 | fn.reflect.apply: ms 65.75
+C10 + counter x16 (build ok)       obj.hasOwn: ref -0.5 c9 -5.2 | fn.apply.array: ref -9.3 c9 -8.6 | fn.reflect.apply: ref -9.0 c9 -7.8
+                                   obj.hasOwn: ms 11.68 | fn.apply.array: ms 61.57 | fn.reflect.apply: ms 64.44
+
+Every symbol of the C9 and C10 libraries compared by size (nm -n; size = distance to the next symbol):
+symbols only in one of them: 0. Sizes that differ, C9 -> C10:
+   JavascriptSymbol::NewInstance 184 -> 216
+   NSSnapType::ParseSnapPropertyRecord 228 -> 256
+   NSSnapType::EmitPropertyRecordAsSnapPropertyRecord 228 -> 256
+   NSSnapType::EmitSnapPropertyRecord 192 -> 220
+   JavascriptSymbol::EntryDescription 300 -> 324
+   NSTokens::InitKeyNamesArray 2488 -> 2508
+   NSSnapType::InflatePropertyRecord_CreateNew 408 -> 424
+   the seven PropertyRecord constructors 40 or 284 -> +4
+   (two further differences are the distance from the last text symbols to what follows them: padding)
+Sections: __text 11,918,008 -> 11,915,296; __ustring 453,248 -> 453,276.

@@ -433,3 +433,11 @@ in conditions, not an erratum: they were taken while a backup loaded the
 machine (load average 5-12), which is not the quiet-machine condition of the
 receipts above, and `aa-c9.txt` is the calibration to read them by. No
 four-suite receipt was taken for C9 alone.
+
+C10 (`conformance,symbol: Symbol() has no description`; frozen build with
+dylib `ddd155f6adb18991...`), a conformance fix that adds one flag to every
+property record's padding and a test in one getter. Whole-suite micro A/B of
+the frozen C10 build against the frozen C9 build: geometric mean 1.0002 over
+190 operations, 0 checksum mismatches; smoke A/B `8/8`. Receipts `ab-c10.txt`
+and `smoke-c10.txt` in `tools/bench/results/perf-updates/`, taken in the same
+loaded-machine conditions as C9. No four-suite receipt for C10 alone.

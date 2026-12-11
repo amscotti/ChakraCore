@@ -1,0 +1,27 @@
+A flaky native test, met while gating C10: test-shared-basic (test/native-tests/test-shared-basic), the shared native
+embedding test of the jit gate, in its step check_native.
+
+On the second run of the C10 gates the jit gate failed in that one step:
+JSRT_P3_FAIL (./../jsrt_phase3_tests.h:141): normal GC must finalize unrooted external ArrayBuffer once
+test-shared-basic FAILED
+check_native: FAIL: test_native.sh exited 1
+check_native: FAIL: output contains 1 FAILED line(s): ['test-shared-basic FAILED']
+The frozen C10 build was then run through the same check (tools/build/check_native.py) four times:
+pass, pass, fail with the same line, pass. The third run of the jit gate passed.
+
+Is it the change? The host program of that test, test-shared-basic/sample.cpp, was linked against three engines and
+run in a loop, interleaved, one process per run; then more loops on the reference build.
+
+  reference  0 of 150 in the interleaved loop, and 5 of 1300 in two further loops with the same host: 5 of 1450
+  c9         1 of 150 in the interleaved loop, 0 of 8 through check_native.py: 1 of 158
+  c10        0 of 150 in the interleaved loop, 2 of 14 through check_native.py (the gate run and one of four re-runs): 2 of 164
+  The reference is out/perf-round4-reference/jit, which predates C9 and C10.
+
+Which way it fails: a copy of the host with one line added, printing the count when the check fails, linked
+against the reference build, 1500 runs, 11 failures, all of them:
+  FLAKE_PROBE finalizeCount=0 after 5 collections
+
+So the external ArrayBuffer is not finalized within the five collections (it is never finalized twice): something
+on the stack or in a register keeps looking like a reference to it, which is what the test's own code guards
+against (it allocates fillers first and zeroes 8 KB of stack before each collection). The build under test
+changes the odds, not the mechanism: the failure was seen on a build that predates both fixes.

@@ -852,18 +852,17 @@ int main() {
       JsPropertyIdRef pid = JS_INVALID_REFERENCE;
       JsCreatePropertyId("__symNull", 9, &pid);
       JsSetProperty(global, pid, reinterpret_cast<JsValueRef>(symNull), false);
-      /* Chakra ENGINE DEVIATION (verified via script + JavascriptSymbol.cpp):
-       * Symbol() stores the empty-string description, so .description is
-       * "" here — `.description === undefined` (spec/Node) is unreachable
-       * in this build. Assert the engine truth (see header). */
+      /* Spec and Node: Symbol().description is undefined and Symbol("").description
+       * is "". The engine gave "" for both and this probe asserted that deviation
+       * (see NodeApiValues.h); the engine was fixed, so the spec behavior is asserted. */
       napi_value isUndef = FromScript(env, "__symNull.description === undefined");
       expect(isUndef != nullptr, "symbol NULL-desc script");
-      expect(ReadBool(env, isUndef) == false,
-             "symbol NULL-desc: description not undefined (ENGINE DEVIATION: Chakra Symbol() => '')");
+      expect(ReadBool(env, isUndef),
+             "symbol NULL-desc: description is undefined (Symbol())");
       napi_value isEmpty = FromScript(env, "__symNull.description === ''");
       expect(isEmpty != nullptr, "symbol NULL-desc script2");
-      expect(ReadBool(env, isEmpty),
-             "symbol NULL-desc: description === '' (Chakra Symbol() == Symbol('') here)");
+      expect(ReadBool(env, isEmpty) == false,
+             "symbol NULL-desc: description is not the empty string (that is Symbol(''))");
       napi_value ts = FromScript(env, "Object.prototype.toString.call(__symNull)");
       expect(ts != nullptr, "symbol script tag");
       expect(ReadUtf8(env, ts) == "[object Symbol]", "symbol tag is [object Symbol]");
