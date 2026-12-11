@@ -1,0 +1,16 @@
+foreign newTarget, prototype null: proto is other's, byteLength, instanceof other, instanceof here -> true,8,true,false
+foreign newTarget, prototype 5 -> true,8,true,false
+foreign newTarget, prototype undefined -> true,8,true,false
+foreign newTarget, prototype an object of this realm -> true
+foreign newTarget, prototype an object of the other realm -> true
+other.SharedArrayBuffer as newTarget -> true,8,true,false
+bound other.Function as newTarget (no prototype) -> true,8,true,false
+Proxy of a foreign function with prototype false as newTarget -> true,8,true,false
+foreign newTarget, growable -> true,8,true,16
+same realm, newTarget with prototype null -> true,8,false,true
+same realm, new SharedArrayBuffer(8) -> true,8,false,true
+same realm, subclass -> true,8,true
+subclass defined in the other realm -> true,8,true
+Object.prototype.toString of the foreign-prototype one -> [object SharedArrayBuffer]
+Atomics.load on it -> 0
+same shapes with ArrayBuffer, for comparison: null, bound, proxy -> true,8,false,false | true,8,false,false | true,8,false,false

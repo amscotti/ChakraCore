@@ -455,3 +455,20 @@ at the reference's speed in C11. Both are code placement, shown in the C11
 section of the log: 204 bytes of never-called code after
 `JavascriptConversion.cpp` in the C11 sources bring the C10 readings back.
 No four-suite receipt for C11 alone.
+
+C12 (`conformance,sab: a SharedArrayBuffer takes the prototype of its
+constructor's realm`; frozen build with dylib `f1df07d9b50a3202...`), a
+conformance fix that adds the realm fallback to the `SharedArrayBuffer`
+constructor, on a branch `new SharedArrayBuffer(n)` never takes.
+Whole-suite micro A/B of the frozen C12 build against the frozen C11 build,
+twice: geometric mean 1.0007 in both runs over the 180
+operations that take a tenth of a millisecond or more; over all 190 it is
+1.0093 and 0.9827, the difference being nine operations under a tenth of a
+millisecond and `ta.rab.create`. 0 checksum mismatches; smoke A/B `8/8`.
+Receipts `ab-c12.txt`, `ab-c12-second.txt` and `smoke-c12.txt` in
+`tools/bench/results/perf-updates/`, not on a quiet machine.
+`re.exec.literal.global` reads about 2% slower than in the C11 build alone,
+by code placement. No four-suite receipt for C12 alone. C11's own micro A/B
+was taken a second time without an orphaned probe process that had used one
+core of the machine during the first: geometric mean 1.0015 over all 190
+(`ab-c11-retaken.txt`).

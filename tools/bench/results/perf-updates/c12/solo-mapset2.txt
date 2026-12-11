@@ -1,0 +1,45 @@
+solo-mapset2.js: the Map / Set section of tools/bench/micro/60_misc.js (its declarations and its twelve benches, lines 79-94 verbatim) alone in one file; ab.py --reps 11. A = the first-named binary.
+== C11 against C12, round 1
+ map.set.new.50k A= 19.47 B= 19.37 B/A=0.995 -0.5% cs=ok
+ map.get.str.hit A= 116.30 B= 117.15 B/A=1.007 +0.7% cs=ok
+ map.get.str.miss A= 53.53 B= 52.30 B/A=0.977 -2.3% cs=ok
+ map.get.int.hit A= 64.37 B= 64.23 B/A=0.998 -0.2% cs=ok
+ map.has.int.hit A= 59.68 B= 59.72 B/A=1.001 +0.1% cs=ok
+ set.has.str.hit A= 109.79 B= 109.99 B/A=1.002 +0.2% cs=ok
+ set.has.str.miss A= 52.51 B= 52.56 B/A=1.001 +0.1% cs=ok
+ map.iter.forof A= 18.63 B= 18.64 B/A=1.000 +0.0% cs=ok
+ map.delete.readd A= 62.46 B= 62.19 B/A=0.996 -0.4% cs=ok
+ map.get.obj.hit A= 12.59 B= 12.70 B/A=1.009 +0.9% cs=ok
+== C11 against C12, round 2
+ map.set.new.50k A= 19.38 B= 19.31 B/A=0.996 -0.4% cs=ok
+ map.get.str.hit A= 116.35 B= 117.28 B/A=1.008 +0.8% cs=ok
+ map.get.str.miss A= 52.49 B= 53.77 B/A=1.024 +2.4% cs=ok
+ map.get.int.hit A= 64.42 B= 64.29 B/A=0.998 -0.2% cs=ok
+ map.has.int.hit A= 59.41 B= 59.52 B/A=1.002 +0.2% cs=ok
+ set.has.str.hit A= 109.65 B= 109.74 B/A=1.001 +0.1% cs=ok
+ set.has.str.miss A= 51.42 B= 52.48 B/A=1.021 +2.1% cs=ok
+ map.iter.forof A= 18.62 B= 18.60 B/A=0.999 -0.1% cs=ok
+ map.delete.readd A= 62.01 B= 62.36 B/A=1.006 +0.6% cs=ok
+ map.get.obj.hit A= 12.56 B= 12.62 B/A=1.005 +0.5% cs=ok
+== C11 against itself
+ map.set.new.50k A= 19.18 B= 19.70 B/A=1.027 +2.7% cs=ok
+ map.get.str.hit A= 117.21 B= 118.42 B/A=1.010 +1.0% cs=ok
+ map.get.str.miss A= 54.52 B= 52.38 B/A=0.961 -3.9% cs=ok <-- faster
+ map.get.int.hit A= 64.31 B= 64.29 B/A=1.000 -0.0% cs=ok
+ map.has.int.hit A= 59.51 B= 59.60 B/A=1.001 +0.1% cs=ok
+ set.has.str.hit A= 110.02 B= 109.94 B/A=0.999 -0.1% cs=ok
+ set.has.str.miss A= 52.98 B= 52.87 B/A=0.998 -0.2% cs=ok
+ map.iter.forof A= 18.62 B= 18.60 B/A=0.999 -0.1% cs=ok
+ map.delete.readd A= 62.59 B= 62.08 B/A=0.992 -0.8% cs=ok
+ map.get.obj.hit A= 12.71 B= 12.57 B/A=0.989 -1.1% cs=ok
+== C12 against itself
+ map.set.new.50k A= 19.37 B= 19.42 B/A=1.003 +0.3% cs=ok
+ map.get.str.hit A= 117.29 B= 116.18 B/A=0.991 -0.9% cs=ok
+ map.get.str.miss A= 53.88 B= 52.95 B/A=0.983 -1.7% cs=ok
+ map.get.int.hit A= 64.58 B= 64.47 B/A=0.998 -0.2% cs=ok
+ map.has.int.hit A= 59.65 B= 59.55 B/A=0.998 -0.2% cs=ok
+ set.has.str.hit A= 109.50 B= 109.75 B/A=1.002 +0.2% cs=ok
+ set.has.str.miss A= 51.92 B= 53.19 B/A=1.024 +2.4% cs=ok
+ map.iter.forof A= 18.63 B= 18.62 B/A=1.000 -0.0% cs=ok
+ map.delete.readd A= 62.52 B= 62.23 B/A=0.995 -0.5% cs=ok
+ map.get.obj.hit A= 12.65 B= 12.59 B/A=0.995 -0.5% cs=ok

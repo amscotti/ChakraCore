@@ -1,0 +1,10 @@
+M1 no fallback (the frozen C11 build with the new test): test fails 3 of 8 | Test262 2 of 2 scenarios fail | probe 6 of 16 lines differ from V8
+M2 the fallback resolves ArrayBuffer.prototype of the constructor's realm instead of SharedArrayBuffer.prototype (build ok)
+    test fails 3 of 8 | Test262 2 of 2 scenarios fail | probe 7 of 16 lines differ from V8
+M3 newTarget.prototype as an object is ignored: the fallback always runs (build ok)
+    test fails 1 of 8 | Test262 0 of 2 scenarios fail | probe 4 of 16 lines differ from V8
+M4 the realm is the newTarget object's own script context, not the target chain's (build ok)
+    test fails 1 of 8 | Test262 0 of 2 scenarios fail | probe 1 of 16 lines differ from V8
+the fix: build ok
+    test pass | Test262 0 of 2 scenarios fail | probe 0 of 16 lines differ from V8
+restored: build ok

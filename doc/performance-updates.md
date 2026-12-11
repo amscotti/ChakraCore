@@ -1224,7 +1224,11 @@ test.
   selection (core object creation), not in a receiver check.
 - **`SharedArrayBuffer/proto-from-ctor-realm.js`.** `Reflect.construct(SharedArrayBuffer, [], otherRealmFunction)`
   must give an object whose prototype is the *constructor's realm's*
-  `SharedArrayBuffer.prototype`; the engine used the current realm's.
+  `SharedArrayBuffer.prototype`; the engine used the current realm's. (The
+  realm fallback had been added to the engine for every builtin that goes
+  through `OrdinaryCreateFromConstructor` and for `ArrayBuffer`'s own early
+  lookup; `SharedArrayBuffer`'s constructor, which reads the newTarget's
+  prototype early as `ArrayBuffer`'s does, was missed. Fixed as C12 below.)
 - **`Symbol/prototype/Symbol.toPrimitive/removed-symbol-wrapper-ordinary-toprimitive.js`.**
   With `Symbol.prototype[@@toPrimitive]` deleted, `ToPrimitive` on a Symbol
   wrapper must fall back to `OrdinaryToPrimitive` (the test installs a
@@ -1532,6 +1536,7 @@ nothing in them guards any of C1-C7; five files differ.
 | C8 spread guard | `Array/spread_iterator_identity.js` (added) | 62 cases |
 | C9 typed array in a prototype chain (fixed after this table was first written) | `typedarray/set-through-prototype-chain.js` (added); before it, the two Test262 files above and nothing in the tree | 74 cases: every store path, detached and shrunk buffers, proxies, primitive receivers, same-receiver, cached-property keys |
 | C11 a Symbol wrapper converted like any other object (fixed after this table was first written) | `es6/symbol-wrapper-conversion.js` and `es6/symbol-wrapper-unflagged.js` (both added); before them, the two Test262 scenarios and nothing in the tree | 69 and 25 checks: the default configuration (every conversion of a wrapper throws), a wrapper whose prototype chain supplies the methods through an object, through a Proxy, or after the prototype's methods were deleted; the Test262 steps with fetch and call counts; JIT-warmed callers |
+| C12 a SharedArrayBuffer takes the prototype of its constructor's realm (fixed after this table was first written) | `es6/crossRealmSemantics.js` (extended: `SharedArrayBuffer` in its three realm-fallback groups; before it, the two Test262 scenarios and nothing in the tree) | a foreign newTarget whose `prototype` is `null`, and then an explicit prototype object; fixed and growable, with `instanceof` through both realms; a same-realm newTarget; a bound and a proxied newTarget; three mutants each caught, two only by this file |
 | C10 `Symbol().description` (fixed after this table was first written) | `es6/symbol-description.js` (added), `es7/symboldescription.js` (two assertions corrected), `TTBasic/symbol.js` and its record and replay baselines (extended); before it, the one es7 test asserting the wrong value and the five Test262 scenarios | 77 cases: `Symbol()`, `Symbol(undefined)`, `Symbol("")`, wrappers, the getter, well-known and registered symbols, another script context as a value and as a property name, a JIT-compiled caller; and the time-travel record and replay | 74 cases: every store path, detached and shrunk buffers, proxies, primitive receivers, same-receiver, cached-property keys |
 
 (My first reading of the commits said C3 had no test: its assertion travelled
@@ -2166,6 +2171,23 @@ change on their account. The same experiment would say whether the 8% on
 the two `apply` operations in C10's section is placement as well; it has not
 been run.
 
+**The conditions of these receipts (added with C12).** A probe process of this
+work ran orphaned on one of the machine's ten cores from 00:15 to 03:51 that
+night: a run on a build of the tree that no longer exists, most likely a
+mutant of the mutation check (one of them makes a conversion loop forever),
+whose shell I lost. The final gates of C11, its Test262 run and the receipts
+above were all taken with it. The probe does not hang on any kept build: 60
+runs on each of the frozen C11 and C12 builds and on the tree's three
+profiles, none above half a second. The whole-suite A/B was taken again
+without it (`ab-c11-retaken.txt`): geometric mean 1.0015 over all 190
+operations (0.9992 in the first run; 1.0004 and 0.9982 over the 181 that take
+a tenth of a millisecond or more), 0 checksum mismatches, 14 operations at 3%
+or more apart (19 in the first run). The two `arr.map` operations are at the
+same milliseconds as before (`arr.map.ints` 41.8 to 40.4, `arr.map.objs`
+23.5 to 22.6), `ta.set.f64.from.i32.1m` reads +0.2% where the first run had
+-14.1%, and 24 operations moved by 3% or more between the two runs of the
+same pair. The conclusions above stand.
+
 **Open item found here: Number, String and Date wrappers.** `ToPrimitive`
 has three more cases guarded by the side-effect flags only: a Number, a
 String or a Date wrapper is unwrapped, or converted by the stock rule,
@@ -2199,6 +2221,148 @@ known to hold no special property, and that check turns back at a Proxy
 before this work. Not changed here: it is a different set of sites, with a
 cost of their own to measure, and it should be its own change with these
 probes as its tests.
+
+### C12. A SharedArrayBuffer takes the prototype of its constructor's realm
+
+**Found** in the triage of the full Test262 run (2 scenarios:
+`SharedArrayBuffer/proto-from-ctor-realm.js`) and classified there as open;
+fixed here as the next diagnosed item, the one with a failing test.
+
+**Required.** GetPrototypeFromConstructor (ECMA-262 `spec.html`, local copy):
+a new object's prototype is `newTarget.prototype` when that is an object, and
+otherwise the intrinsic default prototype *of the realm of the constructor*
+(GetFunctionRealm, which follows bound functions and proxies to their
+target). So `Reflect.construct(SharedArrayBuffer, [], C)`, with `C` a
+function of another realm whose `prototype` is `null`, gives an object whose
+prototype is that realm's `SharedArrayBuffer.prototype`.
+
+**What happened.** The realm fallback came into the engine with `7e50c538e`
+("b2 cross-realm 1/3: GetPrototypeFromConstructor realm fallback"):
+`JavascriptOperators::OrdinaryCreateFromConstructor` resolves the
+counterpart intrinsic through a table, and `ArrayBuffer`'s constructor, which
+reads `newTarget.prototype` before it allocates so that an allocation failure
+comes after any user code, was given the same fallback on its own path. The
+`SharedArrayBuffer` constructor has the same early lookup and was not given
+it: it used `newTarget.prototype` when that was an object, and otherwise left
+the buffer on the current realm's prototype. The table already held
+`SharedArrayBuffer.prototype`; nothing else was missing.
+
+Measured against V8 (`c12/sab-proto-from-ctor{-v8,-before,-after}.txt`, 16
+lines), 6 lines differed before the fix: a foreign newTarget whose
+`prototype` is `null`, `5` or `undefined`, a bound function of the other
+realm, a Proxy of a foreign function, and the growable form of the first.
+Everything else matched, before and after: an explicit prototype object of
+either realm, the other realm's `SharedArrayBuffer` as the newTarget, every
+same-realm shape, and the same shapes with `ArrayBuffer`.
+
+**Change.** `lib/Runtime/Library/SharedArrayBuffer.cpp`, after the
+allocation: the branch `ArrayBuffer`'s constructor has. When
+`newTarget.prototype` was not an object, the realm of the newTarget supplies
+the counterpart of this realm's `SharedArrayBuffer.prototype`. Thirteen
+lines. `new SharedArrayBuffer(n)` does not enter it, because its newTarget's
+prototype is an object.
+
+**Tests.** `test/es6/crossRealmSemantics.js`, the in-tree test of the realm
+fallback, checks a list of builtins, the typed-array and `ArrayBuffer` group
+and the bound and proxy shapes; `SharedArrayBuffer` was in none of the
+three. It now is: with the other builtins, through a cross-realm newTarget
+whose `prototype` is `null` and then with an explicit prototype object; in
+the `ArrayBuffer` group, fixed and growable, with `instanceof` through both
+realms and a same-realm newTarget that must keep this realm's prototype; and
+in the bound and proxy shapes. Three of its eight subtests fail on the build
+before the fix (`c12/crossRealmSemantics-test-before.txt`); it passes after,
+in the default configuration and with the full JIT forced. The file needs the
+unit-test framework, which Node does not have, so its expectations are V8's
+answers to the same shapes in the probe.
+
+**Mutation check** (`c12/mutations.txt`), one build per mutant:
+
+| Mutant | `crossRealmSemantics.js` | the Test262 file | the probe |
+|---|---|---|---|
+| no fallback: the build before the fix | 3 of 8 subtests fail | 2 of 2 scenarios fail | 6 of 16 lines differ |
+| the counterpart of `ArrayBuffer.prototype` instead | 3 of 8 fail | 2 of 2 fail | 7 of 16 differ |
+| `newTarget.prototype` as an object is ignored | 1 of 8 fails | passes | 4 of 16 differ |
+| the newTarget object's own context, not its target chain's | 1 of 8 fails | passes | 1 of 16 differs |
+| the fix as committed | passes | passes | 0 of 16 |
+
+Two mutants pass the Test262 file. Only the explicit-prototype check, which
+the first group of the file gives every builtin, catches the third, and only
+the proxy shape catches the fourth.
+
+**Found while listing the other private readers.** Five more constructors
+read `newTarget.prototype` themselves instead of going through
+`OrdinaryCreateFromConstructor`. Those of `FinalizationRegistry`, `WeakRef`
+and the `Intl` and `Temporal` objects ask the shared function for the realm.
+The abstract `Iterator` constructor has a fallback of its own that takes the
+realm from the newTarget *object*. A Proxy has the proxy's realm, not its
+target's, so `Reflect.construct(Iterator, [], new Proxy(foreignFunction, {}))`
+gives this realm's `Iterator.prototype` where V8 gives the other realm's
+(`c12/iterator-proto-realm{-v8,-c12}.txt`, 9 lines, 2 differ; no Test262
+test covers it, and the bound shape is right). It is one line, and its own
+change: C13.
+
+**Gates for C12** (logs `out/perf/gates-c12/`), on the tree built from the
+final sources, whose 17 code and data sections are those of the frozen build
+`out/perf-c12-build/jit/` (dylib `f1df07d9b50a3202...`), all seven in one
+run, at the first attempt:
+
+| Gate | Result |
+|---|---|
+| `zig build check` (`test`) | exit 0: regression `2160/0` (es6 248, es7 140, TTBasic 145) |
+| `zig build -Dprofile=debug-static check` | exit 0: regression `2212/0` (es6 253, es7 140, TTBasic 145) |
+| `zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress` | exit 0: full-JIT `977/0` on the all-suites selection, `check-native` PASS, feature suites `28/28`, `check-gcstress` PASS, metadata PASS, `check-wasm` `407/407`, `check-wasm-jit` `280/407` |
+| `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: `37/37`, `37/37`, `35/35`, `35/35` |
+| Full Test262, joined per scenario against `out/test262-c11-full` | `92,225 / 916 / 902 skipped` -> `92,222 / 919 / 902` of 93,141, on the frozen C12 build (its `summary.json` records the library's hash). Fail -> pass: the two scenarios of the Test262 file this fix is for, and two of the wall-clock flaky family. Pass -> fail: seven of that family (`Atomics/waitAsync/no-spurious-wakeup-*`), nine flips in it against a run taken while other jobs held the load average near 16. `ThrowTypeError/unique-per-realm-non-simple.js` is `CHANGED` as in every join. No other scenario differs |
+
+No file or entry was added, so the pins are those of C11 and every count is
+the one its gates gave. `crossRealmSemantics.js` ran in each of the three
+configurations of the build gates and with the full JIT forced. The gates
+and the Test262 run were still taken with the orphaned process of the C11
+section running (found and killed at 03:51, the minute the run ended); the
+receipts below were taken after it.
+
+**Performance.** Whole-suite interleaved A/B of the frozen C12 build against
+the frozen C11 build, twice (`ab-c12.txt`, `ab-c12-second.txt`: 190
+operations each, 0 checksum mismatches), and the smoke A/B (`smoke-c12.txt`:
+`8/8`, every reading within 3.2%); not a quiet machine (load averages in the
+files), and no engine process of this work running. The change adds a branch
+to the `SharedArrayBuffer` constructor that `new SharedArrayBuffer(n)` never
+takes, and nothing in the suite reaches it; nothing was expected to move.
+
+Over the 180 operations that take a tenth of a millisecond or more and are
+not `ta.rab.create`, the geometric mean is 1.0007 in both runs. Over all 190
+it is 1.0093 and 0.9827, and the difference between those numbers is the
+lesson of these receipts:
+
+- Nine operations take less than a tenth of a millisecond. In the first run
+  two of them, `obj.keys` and `ta.indexOf.u8.absent`, read 67% and 211%
+  apart and gave the run its +0.9 points; in the second they read 56% and
+  73% apart the other way.
+- `ta.rab.create` read 5.4 ms in one build and 1.7 ms in the other in the
+  second run, as it does from run to run on one build (C9's receipts).
+  Without it and the nine above, the two runs agree.
+- In the first run `map.get.str.hit` (+8.0%), `set.has.str.hit` (+8.2%) and
+  `map.get.str.miss` (+14.5%) read slower in the C12 build. Alone, with the
+  rest of their section of the suite's file and in its order, the three read
+  within 2.4% of each other, as either build reads against itself
+  (`c12/solo-mapset2.txt`), and in the second whole-suite run within 1.5%.
+- `re.exec.literal.global` reads +3.3% in both runs. Alone it is smaller
+  but there, +2.0% and +1.2%, with the same binary against itself at ±0.2%
+  (`c12/solo-regexp.txt`). It is placement, as the two `arr.map` operations
+  were between C10 and C11: 88 bytes of never-called code after
+  `SharedArrayBuffer::NewInstance` in the C11 sources put the code after it
+  at its C12 addresses and read +2.7% against C11 and -0.4% against C12,
+  with the Map and Set operations alike on all three (`c12/layout.txt`).
+
+Between the two runs of the same pair 17 of those 180 operations moved by 3%
+or more. Nothing is attributed to the change and nothing is debited to it.
+To carry forward: the C12 build reads about 2% slower than the C11 build on
+`re.exec.literal.global`, so the next build is compared against both; and
+the geometric mean over all operations is only as good as its least reliable
+members, so a receipt quotes the mean over the operations that take a tenth
+of a millisecond or more.
+
+
 
 ### Investigated, not fixed: `arguments.callee` for a non-simple parameter list in sloppy code
 
@@ -2720,17 +2884,22 @@ made within one session.)
 
 - **Heads.** C8: `9c7751d9b`. The regression tests for C3, C4 and C7:
   `bbc0c3c19`, which changes tests and notes only; its engine is `9c7751d9b`'s.
-  C9: `0a7e96742`. C10: `096b4efc8`. C11: the commit that adds it ("C11. A
-  Symbol wrapper is converted like any other object").
-- **Reference for the next comparison: the C11 build**, a frozen copy in
-  `out/perf-c11-build/jit/` (dylib `3848aa3b8764aba2...`), the build the C11 gates and
-  Test262 ran on. The C10 build it was measured against is
-  `out/perf-c10-build/jit/` (dylib `ddd155f6adb18991...`); the C9 build is
+  C9: `0a7e96742`. C10: `096b4efc8`. C11: `7dab05dad`. C12: the commit that
+  adds it ("C12. A SharedArrayBuffer takes the prototype of its constructor's
+  realm").
+- **Reference for the next comparison: the C12 build**, a frozen copy in
+  `out/perf-c12-build/jit/` (dylib `f1df07d9b50a3202...`), the build the C12
+  gates and Test262 ran on. The C11 build it was measured against is
+  `out/perf-c11-build/jit/` (dylib `3848aa3b8764aba2...`); the C10 build is
+  `out/perf-c10-build/jit/` (`ddd155f6adb18991...`); the C9 build is
   `out/perf-c9-build/jit/` (`90fbd4d19f4f3861...`); the round-4 reference
   `out/perf-round4-reference/jit/` (`bc0e28680b28e617...`) stays the "before"
-  of C9.
-- **Test262 "before" for the next comparison.** `out/test262-c11-full`:
-  `92,225 / 916 / 902 skipped` of 93,141, run on the frozen C11 build (its
+  of C9. The C12 build reads about 2% slower than the C11 build on
+  `re.exec.literal.global` and faster than the C10 build on the two `arr.map`
+  operations, by code placement both times: read the next comparison against
+  both neighbours.
+- **Test262 "before" for the next comparison.** `out/test262-c12-full`:
+  `92,222 / 919 / 902 skipped` of 93,141, on the frozen C12 build (its
   `summary.json` records the library's hash). Join with
   `python3 out/perf/t262diff.py <before> <output>`.
   `Atomics/waitAsync/no-spurious-wakeup-*` fails 8-18 of 202 from run to run;
@@ -2740,11 +2909,11 @@ made within one session.)
 - **Pins.** `test` `2160/0`; `debug` `2212/0`; `check-fulljit` `666/0` (default
   selection) and `977/0` (`--all-jit-suites`), variants `685/665/684`;
   `check-wasm` `407/407`; `check-wasm-jit` `280/407`; Linux
-  `RECORDED_BASELINE` `2996/2456`, unverified until CI.
+  `RECORDED_BASELINE` `2996/2456`, unverified until CI. Unchanged by C12,
+  which adds assertions to a file already registered.
 - **Still open, out of specification**, each diagnosed where it is recorded:
-  the items under "Classified in this pass, not fixed (open)" (the
-  two diagnosed in the verification pass are fixed, C9 and C10, and so is
-  C11, one of them that the owner asked about); the
+  the items under "Classified in this pass, not fixed (open)" (four of the
+  items listed there are fixed since: C9, C10, C11 and C12); the
   unimplemented-feature families of the triage table; and the
   test-host detach-helper limitation. Three cards for the owner, none a test
   failure today. (1) `JsCreateSymbol(NULL)` still makes a symbol whose
@@ -2826,6 +2995,23 @@ made within one session.)
     build in its `finally` block, not after it. One of mine crashed between
     the two, and for a few minutes the tree's build was the experiment's; the
     comparison of code sections with the frozen build showed it.
+  - When a commit teaches a shared helper a new rule and patches one caller's
+    private copy of the lookup, list the other private copies before calling
+    it done: `7e50c538e` patched `ArrayBuffer`'s early read of
+    `newTarget.prototype` and missed `SharedArrayBuffer`'s, and the in-tree
+    test of the realm fallback listed the builtins it checked without
+    `SharedArrayBuffer`. C12 is the missing half.
+  - Look for engines left running before a gate cycle or a receipt
+    (`pgrep -fl bin/ch`), and give every ad-hoc probe run a timeout, not only
+    the scripted ones. A probe run on a mutant lost its shell and kept one of
+    the machine's ten cores for three and a half hours, through two gate
+    cycles, a Test262 run and the C11 receipts. The interleaved A/B read the
+    same without it; the load averages in those receipts count it.
+  - Quote the geometric mean over the operations that take a tenth of a
+    millisecond or more, and say so. Nine shorter operations and
+    `ta.rab.create` moved the mean over all 190 by +0.9 and -1.7 points
+    between two runs of the same pair (C12's receipts), over a mean of 1.0007
+    on the other 180.
   - The sha256 of a dylib names a link, not a source tree. Linking the same
     object files again changes the `LC_UUID` and the code signature, so a
     rebuild of unchanged sources is a different file with the same 17 code and

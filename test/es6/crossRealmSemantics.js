@@ -23,9 +23,9 @@ var tests = [
         name: "GetPrototypeFromConstructor realm fallback: builtins via cross-realm newTarget",
         body() {
             function C() {}
-            var ctors = [WeakMap, WeakSet, Map, Set, Number, Boolean, Date, Promise];
+            var ctors = [WeakMap, WeakSet, Map, Set, Number, Boolean, Date, Promise, SharedArrayBuffer];
             ctors.forEach(function (ctor) {
-                var args = ctor === Promise ? [function () {}] : [];
+                var args = ctor === Promise ? [function () {}] : ctor === SharedArrayBuffer ? [8] : [];
                 var c = new other.Function();
                 c.prototype = null;
                 var o = Reflect.construct(ctor, args, c);
@@ -53,6 +53,21 @@ var tests = [
             assert.isTrue(Object.getPrototypeOf(e) === other.TypeError.prototype, "TypeError");
             var ae = Reflect.construct(AggregateError, [[], 'x'], c);
             assert.isTrue(Object.getPrototypeOf(ae) === other.AggregateError.prototype, "AggregateError");
+
+            // SharedArrayBuffer reads newTarget.prototype before it allocates and, like
+            // ArrayBuffer, falls back to the prototype of the newTarget's realm.
+            var sab = Reflect.construct(SharedArrayBuffer, [8], c);
+            assert.isTrue(Object.getPrototypeOf(sab) === other.SharedArrayBuffer.prototype, "SharedArrayBuffer");
+            var growable = Reflect.construct(SharedArrayBuffer, [8, { maxByteLength: 16 }], c);
+            assert.isTrue(Object.getPrototypeOf(growable) === other.SharedArrayBuffer.prototype, "growable SharedArrayBuffer");
+            assert.areEqual(8, sab.byteLength, "SharedArrayBuffer byteLength");
+            assert.areEqual(16, growable.maxByteLength, "growable SharedArrayBuffer maxByteLength");
+            assert.isTrue(sab instanceof other.SharedArrayBuffer, "instanceof through the other realm");
+            assert.isFalse(sab instanceof SharedArrayBuffer, "not an instance of this realm's SharedArrayBuffer");
+            function Here() {}
+            Here.prototype = null;
+            assert.isTrue(Object.getPrototypeOf(Reflect.construct(SharedArrayBuffer, [8], Here)) === SharedArrayBuffer.prototype,
+                "a newTarget of this realm keeps this realm's SharedArrayBuffer.prototype");
         }
     },
     {
@@ -70,6 +85,12 @@ var tests = [
             var p = new Proxy(c, {});
             var a = Reflect.construct(Array, [], p);
             assert.isTrue(Object.getPrototypeOf(a) === other.Array.prototype, "proxy newTarget realm");
+
+            // SharedArrayBuffer takes the realm of a bound or a proxied newTarget the same way.
+            assert.isTrue(Object.getPrototypeOf(Reflect.construct(SharedArrayBuffer, [8], bound)) === other.SharedArrayBuffer.prototype,
+                "bound newTarget realm: SharedArrayBuffer");
+            assert.isTrue(Object.getPrototypeOf(Reflect.construct(SharedArrayBuffer, [8], p)) === other.SharedArrayBuffer.prototype,
+                "proxy newTarget realm: SharedArrayBuffer");
         }
     },
     {

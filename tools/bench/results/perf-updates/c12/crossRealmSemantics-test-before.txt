@@ -1,0 +1,17 @@
+test/es6/crossRealmSemantics.js with the SharedArrayBuffer assertions, on the build before the fix (out/perf-c11-build/jit/ch, C11): default flags, then forced full JIT.
+Test threw exception: assert.isTrue failed at (crossRealmSemantics.js:60:13):
+  expected: true
+    actual: false
+   Message: SharedArrayBuffer
+FAILED
+*** Running test #3 (2): GetFunctionRealm follows bound and proxy target chains
+Test threw exception: assert.isTrue failed at (crossRealmSemantics.js:90:13):
+  expected: true
+    actual: false
+   Message: bound newTarget realm: SharedArrayBuffer
+FAILED
+Summary of tests: total executed: 8; passed: 5; failed: 3
+
+   Message: bound newTarget realm: SharedArrayBuffer
+FAILED
+Summary of tests: total executed: 8; passed: 5; failed: 3

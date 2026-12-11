@@ -1,0 +1,9 @@
+foreign newTarget, prototype false: proto is other's Iterator.prototype, instanceof other, instanceof here -> true,true,false
+foreign newTarget, prototype null -> true,true,false
+proxy of a foreign function with prototype false -> true,true,false
+bound other.Function (no prototype) -> true,true,false
+proxy of a bound other.Function -> true,true,false
+revoked proxy as newTarget -> throws TypeError
+foreign newTarget, prototype an object of this realm -> true
+same realm, newTarget with prototype null -> true,false,true
+same realm, subclass -> true,true

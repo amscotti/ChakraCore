@@ -1,0 +1,9 @@
+test/built-ins/SharedArrayBuffer/proto-from-ctor-realm.js, the Test262 file this fix is for, run alone (tools/test262/run.py with that pattern).
+the build before the fix (out/perf-c11-build/jit/ch, C11): out/perf/c12/t262-one-before
+  summary: 0 passed / 2 failed; 2 scenarios
+  default        FAIL Expected SameValue(«[object SharedArrayBuffer]», «[object SharedArrayBuffer]») to be true
+  strict mode    FAIL Expected SameValue(«[object SharedArrayBuffer]», «[object SharedArrayBuffer]») to be true
+the fixed tree, whose code sections are those of the frozen C12 build: out/perf/c12/t262-one
+  summary: 2 passed / 0 failed; 2 scenarios
+  default        pass
+  strict mode    pass

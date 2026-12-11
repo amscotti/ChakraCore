@@ -1,0 +1,6 @@
+C11 + 88 bytes of never-called code after NewInstance (build ok): the first 2,000 symbols from EntryGetterByteLength on: address minus the C12 build's, min 0, max 0
+   re.exec.literal.global: vs C11 +2.7, vs C12 -0.4
+   map.get.str.hit      vs C11 +0.6, vs C12 +0.6
+   set.has.str.hit      vs C11 +0.5, vs C12 +0.2
+   map.get.str.miss     vs C11 +1.1, vs C12 -0.2
+restored: build ok
