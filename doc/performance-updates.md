@@ -2975,8 +2975,7 @@ made within one session.)
 - **Heads.** C8: `9c7751d9b`. The regression tests for C3, C4 and C7:
   `bbc0c3c19`, which changes tests and notes only; its engine is `9c7751d9b`'s.
   C9: `0a7e96742`. C10: `096b4efc8`. C11: `7dab05dad`. C12: `e7a93f3a8`.
-  C13: the commit that adds it ("C13. The Iterator constructor takes the
-  realm of a proxied newTarget from its target").
+  C13: `fc9b88b46`.
 - **Reference for the next comparison: the C13 build**, a frozen copy in
   `out/perf-c13-build/jit/` (dylib `927d7db38141bdb2...`), the build the C13
   gates and Test262 ran on. The C12 build it was measured against is
