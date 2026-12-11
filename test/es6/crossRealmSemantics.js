@@ -23,7 +23,7 @@ var tests = [
         name: "GetPrototypeFromConstructor realm fallback: builtins via cross-realm newTarget",
         body() {
             function C() {}
-            var ctors = [WeakMap, WeakSet, Map, Set, Number, Boolean, Date, Promise, SharedArrayBuffer];
+            var ctors = [WeakMap, WeakSet, Map, Set, Number, Boolean, Date, Promise, SharedArrayBuffer, Iterator];
             ctors.forEach(function (ctor) {
                 var args = ctor === Promise ? [function () {}] : ctor === SharedArrayBuffer ? [8] : [];
                 var c = new other.Function();
@@ -68,6 +68,11 @@ var tests = [
             Here.prototype = null;
             assert.isTrue(Object.getPrototypeOf(Reflect.construct(SharedArrayBuffer, [8], Here)) === SharedArrayBuffer.prototype,
                 "a newTarget of this realm keeps this realm's SharedArrayBuffer.prototype");
+
+            // The abstract Iterator constructor has a fallback of its own.
+            assert.isTrue(Object.getPrototypeOf(Reflect.construct(Iterator, [], c)) === other.Iterator.prototype, "Iterator");
+            assert.isTrue(Object.getPrototypeOf(Reflect.construct(Iterator, [], Here)) === Iterator.prototype,
+                "a newTarget of this realm keeps this realm's Iterator.prototype");
         }
     },
     {
@@ -91,6 +96,12 @@ var tests = [
                 "bound newTarget realm: SharedArrayBuffer");
             assert.isTrue(Object.getPrototypeOf(Reflect.construct(SharedArrayBuffer, [8], p)) === other.SharedArrayBuffer.prototype,
                 "proxy newTarget realm: SharedArrayBuffer");
+
+            // ...and so does the Iterator constructor's: its realm is the target's, not the proxy's.
+            assert.isTrue(Object.getPrototypeOf(Reflect.construct(Iterator, [], bound)) === other.Iterator.prototype,
+                "bound newTarget realm: Iterator");
+            assert.isTrue(Object.getPrototypeOf(Reflect.construct(Iterator, [], p)) === other.Iterator.prototype,
+                "proxy newTarget realm: Iterator");
         }
     },
     {

@@ -472,3 +472,14 @@ by code placement. No four-suite receipt for C12 alone. C11's own micro A/B
 was taken a second time without an orphaned probe process that had used one
 core of the machine during the first: geometric mean 1.0015 over all 190
 (`ab-c11-retaken.txt`).
+
+C13 (`conformance,iterator: the Iterator constructor takes the realm of a
+proxied newTarget from its target`; frozen build with dylib
+`927d7db38141bdb2...`), a one-line conformance fix in a fallback no Test262
+test reaches.
+Whole-suite micro A/B of the frozen C13 build against
+the frozen C12 build: geometric mean 0.9994 over the 180 operations that
+take a tenth of a millisecond or more, 0.9969 over all 190; 0 checksum
+mismatches; smoke A/B `8/8`. Receipts `ab-c13.txt` and `smoke-c13.txt` in
+`tools/bench/results/perf-updates/`, not on a quiet machine. No function
+moved between the two libraries. No four-suite receipt for C13 alone.

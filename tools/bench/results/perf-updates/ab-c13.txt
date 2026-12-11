@@ -1,0 +1,210 @@
+Micro A/B receipts for C13 (the Iterator constructor takes a proxied newTarget's realm from its target).
+A = out/perf-c12-build/jit/ch (the C12 build, frozen); B = out/perf-c13-build/jit/ch (the C13 build, frozen).
+NOT a quiet machine: other jobs loaded the machine (load averages below). No engine process of this work was running.
+The geometric mean over all 190 operations is moved by the operations under a tenth of a millisecond and by ta.rab.create (C12's receipts); read the mean over the others.
+started: 2026-12-11 06:31:58
+load averages: 6.25 8.60 9.50
+f1df07d9b50a3202529c9dce417a3d589f80b0ede416e467713d3107b2a83eb4  out/perf-c12-build/jit/libChakraCore.dylib
+927d7db38141bdb239954032896abeea2ca22b8138782729e94e5179a61f900e  out/perf-c13-build/jit/libChakraCore.dylib
+command: python3 tools/bench/ab.py --a out/perf-c12-build/jit/ch --b out/perf-c13-build/jit/ch --reps 5 tools/bench/micro/*.js
+== 10_u8a_codecs.js
+   b64.decode.1m                A=     3.47 (+/- 0.04)  B=     3.48 (+/- 0.03)  B/A=1.003    +0.3%  cs=ok
+   b64.decode.64k               A=     2.72 (+/- 0.04)  B=     2.72 (+/- 0.02)  B/A=1.000    +0.0%  cs=ok
+   b64.decode.700b              A=     1.14 (+/- 0.00)  B=     1.17 (+/- 0.01)  B/A=1.023    +2.3%  cs=ok
+   b64.encode.1m                A=     2.70 (+/- 0.04)  B=     2.65 (+/- 0.05)  B/A=0.983    -1.7%  cs=ok
+   b64.encode.64k               A=     2.21 (+/- 0.01)  B=     2.19 (+/- 0.05)  B/A=0.994    -0.6%  cs=ok
+   hex.decode.1m                A=     2.48 (+/- 0.00)  B=     2.47 (+/- 0.00)  B/A=0.998    -0.2%  cs=ok
+   hex.encode.1m                A=     3.13 (+/- 0.05)  B=     3.18 (+/- 0.04)  B/A=1.016    +1.6%  cs=ok
+   b64.setFromBase64.1m         A=     1.84 (+/- 0.01)  B=     1.83 (+/- 0.01)  B/A=0.995    -0.5%  cs=ok
+   hex.setFromHex.1m            A=     1.35 (+/- 0.01)  B=     1.33 (+/- 0.00)  B/A=0.979    -2.1%  cs=ok
+== 20_number.js
+   num.tostr.smallInt           A=     7.41 (+/- 0.09)  B=     7.61 (+/- 0.04)  B/A=1.027    +2.7%  cs=ok
+   num.tostr.int31              A=    16.87 (+/- 0.06)  B=    16.93 (+/- 0.09)  B/A=1.003    +0.3%  cs=ok
+   num.tostr.typical            A=    42.91 (+/- 0.18)  B=    43.12 (+/- 0.14)  B/A=1.005    +0.5%  cs=ok
+   num.tostr.precise            A=    40.80 (+/- 0.03)  B=    40.65 (+/- 0.06)  B/A=0.996    -0.4%  cs=ok
+   num.tostr.tiny               A=    45.75 (+/- 0.10)  B=    45.74 (+/- 0.27)  B/A=1.000    -0.0%  cs=ok
+   num.tostr.huge               A=    46.98 (+/- 0.04)  B=    46.82 (+/- 0.09)  B/A=0.997    -0.3%  cs=ok
+   num.tostr.special            A=    16.10 (+/- 0.11)  B=    16.13 (+/- 0.04)  B/A=1.002    +0.2%  cs=ok
+   num.toFixed2                 A=    29.13 (+/- 0.01)  B=    29.37 (+/- 0.15)  B/A=1.008    +0.8%  cs=ok
+   num.toFixed6.int             A=    41.41 (+/- 0.10)  B=    41.50 (+/- 0.27)  B/A=1.002    +0.2%  cs=ok
+   num.toExp3                   A=    26.28 (+/- 0.09)  B=    26.19 (+/- 0.03)  B/A=0.997    -0.3%  cs=ok
+   num.toPrec10                 A=    34.99 (+/- 0.10)  B=    34.91 (+/- 0.03)  B/A=0.998    -0.2%  cs=ok
+   num.tostr.radix36            A=    14.04 (+/- 0.02)  B=    14.04 (+/- 0.04)  B/A=1.000    +0.0%  cs=ok
+   num.tostr.radix16            A=    25.17 (+/- 0.11)  B=    25.01 (+/- 0.06)  B/A=0.994    -0.6%  cs=ok
+   num.parse.typical            A=    14.87 (+/- 0.04)  B=    14.84 (+/- 0.04)  B/A=0.998    -0.2%  cs=ok
+   num.parse.tiny               A=    11.96 (+/- 0.02)  B=    11.99 (+/- 0.03)  B/A=1.003    +0.3%  cs=ok
+   num.parse.huge               A=    11.00 (+/- 0.03)  B=    11.06 (+/- 0.10)  B/A=1.005    +0.5%  cs=ok
+   num.parseInt31               A=     7.64 (+/- 0.07)  B=     7.57 (+/- 0.05)  B/A=0.990    -1.0%  cs=ok
+   num.parseFloat.typical       A=    14.11 (+/- 0.07)  B=    14.07 (+/- 0.02)  B/A=0.997    -0.3%  cs=ok
+== 30_json.js
+   json.parse.mixed             A=    57.31 (+/- 0.32)  B=    56.78 (+/- 0.47)  B/A=0.991    -0.9%  cs=ok
+   json.parse.nums              A=    29.08 (+/- 0.08)  B=    29.13 (+/- 0.16)  B/A=1.001    +0.1%  cs=ok
+   json.parse.strs              A=     1.85 (+/- 0.02)  B=     1.86 (+/- 0.01)  B/A=1.006    +0.6%  cs=ok
+   json.parse.deep              A=    14.47 (+/- 0.04)  B=    14.32 (+/- 0.04)  B/A=0.990    -1.0%  cs=ok
+   json.stringify.mixed         A=   196.97 (+/- 0.50)  B=   197.26 (+/- 0.38)  B/A=1.001    +0.1%  cs=ok
+   json.stringify.nums          A=   127.45 (+/- 0.32)  B=   126.88 (+/- 0.58)  B/A=0.996    -0.4%  cs=ok
+   json.stringify.strs          A=    17.46 (+/- 0.03)  B=    17.45 (+/- 0.09)  B/A=0.999    -0.1%  cs=ok
+   json.stringify.indent2.mixed A=   158.95 (+/- 0.95)  B=   160.66 (+/- 0.44)  B/A=1.011    +1.1%  cs=ok
+   json.parse.reviver.mixed     A=   295.29 (+/- 0.80)  B=   296.80 (+/- 1.22)  B/A=1.005    +0.5%  cs=ok
+== 40_string.js
+   str.indexOf.mid              A=    15.40 (+/- 0.18)  B=    15.51 (+/- 0.19)  B/A=1.007    +0.7%  cs=ok
+   str.indexOf.absent           A=    41.72 (+/- 0.05)  B=    41.68 (+/- 0.08)  B/A=0.999    -0.1%  cs=ok
+   str.indexOf.end              A=    17.38 (+/- 0.18)  B=    17.35 (+/- 0.48)  B/A=0.999    -0.1%  cs=ok
+   str.lastIndexOf.absent       A=     3.55 (+/- 0.00)  B=     3.55 (+/- 0.04)  B/A=0.999    -0.1%  cs=ok
+   str.includes                 A=    27.90 (+/- 0.25)  B=    28.37 (+/- 0.27)  B/A=1.017    +1.7%  cs=ok
+   str.split.words              A=   146.88 (+/- 0.09)  B=   146.40 (+/- 0.69)  B/A=0.997    -0.3%  cs=ok
+   str.split.regex              A=   133.08 (+/- 0.35)  B=   132.78 (+/- 0.45)  B/A=0.998    -0.2%  cs=ok
+   str.toLowerCase.ascii200k    A=     0.61 (+/- 0.00)  B=     0.62 (+/- 0.00)  B/A=1.021    +2.1%  cs=ok
+   str.toUpperCase.ascii200k    A=     0.61 (+/- 0.00)  B=     0.61 (+/- 0.00)  B/A=1.003    +0.3%  cs=ok
+   str.toLowerCase.u16          A=     0.51 (+/- 0.00)  B=     0.51 (+/- 0.00)  B/A=0.998    -0.2%  cs=ok
+   str.trim.long                A=     0.61 (+/- 0.00)  B=     0.61 (+/- 0.01)  B/A=1.000    +0.0%  cs=ok
+   str.substring.20k            A=     2.38 (+/- 0.01)  B=     2.37 (+/- 0.00)  B/A=0.997    -0.3%  cs=ok
+   str.concat.+=.200k           A=     4.81 (+/- 0.02)  B=     4.74 (+/- 0.00)  B/A=0.986    -1.4%  cs=ok
+   str.concat.join.200k         A=   144.61 (+/- 0.48)  B=   144.14 (+/- 0.23)  B/A=0.997    -0.3%  cs=ok
+   str.concat.pluschain         A=    34.65 (+/- 0.07)  B=    34.96 (+/- 0.50)  B/A=1.009    +0.9%  cs=ok
+   str.repeat.padStart          A=    12.68 (+/- 0.10)  B=    12.56 (+/- 0.04)  B/A=0.991    -0.9%  cs=ok
+   str.replace.fn               A=    55.44 (+/- 0.06)  B=    55.53 (+/- 0.12)  B/A=1.002    +0.2%  cs=ok
+   str.replace.str.global       A=    38.68 (+/- 0.13)  B=    38.59 (+/- 0.08)  B/A=0.998    -0.2%  cs=ok
+   str.match.words              A=    70.89 (+/- 0.25)  B=    71.56 (+/- 0.22)  B/A=1.010    +1.0%  cs=ok
+   str.charCodeAt.loop200k      A=   107.46 (+/- 0.39)  B=   107.30 (+/- 0.11)  B/A=0.999    -0.1%  cs=ok
+   str.charAt.loop200k          A=   122.05 (+/- 0.26)  B=   121.95 (+/- 0.20)  B/A=0.999    -0.1%  cs=ok
+   str.cmp.equal200k            A=     0.01 (+/- 0.00)  B=     0.01 (+/- 0.00)  B/A=1.000    +0.0%  cs=ok
+   str.startsWith.endsWith      A=     0.03 (+/- 0.00)  B=     0.03 (+/- 0.00)  B/A=1.000    +0.0%  cs=ok
+   str.slice.parts              A=     1.09 (+/- 0.02)  B=     1.09 (+/- 0.01)  B/A=0.997    -0.3%  cs=ok
+== 50_array.js
+   arr.indexOf.int.present      A=    12.78 (+/- 0.08)  B=    12.71 (+/- 0.02)  B/A=0.994    -0.6%  cs=ok
+   arr.indexOf.int.absent       A=    12.70 (+/- 0.01)  B=    12.75 (+/- 0.00)  B/A=1.004    +0.4%  cs=ok
+   arr.includes.int.absent      A=    12.75 (+/- 0.04)  B=    12.80 (+/- 0.03)  B/A=1.004    +0.4%  cs=ok
+   arr.indexOf.str.absent       A=    36.12 (+/- 0.31)  B=    37.29 (+/- 1.28)  B/A=1.032    +3.2%  cs=ok  <-- SLOWER
+   arr.indexOf.str.present      A=   171.12 (+/- 1.02)  B=   171.05 (+/- 0.47)  B/A=1.000    -0.0%  cs=ok
+   arr.lastIndexOf.int.absent   A=    64.95 (+/- 0.02)  B=    64.91 (+/- 0.14)  B/A=0.999    -0.1%  cs=ok
+   arr.join.ints                A=   219.77 (+/- 0.20)  B=   220.18 (+/- 0.51)  B/A=1.002    +0.2%  cs=ok
+   arr.join.strs                A=   104.95 (+/- 0.21)  B=   104.97 (+/- 0.06)  B/A=1.000    +0.0%  cs=ok
+   arr.join.mixed               A=   219.86 (+/- 0.22)  B=   221.59 (+/- 0.28)  B/A=1.008    +0.8%  cs=ok
+   arr.join.emptySep            A=   195.10 (+/- 0.25)  B=   195.70 (+/- 0.28)  B/A=1.003    +0.3%  cs=ok
+   arr.slice.full               A=     4.72 (+/- 0.08)  B=     4.71 (+/- 0.02)  B/A=0.996    -0.4%  cs=ok
+   arr.slice.half               A=     3.79 (+/- 0.04)  B=     3.76 (+/- 0.08)  B/A=0.990    -1.0%  cs=ok
+   arr.concat                   A=    27.67 (+/- 0.09)  B=    27.61 (+/- 0.08)  B/A=0.998    -0.2%  cs=ok
+   arr.map.ints                 A=    39.83 (+/- 0.07)  B=    39.64 (+/- 0.05)  B/A=0.995    -0.5%  cs=ok
+   arr.filter.ints              A=    34.02 (+/- 0.47)  B=    34.14 (+/- 0.24)  B/A=1.004    +0.4%  cs=ok
+   arr.forEach.ints             A=    15.60 (+/- 0.03)  B=    15.60 (+/- 0.01)  B/A=1.000    +0.0%  cs=ok
+   arr.reduce.ints              A=     9.38 (+/- 0.05)  B=     9.27 (+/- 0.07)  B/A=0.989    -1.1%  cs=ok
+   arr.map.objs                 A=    22.23 (+/- 0.03)  B=    22.21 (+/- 0.04)  B/A=0.999    -0.1%  cs=ok
+   arr.filter.objs              A=    24.15 (+/- 0.24)  B=    24.34 (+/- 0.12)  B/A=1.008    +0.8%  cs=ok
+   arr.find.objs                A=     4.89 (+/- 0.00)  B=     5.00 (+/- 0.01)  B/A=1.022    +2.2%  cs=ok
+   arr.some.objs                A=    46.58 (+/- 0.29)  B=    46.95 (+/- 0.82)  B/A=1.008    +0.8%  cs=ok
+   arr.push.pop.1e6             A=   271.42 (+/- 0.07)  B=   271.08 (+/- 0.20)  B/A=0.999    -0.1%  cs=ok
+   arr.shift.100k               A=   771.23 (+/- 0.72)  B=   772.03 (+/- 1.08)  B/A=1.001    +0.1%  cs=ok
+   arr.unshift.100k             A=   991.56 (+/-13.17)  B=   985.84 (+/- 6.80)  B/A=0.994    -0.6%  cs=ok
+   arr.sort.ints.default        A=   113.89 (+/- 0.68)  B=   114.18 (+/- 0.11)  B/A=1.003    +0.3%  cs=ok
+   arr.sort.ints.comparator     A=    71.60 (+/- 0.17)  B=    72.00 (+/- 0.42)  B/A=1.006    +0.6%  cs=ok
+   arr.sort.floats.comparator   A=    90.71 (+/- 0.39)  B=    91.09 (+/- 0.10)  B/A=1.004    +0.4%  cs=ok
+   arr.sort.strs.default        A=   107.12 (+/- 1.25)  B=   105.64 (+/- 0.67)  B/A=0.986    -1.4%  cs=ok
+   arr.sort.objs.key            A=    90.05 (+/- 2.92)  B=    85.62 (+/- 0.32)  B/A=0.951    -4.9%  cs=ok  <-- faster
+   arr.reverse.100k             A=    13.35 (+/- 0.98)  B=    13.19 (+/- 0.16)  B/A=0.988    -1.2%  cs=ok
+   arr.holey.forEach            A=    51.69 (+/- 0.28)  B=    51.02 (+/- 0.75)  B/A=0.987    -1.3%  cs=ok
+   arr.holey.indexOf            A=   193.37 (+/- 0.25)  B=   194.24 (+/- 0.92)  B/A=1.005    +0.5%  cs=ok
+   arr.from.array               A=   334.49 (+/- 2.10)  B=   333.56 (+/- 0.78)  B/A=0.997    -0.3%  cs=ok
+   arr.spread.copy              A=    18.25 (+/- 0.11)  B=    18.38 (+/- 0.11)  B/A=1.007    +0.7%  cs=ok
+   arr.forof.ints               A=     9.07 (+/- 0.06)  B=     9.17 (+/- 0.16)  B/A=1.012    +1.2%  cs=ok
+== 60_misc.js
+   ta.set.i32.1m                A=     5.04 (+/- 0.12)  B=     4.91 (+/- 0.16)  B/A=0.974    -2.6%  cs=ok
+   ta.copyWithin.i32.1m         A=    20.09 (+/- 0.12)  B=    20.60 (+/- 0.39)  B/A=1.026    +2.6%  cs=ok
+   ta.slice.i32.1m              A=    15.30 (+/- 0.82)  B=    15.34 (+/- 0.50)  B/A=1.002    +0.2%  cs=ok
+   ta.subarray                  A=     5.50 (+/- 0.19)  B=     5.55 (+/- 0.02)  B/A=1.008    +0.8%  cs=ok
+   ta.fill.i32.1m               A=     4.04 (+/- 0.02)  B=     4.04 (+/- 0.02)  B/A=1.000    +0.0%  cs=ok
+   ta.indexOf.i32.absent        A=     6.67 (+/- 0.01)  B=     6.72 (+/- 0.05)  B/A=1.007    +0.7%  cs=ok
+   ta.includes.i32.absent       A=     7.73 (+/- 0.02)  B=     7.73 (+/- 0.02)  B/A=0.999    -0.1%  cs=ok
+   ta.indexOf.u8.absent         A=     0.03 (+/- 0.01)  B=     0.01 (+/- 0.00)  B/A=0.441   -55.9%  cs=ok  <-- faster
+   ta.indexOf.i32.end           A=     6.67 (+/- 0.01)  B=     6.66 (+/- 0.01)  B/A=0.999    -0.1%  cs=ok
+   ta.includes.i32.end          A=     7.73 (+/- 0.02)  B=     7.73 (+/- 0.01)  B/A=1.000    +0.0%  cs=ok
+   ta.indexOf.i8.absent         A=     6.76 (+/- 0.05)  B=     6.66 (+/- 0.01)  B/A=0.985    -1.5%  cs=ok
+   ta.indexOf.u32.end           A=     7.37 (+/- 0.00)  B=     7.37 (+/- 0.00)  B/A=0.999    -0.1%  cs=ok
+   ta.indexOf.f64.end           A=     6.80 (+/- 0.05)  B=     6.81 (+/- 0.05)  B/A=1.001    +0.1%  cs=ok
+   ta.includes.f64.nan          A=    10.11 (+/- 0.08)  B=    10.05 (+/- 0.03)  B/A=0.994    -0.6%  cs=ok
+   ta.indexOf.f64.nan           A=     0.01 (+/- 0.00)  B=     0.01 (+/- 0.00)  B/A=1.000    +0.0%  cs=ok
+   ta.lastIndexOf.i32.absent    A=     7.47 (+/- 0.00)  B=     7.56 (+/- 0.08)  B/A=1.012    +1.2%  cs=ok
+   ta.lastIndexOf.f64.end       A=     0.01 (+/- 0.00)  B=     0.01 (+/- 0.00)  B/A=1.000    +0.0%  cs=ok
+   ta.indexOf.str.arg           A=  5109.06 (+/- 1.34)  B=  5109.71 (+/- 2.40)  B/A=1.000    +0.0%  cs=ok
+   ta.set.array.100k            A=    24.15 (+/- 0.19)  B=    23.99 (+/- 0.08)  B/A=0.993    -0.7%  cs=ok
+   ta.set.f64.from.i32.1m       A=     8.13 (+/- 0.05)  B=     8.29 (+/- 0.14)  B/A=1.019    +1.9%  cs=ok
+   ta.set.u8.from.i32.1m        A=     3.02 (+/- 0.02)  B=     3.11 (+/- 0.10)  B/A=1.030    +3.0%  cs=ok
+   ta.set.i32.from.u8.1m        A=     4.57 (+/- 0.03)  B=     4.56 (+/- 0.01)  B/A=0.996    -0.4%  cs=ok
+   ta.set.f32.from.f64.1m       A=    60.38 (+/- 0.05)  B=    60.26 (+/- 0.20)  B/A=0.998    -0.2%  cs=ok
+   ta.set.f64.from.f32.1m       A=    60.15 (+/- 0.11)  B=    59.87 (+/- 0.02)  B/A=0.995    -0.5%  cs=ok
+   ta.set.i32.from.f64.1m       A=    40.31 (+/- 0.14)  B=    40.32 (+/- 0.21)  B/A=1.000    +0.0%  cs=ok
+   ta.set.offset.10k            A=     2.47 (+/- 0.01)  B=     2.52 (+/- 0.03)  B/A=1.019    +1.9%  cs=ok
+   ta.sort.i32.100k             A=    49.48 (+/- 0.11)  B=    49.91 (+/- 0.11)  B/A=1.009    +0.9%  cs=ok
+   ta.sort.f64.100k             A=    56.03 (+/- 0.06)  B=    55.71 (+/- 0.05)  B/A=0.994    -0.6%  cs=ok
+   ta.join.u8.100k              A=    40.52 (+/- 0.13)  B=    40.76 (+/- 0.17)  B/A=1.006    +0.6%  cs=ok
+   ta.from.array.100k           A=   223.35 (+/- 0.26)  B=   224.00 (+/- 0.16)  B/A=1.003    +0.3%  cs=ok
+   ta.reduce.f64.1m             A=   148.34 (+/- 0.35)  B=   148.26 (+/- 0.15)  B/A=0.999    -0.1%  cs=ok
+   ta.map.i32.1m                A=    84.35 (+/- 0.36)  B=    84.00 (+/- 0.40)  B/A=0.996    -0.4%  cs=ok
+   ta.new.zero.1m               A=     3.07 (+/- 0.30)  B=     2.54 (+/- 0.04)  B/A=0.829   -17.1%  cs=ok  <-- faster
+   ta.rab.create                A=     7.87 (+/- 0.07)  B=     8.04 (+/- 0.11)  B/A=1.021    +2.1%  cs=ok
+   ta.ab.create4k               A=     2.25 (+/- 0.02)  B=     2.32 (+/- 0.06)  B/A=1.032    +3.2%  cs=ok  <-- SLOWER
+   map.set.new.50k              A=    18.27 (+/- 0.20)  B=    18.23 (+/- 0.09)  B/A=0.998    -0.2%  cs=ok
+   map.get.str.hit              A=   114.26 (+/- 0.56)  B=   114.34 (+/- 1.55)  B/A=1.001    +0.1%  cs=ok
+   map.get.str.miss             A=    51.62 (+/- 0.40)  B=    52.06 (+/- 1.07)  B/A=1.009    +0.9%  cs=ok
+   map.get.int.hit              A=    65.20 (+/- 0.34)  B=    64.70 (+/- 0.20)  B/A=0.992    -0.8%  cs=ok
+   map.has.int.hit              A=    60.45 (+/- 0.33)  B=    60.49 (+/- 0.29)  B/A=1.001    +0.1%  cs=ok
+   set.has.str.hit              A=   109.75 (+/- 1.44)  B=   108.06 (+/- 0.11)  B/A=0.985    -1.5%  cs=ok
+   set.has.str.miss             A=    49.30 (+/- 1.10)  B=    49.07 (+/- 0.27)  B/A=0.995    -0.5%  cs=ok
+   map.iter.forof               A=    18.55 (+/- 0.01)  B=    18.57 (+/- 0.01)  B/A=1.001    +0.1%  cs=ok
+   map.delete.readd             A=    60.77 (+/- 0.57)  B=    60.57 (+/- 0.78)  B/A=0.997    -0.3%  cs=ok
+   map.get.obj.hit              A=    12.60 (+/- 0.05)  B=    12.59 (+/- 0.06)  B/A=0.999    -0.1%  cs=ok
+   re.exec.literal.global       A=    47.57 (+/- 0.31)  B=    48.03 (+/- 0.62)  B/A=1.010    +1.0%  cs=ok
+   re.exec.word.global          A=    77.16 (+/- 0.25)  B=    77.18 (+/- 0.67)  B/A=1.000    +0.0%  cs=ok
+   re.exec.class.global         A=    59.69 (+/- 0.16)  B=    60.13 (+/- 0.23)  B/A=1.007    +0.7%  cs=ok
+   re.test.absent               A=     0.07 (+/- 0.00)  B=     0.07 (+/- 0.00)  B/A=1.029    +2.9%  cs=ok
+   re.test.prefix               A=     0.02 (+/- 0.00)  B=     0.02 (+/- 0.00)  B/A=0.944    -5.6%  cs=ok  <-- faster
+   re.match.words               A=    26.75 (+/- 0.20)  B=    26.59 (+/- 0.02)  B/A=0.994    -0.6%  cs=ok
+   re.replace.global            A=     8.72 (+/- 0.01)  B=     8.73 (+/- 0.00)  B/A=1.001    +0.1%  cs=ok
+   re.split                     A=    70.80 (+/- 0.65)  B=    70.87 (+/- 0.26)  B/A=1.001    +0.1%  cs=ok
+   re.search                    A=     0.06 (+/- 0.00)  B=     0.06 (+/- 0.00)  B/A=1.000    +0.0%  cs=ok
+   re.short.match               A=     0.54 (+/- 0.00)  B=     0.53 (+/- 0.00)  B/A=0.993    -0.7%  cs=ok
+   re.new.compile               A=     2.27 (+/- 0.01)  B=     2.26 (+/- 0.00)  B/A=0.997    -0.3%  cs=ok
+   re.exec.cached               A=     1.91 (+/- 0.01)  B=     1.87 (+/- 0.00)  B/A=0.979    -2.1%  cs=ok
+   obj.read.proto-chain         A=    37.38 (+/- 0.01)  B=    37.42 (+/- 0.03)  B/A=1.001    +0.1%  cs=ok
+   obj.read.mega.polymorphic    A=    37.51 (+/- 0.10)  B=    37.52 (+/- 0.05)  B/A=1.000    +0.0%  cs=ok
+   obj.method.call              A=    74.79 (+/- 0.23)  B=    74.82 (+/- 0.30)  B/A=1.000    +0.0%  cs=ok
+   obj.write.keyed              A=    65.90 (+/- 0.22)  B=    66.05 (+/- 0.04)  B/A=1.002    +0.2%  cs=ok
+   obj.keys                     A=     0.03 (+/- 0.01)  B=     0.04 (+/- 0.00)  B/A=1.423   +42.3%  cs=ok  <-- SLOWER
+   obj.hasOwn                   A=    11.65 (+/- 0.01)  B=    11.53 (+/- 0.02)  B/A=0.990    -1.0%  cs=ok
+   obj.create.empty             A=     0.55 (+/- 0.01)  B=     0.55 (+/- 0.01)  B/A=1.002    +0.2%  cs=ok
+   obj.literal.small            A=     0.10 (+/- 0.00)  B=     0.10 (+/- 0.00)  B/A=1.000    +0.0%  cs=ok
+   obj.json.roundtrip.small     A=     3.21 (+/- 0.05)  B=     3.23 (+/- 0.06)  B/A=1.007    +0.7%  cs=ok
+   obj.getownpropdesc           A=     0.88 (+/- 0.00)  B=     0.90 (+/- 0.00)  B/A=1.021    +2.1%  cs=ok
+   obj.assign                   A=     0.30 (+/- 0.00)  B=     0.29 (+/- 0.00)  B/A=0.987    -1.3%  cs=ok
+   obj.defineprop               A=    12.00 (+/- 0.09)  B=    11.83 (+/- 0.03)  B/A=0.986    -1.4%  cs=ok
+   fn.call.noargs.1e6           A=    12.65 (+/- 0.00)  B=    12.64 (+/- 0.00)  B/A=1.000    -0.0%  cs=ok
+   fn.call.3args.1e6            A=    22.87 (+/- 0.03)  B=    22.88 (+/- 0.04)  B/A=1.000    +0.0%  cs=ok
+   fn.apply.array.100k          A=    61.03 (+/- 0.14)  B=    60.95 (+/- 0.11)  B/A=0.999    -0.1%  cs=ok
+   fn.reflect.apply.100k        A=    64.52 (+/- 0.09)  B=    64.70 (+/- 0.39)  B/A=1.003    +0.3%  cs=ok
+   fn.bind.call.1e6             A=   160.56 (+/- 0.98)  B=   161.32 (+/- 0.23)  B/A=1.005    +0.5%  cs=ok
+   err.throw.catch.Error.100k   A=  4322.27 (+/-21.59)  B=  4313.57 (+/- 9.40)  B/A=0.998    -0.2%  cs=ok
+   err.throw.catch.plain.100k   A=  2662.53 (+/- 7.21)  B=  2665.25 (+/- 6.20)  B/A=1.001    +0.1%  cs=ok
+   err.new.Error.100k           A=   973.76 (+/- 9.76)  B=   975.61 (+/- 6.29)  B/A=1.002    +0.2%  cs=ok
+   err.new.Error.stack.10k      A=   118.51 (+/- 1.03)  B=   118.54 (+/- 0.95)  B/A=1.000    +0.0%  cs=ok
+   err.instanceof.100k          A=    21.16 (+/- 0.06)  B=    21.15 (+/- 0.10)  B/A=1.000    -0.0%  cs=ok
+   err.try.finally.ok.1e6       A=    48.77 (+/- 0.18)  B=    48.60 (+/- 0.07)  B/A=0.996    -0.4%  cs=ok
+   date.toString                A=     1.41 (+/- 0.03)  B=     1.39 (+/- 0.01)  B/A=0.987    -1.3%  cs=ok
+   date.getTime                 A=     0.33 (+/- 0.01)  B=     0.32 (+/- 0.00)  B/A=0.982    -1.8%  cs=ok
+   date.new.now                 A=     1.24 (+/- 0.00)  B=     1.24 (+/- 0.00)  B/A=1.002    +0.2%  cs=ok
+   date.iso.parse               A=     0.29 (+/- 0.00)  B=     0.29 (+/- 0.00)  B/A=1.003    +0.3%  cs=ok
+   promise.resolve.chain        A=     7.92 (+/- 0.01)  B=     8.01 (+/- 0.08)  B/A=1.012    +1.2%  cs=ok
+   closure.alloc.1e6            A=    24.46 (+/- 0.00)  B=    24.66 (+/- 0.09)  B/A=1.008    +0.8%  cs=ok
+   str.tag.template             A=     1.64 (+/- 0.02)  B=     1.64 (+/- 0.02)  B/A=1.000    +0.0%  cs=ok
+   typeof.mixed.1e6             A=   130.51 (+/- 0.13)  B=   130.82 (+/- 0.48)  B/A=1.002    +0.2%  cs=ok
+   tostring.mixed.100k          A=   116.08 (+/- 0.16)  B=   116.14 (+/- 0.43)  B/A=1.000    +0.0%  cs=ok
+   argspread.call.100k          A=    60.92 (+/- 0.13)  B=    61.10 (+/- 0.04)  B/A=1.003    +0.3%  cs=ok
+   eval.global.small            A=     0.94 (+/- 0.01)  B=     0.95 (+/- 0.01)  B/A=1.007    +0.7%  cs=ok
+   new.Function.small           A=     1.03 (+/- 0.02)  B=     1.01 (+/- 0.01)  B/A=0.982    -1.8%  cs=ok
+   ta.set.jsarray.only.100k     A=     8.08 (+/- 0.01)  B=     8.15 (+/- 0.06)  B/A=1.009    +0.9%  cs=ok
+   ta.from.jsarray.only.100k    A=   261.17 (+/- 0.43)  B=   260.80 (+/- 0.39)  B/A=0.999    -0.1%  cs=ok
+   arr.from.jsarray.only.100k   A=   677.30 (+/- 2.01)  B=   677.82 (+/- 1.19)  B/A=1.001    +0.1%  cs=ok
+== geomean B/A over 190 ops: 0.9969 (-0.3%)
+== checksum mismatches/failures: 0
+AB_EXIT=0
+finished: 2026-12-11 06:54:28
+load averages: 5.78 6.02 6.78

@@ -1,0 +1,23 @@
+check_perf_smoke A/B for C13. A = out/perf-c12-build/jit/ch (the C12 build, frozen), B = out/perf-c13-build/jit/ch (the C13 build, frozen).
+NOT a quiet machine: other jobs loaded the machine (load averages below). No engine process of this work was running.
+started: 2026-12-11 06:29:04
+load averages: 9.23 10.55 10.26
+check_perf_smoke: mode=ab iterations=9 warmup=1 max_regression=15% timeout=60s
+check_perf_smoke: A (A): /Users/ascotti/Documents/code/ChakraCore/out/perf-c12-build/jit/ch sha256:2015f80ba8faa6e3dd413563e46050568a0c0164049e032fcdf3e01163a64e46 flags=(none)
+check_perf_smoke: B (B): /Users/ascotti/Documents/code/ChakraCore/out/perf-c13-build/jit/ch sha256:2015f80ba8faa6e3dd413563e46050568a0c0164049e032fcdf3e01163a64e46 flags=(none)
+test                                 kind               A (A)              B (B)      B/A    delta    tol status
+------------------------------------------------------------------------------------------------------------------
+Kraken/stanford-crypto-ccm.js        time          60.0+/-1.0         60.0+/-1.0   1.000x    +0.0%  15.0% PASS
+Kraken/stanford-crypto-aes.js        time          78.0+/-0.0         79.0+/-1.0   1.013x    +1.3%  15.0% PASS
+Kraken/audio-fft.js                  time          83.0+/-1.0         83.0+/-0.0   1.000x    +0.0%  15.0% PASS
+Octane/crypto.js                     score     34745.0+/-78.0     34763.0+/-85.0   1.001x    +0.1%  15.0% PASS
+Octane/richards.js                   score     24549.0+/-28.0     24563.0+/-14.0   1.001x    +0.1%  15.0% PASS
+Octane/splay.js                      score    34142.0+/-243.0    34406.0+/-557.0   1.008x    +0.8%  15.0% PASS
+Micro/postfix-incr.js                time          51.0+/-0.0         51.0+/-0.0   1.000x    +0.0%  15.0% PASS
+Micro/prefix-incr.js                 time          51.0+/-0.0         52.0+/-0.0   1.020x    +2.0%  15.0% PASS
+------------------------------------------------------------------------------------------------------------------
+check_perf_smoke: micro j++/++j ratio: A=1.00x B=0.98x
+check_perf_smoke: PASS (8/8 tests within threshold)
+SMOKE_EXIT=0
+finished: 2026-12-11 06:31:58
+load averages: 6.25 8.60 9.50

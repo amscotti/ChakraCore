@@ -1537,6 +1537,7 @@ nothing in them guards any of C1-C7; five files differ.
 | C9 typed array in a prototype chain (fixed after this table was first written) | `typedarray/set-through-prototype-chain.js` (added); before it, the two Test262 files above and nothing in the tree | 74 cases: every store path, detached and shrunk buffers, proxies, primitive receivers, same-receiver, cached-property keys |
 | C11 a Symbol wrapper converted like any other object (fixed after this table was first written) | `es6/symbol-wrapper-conversion.js` and `es6/symbol-wrapper-unflagged.js` (both added); before them, the two Test262 scenarios and nothing in the tree | 69 and 25 checks: the default configuration (every conversion of a wrapper throws), a wrapper whose prototype chain supplies the methods through an object, through a Proxy, or after the prototype's methods were deleted; the Test262 steps with fetch and call counts; JIT-warmed callers |
 | C12 a SharedArrayBuffer takes the prototype of its constructor's realm (fixed after this table was first written) | `es6/crossRealmSemantics.js` (extended: `SharedArrayBuffer` in its three realm-fallback groups; before it, the two Test262 scenarios and nothing in the tree) | a foreign newTarget whose `prototype` is `null`, and then an explicit prototype object; fixed and growable, with `instanceof` through both realms; a same-realm newTarget; a bound and a proxied newTarget; three mutants each caught, two only by this file |
+| C13 the Iterator constructor takes a proxied newTarget's realm from its target (fixed after this table was first written) | `es6/crossRealmSemantics.js` (extended again: `Iterator` in its three realm-fallback groups); before it, nothing in the tree and no Test262 test | the fallback with a foreign newTarget whose `prototype` is `null` and with an explicit prototype; a same-realm newTarget; bound and proxied newTargets; two mutants each caught |
 | C10 `Symbol().description` (fixed after this table was first written) | `es6/symbol-description.js` (added), `es7/symboldescription.js` (two assertions corrected), `TTBasic/symbol.js` and its record and replay baselines (extended); before it, the one es7 test asserting the wrong value and the five Test262 scenarios | 77 cases: `Symbol()`, `Symbol(undefined)`, `Symbol("")`, wrappers, the getter, well-known and registered symbols, another script context as a value and as a property name, a JIT-compiled caller; and the time-travel record and replay | 74 cases: every store path, detached and shrunk buffers, proxies, primitive receivers, same-receiver, cached-property keys |
 
 (My first reading of the commits said C3 had no test: its assertion travelled
@@ -2299,7 +2300,7 @@ target's, so `Reflect.construct(Iterator, [], new Proxy(foreignFunction, {}))`
 gives this realm's `Iterator.prototype` where V8 gives the other realm's
 (`c12/iterator-proto-realm{-v8,-c12}.txt`, 9 lines, 2 differ; no Test262
 test covers it, and the bound shape is right). It is one line, and its own
-change: C13.
+change: C13, below.)
 
 **Gates for C12** (logs `out/perf/gates-c12/`), on the tree built from the
 final sources, whose 17 code and data sections are those of the frozen build
@@ -2361,6 +2362,95 @@ To carry forward: the C12 build reads about 2% slower than the C11 build on
 the geometric mean over all operations is only as good as its least reliable
 members, so a receipt quotes the mean over the operations that take a tenth
 of a millisecond or more.
+
+
+
+### C13. The Iterator constructor takes the realm of a proxied newTarget from its target
+
+**Found** while listing, for C12, the other constructors that read
+`newTarget.prototype` themselves. No Test262 test reaches the shape; the
+probe is the evidence.
+
+**Required.** As for C12: when `newTarget.prototype` is not an object, the
+abstract `Iterator` constructor gives an object on the `Iterator.prototype` of
+the realm GetFunctionRealm finds for the newTarget, which is the target's
+realm for a Proxy and for a bound function.
+
+**What happened.** `JavascriptIterator::NewInstance` has a realm fallback of
+its own, and it took the realm from the newTarget *object*. That is right
+for an ordinary function and for a bound function made in its target's realm,
+and wrong for a Proxy, which has the realm it was created in, and for a bound
+function made through this realm's `bind`. So
+`Reflect.construct(Iterator, [], new Proxy(foreignFunction, {}))` gave this
+realm's `Iterator.prototype`. Three of the probe's ten lines differed from V8
+(`c13/iterator-proto-realm{-v8,-before}.txt`): a Proxy of a foreign function,
+a Proxy of a bound one, and a bound function made with this realm's `bind`.
+
+**Change.** One line in `lib/Runtime/Library/JavascriptIterator.cpp`: the
+realm comes from `JavascriptOperators::GetFunctionRealm`, the shared helper
+that follows proxies and bound functions to their target, as every other
+realm fallback does. The library's 17 code and data sections are the same
+size as the C12 build's.
+
+**Tests.** `test/es6/crossRealmSemantics.js` once more: `Iterator` joins the
+builtins of the first group (a foreign newTarget whose `prototype` is `null`,
+then an explicit prototype object), the second (the fallback, and a
+same-realm newTarget that must keep this realm's `Iterator.prototype`), and
+the bound and proxy shapes of the third. On the build before the fix one of
+its eight subtests fails, on the proxy shape; the other new assertions hold
+before and after and are there for the mutants. It passes after, in the
+default configuration and with the full JIT forced. The expectations are
+V8's answers to the same shapes in the probe.
+
+**Mutation check** (`c13/mutations.txt`), one build per mutant:
+
+| Mutant | `crossRealmSemantics.js` | the probe |
+|---|---|---|
+| the realm from the newTarget object itself: the build before the fix | 1 of 8 subtests fail | 3 of 10 lines differ |
+| the fallback dropped | 3 of 8 fail | 6 of 10 differ |
+| the other realm's `AsyncIteratorPrototype` instead | 3 of 8 fail | 6 of 10 differ |
+| the fix as committed | passes | 0 of 10 |
+
+**Gates for C13** (logs `out/perf/gates-c13/`), on the tree built from the
+final sources, whose 17 code and data sections are those of the frozen build
+`out/perf-c13-build/jit/` (dylib `927d7db38141bdb2...`), all seven in one
+run, at the first attempt:
+
+| Gate | Result |
+|---|---|
+| `zig build check` (`test`) | exit 0: regression `2160/0` (es6 248, es7 140, TTBasic 145) |
+| `zig build -Dprofile=debug-static check` | exit 0: regression `2212/0` (es6 253, es7 140, TTBasic 145) |
+| `zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress` | exit 0: full-JIT `977/0` on the all-suites selection, `check-native` PASS, feature suites `28/28`, `check-gcstress` PASS, metadata PASS, `check-wasm` `407/407`, `check-wasm-jit` `280/407` |
+| `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: `37/37`, `37/37`, `35/35`, `35/35` |
+| Full Test262, joined per scenario against `out/test262-c12-full` | `92,222 / 919 / 902 skipped` -> `92,226 / 915 / 902` of 93,141, on the frozen C13 build (its `summary.json` records the library's hash). The fix has no scenario of its own and none changed: the eight flips are all in the wall-clock flaky family, six one way and two the other (`Atomics/waitAsync/no-spurious-wakeup-*`). `ThrowTypeError/unique-per-realm-non-simple.js` is `CHANGED` as in every join. No other scenario differs |
+
+No file or entry was added, so the pins are those of C11. After the gates the
+mutation check was run again with the ten-line probe; the source was restored
+byte for byte and the tree's build has the frozen build's code sections again.
+
+**Performance.** Whole-suite interleaved A/B of the frozen C13 build against
+the frozen C12 build (`ab-c13.txt`: 190 operations, 0 checksum mismatches)
+and the smoke A/B (`smoke-c13.txt`: `8/8`, every reading within 2.0%); not a
+quiet machine (load averages in the files), no engine process of this work
+running. The change replaces one call inside
+`JavascriptIterator::NewInstance`, on a path no operation of the suite takes.
+
+Over the 180 operations that take a tenth of a millisecond or more and are
+not `ta.rab.create`, the geometric mean is 0.9994, the median difference
+0.40% and its 90th percentile 1.8%; over all 190 it is 0.9969, the difference
+being the operations under a tenth of a millisecond and `ta.rab.create`
+again. Five of the 180 read 3% or more apart. Alone (`c13/solo-moved.txt`),
+four of them read within 1.1% of each other, as either build reads against
+itself: `arr.sort.objs.key` -4.9% in the suite and +1.0% and -0.1% alone;
+`arr.indexOf.str.absent` +3.2% and -0.7% twice; `ta.ab.create4k` +3.2% and
++0.8%, -1.1%; `ta.set.u8.from.i32.1m` +3.0% and +0.5%, +0.1%. The fifth,
+`ta.new.zero.1m`, is the operation that reads bimodally on one build (C11's
+receipts): -17.1% in the suite, +9.7% and +5.6% alone, -5.2% against itself.
+
+No function moved: between the two libraries all 33,477 symbols are at the
+same address (`nm -n`), so the placement effects of the earlier sections
+cannot appear here. Nothing is attributed to the change and nothing is
+debited to it.
 
 
 
@@ -2884,22 +2974,25 @@ made within one session.)
 
 - **Heads.** C8: `9c7751d9b`. The regression tests for C3, C4 and C7:
   `bbc0c3c19`, which changes tests and notes only; its engine is `9c7751d9b`'s.
-  C9: `0a7e96742`. C10: `096b4efc8`. C11: `7dab05dad`. C12: the commit that
-  adds it ("C12. A SharedArrayBuffer takes the prototype of its constructor's
-  realm").
-- **Reference for the next comparison: the C12 build**, a frozen copy in
-  `out/perf-c12-build/jit/` (dylib `f1df07d9b50a3202...`), the build the C12
-  gates and Test262 ran on. The C11 build it was measured against is
-  `out/perf-c11-build/jit/` (dylib `3848aa3b8764aba2...`); the C10 build is
+  C9: `0a7e96742`. C10: `096b4efc8`. C11: `7dab05dad`. C12: `e7a93f3a8`.
+  C13: the commit that adds it ("C13. The Iterator constructor takes the
+  realm of a proxied newTarget from its target").
+- **Reference for the next comparison: the C13 build**, a frozen copy in
+  `out/perf-c13-build/jit/` (dylib `927d7db38141bdb2...`), the build the C13
+  gates and Test262 ran on. The C12 build it was measured against is
+  `out/perf-c12-build/jit/` (dylib `f1df07d9b50a3202...`), the C11 build
+  `out/perf-c11-build/jit/` (`3848aa3b8764aba2...`); the C10 build is
   `out/perf-c10-build/jit/` (`ddd155f6adb18991...`); the C9 build is
   `out/perf-c9-build/jit/` (`90fbd4d19f4f3861...`); the round-4 reference
   `out/perf-round4-reference/jit/` (`bc0e28680b28e617...`) stays the "before"
-  of C9. The C12 build reads about 2% slower than the C11 build on
-  `re.exec.literal.global` and faster than the C10 build on the two `arr.map`
-  operations, by code placement both times: read the next comparison against
-  both neighbours.
-- **Test262 "before" for the next comparison.** `out/test262-c12-full`:
-  `92,222 / 919 / 902 skipped` of 93,141, on the frozen C12 build (its
+  of C9. Placement moved the two `arr.map` operations between the
+  C10 and the C11 build and `re.exec.literal.global` between C11 and C12
+  (C11's and C12's sections). The C13 build has every function at the
+  address it has in the C12 build. When one of those three reads differently
+  in the next comparison, measure it alone before writing it down:
+  `c11/solo-moved-c11.js` and `c12/solo-regexp.js` are the files.
+- **Test262 "before" for the next comparison.** `out/test262-c13-full`:
+  `92,226 / 915 / 902 skipped` of 93,141, on the frozen C13 build (its
   `summary.json` records the library's hash). Join with
   `python3 out/perf/t262diff.py <before> <output>`.
   `Atomics/waitAsync/no-spurious-wakeup-*` fails 8-18 of 202 from run to run;
@@ -2909,11 +3002,12 @@ made within one session.)
 - **Pins.** `test` `2160/0`; `debug` `2212/0`; `check-fulljit` `666/0` (default
   selection) and `977/0` (`--all-jit-suites`), variants `685/665/684`;
   `check-wasm` `407/407`; `check-wasm-jit` `280/407`; Linux
-  `RECORDED_BASELINE` `2996/2456`, unverified until CI. Unchanged by C12,
-  which adds assertions to a file already registered.
+  `RECORDED_BASELINE` `2996/2456`, unverified until CI. Unchanged by C12 and
+  C13, which add assertions to a file already registered.
 - **Still open, out of specification**, each diagnosed where it is recorded:
   the items under "Classified in this pass, not fixed (open)" (four of the
-  items listed there are fixed since: C9, C10, C11 and C12); the
+  items listed there are fixed since: C9, C10, C11 and C12; C13 was found
+  with C12); the
   unimplemented-feature families of the triage table; and the
   test-host detach-helper limitation. Three cards for the owner, none a test
   failure today. (1) `JsCreateSymbol(NULL)` still makes a symbol whose

@@ -1,0 +1,12 @@
+test/es6/crossRealmSemantics.js with the Iterator assertions, on the build before the fix (out/perf-c12-build/jit/ch, C12): default flags, then forced full JIT.
+*** Running test #3 (2): GetFunctionRealm follows bound and proxy target chains
+Test threw exception: assert.isTrue failed at (crossRealmSemantics.js:103:13):
+  expected: true
+    actual: false
+   Message: proxy newTarget realm: Iterator
+FAILED
+Summary of tests: total executed: 8; passed: 7; failed: 1
+
+   Message: proxy newTarget realm: Iterator
+FAILED
+Summary of tests: total executed: 8; passed: 7; failed: 1

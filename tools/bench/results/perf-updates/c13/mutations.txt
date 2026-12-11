@@ -1,0 +1,8 @@
+M1 the realm taken from the newTarget object itself, which is what the code did before the fix (the frozen C12 build with the new test): test fails 1 of 8 | probe 3 of 10 lines differ from V8
+M2 the fallback is dropped: a newTarget whose prototype is not an object keeps this realm's Iterator.prototype (build ok)
+    test fails 3 of 8 | probe 6 of 10 lines differ from V8
+M3 the fallback resolves the other realm's AsyncIteratorPrototype instead of its IteratorPrototype (build ok)
+    test fails 3 of 8 | probe 6 of 10 lines differ from V8
+the fix: build ok
+    test pass | probe 0 of 10 lines differ from V8
+restored: build ok

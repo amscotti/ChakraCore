@@ -365,7 +365,8 @@ namespace
         }
         else
         {
-            ScriptContext* newTargetContext = newTargetObject->GetScriptContext();
+            // 7.3.24 GetFunctionRealm: a Proxy or a bound function has its target's realm, not its own.
+            ScriptContext* newTargetContext = JavascriptOperators::GetFunctionRealm(newTargetObject, scriptContext);
             if (newTargetContext != nullptr && newTargetContext != scriptContext)
             {
                 DynamicObject* realmProto = newTargetContext->GetLibrary()->GetIteratorPrototype();

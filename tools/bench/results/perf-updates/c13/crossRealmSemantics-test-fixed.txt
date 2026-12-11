@@ -1,0 +1,4 @@
+the same file on the fixed build (out/perf-c13-build/jit/ch, C13): default flags, then forced full JIT.
+pass
+
+pass
