@@ -441,3 +441,17 @@ the frozen C10 build against the frozen C9 build: geometric mean 1.0002 over
 190 operations, 0 checksum mismatches; smoke A/B `8/8`. Receipts `ab-c10.txt`
 and `smoke-c10.txt` in `tools/bench/results/perf-updates/`, taken in the same
 loaded-machine conditions as C9. No four-suite receipt for C10 alone.
+
+C11 (`conformance,symbol: a Symbol wrapper is converted like any other
+object`; frozen build with dylib `3848aa3b8764aba2...`), a conformance fix
+that deletes two shortcuts for Symbol wrappers. Whole-suite micro A/B of the
+frozen C11 build against the frozen C10 build: geometric mean 0.9992 over 190
+operations, 0 checksum mismatches; smoke A/B `8/8`. Receipts `ab-c11.txt` and
+`smoke-c11.txt` in `tools/bench/results/perf-updates/`, taken in the same
+loaded-machine conditions as C9 and C10. An erratum to C10's row above, found
+by isolating two operations: `arr.map.ints` and `arr.map.objs` are 4.7% and
+2.3% slower in the C10 build than in the round-4 reference (stable), and back
+at the reference's speed in C11. Both are code placement, shown in the C11
+section of the log: 204 bytes of never-called code after
+`JavascriptConversion.cpp` in the C11 sources bring the C10 readings back.
+No four-suite receipt for C11 alone.

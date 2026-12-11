@@ -1,0 +1,27 @@
+solo-rest.js: the four operations that read 5% or more apart in ab-c11.txt and are not in solo-moved-c11.js,
+alone in one file (their definitions and declarations cut from tools/bench/micro/60_misc.js); ab.py --reps 11.
+A = the first-named binary. Each line: ms per operation, A and B, B/A.
+== C10 against C11
+ ta.slice.i32.1m A= 16.01 B= 16.23 B/A=1.014 +1.4% cs=ok
+ ta.indexOf.u8.absent A= 0.01 B= 0.02 B/A=1.067 +6.7% cs=ok <-- SLOWER
+ ta.new.zero.1m A= 13.64 B= 13.50 B/A=0.989 -1.1% cs=ok
+ obj.keys A= 0.02 B= 0.02 B/A=1.000 +0.0% cs=ok
+== checksum mismatches/failures: 0
+== C10 against itself
+ ta.slice.i32.1m A= 16.04 B= 16.06 B/A=1.001 +0.1% cs=ok
+ ta.indexOf.u8.absent A= 0.03 B= 0.01 B/A=0.556 -44.4% cs=ok <-- faster
+ ta.new.zero.1m A= 13.49 B= 5.71 B/A=0.423 -57.7% cs=ok <-- faster
+ obj.keys A= 0.02 B= 0.02 B/A=1.050 +5.0% cs=ok <-- SLOWER
+== checksum mismatches/failures: 0
+== C9 against C10
+ ta.slice.i32.1m A= 16.16 B= 15.91 B/A=0.984 -1.6% cs=ok
+ ta.indexOf.u8.absent A= 0.01 B= 0.01 B/A=1.000 +0.0% cs=ok
+ ta.new.zero.1m A= 5.66 B= 13.62 B/A=2.405 +140.5% cs=ok <-- SLOWER
+ obj.keys A= 0.02 B= 0.02 B/A=1.000 +0.0% cs=ok
+== checksum mismatches/failures: 0
+== C9 against C11
+ ta.slice.i32.1m A= 16.14 B= 15.94 B/A=0.988 -1.2% cs=ok
+ ta.indexOf.u8.absent A= 0.02 B= 0.01 B/A=0.882 -11.8% cs=ok <-- faster
+ ta.new.zero.1m A= 12.77 B= 13.85 B/A=1.084 +8.4% cs=ok <-- SLOWER
+ obj.keys A= 0.02 B= 0.02 B/A=1.053 +5.3% cs=ok <-- SLOWER
+== checksum mismatches/failures: 0

@@ -1,0 +1,16 @@
+A1 deleted: o[wrapper] key name -> ["Symbol(d)"]
+A2 deleted: o[wrapper] symbols -> 0
+A3 deleted: `${wrapper}` -> "Symbol(d)"
+A4 deleted: wrapper == 123 (valueOf is stock) -> false
+A5 deleted: Reflect.apply with wrapper as this arg? n/a; wrapper + '' -> throws TypeError
+A6 deleted: [] + [wrapper] -> "Symbol(d)"
+B1 own proto literal: `${wrapper}` -> "Symbol(d)"
+B2 own proto literal: String(wrapper) -> "Symbol(d)"
+B3 own proto literal, no methods: `${wrapper}` (TypeError expected) -> "Symbol(d)"
+B4 own proto literal, no methods: wrapper * 1 -> null
+B5 own proto Object.prototype: `${wrapper}` (TypeError expected: no toString) -> "Symbol(d)"
+C1 Number, own proto literal: `${wrapper}` -> "s"
+C2 Number, own proto no methods: `${wrapper}` (TypeError expected) -> "[object Number]"
+C3 Number, own proto no methods: wrapper * 1 -> null
+D1 Date, own proto literal: `${wrapper}` -> "s"
+D2 Date, own proto no methods: date * 1 -> null

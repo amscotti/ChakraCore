@@ -1,0 +1,33 @@
+Symbol: `${w}` -> s
+Symbol: String(w) -> s
+Symbol: w * 1 -> 42
+Symbol: w == 42 -> true
+Symbol: [w].join('') -> s
+Symbol: with @@toPrimitive on the proxy: `${w}` and w * 1 -> p:string,NaN
+Number: `${w}` -> s
+Number: String(w) -> s
+Number: w * 1 -> 42
+Number: w == 42 -> true
+Number: [w].join('') -> s
+Number: with @@toPrimitive on the proxy: `${w}` and w * 1 -> p:string,NaN
+String: `${w}` -> s
+String: String(w) -> s
+String: w * 1 -> 42
+String: w == 42 -> true
+String: [w].join('') -> s
+String: with @@toPrimitive on the proxy: `${w}` and w * 1 -> p:string,NaN
+Boolean: `${w}` -> s
+Boolean: String(w) -> s
+Boolean: w * 1 -> 42
+Boolean: w == 42 -> true
+Boolean: [w].join('') -> s
+Boolean: with @@toPrimitive on the proxy: `${w}` and w * 1 -> p:string,NaN
+BigInt: `${w}` -> s
+BigInt: String(w) -> s
+BigInt: w * 1 -> 42
+BigInt: w == 42 -> true
+BigInt: [w].join('') -> s
+BigInt: with @@toPrimitive on the proxy: `${w}` and w * 1 -> p:string,NaN
+Date: `${w}` with proxy methods -> s
+Date: w * 1 with proxy methods -> 42
+Date: with @@toPrimitive on the proxy: `${w}` and w * 1 -> p:string,NaN

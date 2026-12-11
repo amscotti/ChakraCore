@@ -1,0 +1,3 @@
+C11 + counter x1 (build ok)    f64.from.i32: vs C10 +0.5, vs C11 -1.7 | arr.map.ints: vs C10 -5.2, vs C11 +0.1 | arr.map.objs: vs C10 -1.7, vs C11 -0.4 | arr.forEach.ints: vs C10 +1.6, vs C11 +0.0
+C11 + counter x16 (build ok)   f64.from.i32: vs C10 -3.3, vs C11 -3.1 | arr.map.ints: vs C10 -4.1, vs C11 -0.1 | arr.map.objs: vs C10 +3.0, vs C11 +4.8 | arr.forEach.ints: vs C10 +1.6, vs C11 -1.6
+restored: build ok

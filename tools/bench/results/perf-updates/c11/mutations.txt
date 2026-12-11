@@ -1,0 +1,12 @@
+M1 ToString: the case restored as it was: build ok (21 s)
+    conversion test | unflagged test: fails 26 of 69 | fails 10 of 25
+    probe lines differing from V8: stock-wrapper 7 of 21, proxy-prototype 3 of 8
+M2 ToString: the shortcut guarded by the side-effect flags, else the generic path: build ok (18 s)
+    conversion test | unflagged test: pass | fails 10 of 25
+    probe lines differing from V8: stock-wrapper 7 of 21, proxy-prototype 3 of 8
+M4 ToPrimitive: the unwrap guarded by the side-effect flags, restored: build ok (15 s)
+    conversion test | unflagged test: pass | fails 12 of 25
+    probe lines differing from V8: stock-wrapper 0 of 21, proxy-prototype 8 of 8
+restored: build ok
+the fix as gated: conversion test | unflagged test: pass | pass | probe lines differing from V8: stock-wrapper 0, proxy-prototype 0
+MUTATIONS_DONE

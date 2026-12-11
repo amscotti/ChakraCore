@@ -1,0 +1,45 @@
+plain object: `${o}` -> p:string
+plain object: String(o) -> p:string
+plain object: o * 1 -> NaN
+plain object: '' + o -> p:default
+plain object: o == 42 -> false
+plain object, proxy two links up: `${o}` -> p:string
+plain object, proxy two links up: String(o) -> p:string
+plain object, proxy two links up: o * 1 -> NaN
+plain object, proxy two links up: '' + o -> p:default
+plain object, proxy two links up: o == 42 -> false
+array: `${o}` -> p:string
+array: String(o) -> p:string
+array: o * 1 -> NaN
+array: '' + o -> p:default
+array: o == 42 -> false
+function: `${o}` -> p:string
+function: String(o) -> p:string
+function: o * 1 -> NaN
+function: '' + o -> p:default
+function: o == 42 -> false
+Symbol wrapper: `${o}` -> p:string
+Symbol wrapper: String(o) -> p:string
+Symbol wrapper: o * 1 -> NaN
+Symbol wrapper: '' + o -> p:default
+Symbol wrapper: o == 42 -> false
+Number wrapper: `${o}` -> p:string
+Number wrapper: String(o) -> p:string
+Number wrapper: o * 1 -> NaN
+Number wrapper: '' + o -> p:default
+Number wrapper: o == 42 -> false
+String wrapper: `${o}` -> p:string
+String wrapper: String(o) -> p:string
+String wrapper: o * 1 -> NaN
+String wrapper: '' + o -> p:default
+String wrapper: o == 42 -> false
+Boolean wrapper: `${o}` -> p:string
+Boolean wrapper: String(o) -> p:string
+Boolean wrapper: o * 1 -> NaN
+Boolean wrapper: '' + o -> p:default
+Boolean wrapper: o == 42 -> false
+BigInt wrapper: `${o}` -> p:string
+BigInt wrapper: String(o) -> p:string
+BigInt wrapper: o * 1 -> NaN
+BigInt wrapper: '' + o -> p:default
+BigInt wrapper: o == 42 -> false

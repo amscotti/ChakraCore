@@ -1,0 +1,33 @@
+Symbol: `${w}` -> Symbol(d)
+Symbol: String(w) -> Symbol(d)
+Symbol: w * 1 -> throws TypeError
+Symbol: w == 42 -> false
+Symbol: [w].join('') -> Symbol(d)
+Symbol: with @@toPrimitive on the proxy: `${w}` and w * 1 -> throws TypeError
+Number: `${w}` -> 5
+Number: String(w) -> 5
+Number: w * 1 -> 5
+Number: w == 42 -> false
+Number: [w].join('') -> 5
+Number: with @@toPrimitive on the proxy: `${w}` and w * 1 -> 5,5
+String: `${w}` -> q
+String: String(w) -> q
+String: w * 1 -> NaN
+String: w == 42 -> false
+String: [w].join('') -> q
+String: with @@toPrimitive on the proxy: `${w}` and w * 1 -> q,NaN
+Boolean: `${w}` -> s
+Boolean: String(w) -> s
+Boolean: w * 1 -> 42
+Boolean: w == 42 -> true
+Boolean: [w].join('') -> s
+Boolean: with @@toPrimitive on the proxy: `${w}` and w * 1 -> p:string,NaN
+BigInt: `${w}` -> s
+BigInt: String(w) -> s
+BigInt: w * 1 -> 42
+BigInt: w == 42 -> true
+BigInt: [w].join('') -> s
+BigInt: with @@toPrimitive on the proxy: `${w}` and w * 1 -> p:string,NaN
+Date: `${w}` with proxy methods -> Wed Dec 31 1969 19:00:00 GMT-0500 (EST)
+Date: w * 1 with proxy methods -> 0
+Date: with @@toPrimitive on the proxy: `${w}` and w * 1 -> Wed Dec 31 1969 19:00:00 GMT-0500 (EST),0

@@ -1,0 +1,21 @@
+String(Object(Symbol('e'))) -> Symbol(e)
+`${Object(Symbol('e'))}` -> Symbol(e)
+[Object(Symbol('e'))].join('') -> Symbol(e)
+o[Object(Symbol('e'))] = 1 -> ok
+({ [Object(Symbol('e'))]: 1 }) -> ok
+Object.defineProperty(o, Object(Symbol('e')), {value: 1}) -> ok
+Reflect.set(o, Object(Symbol('e')), 1) -> ok
+o[Object(Symbol('e'))] (read) -> undefined
++Object(Symbol('e')) -> throws TypeError
+Object(Symbol('e')) * 1 -> throws TypeError
+Object(Symbol('e')) == Object(Symbol('e')) -> false
+Object(Symbol('e')) == 1 -> false
+JSON.stringify(Object(Symbol('e'))) -> {}
+Number(Object(Symbol('e'))) -> throws TypeError
+Object(Symbol('e')).toString() -> Symbol(e)
+Object(Symbol('e')).valueOf() === symbol -> true
+Object(Symbol('e')) == 'Symbol(e)' -> false
+[Object(Symbol('e'))] == 'Symbol(e)' (array to string via join?) -> true
+'' + [Object(Symbol('e'))] -> Symbol(e)
+new Error(Object(Symbol('e'))).message -> Symbol(e)
+`x${Object(Symbol('e'))}y` -> xSymbol(e)y

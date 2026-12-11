@@ -162,8 +162,13 @@ var tests = [
             assert.throws(function () { BigInt.asIntN(); }, TypeError);
             assert.throws(function () { BigInt.asIntN(0); }, TypeError);
             assert.throws(function () { BigInt.asUintN(0); }, TypeError);
+            // String() of a Symbol wrapper throws a TypeError, as it does of a symbol: the
+            // wrapper's @@toPrimitive returns the symbol. Its own toString() gives its text.
+            function messageText(value) {
+                return value !== null && typeof value === "object" ? value.toString() : String(value);
+            }
             [undefined, null, 0, NaN, Infinity, Symbol("1"), Object(Symbol("1"))].forEach(function (value) {
-                assert.throws(function () { BigInt.asIntN(1, value); }, TypeError, "bigint=" + String(value));
+                assert.throws(function () { BigInt.asIntN(1, value); }, TypeError, "bigint=" + messageText(value));
             });
             assert.throws(function () { BigInt.asIntN(1, "a"); }, SyntaxError);
             assert.throws(function () { BigInt.asIntN(1, "0b2"); }, SyntaxError);

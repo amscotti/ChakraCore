@@ -1,0 +1,3 @@
+C11 + 212 bytes after the file (build ok; the first 2,000 symbols of the next file: address minus the C11 build's, min 212, max 212) arr.map.ints: vs C10 -4.6, vs C11 -0.1 | arr.map.objs: vs C10 +0.7, vs C11 +1.3 | f64.from.i32: vs C10 -1.1, vs C11 +1.2 | arr.forEach.ints: vs C10 +0.4, vs C11 -0.5
+C11 + 220 bytes after the file (build ok; the first 2,000 symbols of the next file: address minus the C11 build's, min 220, max 220) arr.map.ints: vs C10 -4.4, vs C11 -0.3 | arr.map.objs: vs C10 -0.0, vs C11 +2.0 | f64.from.i32: vs C10 +0.6, vs C11 +6.9 | arr.forEach.ints: vs C10 -0.2, vs C11 -2.5
+restored: build ok

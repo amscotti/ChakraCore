@@ -1,0 +1,28 @@
+The first run of the gates for C11, on an engine that had only the ToString shortcut removed:
+  the three build gates failed on one test in the tree, test/es7/bigint-asintn.js; the sanitizers passed (4 x exit 0).
+  Second run (that test's message corrected): the jit gate passed; test and debug ran every test green with a count one above the pins (mine: I had moved test and debug by one for a file with two entries).
+  Third run (pins corrected): test and debug passed.
+
+Then the engine changed again (the ToPrimitive shortcut removed too, found by the mutation check), and all seven gates ran on the final engine; those are the logs out/perf/gates-c11/.
+
+--- first run, check-test.log:
+5113:[1713/1985 0.04] Failed -> es7/bigint-asintn.js
+5114-/Users/ascotti/Documents/code/ChakraCore/zig-out/bin/ch -ExtendedErrorStackForTestHost -BaselineMode -WERExceptionSupport -nonative -ESBigInt -args summary -endargs /Users/ascotti/Documents/code/
+5115-
+5116-Output:
+5117-----------------------------
+5118-*** Running test #6 (5): ToIndex coercion, errors and order
+5119-Test threw exception: TypeError: No implicit conversion of Symbol to String
+5120-	at Anonymous function (bigint-asintn.js:166:17)
+5121-   at Array.prototype.forEach (native code)
+--- first run, check-debug.log:
+5205:[1372/2037 0.45] Failed -> es7/bigint-asintn.js
+5206-/Users/ascotti/Documents/code/ChakraCore/out/debug-static/bin/ch -ExtendedErrorStackForTestHost -BaselineMode -WERExceptionSupport -nonative -ESBigInt -args summary -endargs /Users/ascotti/Docume
+--- first run, check-jit.log (check-fulljit --all-jit-suites):
+1149:  es7: passed 140, failed 1 (selected 141)
+
+The test, as it was (test/es7/bigint-asintn.js, lines 165-167):
+    [undefined, null, 0, NaN, Infinity, Symbol("1"), Object(Symbol("1"))].forEach(function (value) {
+        assert.throws(function () { BigInt.asIntN(1, value); }, TypeError, "bigint=" + String(value));
+String(Object(Symbol("1"))) is evaluated for the message before the assertion runs, and throws a TypeError now, as in V8.
+The message now uses the wrapper's own toString(); the assertions are unchanged and the test passes on the build before the fix as well.

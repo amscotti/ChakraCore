@@ -1109,6 +1109,28 @@
   </test>
   <test>
     <default>
+      <files>symbol-wrapper-conversion.js</files>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>symbol-wrapper-conversion.js</files>
+      <compile-flags>-forceNative -off:simpleJit -bgJitDelay:0</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>symbol-wrapper-unflagged.js</files>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>symbol-wrapper-unflagged.js</files>
+      <compile-flags>-forceNative -off:simpleJit -bgJitDelay:0</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
       <files>regex-w-sharp-s-kelvin-sign.js</files>
     </default>
   </test>

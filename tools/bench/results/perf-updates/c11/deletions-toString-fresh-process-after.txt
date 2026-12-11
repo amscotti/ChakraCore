@@ -1,0 +1,4 @@
+key of Object(Symbol()) (names,symbols) -> 1,0
+`${Object(Symbol())}` -> [object Symbol]
++Object(Symbol()) -> throws TypeError
+Object(Symbol()) == Object(Symbol()) -> false

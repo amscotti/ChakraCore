@@ -996,7 +996,7 @@ are worked from; "status" is updated as each is resolved.
 | `String.prototype.search` with a searcher whose `@@search` is undefined | 2 | spec bug: with a primitive regexp argument the builtin receives the raw receiver, not the string `S` (same in `match`) | **fixed, C3** |
 | `SharedArrayBuffer` from another realm's constructor | 2 | spec bug: takes the current realm's prototype instead of the constructor's realm | open |
 | `String.prototype.replace` / `split` with a user `@@` method and no second argument | 0 (not in Test262; found by a differential probe) | spec bug: one argument passed instead of two | **fixed, C4** |
-| `Symbol.prototype[Symbol.toPrimitive]` on a wrapper | 2 | spec bug: with the exotic method deleted a Symbol wrapper must use `OrdinaryToPrimitive`; the engine converts it as a primitive | open |
+| `Symbol.prototype[Symbol.toPrimitive]` on a wrapper | 2 | spec bug: with the exotic method deleted a Symbol wrapper must use `OrdinaryToPrimitive`; the engine converts it as a primitive | **fixed, C11** |
 | `Atomics/notify/undefined-index-defaults-to-zero.js` | 2 | spec bug: `Atomics.notify(ta)` threw `RangeError`; index and count are optional. The timeout was a side effect (below) | **fixed, C6** |
 | `TypedArray/prototype/sort/sort-tonumber.js`, `ArrayBuffer/prototype/immutable/return-immutable.js` | 2 each | test-host detach helper, not the engine (below) | classified, not fixed |
 | `ThrowTypeError/unique-per-realm-non-simple.js` (negative-phase record) | 1 | harness classification of the same test as above | n/a |
@@ -1229,7 +1229,10 @@ test.
   With `Symbol.prototype[@@toPrimitive]` deleted, `ToPrimitive` on a Symbol
   wrapper must fall back to `OrdinaryToPrimitive` (the test installs a
   `valueOf` returning 123); the engine converted the wrapper as if it were a
-  primitive symbol.
+  primitive symbol. (The diagnosis named `ToPrimitive`. There were two
+  shortcuts: `ToPrimitive` unwrapped a wrapper to its symbol unless a
+  side-effect flag was set, and `ToString` turned it into its symbol's text
+  whatever the flag. Fixed as C11 below, with what else they got wrong.)
 - **Test-host detach helper, not the engine.** The two files call
   `$262.detachArrayBuffer`, which this host implements as
   `WScript.SerializeObject(buffer, [buffer])`. In `sort-tonumber.js` the detach
@@ -1528,6 +1531,7 @@ nothing in them guards any of C1-C7; five files differ.
 | C7 String exotic `[[Delete]]` | `Strings/string-object-delete.js` (added); before it nothing in the tree, two Proxy tests in Test262 | 48 cases |
 | C8 spread guard | `Array/spread_iterator_identity.js` (added) | 62 cases |
 | C9 typed array in a prototype chain (fixed after this table was first written) | `typedarray/set-through-prototype-chain.js` (added); before it, the two Test262 files above and nothing in the tree | 74 cases: every store path, detached and shrunk buffers, proxies, primitive receivers, same-receiver, cached-property keys |
+| C11 a Symbol wrapper converted like any other object (fixed after this table was first written) | `es6/symbol-wrapper-conversion.js` and `es6/symbol-wrapper-unflagged.js` (both added); before them, the two Test262 scenarios and nothing in the tree | 69 and 25 checks: the default configuration (every conversion of a wrapper throws), a wrapper whose prototype chain supplies the methods through an object, through a Proxy, or after the prototype's methods were deleted; the Test262 steps with fetch and call counts; JIT-warmed callers |
 | C10 `Symbol().description` (fixed after this table was first written) | `es6/symbol-description.js` (added), `es7/symboldescription.js` (two assertions corrected), `TTBasic/symbol.js` and its record and replay baselines (extended); before it, the one es7 test asserting the wrong value and the five Test262 scenarios | 77 cases: `Symbol()`, `Symbol(undefined)`, `Symbol("")`, wrappers, the getter, well-known and registered symbols, another script context as a value and as a property name, a JIT-compiled caller; and the time-travel record and replay | 74 cases: every store path, detached and shrunk buffers, proxies, primitive receivers, same-receiver, cached-property keys |
 
 (My first reading of the commits said C3 had no test: its assertion travelled
@@ -1959,6 +1963,242 @@ operations that read 5% or more apart in the suite are stable alone in a file
   `re.search`) or are inside that band (`ta.set.u8.from.i32.1m` read +0.8% and
   +5.3% alone in two rounds; `ta.new.zero.1m` +0.6% and -1.3%).
 
+*Erratum, found with C11.* `arr.map.ints` and `arr.map.objs` read +3.4% and
++3.6% in this run and were filed under the band. Measured alone they are
+stable (`c11/solo-moved.txt`): the C10 build is 4.7% and 2.3% slower than
+the round-4 reference on them, and the C11 build has them back at the
+reference's speed. Both are code placement, shown in the C11 section: 204
+bytes of never-called code after `JavascriptConversion.cpp` in the C11
+sources bring the C10 readings back.
+
+### C11. A Symbol wrapper is converted like any other object
+
+**Found** in the triage of the full Test262 run (2 scenarios:
+`Symbol/prototype/Symbol.toPrimitive/removed-symbol-wrapper-ordinary-toprimitive.js`),
+classified in the first pass as open, fixed here at the owner's question
+("Would we be able to fix the failing test?"). Reading the code to answer it
+showed that the same lines were wrong in the default configuration, which is
+the larger part of what this fix changes: `String(Object(Symbol('e')))`, a
+template literal, `Array.prototype.join` and `new Error(wrapper)` gave
+`"Symbol(e)"`, where the specification and V8 throw a `TypeError`.
+
+**Required.** `Symbol.prototype[@@toPrimitive]` is: "Return ? ThisSymbolValue(this
+value). The argument is ignored" (ECMA-262 `spec.html`, local copy): it returns
+the symbol for every hint. `String(value)` returns the descriptive string only
+when `value` is itself a Symbol; for a wrapper it does `? ToString(value)`,
+which is `ToString(ToPrimitive(wrapper, string))`, and `ToString` of a symbol
+throws. Once `@@toPrimitive` is deleted, `ToPrimitive` falls back to
+`OrdinaryToPrimitive`, which fetches and calls the wrapper's `toString` and
+`valueOf` (string hint: `toString` first; number and default: `valueOf`
+first). If the wrapper's own prototype is something else, the methods come
+from there.
+
+**What happened.** Two shortcuts in `JavascriptConversion` skipped all of
+that for a Symbol wrapper:
+
+- *In `ToString`:* the wrapper became its symbol's descriptive string,
+  whatever the context. That is the result of neither path. Measured against
+  V8 on the default configuration (`c11/stock-wrapper{-v8,-before,-after}.txt`),
+  7 of 21 shapes differed, all of them conversions to a string; with
+  `@@toPrimitive` deleted and `toString` replaced, the replacement did not
+  run (the Test262 file); with the wrapper's own prototype replaced or the
+  prototype's methods deleted one at a time, 8 more lines differed
+  (`c11/own-prototype-*.txt`, `c11/deletions-*.txt`).
+- *In `ToPrimitive`:* the wrapper became its symbol unless a side-effect flag
+  was set in its context. The flag is set by the definition of a property
+  named `toString`, `valueOf` or `@@toPrimitive`, at compile time for an
+  object literal and at run time for an assignment. A method that reaches the
+  wrapper's prototype chain in any other way, through a Proxy or from another
+  context, is not seen. For a wrapper whose prototype is a Proxy handing out
+  `valueOf` and `toString`, the engine converted it as a plain Symbol wrapper:
+  8 of 8 lines differed from V8 before the fix
+  (`c11/proxy-prototype{-v8,-before}.txt`), and 8 of 8 still did once only
+  the `ToString` shortcut was gone (the third mutant of the table below). In
+  every shape of the first kind `ToPrimitive` had been right, which is why
+  the first diagnosis stopped where it did: the mutation check found this
+  one, on a test built for the purpose.
+
+**Change.** `lib/Runtime/Language/JavascriptConversion.cpp`: both cases are
+deleted. A Symbol wrapper takes the default branch of `ToPrimitive` and of
+`ToString` like every other object. There is no counterpart in the JIT
+(`lib/Backend` has no reference to the wrapper type in a conversion). What a
+program sees: converting a Symbol wrapper to a string or a number throws a
+`TypeError`, as in V8, unless its `@@toPrimitive`, `toString` or `valueOf`
+says otherwise.
+
+**Tests.** Two files, because the flag is set by the mere presence of a
+definition in the compiled source:
+
+- `test/es6/symbol-wrapper-conversion.js` (69 checks; rlexe: default and
+  full JIT) needs such definitions, so in it the flag is set from compile
+  time on. It covers a wrapper whose own prototype is an ordinary object, the
+  prototype's methods deleted one at a time, the steps of the Test262 file
+  with the fetch and call counts, the default configuration, and JIT-warmed
+  callers. 26 of its checks fail on the build before the fix.
+- `test/es6/symbol-wrapper-unflagged.js` (25 checks; rlexe: default and full
+  JIT) defines no property with one of those names anywhere, not even in a
+  branch that is never run; reading or calling one is fine. It is the only
+  place where the behaviour with the flag unset can be checked: the default
+  configuration, a wrapper whose prototype is a Proxy handing out the
+  methods or `@@toPrimitive` from its `get` trap, and JIT-warmed callers.
+  17 of its checks fail on the build before the fix.
+
+Both pass on V8 through `c10/run-on-node.js` (they need only `print`), so
+every expectation is V8's answer to the file's own code. Five expectations of
+my first draft were wrong and V8 corrected them: a wrapper whose prototype
+chain no longer includes `Symbol.prototype` stringifies as
+`"[object Object]"`, not `"[object Symbol]"` (no `@@toStringTag`), and a
+property key made from a wrapper is the symbol it wraps, not the wrapper.
+
+**Mutation check** (`c11/mutations.txt`), one build per mutant, both tests
+and two probes run on each:
+
+| Mutant | `symbol-wrapper-conversion.js` | `symbol-wrapper-unflagged.js` | `stock-wrapper` probe | `proxy-prototype` probe |
+|---|---|---|---|---|
+| `ToString`: the case restored as it was | fails 26 of 69 | fails 10 of 25 | 7 of 21 differ | 3 of 8 differ |
+| `ToString`: the shortcut guarded by the flag, else the generic path | passes | fails 10 of 25 | 7 of 21 differ | 3 of 8 differ |
+| `ToPrimitive`: the unwrap guarded by the flag, restored | passes | fails 12 of 25 | 0 of 21 | 8 of 8 differ |
+| the fix as committed | passes | passes | 0 of 21 | 0 of 8 |
+
+The second and third mutants are the fix a narrower reading would have
+produced, and only the second file catches them. My first version of the
+test was the first file alone with its sections in another order: the second
+mutant passed it, and tracing why showed that an object literal with a
+`toString` method sets the flag when the file is compiled, and so led to the
+`ToPrimitive` shortcut.
+
+**What the gates caught.** One test in the tree relied on the old behaviour:
+`test/es7/bigint-asintn.js` built an assertion message with
+`"bigint=" + String(value)` for a list of values that includes
+`Object(Symbol("1"))`. The message is evaluated before the assertion runs,
+and `String()` of a Symbol wrapper throws a `TypeError` now, as it does in
+V8. All three build gates failed on that one test (`c11/first-gate-run.txt`).
+The message now uses the wrapper's own `toString()`; the assertions are
+unchanged and the test passes on the build before the fix as well.
+
+**Gates for C11** (logs `out/perf/gates-c11/`), on the tree built from the
+final sources, whose 17 code and data sections are those of the frozen build
+`out/perf-c11-build/jit/` (dylib `3848aa3b8764aba2...`), all seven in one
+run:
+
+| Gate | Result |
+|---|---|
+| `zig build check` (`test`) | exit 0: regression `2160/0` (es6 248, es7 140, TTBasic 145) |
+| `zig build -Dprofile=debug-static check` | exit 0: regression `2212/0` (es6 253, es7 140, TTBasic 145) |
+| `zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress` | exit 0: full-JIT `977/0` on the all-suites selection, `check-native` PASS, feature suites `28/28`, `check-gcstress` PASS, metadata PASS, `check-wasm` `407/407`, `check-wasm-jit` `280/407` |
+| `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: `37/37`, `37/37`, `35/35`, `35/35` |
+| Full Test262, joined per scenario against `out/test262-c10-full` | `92,220 / 921 / 902 skipped` -> `92,225 / 916 / 902` of 93,141, on the frozen final build (its `summary.json` records the library's hash). Fail -> pass: the two scenarios of the Test262 file this fix is for. The seven other flips are all in the wall-clock flaky family, five one way and two the other (`Atomics/waitAsync/no-spurious-wakeup-*`). `ThrowTypeError/unique-per-realm-non-simple.js` is `CHANGED` as in every join. No other scenario differs: nothing in Test262 depended on a Symbol wrapper converting to its text |
+
+After that run two comments in the test files were corrected, and nothing
+else in the tree changed; all seven gates ran again on the committed tree
+with the same results (`out/perf/gates-c11-committed-tree/`).
+
+*The runs before that* (on the engine that had only the `ToString` shortcut
+removed, and with one test file; logs in `out/perf/gates-c11-first-run/`
+for the first run and `out/perf/gates-c11-first-engine/` for the next two):
+the first run failed all three build gates on `test/es7/bigint-asintn.js`
+(above), with the sanitizers green. After that test's message was corrected
+the jit gate passed (full-JIT `975/0`) and the other two ran every test
+green with a count one above the pins (`2158 / 0` against a pin of 2157,
+`2210 / 0` against 2209): I had moved `test` and `debug` by one for a file
+with two entries, where every such file moves them by two. The pins were
+corrected and the two gates passed. Then the mutation check found the second
+shortcut, the engine changed, a second test file was added, and everything
+ran again.
+
+Pins: `test` `2156 -> 2160`, `debug` `2208 -> 2212`;
+`check-fulljit` `662 -> 666` on the default selection and `973 -> 977` on
+`--all-jit-suites`, variants `681/661/680 -> 685/665/684`: four entries, two
+files, none with an exclusion tag. Linux `RECORDED_BASELINE`
+`2992/2452 -> 2996/2456`, unverified locally as before.
+`tools/build/check_fulljit.py` names the full-JIT pin in its own self-test and
+moved with it; `tools/build/test_build_tools.py`: 130 OK.
+
+**Performance.** Whole-suite interleaved A/B of the frozen C11 build against
+the frozen C10 build (`ab-c11.txt`: 190 operations, geometric mean 0.9992, 0
+checksum mismatches) and the smoke A/B (`smoke-c11.txt`: `8/8`, every reading
+within 1.6%), in the loaded-machine conditions of C9 and C10. The change
+removes code from two conversion functions; nothing in the suite converts a
+Symbol wrapper, and nothing was expected to move.
+
+19 operations read 3% or more apart and 8 of them 5% or more; between two
+runs of the same code in C9's receipts the counts were 25 and 12. All eight,
+and `arr.map.ints`, were then measured alone (11 repetitions;
+`c11/solo-moved.txt`, `c11/solo-rest.txt`):
+
+- `obj.keys` and `ta.indexOf.u8.absent` take a few hundredths of a
+  millisecond; the second reads 44% apart between two runs of the same
+  binary.
+- `ta.new.zero.1m` reads 5.7 ms or 13.5 ms for the same binary.
+- `ta.slice.i32.1m` reads +1.4%, `new.Function.small` +2.2%,
+  `ta.set.f64.from.i32.1m` +1.8% and `ta.set.u8.from.i32.1m` +2.3%, where
+  the suite had +6.7%, -10.9%, -14.1% and -7.8%.
+- The two `arr.map` operations are stable in every pair, in milliseconds per
+  operation:
+
+| Operation | round-4 reference | C9 | C10 | C11 |
+|---|---:|---:|---:|---:|
+| `arr.map.ints` | 40.5 | 41.1 | 42.2-42.4 | 40.4 |
+| `arr.map.objs` | 22.5-22.6 | 23.0 | 23.0-23.1 | 22.7 |
+
+So the C10 build is 4.7% and 2.3% slower than the reference on them, and the
+C11 build has them back at the reference's speed. In C10's receipts the two
+read +3.4% and +3.6% in the suite and were filed under the band; that was
+wrong, and C10's section carries the erratum.
+
+**Why they moved: code placement, not the change.** Between the C10 and the
+C11 library every function from `JavascriptConversion::LongToDouble` on, in
+that file and in every file linked after it, is 204 bytes earlier in the C11
+one (`nm -n`; 13,391 text symbols). A build of the C11 sources with a
+never-called function of exactly 204 bytes appended to
+`JavascriptConversion.cpp` puts that code back at its C10 addresses and
+reads like the C10 build: `arr.map.ints` 0.0% from C10 and 4.1% slower than
+C11, `arr.map.objs` +0.4% and +2.1% (`c11/layout-a.txt`). With 212 or 220
+bytes instead, `arr.map.ints` reads like C11 (`c11/layout-b.txt`), and so it
+does in five builds with 1,200 to 4,800 bytes there (`c11/pad-same-tu.txt`)
+and in two with a counter added to a store function (`c11/pad-map.txt`).
+`arr.map.objs` reads like C10 at 204 and 220 bytes, between the two at 212,
+like C11 in five of those seven builds and past C10's reading in two. So
+the +4.7% of the C10 build and the recovery in the C11 build are one
+alignment effect on code that neither change touched. Which function, and
+what it is aligned against, I have not found; nothing is credited to the
+change on their account. The same experiment would say whether the 8% on
+the two `apply` operations in C10's section is placement as well; it has not
+been run.
+
+**Open item found here: Number, String and Date wrappers.** `ToPrimitive`
+has three more cases guarded by the side-effect flags only: a Number, a
+String or a Date wrapper is unwrapped, or converted by the stock rule,
+unless the flag is set, so a prototype chain that supplies the methods
+without a definition is not consulted. With a Proxy as the wrapper's own
+prototype, handing out `toString` and `valueOf` from its `get` trap
+(`c11/wrappers-through-a-proxy{-v8,-before,-after}.txt`, 33 lines): 15 lines
+differ from V8 on the fixed build, 6 for Number, 6 for String and 3 for Date
+wrappers; 21 before it, the other 6 being the Symbol wrapper's. With the
+Proxy handing out `@@toPrimitive` instead
+(`c11/toprimitive-through-a-proxy{-v8,-before,-after}.txt`, 45 lines): 7
+differ after the fix, 11 before. When the method is defined on an object, so
+that the flag is set (`c11/toprimitive-through-a-proxy-defined{-v8,-before,
+-after}.txt`, 40 lines), every line matches V8 on both builds but the Symbol
+wrapper's two before the fix, which were the `ToString` shortcut.
+
+A Proxy is not needed. A wrapper whose own prototype was re-pointed, to an
+empty object, to `null` or to an array, is converted the same wrong way
+(`c11/wrapper-prototypes{-v8,-before,-after}.txt`, 83 lines: Number 12,
+String 7 and Date 1 differ, before the fix and after it alike), because
+`Object.prototype`'s `valueOf` and `toString` are then what the chain
+supplies. So each shortcut holds only while the wrapper's prototype chain is
+the original one, and the flags say nothing about that. A chain that still
+leads to the original prototype (an object made with
+`Object.create(Number.prototype)`) is converted rightly. Boolean and BigInt wrappers
+have no such case and matched V8 throughout, as did ordinary objects, arrays
+and functions with the same prototype: `MethodCallToPrimitive` skips the
+lookup of `@@toPrimitive` only when the object and its prototype chain are
+known to hold no special property, and that check turns back at a Proxy
+(`PrototypeChainCache::CheckProtoChainInternal`). The engine had all of this
+before this work. Not changed here: it is a different set of sites, with a
+cost of their own to measure, and it should be its own change with these
+probes as its tests.
 
 ### Investigated, not fixed: `arguments.callee` for a non-simple parameter list in sloppy code
 
@@ -2480,34 +2720,46 @@ made within one session.)
 
 - **Heads.** C8: `9c7751d9b`. The regression tests for C3, C4 and C7:
   `bbc0c3c19`, which changes tests and notes only; its engine is `9c7751d9b`'s.
-  C9: `0a7e96742`. C10: the commit that adds it ("C10. `Symbol()` has no
-  description").
-- **Reference for the next comparison: the C10 build**, a frozen copy in
-  `out/perf-c10-build/jit/` (dylib `ddd155f6adb18991...`, code sections `1ecae380427557ec...`),
-  the build the C10 gates and Test262 ran on. The C9 build it was measured
-  against is `out/perf-c9-build/jit/` (dylib `90fbd4d19f4f3861...`), and the
-  round-4 reference `out/perf-round4-reference/jit/` (`bc0e28680b28e617...`)
-  stays the "before" of C9.
-- **Test262 "before" for the next comparison.** `out/test262-c10-full`:
-  `92,220 / 921 / 902 skipped` of 93,141, run on the frozen C10 build (its
+  C9: `0a7e96742`. C10: `096b4efc8`. C11: the commit that adds it ("C11. A
+  Symbol wrapper is converted like any other object").
+- **Reference for the next comparison: the C11 build**, a frozen copy in
+  `out/perf-c11-build/jit/` (dylib `3848aa3b8764aba2...`), the build the C11 gates and
+  Test262 ran on. The C10 build it was measured against is
+  `out/perf-c10-build/jit/` (dylib `ddd155f6adb18991...`); the C9 build is
+  `out/perf-c9-build/jit/` (`90fbd4d19f4f3861...`); the round-4 reference
+  `out/perf-round4-reference/jit/` (`bc0e28680b28e617...`) stays the "before"
+  of C9.
+- **Test262 "before" for the next comparison.** `out/test262-c11-full`:
+  `92,225 / 916 / 902 skipped` of 93,141, run on the frozen C11 build (its
   `summary.json` records the library's hash). Join with
   `python3 out/perf/t262diff.py <before> <output>`.
   `Atomics/waitAsync/no-spurious-wakeup-*` fails 8-18 of 202 from run to run;
   a flip outside that family means something. `ThrowTypeError/unique-per-realm-
   non-simple.js` appears as `CHANGED` in every join: it fails both ways and
   only a temporary file name in its record differs.
-- **Pins.** `test` `2156/0`; `debug` `2208/0`; `check-fulljit` `662/0` (default
-  selection) and `973/0` (`--all-jit-suites`), variants `681/661/680`;
+- **Pins.** `test` `2160/0`; `debug` `2212/0`; `check-fulljit` `666/0` (default
+  selection) and `977/0` (`--all-jit-suites`), variants `685/665/684`;
   `check-wasm` `407/407`; `check-wasm-jit` `280/407`; Linux
-  `RECORDED_BASELINE` `2992/2452`, unverified until CI.
+  `RECORDED_BASELINE` `2996/2456`, unverified until CI.
 - **Still open, out of specification**, each diagnosed where it is recorded:
-  the items under "Classified in this pass, not fixed (open)" (the two
-  diagnosed in the verification pass are fixed: C9 and C10); the
-  unimplemented-feature families of the triage table; and the two test-host
-  detach-helper limitations. One card for the owner, not a specification bug:
-  `JsCreateSymbol(NULL)` still makes a symbol whose description is the empty
-  string where `Symbol()` now has none; aligning it is two lines in
-  `JsCreateSymbol` if that is wanted.
+  the items under "Classified in this pass, not fixed (open)" (the
+  two diagnosed in the verification pass are fixed, C9 and C10, and so is
+  C11, one of them that the owner asked about); the
+  unimplemented-feature families of the triage table; and the
+  test-host detach-helper limitation. Three cards for the owner, none a test
+  failure today. (1) `JsCreateSymbol(NULL)` still makes a symbol whose
+  description is the empty string where `Symbol()` now has none; aligning it
+  is two lines in `JsCreateSymbol` if that is wanted. (2) Found with C11: a
+  Number, String or Date wrapper whose prototype chain supplies `toString`,
+  `valueOf` or `@@toPrimitive` without a definition of such a property is
+  converted by the stock rule instead (15 of 33 lines of
+  `tools/bench/results/perf-updates/c11/wrappers-through-a-proxy.js`, 7 of
+  45 of `c11/toprimitive-through-a-proxy.js` and, without any Proxy, 20 of
+  83 of `c11/wrapper-prototypes.js` differ from V8); the probes are the
+  tests for it. (3) Found with C11: a placement-sensitive hot path.
+  `arr.map.ints` reads 40.4 ms or 42.3 ms depending on where the code after
+  `JavascriptConversion.cpp` is linked (`c11/layout-a.txt`,
+  `c11/layout-b.txt`); which loop it is has not been looked for.
 - **Candidates, in the order I would take them.** (1) `Array.from` /
   `TypedArray.from` without the iterator protocol. (2) The native array
   iterator under the bundle; it needs its own full join, because the bundle's
@@ -2548,10 +2800,32 @@ made within one session.)
     "failed to spawn configure script ... FileNotFound"; the whole directory
     had to go (it is regenerable; the next build of a profile is a full one:
     `jit -Dwasm=true` took 271 s and 6 GB). Check `df` before a gate cycle on
-    this machine. `out/jit/bin` is that full link of the C10 sources: it
-    differs from the frozen copy in the `LC_UUID`, the code signature and one
-    4-byte constant in `__const`, the compile-time hash `JsrtHelper.cpp`
-    embeds; the frozen copy is the one that was gated and measured.
+    this machine. When C10 was gated, `out/jit/bin` was a full link of the
+    C10 sources and differed from the frozen copy in the `LC_UUID`, the code
+    signature and one 4-byte constant in `__const`, the compile-time hash
+    `JsrtHelper.cpp` embeds; the frozen copy is the one that was gated and
+    measured.
+  - Build the narrower fix as a mutant. For C11 two narrower fixes passed the
+    first test: one because the test file set the flag the narrower fix
+    consulted (an object literal with a `toString` method sets it when the
+    file is compiled), which then pointed at a second shortcut the diagnosis
+    had missed. And give every run of a mutant engine a timeout: one mutant
+    made a conversion loop forever, and the script that ran it waited an hour
+    for it.
+  - Never overwrite a signed executable in place on macOS (`cp` onto
+    `out/jit/bin/ch`): the kernel kills it on every later run, with exit 137
+    and no output, and a build that finds the file unchanged does not replace
+    it. Remove the file and let the build install it again.
+  - When one operation moves between two builds and the change cannot touch
+    it, settle whether it is placement before writing it down either way:
+    append a never-called function to the changed file, as long as what the
+    change removed (`nm -n` on the two libraries gives that), build, and
+    measure. For C11, 204 bytes brought the C10 reading of `arr.map.ints`
+    back exactly and 212 did not.
+  - A script that changes a source for an experiment must make the restoring
+    build in its `finally` block, not after it. One of mine crashed between
+    the two, and for a few minutes the tree's build was the experiment's; the
+    comparison of code sections with the frozen build showed it.
   - The sha256 of a dylib names a link, not a source tree. Linking the same
     object files again changes the `LC_UUID` and the code signature, so a
     rebuild of unchanged sources is a different file with the same 17 code and

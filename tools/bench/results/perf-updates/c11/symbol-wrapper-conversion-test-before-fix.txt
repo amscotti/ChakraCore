@@ -1,0 +1,28 @@
+Error: 26 of 69 checks failed:
+default: String(Object(Symbol('d'))) throws TypeError: returned undefined, expected TypeError
+default: template literal throws TypeError: returned undefined, expected TypeError
+default: String(Object(Symbol())) throws TypeError: returned undefined, expected TypeError
+default: [wrapper].join throws TypeError: returned undefined, expected TypeError
+default: new Error(wrapper) throws TypeError: returned undefined, expected TypeError
+own prototype with toString and valueOf: template literal: got "Symbol(d)", expected "s"
+own prototype with toString and valueOf: String(): got "Symbol(d)", expected "s"
+own prototype with toString and valueOf: join: got "Symbol(d)", expected "s"
+own prototype without either (Object.prototype above): template literal: got "Symbol(d)", expected "[object Object]"
+own prototype without either: String(): got "Symbol(d)", expected "[object Object]"
+own prototype is Object.prototype: String(): got "Symbol(d)", expected "[object Object]"
+own prototype is null: String() throws TypeError: returned undefined, expected TypeError
+own prototype has @@toPrimitive: called with the hint: got "Symbol(d)", expected "p:string"
+toString deleted too: template literal: got "Symbol(d)", expected "[object Symbol]"
+toString deleted too: String(): got "Symbol(d)", expected "[object Symbol]"
+toString deleted too: [wrapper].join: got "Symbol(d)", expected "[object Symbol]"
+valueOf deleted too: template literal: got "Symbol(d)", expected "[object Symbol]"
+hint string: template literal: got "Symbol()", expected "foo"
+hint string: String(): got "Symbol()", expected "foo"
+hint string: [wrapper].join: got "Symbol()", expected "foo"
+fetches and calls so far: valueOf 3, toString 4: got [3,3,1,1], expected [3,3,4,4]
+valueOf null, hint string: toString: got "Symbol()", expected "foo"
+valueOf null, hint string: String(): got "Symbol()", expected "foo"
+toString throws, hint string: the error propagates: returned undefined, expected RangeError
+neither method usable, hint string: TypeError: returned undefined, expected TypeError
+after 400 rounds: got false, expected true
+   at Global code (/Users/ascotti/Documents/code/ChakraCore/test/es6/symbol-wrapper-conversion.js:152:5)

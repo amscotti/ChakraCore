@@ -1,0 +1,83 @@
+Number, original prototype: `${w}` -> 5
+Number, original prototype: w * 1 -> 5
+Number, original prototype: '' + w -> 5
+Number, original prototype: String(w) -> 5
+Number, prototype {}: `${w}` -> [object Number]
+Number, prototype {}: w * 1 -> NaN
+Number, prototype {}: '' + w -> [object Number]
+Number, prototype {}: String(w) -> [object Number]
+Number, prototype null: `${w}` -> throws TypeError
+Number, prototype null: w * 1 -> throws TypeError
+Number, prototype null: '' + w -> throws TypeError
+Number, prototype null: String(w) -> throws TypeError
+Number, prototype that inherits the original one: `${w}` -> 5
+Number, prototype that inherits the original one: w * 1 -> 5
+Number, prototype that inherits the original one: '' + w -> 5
+Number, prototype that inherits the original one: String(w) -> 5
+Number, prototype []: `${w}` -> 
+Number, prototype []: w * 1 -> 0
+Number, prototype []: '' + w -> 
+Number, prototype []: String(w) -> 
+String, original prototype: `${w}` -> q
+String, original prototype: w * 1 -> NaN
+String, original prototype: '' + w -> q
+String, original prototype: String(w) -> q
+String, prototype {}: `${w}` -> [object String]
+String, prototype {}: w * 1 -> NaN
+String, prototype {}: '' + w -> [object String]
+String, prototype {}: String(w) -> [object String]
+String, prototype null: `${w}` -> throws TypeError
+String, prototype null: w * 1 -> throws TypeError
+String, prototype null: '' + w -> throws TypeError
+String, prototype null: String(w) -> throws TypeError
+String, prototype that inherits the original one: `${w}` -> q
+String, prototype that inherits the original one: w * 1 -> NaN
+String, prototype that inherits the original one: '' + w -> q
+String, prototype that inherits the original one: String(w) -> q
+String, prototype []: `${w}` -> q
+String, prototype []: w * 1 -> NaN
+String, prototype []: '' + w -> q
+String, prototype []: String(w) -> q
+Boolean, original prototype: `${w}` -> true
+Boolean, original prototype: w * 1 -> 1
+Boolean, original prototype: '' + w -> true
+Boolean, original prototype: String(w) -> true
+Boolean, prototype {}: `${w}` -> [object Boolean]
+Boolean, prototype {}: w * 1 -> NaN
+Boolean, prototype {}: '' + w -> [object Boolean]
+Boolean, prototype {}: String(w) -> [object Boolean]
+Boolean, prototype null: `${w}` -> throws TypeError
+Boolean, prototype null: w * 1 -> throws TypeError
+Boolean, prototype null: '' + w -> throws TypeError
+Boolean, prototype null: String(w) -> throws TypeError
+Boolean, prototype that inherits the original one: `${w}` -> true
+Boolean, prototype that inherits the original one: w * 1 -> 1
+Boolean, prototype that inherits the original one: '' + w -> true
+Boolean, prototype that inherits the original one: String(w) -> true
+Boolean, prototype []: `${w}` -> 
+Boolean, prototype []: w * 1 -> 0
+Boolean, prototype []: '' + w -> 
+Boolean, prototype []: String(w) -> 
+BigInt, original prototype: `${w}` -> 7
+BigInt, original prototype: w * 1 -> throws TypeError
+BigInt, original prototype: '' + w -> 7
+BigInt, original prototype: String(w) -> 7
+BigInt, prototype {}: `${w}` -> [object Object]
+BigInt, prototype {}: w * 1 -> NaN
+BigInt, prototype {}: '' + w -> [object Object]
+BigInt, prototype {}: String(w) -> [object Object]
+BigInt, prototype null: `${w}` -> throws TypeError
+BigInt, prototype null: w * 1 -> throws TypeError
+BigInt, prototype null: '' + w -> throws TypeError
+BigInt, prototype null: String(w) -> throws TypeError
+BigInt, prototype that inherits the original one: `${w}` -> 7
+BigInt, prototype that inherits the original one: w * 1 -> throws TypeError
+BigInt, prototype that inherits the original one: '' + w -> 7
+BigInt, prototype that inherits the original one: String(w) -> 7
+BigInt, prototype []: `${w}` -> 
+BigInt, prototype []: w * 1 -> 0
+BigInt, prototype []: '' + w -> 
+BigInt, prototype []: String(w) -> 
+Date - Date with the original prototype -> 0
+Date - Date, prototype that inherits the original one -> 0
+Date - Date, prototype {} -> NaN

@@ -1,0 +1,19 @@
+Error: 17 of 25 checks failed:
+default: String(Object(Symbol('d'))) throws TypeError: returned undefined, expected TypeError
+default: template literal throws TypeError: returned undefined, expected TypeError
+default: String(Object(Symbol())) throws TypeError: returned undefined, expected TypeError
+default: [wrapper].join throws TypeError: returned undefined, expected TypeError
+default: new Error(wrapper) throws TypeError: returned undefined, expected TypeError
+proxy prototype: template literal: got "Symbol(d)", expected "s"
+proxy prototype: String(): got "Symbol(d)", expected "s"
+proxy prototype: * 1: threw TypeError (Number expected), expected 42
+proxy prototype: == 42: got false, expected true
+proxy prototype: +wrapper: threw TypeError (Number expected), expected 42
+proxy prototype: property key: got [], expected ["s"]
+proxy prototype: [wrapper].join: got "Symbol(d)", expected "s"
+proxy prototype: wrapper + '': threw TypeError (No implicit conversion of Symbol to String), expected "42"
+proxy prototype with @@toPrimitive: template literal: got "Symbol(d)", expected "p:string"
+proxy prototype with @@toPrimitive: * 1: threw TypeError (Number expected), expected null
+proxy prototype with @@toPrimitive: == 'p:default': got false, expected true
+after 400 rounds: got false, expected true
+   at Global code (/Users/ascotti/Documents/code/ChakraCore/test/es6/symbol-wrapper-unflagged.js:89:5)

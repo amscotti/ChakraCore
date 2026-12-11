@@ -1,0 +1,8 @@
+proxy prototype: `${w}` (hint string) -> s
+proxy prototype: String(w) -> s
+proxy prototype: w * 1 (hint number) -> 42
+proxy prototype: w == 42 (hint default) -> true
+proxy prototype: +w -> 42
+proxy prototype: property key -> s
+proxy prototype: [w].join('') -> s
+proxy prototype: w + '' -> 42

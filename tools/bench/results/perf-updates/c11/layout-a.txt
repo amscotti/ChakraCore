@@ -1,0 +1,3 @@
+  layout: the first 400 symbols from LongToDouble on: address minus the C10 build's, min -204, max 0; minus the C11 build's, min 0, max 204; probe at 0x526e10, 952 bytes to the next symbol
+C11 + 204 bytes after the file (build ok) arr.map.ints: vs C10 +0.0, vs C11 +4.1 | arr.map.objs: vs C10 +0.4, vs C11 +2.1 | f64.from.i32: vs C10 +0.6, vs C11 +1.9 | arr.forEach.ints: vs C10 +0.6, vs C11 -1.6
+restored: build ok

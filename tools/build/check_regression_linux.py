@@ -80,7 +80,7 @@ VARIANTS = ("interpreted", "dynapogo")
 # 2026-12-07 Wave R2: +7 test/wasm/rlexe.xml entries (Option A/B WASM 2.0 +
 # SIMD/GC/exceptions/memory64) and +16 test/wasm.simd/rlexe.xml entries
 # (exclude_xplat removed from test/rlexedirs.xml) -> +23 over 2949/2409.
-RECORDED_BASELINE = {"interpreted": (2992, 0), "dynapogo": (2452, 0)}
+RECORDED_BASELINE = {"interpreted": (2996, 0), "dynapogo": (2456, 0)}
 
 
 def grade_variant(variant, rc, lines, allow_higher=False):

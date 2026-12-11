@@ -1,0 +1,8 @@
+proxy prototype: `${w}` (hint string) -> Symbol(d)
+proxy prototype: String(w) -> Symbol(d)
+proxy prototype: w * 1 (hint number) -> throws TypeError
+proxy prototype: w == 42 (hint default) -> false
+proxy prototype: +w -> throws TypeError
+proxy prototype: property key -> 
+proxy prototype: [w].join('') -> Symbol(d)
+proxy prototype: w + '' -> throws TypeError

@@ -1,0 +1,6 @@
+key from wrapper with toString 's'      -> ["s"]
+key from wrapper without toString/valueOf -> ["[object Object]"]
+key from wrapper with null prototype -> throws TypeError
+hint number, own proto literal: * 1     -> 42
+hint default, own proto literal: == 42  -> true
+hint string through Array.join:         -> Symbol(d)

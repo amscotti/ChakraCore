@@ -1,0 +1,11 @@
+C11 + probe of 150 stores (build ok) arr.map.ints: vs C10 -4.3, vs C11 -0.0 | arr.map.objs: vs C10 -1.3, vs C11 +0.4 | f64.from.i32: vs C10 -1.1, vs C11 +3.0 | arr.forEach.ints: vs C10 +0.5, vs C11 -2.0
+      sizes in bytes: [('_LayoutProbeNeverCalled', 1200)]
+C11 + probe of 250 stores (build ok) arr.map.ints: vs C10 -4.0, vs C11 +0.4 | arr.map.objs: vs C10 -1.5, vs C11 -0.2 | f64.from.i32: vs C10 -1.1, vs C11 -0.5 | arr.forEach.ints: vs C10 -0.2, vs C11 -1.5
+      sizes in bytes: [('_LayoutProbeNeverCalled', 2000)]
+C11 + probe of 350 stores (build ok) arr.map.ints: vs C10 -4.4, vs C11 -0.4 | arr.map.objs: vs C10 +3.3, vs C11 +4.9 | f64.from.i32: vs C10 +2.2, vs C11 -2.6 | arr.forEach.ints: vs C10 -0.9, vs C11 -1.1
+      sizes in bytes: [('_LayoutProbeNeverCalled', 2800)]
+C11 + probe of 450 stores (build ok) arr.map.ints: vs C10 -4.5, vs C11 +0.2 | arr.map.objs: vs C10 -1.6, vs C11 -0.6 | f64.from.i32: vs C10 +2.2, vs C11 -0.7 | arr.forEach.ints: vs C10 -0.8, vs C11 -1.3
+      sizes in bytes: [('_LayoutProbeNeverCalled', 3600)]
+C11 + probe of 600 stores (build ok) arr.map.ints: vs C10 -4.7, vs C11 -0.3 | arr.map.objs: vs C10 -2.2, vs C11 +0.3 | f64.from.i32: vs C10 -1.2, vs C11 +2.4 | arr.forEach.ints: vs C10 +0.3, vs C11 -0.9
+      sizes in bytes: [('_LayoutProbeNeverCalled', 4800)]
+restored: build ok

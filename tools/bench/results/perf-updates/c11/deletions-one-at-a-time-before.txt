@@ -1,0 +1,9 @@
+deleted @@toPrimitive only: key of a wrapper -> Symbol(d)
+deleted @@toPrimitive only: `${wrapper}` -> Symbol(d)
+and toString: key of a wrapper -> [object Symbol]
+and toString: `${wrapper}` -> Symbol(d)
+and toString: wrapper * 1 -> throws TypeError
+and valueOf: `${wrapper}` -> Symbol(d)
+and valueOf: wrapper * 1 -> NaN
+and valueOf: +wrapper -> NaN
+and valueOf: wrapper == 7 -> false

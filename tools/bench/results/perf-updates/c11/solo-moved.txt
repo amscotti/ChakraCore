@@ -1,0 +1,57 @@
+solo-moved-c11.js: eight operations of the suite alone in one file: arr.map.ints, arr.map.objs, ta.set.f64.from.i32.1m, ta.set.u8.from.i32.1m, new.Function.small and eval.global.small (six of the nineteen that read 3% or more apart in ab-c11.txt), and ta.fill.i32.1m and arr.forEach.ints, which did not; ab.py --reps 11.
+A = the first-named binary. Each line: ms per operation, A and B, B/A.
+
+== C10 against C11, round 1
+ ta.set.f64.from.i32.1m A= 8.31 B= 8.46 B/A=1.018 +1.8% cs=ok
+ ta.set.u8.from.i32.1m A= 3.08 B= 3.15 B/A=1.023 +2.3% cs=ok
+ ta.fill.i32.1m A= 4.02 B= 4.05 B/A=1.008 +0.8% cs=ok
+ new.Function.small A= 1.00 B= 1.03 B/A=1.022 +2.2% cs=ok
+ eval.global.small A= 0.96 B= 0.96 B/A=1.002 +0.2% cs=ok
+ arr.map.ints A= 42.37 B= 40.41 B/A=0.954 -4.6% cs=ok <-- faster
+ arr.map.objs A= 23.00 B= 22.65 B/A=0.985 -1.5% cs=ok
+ arr.forEach.ints A= 15.78 B= 15.93 B/A=1.009 +0.9% cs=ok
+== C10 against itself
+ ta.set.f64.from.i32.1m A= 8.26 B= 8.48 B/A=1.026 +2.6% cs=ok
+ ta.set.u8.from.i32.1m A= 3.12 B= 3.08 B/A=0.988 -1.2% cs=ok
+ ta.fill.i32.1m A= 4.03 B= 4.03 B/A=1.000 +0.0% cs=ok
+ new.Function.small A= 1.00 B= 1.01 B/A=1.003 +0.3% cs=ok
+ eval.global.small A= 0.96 B= 0.96 B/A=1.002 +0.2% cs=ok
+ arr.map.ints A= 42.34 B= 42.36 B/A=1.000 +0.0% cs=ok
+ arr.map.objs A= 23.02 B= 23.04 B/A=1.001 +0.1% cs=ok
+ arr.forEach.ints A= 15.79 B= 15.79 B/A=1.000 -0.0% cs=ok
+== round-4 reference against C11
+ ta.set.f64.from.i32.1m A= 8.29 B= 8.39 B/A=1.012 +1.2% cs=ok
+ ta.set.u8.from.i32.1m A= 3.15 B= 3.29 B/A=1.042 +4.2% cs=ok <-- SLOWER
+ ta.fill.i32.1m A= 4.01 B= 4.02 B/A=1.002 +0.2% cs=ok
+ new.Function.small A= 1.03 B= 1.01 B/A=0.981 -1.9% cs=ok
+ eval.global.small A= 1.05 B= 0.97 B/A=0.923 -7.7% cs=ok <-- faster
+ arr.map.ints A= 40.48 B= 40.43 B/A=0.999 -0.1% cs=ok
+ arr.map.objs A= 22.53 B= 22.67 B/A=1.006 +0.6% cs=ok
+ arr.forEach.ints A= 15.75 B= 15.90 B/A=1.009 +0.9% cs=ok
+== round-4 reference against C10
+ ta.set.f64.from.i32.1m A= 8.57 B= 8.20 B/A=0.956 -4.4% cs=ok <-- faster
+ ta.set.u8.from.i32.1m A= 3.27 B= 3.13 B/A=0.957 -4.3% cs=ok <-- faster
+ ta.fill.i32.1m A= 4.02 B= 4.03 B/A=1.001 +0.1% cs=ok
+ new.Function.small A= 1.03 B= 1.01 B/A=0.982 -1.8% cs=ok
+ eval.global.small A= 1.05 B= 0.98 B/A=0.930 -7.0% cs=ok <-- faster
+ arr.map.ints A= 40.45 B= 42.33 B/A=1.047 +4.7% cs=ok <-- SLOWER
+ arr.map.objs A= 22.59 B= 23.11 B/A=1.023 +2.3% cs=ok
+ arr.forEach.ints A= 15.69 B= 15.77 B/A=1.005 +0.5% cs=ok
+== C9 against C10
+ ta.set.f64.from.i32.1m A= 8.72 B= 8.57 B/A=0.983 -1.7% cs=ok
+ ta.set.u8.from.i32.1m A= 3.11 B= 3.20 B/A=1.030 +3.0% cs=ok
+ ta.fill.i32.1m A= 4.02 B= 4.02 B/A=1.000 -0.0% cs=ok
+ new.Function.small A= 1.01 B= 1.01 B/A=0.998 -0.2% cs=ok
+ eval.global.small A= 0.97 B= 0.96 B/A=0.997 -0.3% cs=ok
+ arr.map.ints A= 41.10 B= 42.16 B/A=1.026 +2.6% cs=ok
+ arr.map.objs A= 23.07 B= 23.04 B/A=0.999 -0.1% cs=ok
+ arr.forEach.ints A= 15.91 B= 15.60 B/A=0.981 -1.9% cs=ok
+== C9 against C11
+ ta.set.f64.from.i32.1m A= 8.21 B= 8.43 B/A=1.026 +2.6% cs=ok
+ ta.set.u8.from.i32.1m A= 3.09 B= 3.12 B/A=1.008 +0.8% cs=ok
+ ta.fill.i32.1m A= 4.03 B= 4.03 B/A=0.999 -0.1% cs=ok
+ new.Function.small A= 1.00 B= 1.00 B/A=1.000 +0.0% cs=ok
+ eval.global.small A= 0.97 B= 0.97 B/A=1.002 +0.2% cs=ok
+ arr.map.ints A= 41.13 B= 40.47 B/A=0.984 -1.6% cs=ok
+ arr.map.objs A= 22.98 B= 22.72 B/A=0.988 -1.2% cs=ok
+ arr.forEach.ints A= 15.70 B= 16.06 B/A=1.023 +2.3% cs=ok

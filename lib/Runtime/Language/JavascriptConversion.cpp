@@ -371,17 +371,11 @@ CommonNumber:
             }
 
 
-        case TypeIds_SymbolObject:
-            {
-                JavascriptSymbolObject* symbolObject = UnsafeVarTo<JavascriptSymbolObject>(aValue);
-                ScriptContext* objectScriptContext = symbolObject->GetScriptContext();
-                if (objectScriptContext->optimizationOverrides.GetSideEffects() & SideEffects_ToPrimitive)
-                {
-                    return MethodCallToPrimitive<hint>(symbolObject, requestContext);
-                }
-
-                return CrossSite::MarshalVar(requestContext, symbolObject->Unwrap(), objectScriptContext);
-            }
+        // No case for TypeIds_SymbolObject: a Symbol wrapper takes the default path below, like any
+        // other object. Unwrapping it to its symbol here, which is what its stock @@toPrimitive
+        // returns, was right only while the wrapper's prototype chain was the original one. The
+        // side-effect flags that were consulted for that do not see a method that arrives through
+        // a Proxy or from another context (test/es6/symbol-wrapper-conversion.js).
 
         case TypeIds_Date:
             {
@@ -658,8 +652,12 @@ CommonNumber:
             case TypeIds_BigInt:
                 return UnsafeVarTo<JavascriptBigInt>(aValue)->ToString(scriptContext);
 
-            case TypeIds_SymbolObject:
-                return JavascriptSymbol::ToString(UnsafeVarTo<JavascriptSymbolObject>(aValue)->GetValue(), scriptContext);
+            // A Symbol wrapper is converted like any other object below: ToPrimitive with hint
+            // string, then the primitive. It used to be unwrapped to its symbol here, which is
+            // what the specification gives only while Symbol.prototype's @@toPrimitive is the
+            // original method; with that method deleted and toString or valueOf replaced, the
+            // wrapper's own conversion must run (Test262 Symbol/prototype/Symbol.toPrimitive/
+            // removed-symbol-wrapper-ordinary-toprimitive.js).
 
             case TypeIds_GlobalObject:
                 aValue = static_cast<Js::GlobalObject*>(aValue)->ToThis();

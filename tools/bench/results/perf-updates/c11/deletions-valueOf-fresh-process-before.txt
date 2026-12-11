@@ -1,0 +1,6 @@
++Object(Symbol()) (hint number) -> NaN
+Object(Symbol()) * 1 -> NaN
+Object(Symbol()) == 7 (hint default) -> false
+Object(Symbol()) == Object(Symbol()) -> false
+`${Object(Symbol())}` -> Symbol(d)
+key of Object(Symbol()) -> 1,0
