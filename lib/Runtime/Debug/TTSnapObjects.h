@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #pragma once
@@ -1090,6 +1091,11 @@ namespace TTD
         //A struct that represents a map (or weakmap) object
         struct SnapProxyInfo
         {
+            // The target cannot supply these after revocation.
+            bool HasCapabilities;
+            bool IsCallable;
+            bool HasConstruct;
+
             //The handler ptrid (or invalid if revoked)
             TTD_PTR_ID HandlerId;
 

@@ -256,9 +256,8 @@ namespace Js
             return !propertyRecord->IsSymbol() && propertyRecord->IsNumeric() && propertyRecord->GetNumericValue() < GetLength();
         }
 
-        // The first typed array on the prototype chain of `object`, or null. OrdinarySet reaches a typed
-        // array there ahead of anything that has the property, and its integer-indexed [[Set]] then takes
-        // the store with the object as another receiver (see JavascriptOperators::FinishStoreOnTypedArrayPrototype).
+        // First typed array at `object` or on its prototype chain, or null.
+        // Called after an integer-indexed [[Set]] has stopped the lookup.
         static TypedArrayBase* FromPrototypeChainOf(RecyclableObject* object);
 
         uint32 GetByteLength() const { return GetLength() * BYTES_PER_ELEMENT; }

@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // All-hole sources at a resolution the timer can resolve: 200 iterations of 100,000 holes.
 var N = 100000, MN = Date.now;
 function best(label, iters, mk, f) { var src = mk(), b = Infinity, cs; for (var rep = 0; rep < 7; rep++) { var t0 = MN(); for (var i = 0; i < iters; i++) cs = f(src); var dt = MN() - t0; if (dt < b) b = dt; } print(label + ": " + (b / iters * 1e6 / N).toFixed(2) + " ns/element (" + cs + ")"); }

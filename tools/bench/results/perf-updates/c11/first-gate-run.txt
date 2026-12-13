@@ -7,17 +7,17 @@ Then the engine changed again (the ToPrimitive shortcut removed too, found by th
 
 --- first run, check-test.log:
 5113:[1713/1985 0.04] Failed -> es7/bigint-asintn.js
-5114-/Users/ascotti/Documents/code/ChakraCore/zig-out/bin/ch -ExtendedErrorStackForTestHost -BaselineMode -WERExceptionSupport -nonative -ESBigInt -args summary -endargs /Users/ascotti/Documents/code/
+5114-<repo>/zig-out/bin/ch -ExtendedErrorStackForTestHost -BaselineMode -WERExceptionSupport -nonative -ESBigInt -args summary -endargs <home>/Documents/code/
 5115-
 5116-Output:
 5117-----------------------------
 5118-*** Running test #6 (5): ToIndex coercion, errors and order
 5119-Test threw exception: TypeError: No implicit conversion of Symbol to String
-5120-	at Anonymous function (bigint-asintn.js:166:17)
+5120-    at Anonymous function (bigint-asintn.js:166:17)
 5121-   at Array.prototype.forEach (native code)
 --- first run, check-debug.log:
 5205:[1372/2037 0.45] Failed -> es7/bigint-asintn.js
-5206-/Users/ascotti/Documents/code/ChakraCore/out/debug-static/bin/ch -ExtendedErrorStackForTestHost -BaselineMode -WERExceptionSupport -nonative -ESBigInt -args summary -endargs /Users/ascotti/Docume
+5206-<repo>/out/debug-static/bin/ch -ExtendedErrorStackForTestHost -BaselineMode -WERExceptionSupport -nonative -ESBigInt -args summary -endargs <home>/Docume
 --- first run, check-jit.log (check-fulljit --all-jit-suites):
 1149:  es7: passed 140, failed 1 (selected 141)
 

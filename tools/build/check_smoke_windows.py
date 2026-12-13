@@ -14,8 +14,8 @@ asserting OUTPUT TEXT rather than exit code alone:
      Usage:, because Windows ch.cpp returns E_FAIL instead of POSIX's exit(0);
      release-shared: nonzero with `Error in opening file '--this-flag-does-not-exist'`
      and NO `Invalid Flag`/`Usage:` text, because Release has no debug flaglist).
-  3. One-line JS snippet (`print("zig-smoke-ok " + (1+1));`) exits 0
-     with stdout `zig-smoke-ok 2`.
+  3. One-line JS snippet (`print("zig-smoke-ok " + ... + JSON.stringify(Math.LOG2E))`)
+     exits 0 with stdout `zig-smoke-ok 2 1.4426950408889634 1.4426950408889634`.
   4. Core ES5/ES6/ES2025/ES2026 JS script exercising:
        - ES5 Array.prototype.map/reduce
        - ES6 const/let/arrow/Map/Symbol/template literals
@@ -56,8 +56,9 @@ ICU_MODES = ("icu4c", "windows", "none")
 
 VERSION_RE = re.compile(r"^ch(?:\.exe)? version \d+\.\d+", re.MULTILINE)
 BOGUS_FLAG = "--this-flag-does-not-exist"
-SNIPPET = 'print("zig-smoke-ok " + (1+1));\n'
-SNIPPET_WANT = "zig-smoke-ok 2"
+SNIPPET = ('print("zig-smoke-ok " + (1+1) + " " + String(Math.LOG2E)'
+           ' + " " + JSON.stringify(Math.LOG2E));\n')
+SNIPPET_WANT = "zig-smoke-ok 2 1.4426950408889634 1.4426950408889634"
 # Windows ch.exe invalid-flag contract per profile:
 #   test:           nonzero + Invalid Flag + Usage:
 #   debug-static:   nonzero + Invalid Flag + Usage: (Windows ch.cpp returns
@@ -381,7 +382,7 @@ def self_test():
         with mock.patch.object(
             common, "run_capture",
             side_effect=fake_run([
-                ("ch.exe " + snippet, (0, "zig-smoke-ok 2\r\n", "")),
+                ("ch.exe " + snippet, (0, "zig-smoke-ok 2 1.4426950408889634 1.4426950408889634\r\n", "")),
                 ("ch.exe " + core_js, (0, "windows-core-js-ok\r\n", "")),
                 ("ch.exe hello.js", (0, "hello world\r\nPASS\r\n", "")),
             ])

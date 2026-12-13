@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // Deletions only (no assignment, no defineProperty): the stock methods removed from Symbol.prototype.
 function line(label, fn) { var v; try { v = String(fn()); } catch (e) { v = "throws " + e.name; } out.push(label + " -> " + v); }
 var out = [];

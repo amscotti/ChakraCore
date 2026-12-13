@@ -1185,13 +1185,47 @@ namespace TTD
         }
     }
 
+    bool TextFormatReader::HasNextKey(NSTokens::Key key)
+    {
+        // Look ahead one field without consuming the closing brace. Keep
+        // the key in the reader's existing scratch list for ReadKey, even
+        // on a mismatch: the next required key must still be validated.
+        if (!m_keyPending)
+        {
+            char16 c;
+            while (PeekRawChar(&c) && (c == _u(' ') || c == _u('\r') || c == _u('\n') || c == _u('\t')))
+            {
+                ReadRawChar(&c);
+            }
+            if (PeekRawChar(&c) && c == _u('}'))
+            {
+                return false;
+            }
+            ReadSeparator(true);
+            auto tok = ScanKey(m_charListPrimary);
+            TTDAssert(tok == NSTokens::ParseTokenKind::String, "Error in parse.");
+            m_keyPending = true;
+        }
+        TTDAssert(1 <= (uint32)key && (uint32)key < (uint32)NSTokens::Key::Count, "Invalid key.");
+        const size_t length = m_keyNameLengthArray[(uint32)key];
+        return m_charListPrimary.Count() >= 0 &&
+            static_cast<size_t>(m_charListPrimary.Count()) == length &&
+            wmemcmp(m_charListPrimary.GetBuffer(), m_keyNameArray[(uint32)key], length) == 0;
+    }
+
     void TextFormatReader::ReadKey(NSTokens::Key keyCheck, bool readSeparator)
     {
-        this->ReadSeparator(readSeparator);
-
-        //We do a special scan here for a key (instead of the more general scan we call elsewhere)
-        NSTokens::ParseTokenKind tok = this->ScanKey(this->m_charListPrimary);
-        TTDAssert(tok == NSTokens::ParseTokenKind::String, "Error in parse.");
+        if (m_keyPending)
+        {
+            TTDAssert(readSeparator, "Expected the next field after key lookahead.");
+            m_keyPending = false;
+        }
+        else
+        {
+            this->ReadSeparator(readSeparator);
+            NSTokens::ParseTokenKind tok = this->ScanKey(this->m_charListPrimary);
+            TTDAssert(tok == NSTokens::ParseTokenKind::String, "Error in parse.");
+        }
 
         this->m_charListPrimary.Add(_u('\0'));
         const char16* keystr = this->m_charListPrimary.GetBuffer();

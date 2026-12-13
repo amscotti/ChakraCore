@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // The [[Prototype]] of an object made by the abstract Iterator constructor with a newTarget of
 // another script context: newTarget.prototype when it is an object, else that realm's
 // Iterator.prototype, the realm being the one GetFunctionRealm finds (through proxies and bound

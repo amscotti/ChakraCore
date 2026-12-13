@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 function line(label, fn) { var v; try { v = JSON.stringify(fn()); } catch (e) { v = "throws " + e.name; } print(label.padEnd(58) + "-> " + v); }
 line("Symbol().description === undefined            ", function () { return Symbol().description === undefined; });
 line("Symbol(undefined).description === undefined   ", function () { return Symbol(undefined).description === undefined; });

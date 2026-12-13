@@ -1,3 +1,7 @@
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 # Three engine mutants of the SharedArrayBuffer realm fallback, one build each, with the in-tree
 # test, the Test262 file and the probe run on each. The source is restored and the tree's build is
 # made again in `finally`; its code sections are compared with the frozen C12 build afterwards.

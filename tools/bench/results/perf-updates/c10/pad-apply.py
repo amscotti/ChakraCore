@@ -1,3 +1,7 @@
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 # Is the apply / hasOwnProperty reading of the C10 build tied to its logic or to its placement?
 # The C10 sources plus an irrelevant volatile counter in a store function (not on those paths), built twice.
 import pathlib, subprocess, re

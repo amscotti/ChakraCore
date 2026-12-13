@@ -15,8 +15,8 @@ never the exit code alone:
      Mac Test profile) prints `Invalid Flag : ...` plus `Usage:`
      and exits nonzero. Code-derived expectation, unverified on
      Linux (see below).
-  4. A one-line JS snippet runs with exit 0 and stdout exactly
-     `zig-smoke-ok 2`.
+  4. A one-line JS snippet (`print("zig-smoke-ok " + ... + JSON.stringify(Math.LOG2E))`)
+     exits 0 with stdout `zig-smoke-ok 2 1.4426950408889634 1.4426950408889634`.
   5. `ch test/Basics/hello.js` exits 0 with stdout exactly
      `hello world` + `PASS`.
 
@@ -49,8 +49,9 @@ import common
 
 VERSION_RE = re.compile(r"^ch version \d+\.\d+")
 BOGUS_FLAG = "--this-flag-does-not-exist"
-SNIPPET = 'print("zig-smoke-ok " + (1+1));\n'
-SNIPPET_WANT = "zig-smoke-ok 2"
+SNIPPET = ('print("zig-smoke-ok " + (1+1) + " " + String(Math.LOG2E)'
+           ' + " " + JSON.stringify(Math.LOG2E));\n')
+SNIPPET_WANT = "zig-smoke-ok 2 1.4426950408889634 1.4426950408889634"
 HELLO_REL = os.path.join("test", "Basics", "hello.js")
 HELLO_WANT = ["hello world", "PASS"]
 THROW_SNIPPET = 'throw new Error("smoke-boom");\n'
@@ -283,7 +284,7 @@ def self_test():
         bad += report("flag-text rc-5 decoy passes invalid-flag gate",
                       check_invalid_flag(decoy_flag, snippet) is None)
         decoy_snip = decoy("decoy-snip.sh",
-                           "#!/bin/sh\necho 'zig-smoke-ok 2'\nexit 0\n")
+                           "#!/bin/sh\necho 'zig-smoke-ok 2 1.4426950408889634 1.4426950408889634'\nexit 0\n")
         bad += report("snippet-text decoy passes snippet gate",
                       check_snippet(decoy_snip, snippet) is None)
         decoy_hello = decoy("decoy-hello.sh",

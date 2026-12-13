@@ -3,3 +3,4 @@ p.b: Not Found
 proxyDone.foo: true
 proxy.foo: [[foo]]
 proxy.foo (after revoke): true
+revoked capabilities: function, true, 1

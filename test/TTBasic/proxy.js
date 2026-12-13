@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -27,6 +28,12 @@ var revocableDone = Proxy.revocable({}, handler2);
 var proxyDone = revocableDone.proxy;
 
 revocableDone.revoke();
+
+// The snapshot has no targets to inspect for either of these proxies.
+var revokedArrow = Proxy.revocable(() => 1, {});
+var revokedCtor = Proxy.revocable(function () {}, {});
+revokedArrow.revoke();
+revokedCtor.revoke();
 
 WScript.SetTimeout(testFunction, 50);
 
@@ -61,6 +68,14 @@ function testFunction()
         threw = true;
     }
     telemetryLog(`proxy.foo (after revoke): ${threw}`, true); //true
+
+    var calls = 0;
+    var handler = { construct: function () { ++calls; return {}; } };
+    var rejected = false;
+    try { Reflect.construct(new Proxy(revokedArrow.proxy, handler), []); }
+    catch (e) { rejected = e instanceof TypeError; }
+    Reflect.construct(new Proxy(revokedCtor.proxy, handler), []);
+    telemetryLog(`revoked capabilities: ${typeof revokedArrow.proxy}, ${rejected}, ${calls}`, true);
 
     emitTTDLog(ttdLogURI);
 }

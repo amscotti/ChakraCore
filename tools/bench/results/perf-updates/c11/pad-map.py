@@ -1,3 +1,7 @@
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 # Is the arr.map reading of the C11 build tied to its logic or to its placement? The C11 sources plus
 # an irrelevant volatile counter in a store function (not on the map path), built twice.
 import pathlib, subprocess, re

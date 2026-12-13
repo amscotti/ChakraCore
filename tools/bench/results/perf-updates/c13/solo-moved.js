@@ -1,10 +1,10 @@
-// Six operations of the suite alone in one file: the five that read 3% or more apart between the C12
-// and the C13 build in ab-c13.txt, and one control. bench() definitions cut verbatim from
-// tools/bench/micro; data built as there (same seeds, same order of draws).
 //-------------------------------------------------------------------------------------------------------
 // Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
+// Six operations of the suite alone in one file: the five that read 3% or more apart between the C12
+// and the C13 build in ab-c13.txt, and one control. bench() definitions cut verbatim from
+// tools/bench/micro; data built as there (same seeds, same order of draws).
 (function () {
   var MN = (typeof WScript !== "undefined" && WScript.monotonicNow)
     ? function () { return WScript.monotonicNow(); } : function () { return Date.now(); };

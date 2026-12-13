@@ -1,3 +1,7 @@
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 # Is the arr.map reading tied to where the code that follows JavascriptConversion.cpp is linked?
 # Between the C10 and the C11 builds every function from JavascriptConversion::LongToDouble on, in
 # that file and in every file linked after it, is 204 bytes earlier (nm -n on the two frozen

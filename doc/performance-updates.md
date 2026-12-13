@@ -1,43 +1,98 @@
 # Performance updates -- investigation record and receipts
 
-This is the running record for branch `modernize/performance-updates`. It
-follows the receipt discipline of [perf-baseline.md](perf-baseline.md): same
-host, same tier, A/B only; every number below states the binaries it came
-from and the gates that were green when it was taken.
+## Integrated results
 
-Policy for this branch: **accuracy and correctness before speed**. Every
-change below
+`modernize/performance-updates`, 2026-12-12, macOS ARM64. The comparison is
+against `modernize/baseline` at `989480b1a`. The tested tree **includes
+changes after `65cf990b1`**. That commit alone describes C13, not the build
+below. From this checkout, `git diff 989480b1a -- lib test tools` includes
+the working tree; a comparison ending at `HEAD` omits uncommitted fixes.
+The [gate register](open-cards.md#368-integrated-results) lists the verified
+profiles and pending native Linux x64 and Windows x64 checks. Historical entries labelled "final"
+or "handover" refer only to their respective rounds.
 
-1. targets code that is already covered by the regression gate
-   (`tools/build/gate_counts.json`), `check-fulljit`, `check-wasm` and
-   Test262;
-2. keeps the previous implementation reachable and, where the output can be
-   compared, verifies against it;
-3. is measured interleaved A/B against a frozen baseline binary and re-proved
-   with the full gates, Test262 before/after, and the sanitizer legs.
+> **Post-review update (2026-12-13):** Review remediation fixed Proxy/`CopyFromJavascriptArray` hole-run UAF and resizable-buffer OOB writes, `JoinArrayFlat` 32-bit overflow, `NUMBERUTILS_EXACT_FORMATTING` portability, `HasOnlyWritableDataProperties` / immutable TypedArray / Symbol / cross-realm / `BoundFunction` / `JavascriptProxy` edge cases, 3 stale Linux/Windows ES2021 baselines and 2 legacy double-`prototype` Proxy test expectations, `TTSerializeEnum` ordering, Linux/Windows smoke parity, doc/path cleanup, and the `OP_LdCustomSpreadIteratorList` spread fast path. On the final tree (`2026-12-13`), 15 isolated `arr.spread.copy` pairs measured `-0.1%` (`89.48` -> `89.38` ms, `0.999x`, eliminating the `+4.2%` regression below), micro A/B measured `-30.7%` across `172` ops and `-39.4%` across `18` number ops vs `989480b1a`, `check_perf_smoke` passed `8/8`, `release-jit` 4-suite passed `64/64`, targeted Test262 (`6,381` scenarios across changed built-ins) scored `6,379/2` (`+30` gained / `0` lost vs baseline), and all macOS profile gates (`test` `2160/0`, `debug-static` `2212/0`, `jit -Dwasm=true` `check check-fulljit` `977/0` / `407/407` & `280/407` WASM + `check-gcstress`, `release-shared`, `release-jit`, `check-nodeapi` `162/162`) passed.
 
-The process earned its keep twice: the Test262 before/after run caught a
-real bug in an earlier version of change 2 (section "What the checks caught"),
-and the final A/B measurement caught a performance regression in an earlier
-version of change 3. Both were fixed before anything was recorded as a result.
+**Sections:** [Runtime behavior](#runtime-behavior-after-c13) · [Conformance and timing](#conformance-and-timing) · [Work log (rounds 1–2)](#work-log-chronological) · [Round 1 review & reproducing](#review-guide-round-1-changes-1-3) · [Round 2 log](#round-2-log-next-candidates) · [Conformance fixes (C1–C13)](#out-of-spec-behaviour-triage-and-fixes) · [Round 3 log](#round-3-log-performance-work-resumed-after-the-conformance-fixes)
 
-This file is written for a reviewer (human or agent) who was not present:
-the **work log** below is the chronological record of what was done and what
-it produced, the **review guide** says what to scrutinize and how to
-re-run every claim, and each change section carries its before/after numbers.
+### Runtime behavior after C13
+
+| Area | Behavior and test coverage (paths under `test/`) |
+|---|---|
+| Number formatting | With `NUMBERUTILS_EXACT_FORMATTING`, release builds now select the same shortest-decimal path as the test builds. `tools/build/check_smoke.py` checks both `String(Math.LOG2E)` and JSON against `1.4426950408889634`. `Number/number-tostring-verify.js` constructs subnormal powers of two by significand bit and parses decimal powers instead of using platform `pow`. |
+| Array `join` | The flat path accepts tagged integers, `null` and `undefined`. Native integers outside the tag range, doubles, holes and strings fall back. Generic reads use `Get` without a proxy `has` trap, even for lengths 1 and 2. Typed arrays have their own join implementation. See `Array/join-flat-fastpath.js`. |
+| Spread | Direct typed-array spread rejects an out-of-bounds view after resize. Custom iterators still run. `Array/spread_iterator_identity.js` also passes the actual array to the `Math.max` and `Math.min` negative tests. |
+| Typed-array writes | A missing proxy `set` trap can forward directly to a typed array. For a mutable view and a different receiver, an invalid canonical index succeeds without defining anything; a valid index uses the receiver's own descriptor and does not call its setter. See `typedarray/set-through-prototype-chain.js`. |
+| Symbols and proxies | `Symbol()` and `Symbol("")` produce method names `""` and `"[]"` respectively. Callable proxies work as `@@toPrimitive` methods and proxy traps. Revocation clears the target and handler without changing whether the proxy is callable or constructable. See `es6/symbol-description.js`, `es6/symbol-wrapper-*.js` and `es6/crossRealmSemantics.js`. |
+| Argument and error order | JIT `@@split` dispatch supplies `undefined` for an omitted limit. `Atomics.notify()` throws `TypeError`; a missing index defaults to zero. `SharedArrayBuffer` resolves the constructor realm before the allocation limit check, so revocation during prototype lookup can throw first. See `es6/regex-symbol-dispatch.js`, `es7/atomics_test.js` and `es6/crossRealmSemantics.js`. |
+
+**Time-travel debugging (TTD).** New snapshots store the symbol's
+`noDescription` bit and the proxy's `isCallable` and `hasConstruct` bits.
+The text reader accepts missing fields: it preserves the old empty-string
+description and derives live proxy capabilities from the target. Old logs
+cannot recover those bits for already revoked proxies, which replay as
+non-callable and non-constructable. The binary format still requires the
+current field layout. `TTBasic/{proxy,symbol}.js` passed record and replay
+from event 2 under ASan and UBSan. Text recordings from the baseline and
+C13 also replayed for the original symbol and proxy tests and a live
+constructor proxy. This is not a guarantee for arbitrary old recordings.
+
+### Conformance and timing
+
+The two `jit -Dwasm=true` libraries had SHA-256 prefixes `73a6585b03c8`
+(baseline) and `42ca05586656` (candidate). The default Test262 run used
+`-nonative` on both, revision `2e0a56762801`, 25 controls, 8 jobs and
+93,141 scored scenarios; 902 more were skipped. This is **not** the
+edition-filtered ES2025 certification or a JIT-enabled Test262 run.
+
+| Test262 | Passed | Failed |
+|---|---:|---:|
+| Baseline | 92,177 | 964 |
+| Candidate | 92,222 | 919 |
+
+Matching `relative` and `scenario` in the two `results.json` files gives
+53 newly passing and 8 newly failing scenarios. Outside `Atomics.waitAsync`
+there were 48 gains and no losses. All eight losses were elapsed-time
+checks in `no-spurious-wakeup*`; serial runs of that subset gave 30 passes
+and 6 failures on **each** binary, with different failing cases.
+
+All 4,096 typical doubles from the number benchmark matched V8 on `jit`,
+`release-shared` and `release-jit` (542 baseline differences). The corrected
+corpus pins are 880,132 strings / hash `1522990960` and 44,006,496 strings /
+hash `1337225172` in stress mode. The hashes summarize output; they are
+not per-string comparisons.
+
+The nine-iteration smoke comparison passed 8/8. Across SunSpider, Kraken,
+Octane and JetStream the five-iteration comparison **failed one of 64**
+applicable tests (`Octane/zlib.js` excluded). `controlflow-recursive.js`
+went from 5 to 6 ms, then measured 6 ms on both binaries in a separate
+101-iteration run. The geometric mean of all 64 original speedup ratios
+was 1.003x, effectively flat.
+
+Selected microbenchmarks (five alternating pairs, one fifth of the usual
+iterations) took less time for typical `String(x)` (-38%), `toFixed(2)`
+(-82%), integer `join` (-40%) and `Int32Array` slice (-96%). One repeatable
+cost remains: copying 100,000 integers with `[...a]` took 91.1 vs 95.0 ms
+**per 40 copies** (+4.2%, 15 isolated pairs). A nine-round comparison with
+C13 included measured +4.5% vs baseline. This identifies a difference, not
+its cause. See the [microbenchmark notes](../tools/bench/micro/README.md)
+before comparing older results. These measurements were local; the archived
+[benchmark receipts](perf-baseline.md) cover the individual rounds.
 
 ## Work log (chronological)
 
+*Rounds 1–2 log; round 3 continues under [Round 3 log](#round-3-log-performance-work-resumed-after-the-conformance-fixes).*
+
 | # | Step | Outcome | Where |
 |---|---|---|---|
-| 1 | Created branch `modernize/performance-updates` from `modernize/baseline` `989480b1a`; built `jit -Dwasm=true`; froze the binary for A/B | baseline `ch` `badcfe5a93c7...`, dylib `73a6585b03c85...` in `out/perf-baseline/jit/` | Host section |
+| 1 | Created branch `modernize/performance-updates` from `modernize/baseline` `989480b1a`; built `jit -Dwasm=true`; froze the binary for A/B | baseline `ch` `badcfe5a93c7...`, dylib `73a6585b03c85...` in `out/perf-baseline/jit/` | Host, toolchain and provenance |
 | 2 | Mapped hot runtime code and its test coverage (string/number conversion, JSON, arrays, strings, typed arrays, RegExp, Zig codecs, gate membership) | input to candidate selection | -- |
-| 3 | Wrote micro-benchmarks for the native runtime paths and an interleaved A/B runner | `tools/bench/micro/*.js`, `tools/bench/ab.py` | New tooling |
+| 3 | Wrote micro-benchmarks for the native runtime paths and an interleaved A/B runner | `tools/bench/micro/*.js`, `tools/bench/ab.py` | Reproducing the checks |
 | 4 | Baseline numbers: full 4-suite receipt (64/64) + micro-benchmarks | receipts in `tools/bench/results/perf-updates-*` | Baseline numbers |
 | 5 | Calibrated the harness | a checksum walking a large string cost more than the code under test (`toLowerCase` 2.1 ms was the harness; engine 0.076 ms). All checksums became O(n/997) samples | Method |
 | 6 | Profiled outliers with `sample` | exceptions = macOS unwinder (F1); `toFixed` = 79% self time in `FDblToStr`; `String(x)` = legacy digit generator; `slice` = per-element boxing; `join` = one string per element | Findings, Changes |
 | 7 | Probed `std::to_chars` cost standalone: 25 ns shortest, 44 ns fixed(2), 141 ns at 767 digits | sized change 1 before writing engine code | -- |
-| 8 | Compared the legacy shortest generator with `to_chars` on 2,000,000 random doubles; cross-checked with Python `fractions`, Python `repr`, Node 22.22.3 and Node 26.5.0 | legacy not ES2021 (F2); decision: adopt the conformant output, keep the legacy generator behind a flag and verify in process | Findings F2 |
+| 8 | Compared the legacy shortest generator with `to_chars` on 2,000,000 random doubles; cross-checked with Python `fractions`, Python `repr`, Node 22.22.3 and Node 26.5.0 | legacy not ES2021 (F2); decision: adopt the conformant output, keep the legacy generator behind a flag and verify in process | Findings (F2) |
 | 9 | Implemented change 1 (`FormatExactDoubleFast`, `FShortestDigitsToChars`, `FExactDecimalTie`, `-VerifyNumberToString`, `-LegacyNumberToString`) | requested-digit formats bit-identical to legacy; shortest strings = ES2021 | Change 1 |
 | 10 | Wrote `test/Number/number-tostring-verify.js`; hand-written expectations were first checked against V8 (which corrected 10 of them) and exact arithmetic | pinned cases + corpus hash identical in Node and ChakraCore | Change 1 |
 | 11 | Ran the regression gates; 5 tests failed on `String(x)` output | all 5 were legacy non-conformance; verified each new string, then refreshed 5 baselines | Change 1 |
@@ -47,12 +102,12 @@ re-run every claim, and each change section carries its before/after numbers.
 | 15 | Layout-noise investigation: two size-only probe builds and a perturbed real build in a temporary worktree | untouched ops move -7%..+10% between any two builds | Noise floor |
 | 16 | Full Test262 before/after | **caught a real bug**: overlap case of `slice`; fixed | What the checks caught |
 | 17 | Implemented change 3 (`join` flat path). First version crashed on a prototype getter (measuring pass consulted the prototype chain); fixed with own-element reads | -- | What the checks caught |
-| 18 | A/B measurement of change 3 | **caught a 2.2x regression** on string arrays; restricted to numbers | What the checks caught, Change 3 |
-| 19 | Final gates on three profiles, gcstress, full Test262, four sanitizer builds | all green; Test262 differences confined to the flaky `Atomics/waitAsync` family (distribution measured) | Gates |
+| 18 | A/B measurement of change 3 | **caught a 2.2x regression** on string arrays; restricted to tagged integers and nullish values | What the checks caught, Change 3 |
+| 19 | Final gates on three profiles, gcstress, full Test262, four sanitizer builds | all green; Test262 differences confined to the flaky `Atomics/waitAsync` family (distribution measured) | Gates (round 1, changes 1-3) |
 | 20 | Recorded everything, updated pins/docs, committed | `9df2903fb` | -- |
 | 21 | Round 2 started: cache removed at the owner's request (clean rebuild), next candidates measured | see "Round 2 log" | below |
 
-## Review guide
+## Review guide (round 1, changes 1-3)
 
 **What to scrutinize, per change.**
 
@@ -76,55 +131,81 @@ re-run every claim, and each change section carries its before/after numbers.
 - *Change 3.* Two passes over the same elements with no user code in between:
   every read goes through `JoinFlatOwnItem`, which is the own element only
   (`DirectGetItemAt`), never `DirectGetItemAtFull` (which consults the
-  prototype). Anything that is not a number, `undefined` or `null` returns
-  `nullptr` before the single allocation. The builder and the separator are
-  pinned (`ENTER_PINNED_SCOPE`) because boxing a float/typed-array element can
-  allocate during pass 2.
+  prototype). Anything that is not a tagged integer, `undefined` or `null`
+  falls back before the single allocation. The builder and the separator are
+  pinned (`ENTER_PINNED_SCOPE`) while materializing the separator.
 
-**Re-run every claim (macOS ARM64, from the repository root).**
+## Reproducing the checks
+
+Run from the repository root on macOS ARM64. Run suites sequentially:
+the regression variants share profile files. Check output as well as exit
+status; `ch` can exit zero after a JavaScript exception. Focused tests
+should print `pass`, `passed` or a summary with zero failures.
 
 ```sh
 # Gates (pins live in tools/build/gate_counts.json)
 mise exec -- zig build check
 mise exec -- zig build -Dprofile=debug-static check
 mise exec -- zig build -Dprofile=jit -Dwasm=true check check-fulljit check-wasm check-wasm-jit check-gcstress
+mise exec -- zig build -Dprofile=release-shared check
+mise exec -- zig build -Dprofile=release-jit -Dwasm=true check
 # Sanitizers
-mise exec -- zig build -Dsanitize=address check-sanitize
-mise exec -- zig build -Dsanitize=undefined check-sanitize
-mise exec -- zig build -Dprofile=jit -Dwasm=true -Dsanitize=address check-sanitize
-mise exec -- zig build -Dprofile=jit -Dwasm=true -Dsanitize=undefined check-sanitize
-# Focused tests for the three changes (any profile; add -VerifyNumberToString to the first)
-out/jit/bin/ch -VerifyNumberToString test/Number/number-tostring-verify.js
-out/jit/bin/ch test/Array/join-flat-fastpath.js
-out/jit/bin/ch -CollectGarbage -args summary gc -endargs test/Array/join-flat-fastpath.js
-# Test262 before/after on the affected suites (needs out/test262 prepared, see tools/test262/README.md)
-python3 tools/test262/run.py --binary $PWD/out/jit/bin/ch --output out/t262-check \
-  'test/built-ins/Number/**/*.js' 'test/built-ins/JSON/**/*.js' \
-  'test/built-ins/TypedArray/prototype/slice/**/*.js' \
-  'test/built-ins/Array/prototype/join/**/*.js' 'test/built-ins/TypedArray/prototype/join/**/*.js'
-# Round 2 (typed-array search and set)
-out/jit/bin/ch test/typedarray/typedarray-search-raw.js
-out/jit/bin/ch test/typedarray/typedarray-set-raw.js
-out/jit/bin/ch test/typedarray/typedarray-builtin-lengths.js   # out-of-scope conformance fix, see below
-out/jit/bin/ch test/JSON/stringify-escape-runs.js   # round 3, change 7
-out/jit/bin/ch test/typedarray/typedarray-set-from-array.js            # round 3, change 8
-out/jit/bin/ch -forceNative -off:simpleJit -bgJitDelay:0 -args summary -endargs test/typedarray/typedarray-set-from-array.js
-python3 tools/test262/run.py --binary $PWD/out/jit/bin/ch --output out/t262-round2-check \
-  'test/built-ins/TypedArray/prototype/indexOf/**/*.js' 'test/built-ins/TypedArray/prototype/includes/**/*.js' \
-  'test/built-ins/TypedArray/prototype/lastIndexOf/**/*.js' 'test/built-ins/TypedArray/prototype/set/**/*.js'
-python3 tools/test262/run.py --binary $PWD/out/jit/bin/ch --output out/t262-talength 'test/built-ins/TypedArray/**/*.js'   # 2888/2 after the length fix
-# Measurements for round 2: A = round 1 frozen (out/perf-round1/jit), B = candidate
-python3 tools/bench/ab.py --a out/perf-round1/jit/ch --b out/jit/bin/ch --reps 4 tools/bench/micro/60_misc.js
-# Measurements for round 3: A = the last conformance commit's build (out/perf-round3-reference/jit), B = candidate
-python3 tools/bench/ab.py --a out/perf-round3-reference/jit/ch --b out/jit/bin/ch --reps 5 tools/bench/micro/30_json.js
-# Measurements: build a reference binary, then interleave (A = reference, B = candidate)
-mise exec -- zig build -Dprofile=jit -Dwasm=true
-python3 tools/bench/ab.py --a out/perf-baseline/jit/ch --b out/jit/bin/ch --reps 5 \
-  tools/bench/micro/20_number.js tools/bench/micro/30_json.js
-python3 tools/bench/ab.py --a out/perf-baseline/jit/ch --b out/jit/bin/ch --reps 4 \
-  tools/bench/micro/60_misc.js tools/bench/micro/50_array.js tools/bench/micro/40_string.js
-python3 tools/bench/check_perf_smoke.py --binary-a out/perf-baseline/jit/ch --binary-b out/jit/bin/ch --iterations 9 --warmup 1
-python3 tools/bench/run.py --binary out/jit/bin/ch --tier jit --iterations 5 --timeout 120 -o after.json
+for sanitizer in address undefined; do
+  mise exec -- zig build -Dsanitize="$sanitizer" check-sanitize check-metadata
+  mise exec -- zig build -Dprofile=jit -Dwasm=true -Dsanitize="$sanitizer" check-sanitize check-metadata
+done
+```
+
+The focused matrix uses the same 18 scripts in five configurations.
+Use the non-release `jit` host for the diagnostic switches. The block
+below produced 93 `pass` lines (90 matrix runs and three extra checks).
+
+```sh
+focused() {
+  for t in Number/number-tostring-verify Array/fromindex-int64-ub \
+    Array/join-flat-fastpath Array/spread_iterator_identity JSON/stringify-escape-runs \
+    typedarray/typedarray-search-raw typedarray/typedarray-set-raw \
+    typedarray/typedarray-set-from-array typedarray/typedarray-builtin-lengths \
+    typedarray/set-through-prototype-chain Strings/string-object-delete \
+    es6/regex-symbol-dispatch es6/symbol-description es6/symbol-wrapper-conversion \
+    es6/symbol-wrapper-unflagged es6/crossRealmSemantics es7/atomics_test es6/proxybugs
+  do
+    (cd "test/${t%/*}" && "$@" "${t##*/}.js" -args summary -endargs)
+  done
+}
+B="$PWD/out/jit/bin/ch"
+focused "$B" -nonative
+focused "$B" -ForceNative -bgjit-
+focused "$B"
+focused "$PWD/out/release-shared/bin/ch"
+focused "$PWD/out/release-jit/bin/ch"
+"$B" -VerifyNumberToString test/Number/number-tostring-verify.js -args summary -endargs
+"$B" -CollectGarbage test/Array/join-flat-fastpath.js -args summary gc -endargs
+"$B" -JsBuiltIn- test/Array/spread_iterator_identity.js
+```
+
+For a comparison, build `989480b1a` in a separate checkout with the same
+`-Dprofile=jit -Dwasm=true` settings. Set `A` to that build's absolute `ch`
+path, with its own `libChakraCore.dylib` alongside. Paths under `out/` are
+local, not prerequisites supplied by Git. Follow the [Test262 setup](../tools/test262/README.md#install-and-run)
+first. Exit 1 means the corpus contains failures; exit 2 means the run is
+invalid. Use distinct output directories and compare by scenario, not totals.
+
+```sh
+B="$PWD/out/jit/bin/ch"
+mise exec -- python3 tools/test262/run.py --binary "$A" --output out/t262-before
+mise exec -- python3 tools/test262/run.py --binary "$B" --output out/t262-after
+mise exec -- python3 tools/test262/run.py --binary "$B" --jobs 1 --output out/t262-timing \
+  'test/built-ins/Atomics/waitAsync/**/no-spurious-wakeup*.js'
+
+mise exec -- python3 tools/bench/check_perf_smoke.py --binary-a "$A" --binary-b "$B" \
+  --iterations 9 --warmup 1 --json-out out/perf-smoke.json
+mise exec -- python3 tools/bench/check_perf_smoke.py --binary-a "$A" --binary-b "$B" \
+  --suite SunSpider,Kraken,Octane,JetStream --iterations 5 --warmup 1 --timeout 120 \
+  --json-out out/perf-suites.json
+mise exec -- python3 tools/bench/check_perf_smoke.py --binary-a "$A" --binary-b "$B" \
+  --tests SunSpider/controlflow-recursive.js --iterations 101 --warmup 5
+mise exec -- python3 tools/bench/ab.py --a "$A" --b "$B" --reps 5 tools/bench/micro/*.js
 ```
 
 `tools/bench/ab.py` prints one line per operation (`B/A` below 1 = candidate
@@ -132,7 +213,10 @@ faster) and `cs=MISMATCH` when the two binaries printed different checksums;
 that is expected only for the number-formatting operations whose output
 changed on purpose (ES2021).
 
-**Reading the numbers.** All percentages are interleaved medians on one host.
+**Reading the numbers.** `ab.py` runs the full scripts at their normal
+iteration counts. Its times are not directly comparable to the shorter
+local runs above. The standard-suite speedup ratio uses time A/B or score
+B/A, so values above 1 favor the candidate.
 The layout band (Noise floor) is about -8%..+5% for untouched code; single
 SunSpider/Kraken tests move 1-3% run to run; `Atomics/waitAsync` Test262
 scenarios are wall-clock flaky.
@@ -258,7 +342,7 @@ in about 14% of cases (in either direction) and the odd one on every tie.
 Examples: `Math.LOG2E` was `1.4426950408889633` (correct:
 `1.4426950408889634`); `2 ** -132` was `1.8367099231598243e-40` (correct:
 `...242e-40`); `10694567779171.4375` printed `...437` (correct: `...438`).
-So change 1 is a conformance fix that is also 10-20x faster.
+The end-to-end speedup depends on the format: see the change 1 timings below.
 
 ### F3. `wasm/oom.js` and `wasm/oom_wasm.js` fail on a 64 GiB host (pre-existing)
 
@@ -326,8 +410,8 @@ allocation; the conversion itself is about 25 ns.
 | Gate | Result |
 |---|---|
 | New `test/Number/number-tostring-verify.js` (rlexe, `-VerifyNumberToString`) | pinned ES2021 cases (closest candidate, even on a tie, half-up `toFixed`/`toExponential`/`toPrecision`); 150k-value corpus (880,132 strings) whose hash is identical in Node 22.22.3, Node 26.5.0 and ChakraCore; the 7.5M-value stress corpus (44,006,496 strings) hashes identically in Node 26.5.0 and in ChakraCore with and without `-VerifyNumberToString` |
-| 2,000,000 random 64-bit patterns, `String(x)` | new output byte-identical to Node 22.22.3 and Node 26.5.0 (legacy differed on 285,880); all 459 exact ties verified through the `-VerifyNumberToString` tie branch |
-| Standard gates | see "Gates" below |
+| 2,000,000 random 64-bit patterns, `String(x)` | new output byte-identical to Node 22.22.3 and Node 26.5.0; all 459 exact ties verified through the `-VerifyNumberToString` tie branch |
+| Standard gates | see "Gates (round 1, changes 1-3)" below |
 
 **Baselines refreshed (17 files).** Every changed line differs only in a
 number token, and each new string was confirmed against V8 and exact rational
@@ -366,20 +450,23 @@ scenarios pass, including
 `speciesctor-return-same-buffer-with-offset.js`), the `typedarray`, `Array`
 and `es6` regression suites, `check-wasm` 407/407.
 
-### Change 3 -- flat `join` for arrays of numbers
+### Change 3 -- flat `join` for arrays of tagged integers
 
 **Code** (`lib/Runtime/Library/JavascriptArray.cpp`, `JoinArrayFlat`): when
-every element of the array is a number, `undefined` or `null`, the joined
+every element of the array is a tagged integer, `undefined` or `null`, the joined
 result is written into one flat string (`BufferStringBuilder`) instead of a
 rope that allocates one string per element. Pass 1 measures (own elements
 only, through `JoinFlatOwnItem`, which never consults the prototype chain);
 the single allocation happens between the passes; pass 2 writes. Anything
-else -- a hole, a string, an object, a non-plain array object, a result too
+else -- a hole, a double, a string, an object, a non-plain array object, a result too
 long for one string -- returns `nullptr` before anything is allocated and the
 generic path runs, so prototype getters and `toString` still run exactly
 once. Strings deliberately take the generic path: its rope only appends
 pointers, which is cheaper than copying (the first version accepted strings
-and made `parts.join("")` 2.2x slower).
+and made `parts.join("")` 2.2x slower). Typed arrays use a separate path.
+The original floating-point branches were unreachable: `TypeIds_Integer`
+was checked after handling tagged integers. The implementation now
+removes them; the timings below cover integer arrays, not doubles.
 
 **Performance** (interleaved A/B, median of 4; raw
 `tools/bench/results/perf-updates/ab-final-misc-array-string.txt`):
@@ -415,7 +502,7 @@ and length capture. `test/built-ins/Array/prototype/join/**` and
 - **Change 3, first version** accepted string elements and flattened each one
   in the measuring pass. The correctness tests passed; the A/B measurement
   showed `parts.join("")` 2.2x slower and `[100k strings].join(",")` +37%.
-  Fixed by limiting the fast path to numbers (above).
+  Fixed by limiting the fast path to tagged integers and nullish values (above).
 - **Change 3, first version** read elements with
   `TryTemplatedGetItem(..., checkHasItem = false)`, which is
   `DirectGetItemAtFull` -- and that falls back to a prototype lookup on a
@@ -434,7 +521,7 @@ different set of failing files each time; the unmodified baseline binary fails
 8-15 of them per run. The full-corpus before/after difference (-1 net) is
 inside that noise, and no scenario outside the family changed.
 
-## Gates (final sources)
+## Gates (round 1, changes 1-3)
 
 | Gate | Result |
 |---|---|
@@ -811,20 +898,18 @@ numbers describe those sources, not the commit; the final cycle follows below.
   -> the existing `GetItem` + `DirectSetItem`) keeps prototype getters and
   detach-during-conversion observable without a whole-array density check.
 
-### Handing over to the next round
+### Historical checkpoint after round 2
 
 - Round 2 is commit `a23ee5429`, followed by the typed-array `length`
-  conformance fix (out-of-scope change, last section of this file). For round 3
-  the reference binary ("A") is the conformance commit's build, frozen in
+  conformance fix. The initial reference binary, before C1-C7, was frozen in
   `out/perf-conformance/jit/` (`ch` `190d760e2cdd2f39...`, dylib
   `916e103cbfcb77b8e...`); its full Test262 results
   (`out/test262-conformance-full`, `92,179 / 962 / 902 skipped`) are the
   "before" for the next comparison. (`out/perf-round2/jit/`, dylib
   `87f44859adaa3f07...`, is the pre-conformance-fix binary and
   `out/test262-round2-full` its Test262 run.)
-- Tooling notes that cost time this round: `tools/test262/run.py` takes
-  `--jobs=1`, not `--jobs 1` (the latter is rejected and leaves an empty
-  `results.json`), and `--binary` must exist exactly as given; `test/runtests.py`
+- Tooling notes: `tools/test262/run.py` accepts `--jobs=1` or `--jobs 1`,
+  and `--binary` must exist exactly as given; `test/runtests.py`
   wants `--binary` as an absolute path, `-t` or `-d`, and suite folders with
   the `test/` prefix (`test/typedarray`); with `--sanitize address` it also
   skips every test tagged `exclude_sanitize_address`; the debug gate runs ten
@@ -966,7 +1051,7 @@ nothing on any timed path. For round 3 the reference binary is this commit's
 build, frozen in `out/perf-conformance/jit/` (same `ch`, dylib
 `916e103cbfcb77b8e...`); its full Test262 results (`out/test262-conformance-full`,
 `92,179 / 962 / 902 skipped`) are the "before" for the next comparison. It
-supersedes the handover paragraph above, which named `out/perf-round2/jit/`.
+supersedes the historical round-2 note above, which named `out/perf-round2/jit/`.
 
 ## Out-of-spec behaviour: triage and fixes
 
@@ -994,7 +1079,7 @@ are worked from; "status" is updated as each is resolved.
 | `ThrowTypeError` identity for unmapped `arguments` | 1 | spec bug: `callee` accessor is not the realm's `[[ThrowTypeError]]` function | open, investigated (below) |
 | `ArrayIteratorPrototype.next` on an object without own iterator slots | 2 | spec bug, root cause in `Object.create`: `Object.create(iterator)` yields an object the engine accepts as an array iterator | open, diagnosed (below). Cause found later: the bundle's JavaScript iterator accepts it; the native `EntryNext` passes the test (round 3, continued) |
 | `String.prototype.search` with a searcher whose `@@search` is undefined | 2 | spec bug: with a primitive regexp argument the builtin receives the raw receiver, not the string `S` (same in `match`) | **fixed, C3** |
-| `SharedArrayBuffer` from another realm's constructor | 2 | spec bug: takes the current realm's prototype instead of the constructor's realm | open |
+| `SharedArrayBuffer` from another realm's constructor | 2 | spec bug: takes the current realm's prototype instead of the constructor's realm | **fixed, C12** |
 | `String.prototype.replace` / `split` with a user `@@` method and no second argument | 0 (not in Test262; found by a differential probe) | spec bug: one argument passed instead of two | **fixed, C4** |
 | `Symbol.prototype[Symbol.toPrimitive]` on a wrapper | 2 | spec bug: with the exotic method deleted a Symbol wrapper must use `OrdinaryToPrimitive`; the engine converts it as a primitive | **fixed, C11** |
 | `Atomics/notify/undefined-index-defaults-to-zero.js` | 2 | spec bug: `Atomics.notify(ta)` threw `RangeError`; index and count are optional. The timeout was a side effect (below) | **fixed, C6** |
@@ -1123,7 +1208,7 @@ stand, and the C3 note needed the corrections recorded there.
   replace, split, matchAll, replaceAll}` and `RegExp/prototype/*/*`:
   `1642 / 6` -> `1648 / 0` over the same 1,648 scenarios (the two
   `search` scenarios flip, nothing the other way); in-tree `Strings` and
-  `Regex` suites `89/0` each in both default variants. Batch gates follow
+  `Regex` suites `89/0` combined (`Strings` `44`, `Regex` `45`) in each of the two default variants. Batch gates follow
   under "Batch C gates".
 
 ### C4. `replace` / `split` pass a missing second argument as `undefined`
@@ -1337,7 +1422,7 @@ test.
   `Atomics` + `SharedArrayBuffer` trees `762 / 12` -> `766 / 8` over the
   same 774 scenarios (the two `notify` scenarios pass; four `waitAsync`
   flakes pass, two fail; the eight left are all `waitAsync` timing cases
-  that failed before too). Direct checks with two blocked agent threads:
+  that failed before too, six prior failures and two timing flakes). Direct checks with two blocked agent threads:
   `notify(i32a, undefined, 1)` and `notify(i32a, 0, 1)` each wake one,
   `notify(i32a)` returns 0. In-tree `es7` and `es6` suites: see the batch D
   gates below.
@@ -1352,7 +1437,7 @@ test.
 | `check-sanitize` on `test` and `jit -Dwasm=true`, ASan and UBSan | all exit 0: `37/37`, `37/37`, `35/35`, `35/35` |
 | Full Test262, joined per scenario against the batch C head | `92,196 / 945` -> `92,208 / 933` of 93,141. Fail -> pass outside the flaky family: the twelve revoked-proxy scenarios (C5) and the two `Atomics.notify` scenarios (C6). The other flips (3 fail -> pass, 5 pass -> fail) are all `Atomics/waitAsync` timing cases. Nothing else changed |
 
-(Superseded for round 3 by the batch E note at the end of this file.)
+(Superseded for round 3 by the batch E note after C7.)
 ### C7. Deleting a character index of a String exotic object returns false
 
 - **Found** through the last two `Proxy` failures
@@ -1427,9 +1512,10 @@ The native configuration (`-JsBuiltIn-`) compares entry points and is right.
 branch the test is now identity with the one function the library registered
 as `values` (`EnsureArrayPrototypeValuesFunction()`), the comparison the
 typed-array constructor's guard already makes. One comparison is replaced in
-place; the surrounding structure and the native branch are unchanged. Nothing
-is slower for a real `values` spread; the other cases now run the protocol
-they always had to run.
+place; the surrounding structure and the native branch are unchanged. A
+real `values` spread remains eligible for direct copying. The original
+`arr.spread.copy` and `arr.forof.ints` benchmarks used `concat` and an
+indexed loop, so their historical timings do not measure spread or `for...of`.
 
 **Form of the change, and what its first form cost.** My first version also
 removed the surrounding `TryFromVar<ScriptFunction>` block, which was
@@ -1448,14 +1534,16 @@ recorded so that the JSON parse numbers of later builds are read with it in
 mind: a one-line change in an unrelated file moved this operation by 5%.
 
 **Test.** `test/Array/spread_iterator_identity.js`, registered twice in
-`test/Array/rlexe.xml` (default library and `-JsBuiltIn-`): nine
+`test/Array/rlexe.xml` (default library and `-JsBuiltIn-`): seven
 `Array.prototype` methods and two `Math` functions as an own iterator method
 (must throw), `keys` and `entries` (must produce their own elements), the same
 on `Array.prototype` (every array affected), another realm's `values` with
 that realm's `next` replaced, and controls that must keep working: `values`
 itself, a user function, a replaced `next` in this realm, a typed array, and
-400 warmed rounds; each in the three spread forms. 62 checks. V8: 0 failures.
-Unfixed binary (`ca59fec71`): default library 40 of 62 fail, `-JsBuiltIn-` 0.
+400 warmed rounds. The original measurements below (62 checks) predate
+the corrected own `Math` assertions and the new typed-array resize cases.
+Unfixed binary (`ca59fec71`) at the time: default library 40 of 62 fail,
+`-JsBuiltIn-` 0.
 
 **Verification before the gates.** Candidate: 62 / 0 in eight combinations
 (default, `-JsBuiltIn-`, forced full JIT with each, `-nonative` with each,
@@ -1535,10 +1623,10 @@ nothing in them guards any of C1-C7; five files differ.
 | C7 String exotic `[[Delete]]` | `Strings/string-object-delete.js` (added); before it nothing in the tree, two Proxy tests in Test262 | 48 cases |
 | C8 spread guard | `Array/spread_iterator_identity.js` (added) | 62 cases |
 | C9 typed array in a prototype chain (fixed after this table was first written) | `typedarray/set-through-prototype-chain.js` (added); before it, the two Test262 files above and nothing in the tree | 74 cases: every store path, detached and shrunk buffers, proxies, primitive receivers, same-receiver, cached-property keys |
+| C10 `Symbol().description` (fixed after this table was first written) | `es6/symbol-description.js` (added), `es7/symboldescription.js` (two assertions corrected), `TTBasic/symbol.js` and its record and replay baselines (extended); before it, the one es7 test asserting the wrong value and the six Test262 scenarios | 77 cases: `Symbol()`, `Symbol(undefined)`, `Symbol("")`, wrappers, the getter, well-known and registered symbols, another script context as a value and as a property name, a JIT-compiled caller; and the time-travel record and replay |
 | C11 a Symbol wrapper converted like any other object (fixed after this table was first written) | `es6/symbol-wrapper-conversion.js` and `es6/symbol-wrapper-unflagged.js` (both added); before them, the two Test262 scenarios and nothing in the tree | 69 and 25 checks: the default configuration (every conversion of a wrapper throws), a wrapper whose prototype chain supplies the methods through an object, through a Proxy, or after the prototype's methods were deleted; the Test262 steps with fetch and call counts; JIT-warmed callers |
 | C12 a SharedArrayBuffer takes the prototype of its constructor's realm (fixed after this table was first written) | `es6/crossRealmSemantics.js` (extended: `SharedArrayBuffer` in its three realm-fallback groups; before it, the two Test262 scenarios and nothing in the tree) | a foreign newTarget whose `prototype` is `null`, and then an explicit prototype object; fixed and growable, with `instanceof` through both realms; a same-realm newTarget; a bound and a proxied newTarget; three mutants each caught, two only by this file |
 | C13 the Iterator constructor takes a proxied newTarget's realm from its target (fixed after this table was first written) | `es6/crossRealmSemantics.js` (extended again: `Iterator` in its three realm-fallback groups); before it, nothing in the tree and no Test262 test | the fallback with a foreign newTarget whose `prototype` is `null` and with an explicit prototype; a same-realm newTarget; bound and proxied newTargets; two mutants each caught |
-| C10 `Symbol().description` (fixed after this table was first written) | `es6/symbol-description.js` (added), `es7/symboldescription.js` (two assertions corrected), `TTBasic/symbol.js` and its record and replay baselines (extended); before it, the one es7 test asserting the wrong value and the five Test262 scenarios | 77 cases: `Symbol()`, `Symbol(undefined)`, `Symbol("")`, wrappers, the getter, well-known and registered symbols, another script context as a value and as a property name, a JIT-compiled caller; and the time-travel record and replay | 74 cases: every store path, detached and shrunk buffers, proxies, primitive receivers, same-receiver, cached-property keys |
 
 (My first reading of the commits said C3 had no test: its assertion travelled
 in C4's commit. The C4 note already said so.)
@@ -1968,6 +2056,10 @@ operations that read 5% or more apart in the suite are stable alone in a file
   `ta.rab.create`, `ta.indexOf.u8.absent`, `obj.create.empty`, `re.exec.cached`,
   `re.search`) or are inside that band (`ta.set.u8.from.i32.1m` read +0.8% and
   +5.3% alone in two rounds; `ta.new.zero.1m` +0.6% and -1.3%).
+
+The archived `ta.indexOf.u8.absent` timings here and below measured two
+hits, not misses. The current benchmark limits its input bytes to 0-127
+so that neither 254 nor 253 can occur.
 
 *Erratum, found with C11.* `arr.map.ints` and `arr.map.objs` read +3.4% and
 +3.6% in this run and were filed under the band. Measured alone they are
@@ -2476,15 +2568,14 @@ debited to it.
   `HeapArgumentsObject::ConvertToUnmappedArgumentsObject` for the function
   above.
 
-### Handover after the conformance work
+### Historical checkpoint after C7
 
-- The last engine change is `879b1fcb6` (C7); every later commit is
-  documentation. All gates and the full Test262 run above were made on that
-  engine.
+- This checkpoint used `879b1fcb6` (C7). The list below describes the
+  outstanding work at that point, before C8-C13 and changes 7-8.
 - For the next performance round the reference binary ("A") is the build of
   `879b1fcb6`, frozen in `out/perf-round3-reference/jit/`; its full Test262
   results (`out/test262-batche-full`, `92,210 / 931 / 902 skipped`) are the
-  "before" for the next comparison. This supersedes the earlier handover notes
+  "before" for the next comparison. This supersedes the earlier historical checkpoints
   that named `out/perf-conformance/jit/`.
 - Open out-of-spec items, all recorded above with what was established:
   `Object.create` on an array iterator; `SharedArrayBuffer` from another
@@ -2780,7 +2871,7 @@ fix (C8, in the conformance section above the round 3 log).
 | 18 | Switching the bundle off wholesale, measured on the same binary | rejected: a net loss (table below) |
 | 19 | Checked and conformant, no change: `next()` on a detached or out-of-bounds typed array throws `TypeError` | the current specification calls `? ValidateTypedArrayBounds` there (I remembered an older edition that returned a done result); V8 throws; both of this engine's configurations throw (`tools/bench/results/perf-updates/round3-probes/iterdetached.js`, outputs `iterdetached-*`) |
 | 20 | Reading the spread guard that asks the same "is this the default `values` function" question | out of specification in the default configuration: C8 |
-| 21 | Writing the C8 test: two defects of my own, each caught by cross-checking against an isolated probe | (a) my replacement `next` used a one-shot counter, so the second and third spread form saw an exhausted iterator and returned `[]`; a probe that resets before each form showed the engine right, and I had briefly taken `[]` for a second engine bug. (b) for nine rows the helper was called without the array, so they spread `undefined` and "passed" by throwing for an unrelated reason. Both fixed; V8 then agreed on all 62 checks |
+| 21 | Writing the C8 test | The replacement `next` needed a reset before each spread form. Some helper calls also omitted the array. The two own `Math.max` / `Math.min` cases still spread `undefined` in the original receipts; all six assertions now pass the actual array. |
 | 22 | Two lookups I got wrong first | a grep truncated with `head -12` hid the line that defines `ENABLE_JS_BUILTINS`, so for a while I concluded the feature was not compiled in; and a profile taken 5 s into a run sampled the interpreted warm-up loop rather than the code being timed |
 
 #### JS-source built-ins are enabled by default
@@ -2970,13 +3061,13 @@ rounds. (The reference's own Octane sum is 570,721 in this session against
 much as they differ from each other, which is why every comparison here is
 made within one session.)
 
-### Handover after round 3 and the verification pass
+### Historical checkpoint after round 3 and C13
 
 - **Heads.** C8: `9c7751d9b`. The regression tests for C3, C4 and C7:
   `bbc0c3c19`, which changes tests and notes only; its engine is `9c7751d9b`'s.
   C9: `0a7e96742`. C10: `096b4efc8`. C11: `7dab05dad`. C12: `e7a93f3a8`.
   C13: `fc9b88b46`.
-- **Reference for the next comparison: the C13 build**, a frozen copy in
+- **C13 reference build** (not the [integrated build](#integrated-results)), a frozen copy in
   `out/perf-c13-build/jit/` (dylib `927d7db38141bdb2...`), the build the C13
   gates and Test262 ran on. The C12 build it was measured against is
   `out/perf-c12-build/jit/` (dylib `f1df07d9b50a3202...`), the C11 build
@@ -2990,16 +3081,16 @@ made within one session.)
   address it has in the C12 build. When one of those three reads differently
   in the next comparison, measure it alone before writing it down:
   `c11/solo-moved-c11.js` and `c12/solo-regexp.js` are the files.
-- **Test262 "before" for the next comparison.** `out/test262-c13-full`:
+- **Test262 at C13.** `out/test262-c13-full`:
   `92,226 / 915 / 902 skipped` of 93,141, on the frozen C13 build (its
-  `summary.json` records the library's hash). Join with
-  `python3 out/perf/t262diff.py <before> <output>`.
+  `summary.json` records the library's hash). Compare `results.json` by
+  `relative` and `scenario`, using `result.pass`.
   `Atomics/waitAsync/no-spurious-wakeup-*` fails 8-18 of 202 from run to run;
   a flip outside that family means something. `ThrowTypeError/unique-per-realm-
   non-simple.js` appears as `CHANGED` in every join: it fails both ways and
   only a temporary file name in its record differs.
 - **Pins.** `test` `2160/0`; `debug` `2212/0`; `check-fulljit` `666/0` (default
-  selection) and `977/0` (`--all-jit-suites`), variants `685/665/684`;
+  selection), variants `685/665/684`; `--all-jit-suites` observed `977/0`;
   `check-wasm` `407/407`; `check-wasm-jit` `280/407`; Linux
   `RECORDED_BASELINE` `2996/2456`, unverified until CI. Unchanged by C12 and
   C13, which add assertions to a file already registered.

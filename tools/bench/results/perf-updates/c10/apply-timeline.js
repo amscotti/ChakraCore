@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // Time of each successive block of 100,000 calls of f3.apply(null, [1, 2, 3]) (the suite's fn.apply.array.100k).
 // Usage: ch this-file.js -args <blocks> -endargs
 var blocks = +(WScript.Arguments.length ? WScript.Arguments[0] : 30);

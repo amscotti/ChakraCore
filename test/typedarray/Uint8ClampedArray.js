@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -15,7 +16,7 @@ var tests = [
             assert.areNotEqual(undefined, Uint8ClampedArray, "Uint8ClampedArray constructor exists");
             
             assert.isTrue(Uint8ClampedArray.hasOwnProperty("BYTES_PER_ELEMENT"), "Uint8ClampedArray constructor should have a BYTES_PER_ELEMENT property");
-            assert.areEqual(1, Uint8ClampedArray.BYTES_PER_ELEMENT, "Uint8ClampedArray.BYTES_PER_ELEMENT === 8");
+            assert.areEqual(1, Uint8ClampedArray.BYTES_PER_ELEMENT, "Uint8ClampedArray.BYTES_PER_ELEMENT === 1");
             
             var descriptor = Object.getOwnPropertyDescriptor(Uint8ClampedArray, 'BYTES_PER_ELEMENT');
             assert.isFalse(descriptor.writable, "Uint8ClampedArray.BYTES_PER_ELEMENT.descriptor.writable === false");
@@ -31,8 +32,12 @@ var tests = [
             assert.isFalse(descriptor.enumerable, "Uint8ClampedArray.prototype.descriptor.enumerable === false");
             assert.isFalse(descriptor.configurable, "Uint8ClampedArray.prototype.descriptor.configurable === false");
             
-            assert.isTrue(Uint8ClampedArray.prototype.hasOwnProperty("set"), "Uint8ClampedArray prototype should have a set method");
-            assert.isTrue(Uint8ClampedArray.prototype.hasOwnProperty("subarray"), "Uint8ClampedArray prototype should have a subarray method");
+            var shared = Object.getPrototypeOf(Uint8ClampedArray.prototype);
+            for (var name of ["set", "subarray"]) {
+                assert.isFalse(Uint8ClampedArray.prototype.hasOwnProperty(name));
+                assert.isTrue(shared.hasOwnProperty(name), name + " is inherited from %TypedArray%.prototype");
+                assert.areEqual("function", typeof shared[name]);
+            }
             
             assert.isTrue(Uint8ClampedArray.prototype.set.length === 1, "set method has length of 1 (source [ , offset ])");
             assert.isTrue(Uint8ClampedArray.prototype.subarray.length === 2, "subarray method has length of 2");
@@ -139,9 +144,9 @@ var tests = [
     {
         name: "ToString works correctly for Uint8Clamped array",
         body: function() {
-            var arr = new Uint8ClampedArray(100);
-            
-            assert.areEqual("[object Uint8ClampedArray]", arr.toString(), 'arr.toString == "[object Uint8ClampedArray]"');
+            var arr = new Uint8ClampedArray([0, 12, 255]);
+            assert.areEqual("0,12,255", arr.toString());
+            assert.areEqual("[object Uint8ClampedArray]", Object.prototype.toString.call(arr));
         }
     },
     {
@@ -155,7 +160,9 @@ var tests = [
             assert.areEqual([], arr.subarray(3,2), 'arr.subarray(3,2) == []');
             assert.areEqual([1,2,3], arr.subarray(1,4), 'arr.subarray(1,4) == [1,2,3]');
             
-            assert.throws(function () { arr.subarray(); }, RangeError, "Invalid begin/end value in typed array subarray method", "Invalid begin/end value in typed array subarray method");
+            var whole = arr.subarray();
+            assert.isTrue(whole !== arr && whole.buffer === arr.buffer);
+            assert.areEqual(arr, whole, "omitted begin and end select the whole view");
         }
     },
     {

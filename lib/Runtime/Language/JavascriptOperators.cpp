@@ -1693,31 +1693,7 @@ CommonNumber:
 
     bool JavascriptOperators::IsConstructor(_In_ JavascriptProxy * instance)
     {
-        // If it is a proxy, follow to the end of the proxy chain before checking if it is a constructor again.
-        JavascriptProxy * proxy = instance;
-        while (true)
-        {
-            if (proxy->IsRevoked())
-            {
-                // ES2025 10.5.15 ProxyCreate: [[Construct]] is fixed at
-                // creation (present iff the original target was a
-                // constructor), so a revoked proxy is still "a constructor"
-                // for IsConstructor; its [[Construct]] then throws the
-                // caller-realm revoked-proxy TypeError (a revoked proxy of a
-                // non-constructor target also throws a TypeError there,
-                // differing only in message). Don't walk GetTarget() here:
-                // it throws for revoked proxies, surfacing the error from
-                // the proxy's realm instead of [[Construct]]'s caller realm.
-                return true;
-            }
-            RecyclableObject* targetInstance = proxy->GetTarget();
-            proxy = JavascriptOperators::TryFromVar<JavascriptProxy>(targetInstance);
-            if (proxy == nullptr)
-            {
-                JavascriptFunction* function = JavascriptOperators::TryFromVar<JavascriptFunction>(targetInstance);
-                return function && function->IsConstructor();
-            }
-        }
+        return instance->hasConstruct;
     }
 
     bool JavascriptOperators::IsConstructor(_In_ RecyclableObject* instanceObj)
@@ -1815,15 +1791,21 @@ CommonNumber:
         JavascriptLibrary::CheckAndConvertCopyOnAccessNativeIntArray(aRight);
 #endif
 
+        JavascriptLibrary* library = scriptContext->GetLibrary();
 #ifdef ENABLE_JS_BUILTINS
-        scriptContext->GetLibrary()->EnsureArrayBuiltInsAreReady();
+        library->EnsureArrayBuiltInsAreReady();
 #endif
 
         RecyclableObject* function = GetIteratorFunction(aRight, scriptContext);
-        JavascriptMethod method = function->GetEntryPoint();
         if (((JavascriptArray::IsNonES5Array(aRight) &&
               (
-                  JavascriptLibrary::IsDefaultArrayValuesFunction(function, scriptContext)
+#ifdef ENABLE_JS_BUILTINS
+                  (scriptContext->IsJsBuiltInEnabled()
+                      ? (function == library->GetArrayPrototypeValuesFunction() || function == library->EnsureArrayPrototypeValuesFunction())
+                      : (function->GetEntryPoint() == JavascriptArray::EntryInfo::Values.GetOriginalEntryPoint()))
+#else
+                  (function->GetEntryPoint() == JavascriptArray::EntryInfo::Values.GetOriginalEntryPoint())
+#endif
                   // Verify that the head segment of the array covers all elements with no gaps.
                   // Accessing an element on the prototype could have side-effects that would invalidate the optimization.
                   && UnsafeVarTo<JavascriptArray>(aRight)->GetHead()->next == nullptr
@@ -1832,7 +1814,7 @@ CommonNumber:
                   && UnsafeVarTo<JavascriptArray>(aRight)->HasNoMissingValues()
                   && !UnsafeVarTo<JavascriptArray>(aRight)->IsCrossSiteObject()
               )) ||
-             (VarIs<TypedArrayBase>(aRight) && method == TypedArrayBase::EntryInfo::Values.GetOriginalEntryPoint()))
+             (VarIs<TypedArrayBase>(aRight) && function->GetEntryPoint() == TypedArrayBase::EntryInfo::Values.GetOriginalEntryPoint()))
             // We can't optimize away the iterator if the array iterator prototype is user defined.
             && !JavascriptLibrary::ArrayIteratorPrototypeHasUserDefinedNext(scriptContext))
         {
@@ -2722,6 +2704,30 @@ CommonNumber:
         return globalObject->DynamicObject::SetProperty(propertyRecord->GetPropertyId(), value, PropertyOperation_None, NULL);
     }
 
+    // OrdinarySetWithOwnDescriptor for an inherited writable data property.
+    // This is a [[DefineOwnProperty]] on the receiver, not another [[Set]]:
+    // an own accessor must reject the write without invoking its setter.
+    BOOL JavascriptOperators::SetWritableDataPropertyOnReceiver(RecyclableObject* receiver, PropertyId propertyId, Var value, ScriptContext* scriptContext)
+    {
+        PropertyDescriptor existing;
+        PropertyDescriptor descriptor;
+        if (GetOwnPropertyDescriptor(receiver, propertyId, scriptContext, &existing))
+        {
+            if (existing.IsAccessorDescriptor() || !existing.WritableSpecified() || !existing.IsWritable())
+            {
+                return FALSE;
+            }
+        }
+        else
+        {
+            descriptor.SetWritable(true);
+            descriptor.SetEnumerable(true);
+            descriptor.SetConfigurable(true);
+        }
+        descriptor.SetValue(value);
+        return JavascriptObject::DefineOwnPropertyHelper(receiver, propertyId, descriptor, scriptContext, false);
+    }
+
     // A store whose prototype-chain walk stopped at a typed array is decided by that typed array's
     // integer-indexed [[Set]] (P, V, Receiver):
     // - an immutable buffer returns false, whatever the index;
@@ -2740,19 +2746,25 @@ CommonNumber:
         {
             return false;
         }
-        if (IsImmutableBuffer(typedArray->GetArrayBuffer()))
-        {
-            JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, scriptContext);
-            *result = FALSE;
-            return true;
-        }
         if ((Var)typedArray == receiver)
         {
+            if (IsImmutableBuffer(typedArray->GetArrayBuffer()))
+            {
+                JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, scriptContext);
+                *result = FALSE;
+                return true;
+            }
             return false;
         }
         if (!isValidIndex)
         {
             *result = TRUE;
+            return true;
+        }
+        if (IsImmutableBuffer(typedArray->GetArrayBuffer()))
+        {
+            JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, scriptContext);
+            *result = FALSE;
             return true;
         }
         return false;
@@ -3026,9 +3038,17 @@ CommonNumber:
             receiverNonWritable = ((receiverFlags & Data) == Data && (receiverFlags & Writable) == None);
         }
 
-        if ((isRoot && JavascriptOperators::CheckPrototypesForAccessorOrNonWritableRootProperty(object, propertyId, &setterValueOrProxy, &flags, info, requestContext)) ||
-            (!isRoot && (JavascriptOperators::CheckPrototypesForAccessorOrNonWritableProperty(object, propertyId, &setterValueOrProxy, &flags, info, requestContext) ||
-            receiverNonWritable)))
+        const bool intercepted = isRoot
+            ? JavascriptOperators::CheckPrototypesForAccessorOrNonWritableRootProperty(object, propertyId, &setterValueOrProxy, &flags, info, requestContext)
+            : JavascriptOperators::CheckPrototypesForAccessorOrNonWritableProperty(object, propertyId, &setterValueOrProxy, &flags, info, requestContext);
+        // Invalid canonical indices end at the typed array even if an unrelated
+        // receiver has a non-writable own property with the same name.
+        if (!isRoot && flags == None_NoProto &&
+            FinishStoreOnTypedArrayPrototype(object, receiver, propertyId, propertyOperationFlags, requestContext, result))
+        {
+            return true;
+        }
+        if (intercepted || receiverNonWritable)
         {
             if ((flags & Accessor) == Accessor)
             {
@@ -3091,11 +3111,6 @@ CommonNumber:
                 }
             }
         }
-        if (!isRoot && flags == None_NoProto &&
-            FinishStoreOnTypedArrayPrototype(object, receiver, propertyId, propertyOperationFlags, requestContext, result))
-        {
-            return true;
-        }
         return false;
     }
 
@@ -3115,9 +3130,14 @@ CommonNumber:
         if (VarIs<TypedArrayBase>(object) &&
             IsImmutableBuffer(UnsafeVarTo<TypedArrayBase>(object)->GetArrayBuffer()))
         {
+            TypedArrayBase* typedArray = UnsafeVarTo<TypedArrayBase>(object);
             uint32 numericIndex = 0;
             if (requestContext->IsNumericPropertyId(propertyId, &numericIndex))
             {
+                if (receiver != (Var)object && !typedArray->IsValidIntegerIndex(numericIndex))
+                {
+                    return TRUE;
+                }
                 JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, requestContext);
                 return FALSE;
             }
@@ -4274,6 +4294,11 @@ CommonNumber:
         if (VarIs<TypedArrayBase>(object) &&
             IsImmutableBuffer(UnsafeVarTo<TypedArrayBase>(object)->GetArrayBuffer()))
         {
+            TypedArrayBase* typedArray = UnsafeVarTo<TypedArrayBase>(object);
+            if (receiver != (Var)object && !typedArray->IsValidIntegerIndex(index))
+            {
+                return TRUE;
+            }
             JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, scriptContext);
             return FALSE;
         }
@@ -4315,11 +4340,26 @@ CommonNumber:
                 return FALSE;
             }
         }
-        else if (flags == None_NoProto && FinishStoreOnTypedArrayPrototype(object, receiver, index, propertyOperationFlags, scriptContext, &typedArrayResult))
+        else if (flags == None_NoProto)
         {
-            return typedArrayResult;
+            TypedArrayBase* view = TypedArrayBase::FromPrototypeChainOf(object);
+            if (FinishStoreOnTypedArrayPrototype(view, receiver, view && view->IsValidIntegerIndex(index), propertyOperationFlags, scriptContext, &typedArrayResult))
+            {
+                return typedArrayResult;
+            }
+            if (view && receiver != object && receiver != view && JavascriptOperators::IsObject(receiver))
+            {
+                const PropertyRecord* record = nullptr;
+                GetPropertyIdForInt(index, scriptContext, &record);
+                BOOL success = SetWritableDataPropertyOnReceiver(VarTo<RecyclableObject>(receiver), record->GetPropertyId(), value, scriptContext);
+                if (!success)
+                {
+                    JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, scriptContext);
+                }
+                return success;
+            }
         }
-        else if (!JavascriptOperators::IsObject(receiver))
+        if (!JavascriptOperators::IsObject(receiver))
         {
             JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, scriptContext);
             return FALSE;
@@ -8074,25 +8114,7 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
     Js::PropertyId JavascriptOperators::GetPropertyId(Var propertyName, ScriptContext* scriptContext)
     {
         PropertyRecord const * propertyRecord = nullptr;
-        JavascriptSymbol * symbol = JavascriptOperators::TryFromVar<Js::JavascriptSymbol>(propertyName);
-        if (symbol)
-        {
-            propertyRecord = symbol->GetValue();
-        }
-        else
-        {
-            JavascriptSymbolObject * symbolObject = JavascriptOperators::TryFromVar<JavascriptSymbolObject>(propertyName);
-            if (symbolObject)
-            {
-                propertyRecord = symbolObject->GetValue();
-            }
-            else
-            {
-                JavascriptString * indexStr = JavascriptConversion::ToString(propertyName, scriptContext);
-                scriptContext->GetOrAddPropertyRecord(indexStr, &propertyRecord);
-            }
-        }
-
+        JavascriptConversion::ToPropertyKey(propertyName, scriptContext, &propertyRecord, nullptr);
         return propertyRecord->GetPropertyId();
     }
 
@@ -12771,7 +12793,7 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
         {
             if (getter(library) == currentIntrinsic)
             {
-                return getter(realmLibrary);
+                return VarTo<DynamicObject>(CrossSite::MarshalVar(scriptContext, getter(realmLibrary)));
             }
         }
         return nullptr;

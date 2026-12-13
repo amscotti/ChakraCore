@@ -372,7 +372,7 @@ namespace
                 DynamicObject* realmProto = newTargetContext->GetLibrary()->GetIteratorPrototype();
                 if (realmProto != library->GetIteratorPrototype())
                 {
-                    JavascriptObject::ChangePrototype(result, realmProto, true, scriptContext);
+                    JavascriptObject::ChangePrototype(result, VarTo<RecyclableObject>(CrossSite::MarshalVar(scriptContext, realmProto)), true, scriptContext);
                 }
             }
         }

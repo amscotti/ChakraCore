@@ -1,3 +1,7 @@
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 # Is the arr.map reading of the C11 build a placement effect of the code that follows the two
 # deleted cases? The C11 sources plus a never-called function in the same translation unit
 # (JavascriptConversion.cpp), so that the code after it moves by the function's size. Built at

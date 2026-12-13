@@ -1,4 +1,8 @@
 #!/bin/sh
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 # Compiles one version of coerce_probe.cpp against one engine library and runs it.
 # Usage: probe-vs-engine.sh <probe.cpp> <libChakraCore.dylib> <label>
 set -eu

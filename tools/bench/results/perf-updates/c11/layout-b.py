@@ -1,3 +1,7 @@
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 # How wide is the placement effect that layout-a.py found? There: C11 plus 204 bytes of never-called
 # code at the end of JavascriptConversion.cpp puts every function linked after the file at its C10
 # address, and arr.map.ints reads as in the C10 build (4.1% slower than C11). Here the same with 212

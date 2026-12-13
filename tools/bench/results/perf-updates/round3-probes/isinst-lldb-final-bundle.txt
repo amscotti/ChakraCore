@@ -1,8 +1,8 @@
 (lldb) target create "out/jit/bin/ch"
-Current executable set to '/Users/ascotti/Documents/code/ChakraCore/out/jit/bin/ch' (arm64).
+Current executable set to '<repo>/out/jit/bin/ch' (arm64).
 (lldb) settings set -- target.run-args  "-forceNative" "-off:simpleJit" "-bgJitDelay:0" "out/perf/spin3.js" "-args" "a" "-endargs"
 (lldb) command source -s 0 'out/perf/isinst-receipt.lldb'
-Executing commands in '/Users/ascotti/Documents/code/ChakraCore/out/perf/isinst-receipt.lldb'.
+Executing commands in '<repo>/out/perf/isinst-receipt.lldb'.
 (lldb) breakpoint set -r '^Js::JavascriptOperators::OP_IsInst'
 Breakpoint 1: no locations (pending).
 WARNING:  Unable to resolve breakpoint to any actual locations.
@@ -10,18 +10,18 @@ WARNING:  Unable to resolve breakpoint to any actual locations.
 (lldb) run
 5 locations added to breakpoint 1
 warning: libChakraCore.dylib was compiled with optimization - stepping may behave oddly; variables may not be available.
-Process 42593 launched: '/Users/ascotti/Documents/code/ChakraCore/out/jit/bin/ch' (arm64)
+Process 42593 launched: '<repo>/out/jit/bin/ch' (arm64)
 Process 42593 stopped
 * thread #1, queue = 'com.apple.main-thread', stop reason = breakpoint 1.1
     frame #0: 0x0000000109f41864 libChakraCore.dylib`Js::JavascriptOperators::OP_IsInst(instance=0x0000000100346120, aClass=0x0000000100344b90, scriptContext=0x0000000b0c020a00, inlineCache=0x0000000101634030) at JavascriptOperators.cpp:8613:13 [opt]
-   8610	    Var JavascriptOperators::OP_IsInst(Var instance, Var aClass, ScriptContext* scriptContext, IsInstInlineCache* inlineCache)
-   8611	    {
-   8612	        JIT_HELPER_REENTRANT_HEADER(ScrObj_OP_IsInst);
--> 8613	        if (!VarIs<RecyclableObject>(aClass))
-    	            ^
-   8614	        {
-   8615	            JavascriptError::ThrowTypeError(scriptContext, JSERR_Operand_Invalid_NeedFunction, _u("instanceof"));
-   8616	        }
+   8610        Var JavascriptOperators::OP_IsInst(Var instance, Var aClass, ScriptContext* scriptContext, IsInstInlineCache* inlineCache)
+   8611        {
+   8612            JIT_HELPER_REENTRANT_HEADER(ScrObj_OP_IsInst);
+-> 8613            if (!VarIs<RecyclableObject>(aClass))
+                    ^
+   8614            {
+   8615                JavascriptError::ThrowTypeError(scriptContext, JSERR_Operand_Invalid_NeedFunction, _u("instanceof"));
+   8616            }
 Target 0: (ch) stopped.
 (lldb) command script import out/perf/isinst_receipt.py
 (lldb) describe

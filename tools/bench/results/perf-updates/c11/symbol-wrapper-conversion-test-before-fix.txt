@@ -25,4 +25,4 @@ valueOf null, hint string: String(): got "Symbol()", expected "foo"
 toString throws, hint string: the error propagates: returned undefined, expected RangeError
 neither method usable, hint string: TypeError: returned undefined, expected TypeError
 after 400 rounds: got false, expected true
-   at Global code (/Users/ascotti/Documents/code/ChakraCore/test/es6/symbol-wrapper-conversion.js:152:5)
+   at Global code (<repo>/test/es6/symbol-wrapper-conversion.js:152:5)

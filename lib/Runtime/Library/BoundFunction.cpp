@@ -344,7 +344,7 @@ namespace Js
     {
         if (this->targetFunction != nullptr)
         {
-            return JavascriptOperators::IsConstructor(this->GetTargetFunction());
+            return JavascriptOperators::IsConstructor(this->targetFunction);
         }
 
         return false;

@@ -210,6 +210,23 @@ var ok = true;
 for (i = 0; i < 400; i++) { if (warmed() !== "4,5,2") { ok = false; break; } }
 expect("after 400 rounds", ok, true);
 
+// Warm a direct regexp call *before* replacing the prototype method, so
+// optimized code takes the regexp helper's symbol fallback.
+function hotSplit() { return "ab".split(/b/); }
+for (i = 0; i < 5000; ++i) { hotSplit(); }
+try {
+    RegExp.prototype[Symbol.split] = function (input, limit) {
+        return [arguments.length, input, limit];
+    };
+    var result = hotSplit();
+    expectSame("hot @@split arity", result[0], 2);
+    expectSame("hot @@split input", result[1], "ab");
+    expectSame("hot @@split limit", result[2], undefined);
+    expectSame("explicit UINT_MAX is not omitted", "ab".split(/b/, 4294967295)[2], 4294967295);
+} finally {
+    RegExp.prototype[Symbol.split] = savedSplit;
+}
+
 if (failures.length) {
     throw new Error(failures.length + " of " + checks + " checks failed:\n" + failures.join("\n"));
 }

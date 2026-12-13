@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // Fresh process. A Symbol wrapper whose own prototype is a Proxy that hands out toString and valueOf
 // from its get trap: no object ever gets a property with one of those names, so nothing switches the
 // engine's shortcuts for wrappers off. ToPrimitive must still consult the wrapper's prototype chain.

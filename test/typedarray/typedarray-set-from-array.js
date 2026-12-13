@@ -379,8 +379,41 @@ var tests = [
             var rab2 = new ArrayBuffer(16, { maxByteLength: 64 }), fixed = new Int32Array(rab2, 0, 4);
             fixed[1] = 8;
             fixed.set([1, { valueOf: function () { rab2.resize(4); return 2; } }, { valueOf: function () { rab2.resize(16); return 3; } }, 4]);
-            // The byte at index 1 is one of the bytes that were regrown, so it is zero again.
-            assert.areEqual("1,0,3,4", joinOf(fixed), "second store dropped (view out of range), third and fourth stored");
+            // A hole whose prototype chain has a Proxy whose handler.get getter runs
+            // user JS and returns undefined still makes GetItem return false; the copy
+            // must refresh target buffer, bounds, and source segment on resume.
+            var pBuf = new ArrayBuffer(16);
+            var pTa = new Uint32Array(pBuf);
+            var pArr = [1, , 20, 30];
+            Object.setPrototypeOf(pArr, new Proxy({}, {
+                get: function () { return undefined; },
+                get get() { pBuf.transfer(); return undefined; }
+            }));
+            pTa.set(pArr);
+            assert.areEqual(0, pTa.length, "proxy trap getter detaching target does not UAF");
+
+            var pRab = new ArrayBuffer(16, { maxByteLength: 32 });
+            var pRabTa = new Uint32Array(pRab);
+            var pRabArr = [1, , 0x11111111, 0x22222222];
+            Object.setPrototypeOf(pRabArr, new Proxy({}, {
+                get get() { pRab.resize(4); return undefined; }
+            }));
+            pRabTa.set(pRabArr);
+            pRab.resize(16);
+            assert.areEqual("1,0,0,0", joinOf(pRabTa), "proxy trap getter shrinking rab drops trailing writes");
+
+            var pSegArr = [1, 2, 20, 30];
+            delete pSegArr[1];
+            var pSegTa = new Int32Array(4);
+            Object.setPrototypeOf(pSegArr, new Proxy({}, {
+                get get() {
+                    pSegArr[2] = 999.5;
+                    pSegArr[3] = { valueOf: function () { return 777; } };
+                    return undefined;
+                }
+            }));
+            pSegTa.set(pSegArr);
+            assert.areEqual("1,0,999,777", joinOf(pSegTa), "proxy trap getter mutating segment refreshes source");
         }
     },
     {

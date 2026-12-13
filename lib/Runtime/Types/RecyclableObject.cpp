@@ -192,6 +192,10 @@ namespace Js
 
     bool RecyclableObject::HasOnlyWritableDataProperties()
     {
+        if (TypedArrayBase::Is(this->GetTypeId()))
+        {
+            return false;
+        }
         if (DynamicType::Is(this->GetTypeId()))
         {
             DynamicObject* obj = UnsafeVarTo<DynamicObject>(this);
@@ -746,10 +750,6 @@ namespace Js
             case TypeIds_Symbol:
                 *value = (aLeft == aRight);
                 Assert((UnsafeVarTo<JavascriptSymbol>(aLeft)->GetValue() == UnsafeVarTo<JavascriptSymbol>(aRight)->GetValue()) == *value);
-                return TRUE;
-            case TypeIds_SymbolObject:
-                *value = (aLeft == UnsafeVarTo<JavascriptSymbolObject>(aRight)->Unwrap());
-                Assert((UnsafeVarTo<JavascriptSymbol>(aLeft)->GetValue() == UnsafeVarTo<JavascriptSymbolObject>(aRight)->GetValue()) == *value);
                 return TRUE;
             default:
                 goto RedoRight;

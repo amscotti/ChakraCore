@@ -524,6 +524,36 @@ var tests = [
             assert.areEqual(obj.b, 10);
             assert.isUndefined(obj.a);
         }
+    },
+    {
+        name: "Bound revoked proxy preserves constructability and proxy without construct trap skips prototype lookup when forwarding to revoked target",
+        body() {
+            const r1 = Proxy.revocable(function () {}, {});
+            const b1 = r1.proxy.bind();
+            r1.revoke();
+            const p1 = new Proxy(b1, {});
+            assert.areEqual("function", typeof p1);
+
+            const r2 = Proxy.revocable(function () {}, {});
+            const b2 = r2.proxy.bind();
+            const p2 = new Proxy(b2, { construct() { return { ok: true }; } });
+            r2.revoke();
+            assert.isTrue(new p2().ok);
+
+            const r3 = Proxy.revocable(() => {}, {});
+            const b3 = r3.proxy.bind();
+            r3.revoke();
+            assert.throws(() => Reflect.construct(function () {}, [], b3), TypeError);
+
+            let gotProto = false;
+            const r4 = Proxy.revocable(function () {}, {});
+            r4.revoke();
+            const p4 = new Proxy(r4.proxy, {
+                get(t, k) { if (k === "prototype") gotProto = true; return {}; }
+            });
+            assert.throws(() => new p4(), TypeError);
+            assert.isFalse(gotProto, "must not read proxy.prototype before forwarding [[Construct]] to nested proxy");
+        }
     }
 ];
 

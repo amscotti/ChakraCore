@@ -64,10 +64,10 @@ for (i = 0; i < wrong.length; i++) {
 }
 a = dense();
 a[Symbol.iterator] = Math.max;
-allFormsThrow("own Math.max");
+allFormsThrow("own Math.max", a);
 a = dense();
 a[Symbol.iterator] = Math.min;
-allFormsThrow("own Math.min");
+allFormsThrow("own Math.min", a);
 
 // 2. Other iterator methods of the same library run and produce their own elements.
 a = dense();
@@ -129,6 +129,21 @@ allForms("restored next", dense(), [1, 2, 3]);
 var ta = new Int32Array([1, 2, 3]);
 ta[Symbol.iterator] = Array.prototype.keys;
 expect("typed array keys", function () { return collect(...ta); }, [0, 1, 2]);
+
+// Default values must validate the view; a custom iterator is still authoritative.
+var buffer = new ArrayBuffer(4, { maxByteLength: 4 });
+var fixed = new Uint8Array(buffer, 0, 4);
+var tracking = new Uint8Array(buffer, 2);
+buffer.resize(2);
+allFormsThrow("shrunken fixed view", fixed);
+allForms("empty tracking view at end", tracking, []);
+buffer.resize(1);
+allFormsThrow("tracking view past end", tracking);
+fixed[Symbol.iterator] = function () { return [42][Symbol.iterator](); };
+allForms("custom iterator on shrunken view", fixed, [42]);
+delete fixed[Symbol.iterator];
+buffer.resize(4);
+allForms("fixed view back in bounds", fixed, [0, 0, 0, 0]);
 
 // 7. Warmed up: the callers are JIT-compiled and the library functions have run often.
 function warmedKeys() { var b = dense(); b[Symbol.iterator] = Array.prototype.keys; return collect(...b); }

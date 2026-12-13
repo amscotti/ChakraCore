@@ -1,7 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
-// Copyright (c) 2026 ChakraCore Project Contributors.
-// All rights reserved.
-// Licensed under the MIT License. See LICENSE.txt in the LICENSE file in the project root for license information.
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
 // A Symbol wrapper is converted like any other object. ToPrimitive looks @@toPrimitive up on the
@@ -147,6 +146,43 @@ for (var i = 0; i < 400; i++) {
     if (warmedString(w) !== "s" || String(w) !== "s" || warmedNumber(w) !== 42 || !warmedStockThrows(box(Symbol("e")))) { ok = false; break; }
 }
 expect("after 400 rounds", function () { return ok; }, true);
+
+expect("callable proxy as @@toPrimitive receives the wrapper and hint", function () {
+    var w = Object(Symbol());
+    var method = new Proxy(function (hint) {
+        if (typeof CollectGarbage === "function") { CollectGarbage(); }
+        return this === w ? hint : "wrong receiver";
+    }, {});
+    Object.defineProperty(w, Symbol.toPrimitive, { value: method });
+    return String(w);
+}, "string");
+expect("proxy supplying a proxied @@toPrimitive preserves a symbol key", function () {
+    var s = Symbol(), w = Object(s), o = {};
+    var method = new Proxy(Symbol.prototype[Symbol.toPrimitive], {});
+    Object.setPrototypeOf(w, new Proxy({}, { get: function () { return method; } }));
+    o[w] = 42;
+    return o[s];
+}, 42);
+expectThrows("proxy @@toPrimitive trap exceptions propagate", function () {
+    var w = Object(Symbol());
+    var method = new Proxy(function () {}, { apply: function () { throw new RangeError(); } });
+    Object.defineProperty(w, Symbol.toPrimitive, { value: method });
+    String(w);
+}, RangeError);
+expect("== invokes ToPrimitive on Symbol wrapper from both sides", function () {
+    var s1 = Symbol("a"), s2 = Symbol("b"), w = Object(s1);
+    Object.defineProperty(w, Symbol.toPrimitive, { value: function () { return "not-a-symbol"; }, configurable: true });
+    var a = (s1 == w), b = (w == s1);
+    Object.defineProperty(w, Symbol.toPrimitive, { value: function () { return s2; }, configurable: true });
+    var c = (s2 == w), d = (w == s2);
+    return [a, b, c, d];
+}, [false, false, true, true]);
+expect("computed accessor key [w] invokes ToPrimitive", function () {
+    var s1 = Symbol("a"), w = Object(s1);
+    Object.defineProperty(w, Symbol.toPrimitive, { value: function () { return "foo"; }, configurable: true });
+    var o = { get [w]() { return 1; } };
+    return [Object.getOwnPropertyNames(o).join(","), Object.getOwnPropertySymbols(o).length, o.foo];
+}, ["foo", 0, 1]);
 
 if (failures.length) {
     throw new Error(failures.length + " of " + checks + " checks failed:\n" + failures.join("\n"));

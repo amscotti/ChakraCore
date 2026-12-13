@@ -7,6 +7,7 @@
 #include "RuntimeLibraryPch.h"
 #include "Types/PathTypeHandler.h"
 #include "Types/SpreadArgument.h"
+#include <type_traits>
 
 // TODO: Change this generic fatal error to the descriptive one.
 #define AssertAndFailFast(x) if (!(x)) { Assert(x); Js::Throw::FatalInternalError(); }
@@ -4944,7 +4945,7 @@ using namespace Js;
     BOOL JavascriptArray::JoinFlatOwnItem(JavascriptNativeIntArray * arr, uint32 index, Var * item)
     {
         int32 value;
-        if (!arr->DirectGetItemAt(index, &value))
+        if (!arr->DirectGetItemAt(index, &value) || TaggedInt::IsOverflow(value))
         {
             return FALSE;
         }
@@ -4952,27 +4953,9 @@ using namespace Js;
         return TRUE;
     }
 
-    BOOL JavascriptArray::JoinFlatOwnItem(JavascriptNativeFloatArray * arr, uint32 index, Var * item)
-    {
-        double value;
-        if (!arr->DirectGetItemAt(index, &value))
-        {
-            return FALSE;
-        }
-        *item = JavascriptNumber::ToVarNoCheck(value, arr->GetType()->GetScriptContext());
-        return TRUE;
-    }
-
-    BOOL JavascriptArray::JoinFlatOwnItem(TypedArrayBase * arr, uint32 index, Var * item)
-    {
-        // undefined when the index is out of bounds or the buffer is detached.
-        *item = arr->DirectGetItem(index);
-        return TRUE;
-    }
-
-    // Flat fast path for Array.prototype.join and %TypedArray%.prototype.join.
+    // Flat fast path for Array.prototype.join.
     //
-    // Numbers, undefined and null stringify without running user code and
+    // Tagged integers, undefined and null stringify without running user code and
     // without the generic path's one string allocation per element, so when
     // every element is one of those the joined result is written into one
     // flat string. String elements take the generic path: its rope only
@@ -4993,7 +4976,6 @@ using namespace Js;
             return nullptr;
         }
 
-        char16 szBuffer[40];
         uint64 totalLength = 0;
         Var item;
         for (uint32 i = 0; i < arrLength; i++)
@@ -5003,16 +4985,11 @@ using namespace Js;
                 return nullptr;
             }
             charcount_t itemLength;
-            const TypeId typeId = JavascriptOperators::GetTypeId(item);
             if (TaggedInt::Is(item))
             {
                 itemLength = Int32DecimalLength(TaggedInt::ToInt32(item));
             }
-            else if (typeId == TypeIds_Integer)
-            {
-                itemLength = static_cast<charcount_t>(NumberUtilities::FDblToStr(JavascriptNumber::GetValue(item), szBuffer, _countof(szBuffer))) - 1;
-            }
-            else if (typeId <= TypeIds_UndefinedOrNull)
+            else if (JavascriptOperators::IsUndefinedOrNull(item))
             {
                 itemLength = 0;
             }
@@ -5025,7 +5002,7 @@ using namespace Js;
                 totalLength += separator->GetLength();
             }
             totalLength += itemLength;
-            if (!IsValidCharCount(static_cast<size_t>(totalLength)))
+            if (totalLength > static_cast<uint64>(UINT32_MAX) || !IsValidCharCount(static_cast<size_t>(totalLength)))
             {
                 return nullptr;
             }
@@ -5039,21 +5016,20 @@ using namespace Js;
         JavascriptString * result = nullptr;
         ENTER_PINNED_SCOPE(JavascriptString, pinnedSeparator);
         pinnedSeparator = separator;
-        // Boxing an element of a float or typed array below can allocate and
-        // trigger a GC while the result buffer is being filled. The Recycler
-        // does not move objects; the separator, the builder and its string stay
-        // on the stack for the conservative scan.
+        // Keep the builder and separator visible while materializing the separator.
         ENTER_PINNED_SCOPE(BufferStringBuilder, pinnedBuilder);
         BufferStringBuilder builder(static_cast<charcount_t>(totalLength), scriptContext);
         pinnedBuilder = &builder;
 
         charcount_t written = 0;
         const charcount_t separatorLength = pinnedSeparator->GetLength();
+        const char16* separatorChars = separatorLength > 0 ? pinnedSeparator->GetSz() : nullptr;
+        char16* dst = pinnedBuilder->DangerousGetWritableBuffer();
         for (uint32 i = 0; i < arrLength; i++)
         {
             if (i > 0 && separatorLength > 0)
             {
-                js_wmemcpy_s(pinnedBuilder->DangerousGetWritableBuffer() + written, separatorLength, pinnedSeparator->GetSz(), separatorLength);
+                js_wmemcpy_s(dst + written, separatorLength, separatorChars, separatorLength);
                 written += separatorLength;
             }
 
@@ -5064,31 +5040,14 @@ using namespace Js;
                 break;
             }
 
-            charcount_t itemLength = 0;
-            const TypeId typeId = JavascriptOperators::GetTypeId(item);
             if (TaggedInt::Is(item))
             {
-                itemLength = Int32DecimalLength(TaggedInt::ToInt32(item));
-            }
-            else if (typeId == TypeIds_Integer)
-            {
-                itemLength = static_cast<charcount_t>(NumberUtilities::FDblToStr(JavascriptNumber::GetValue(item), szBuffer, _countof(szBuffer))) - 1;
-            }
-            // Pass 2 measures exactly what pass 1 measured; the check only guards the write.
-            if (itemLength > static_cast<charcount_t>(totalLength) - written)
-            {
-                break;
-            }
-
-            char16 * dst = pinnedBuilder->DangerousGetWritableBuffer() + written;
-            if (TaggedInt::Is(item))
-            {
-                written += WriteInt32Decimal(dst, TaggedInt::ToInt32(item));
-            }
-            else if (typeId == TypeIds_Integer)
-            {
-                js_wmemcpy_s(dst, itemLength, szBuffer, itemLength);
-                written += itemLength;
+                int32 value = TaggedInt::ToInt32(item);
+                if (Int32DecimalLength(value) > static_cast<charcount_t>(totalLength) - written)
+                {
+                    break;
+                }
+                written += WriteInt32Decimal(dst + written, value);
             }
         }
 
@@ -5109,14 +5068,20 @@ using namespace Js;
 
         Assert(VirtualTableInfo<T>::HasVirtualTable(arr) || VirtualTableInfo<CrossSiteObject<T>>::HasVirtualTable(arr));
         const uint32 arrLength = (capturedLength >= 0) ? static_cast<uint32>(capturedLength) : arr->length;
+        // Array.prototype.join performs Get even for holes. A preceding
+        // HasProperty would invoke a proxy prototype's `has` trap.
+        constexpr bool checkHasItem = false;
         switch(arrLength)
         {
             default:
             {
 CaseDefault:
-                if (JavascriptString * flat = JoinArrayFlat(arr, arrLength, separator, scriptContext))
+                if constexpr (!std::is_same<T, JavascriptNativeFloatArray>::value)
                 {
-                    JS_REENTRANT_UNLOCK(jsReentLock, return flat);
+                    if (JavascriptString * flat = JoinArrayFlat(arr, arrLength, separator, scriptContext))
+                    {
+                        JS_REENTRANT_UNLOCK(jsReentLock, return flat);
+                    }
                 }
                 bool hasSeparator = (separator->GetLength() != 0);
                 const charcount_t estimatedAppendCount =
@@ -5127,7 +5092,7 @@ CaseDefault:
                     CompoundString::NewWithPointerCapacity(estimatedAppendCount, scriptContext->GetLibrary());
                 Var item;
                 BOOL gotItem;
-                JS_REENTRANT(jsReentLock, gotItem = TemplatedGetItem(arr, 0u, &item, scriptContext));
+                JS_REENTRANT(jsReentLock, gotItem = TemplatedGetItem(arr, 0u, &item, scriptContext, checkHasItem));
                 if (gotItem)
                 {
                     JS_REENTRANT(jsReentLock, cs->Append(JavascriptArray::JoinToString(item, scriptContext)));
@@ -5140,7 +5105,7 @@ CaseDefault:
                         cs->Append(separator);
                     }
 
-                    JS_REENTRANT(jsReentLock, gotItem = TryTemplatedGetItem<T>(arr, i, &item, scriptContext));
+                    JS_REENTRANT(jsReentLock, gotItem = TryTemplatedGetItem<T>(arr, i, &item, scriptContext, checkHasItem));
                     if (gotItem)
                     {
                         JS_REENTRANT(jsReentLock, cs->Append(JavascriptArray::JoinToString(item, scriptContext)));
@@ -5161,12 +5126,12 @@ CaseDefault:
                 JavascriptString *res = nullptr;
                 Var item;
 
-                JS_REENTRANT(jsReentLock, gotItem = TemplatedGetItem(arr, 0u, &item, scriptContext));
+                JS_REENTRANT(jsReentLock, gotItem = TemplatedGetItem(arr, 0u, &item, scriptContext, checkHasItem));
                 if (gotItem)
                 {
                     JS_REENTRANT(jsReentLock, res = JavascriptArray::JoinToString(item, scriptContext));
                 }
-                JS_REENTRANT(jsReentLock, gotItem = TryTemplatedGetItem<T>(arr, 1u, &item, scriptContext));
+                JS_REENTRANT(jsReentLock, gotItem = TryTemplatedGetItem<T>(arr, 1u, &item, scriptContext, checkHasItem));
                 if (gotItem)
                 {
                     JS_REENTRANT(jsReentLock, JavascriptString *const itemString = JavascriptArray::JoinToString(item, scriptContext));
@@ -5185,7 +5150,7 @@ CaseDefault:
             {
                 Var item;
                 BOOL gotItem;
-                JS_REENTRANT(jsReentLock, gotItem = TemplatedGetItem(arr, 0u, &item, scriptContext));
+                JS_REENTRANT(jsReentLock, gotItem = TemplatedGetItem(arr, 0u, &item, scriptContext, checkHasItem));
                 if (gotItem)
                 {
                     JS_REENTRANT_UNLOCK(jsReentLock, return JavascriptArray::JoinToString(item, scriptContext));
@@ -7165,7 +7130,8 @@ Case0:
                     // (destination - source) bytes repeat to the end (ES2024+ step 14.g
                     // copies byte by byte for the same reason). Test262
                     // speciesctor-return-same-buffer-with-offset pins this.
-                    if (newTypedArray->GetArrayBuffer() == typedArrayBase->GetArrayBuffer()
+                    if ((newTypedArray->GetArrayBuffer() == typedArrayBase->GetArrayBuffer() ||
+                         newTypedArray->GetArrayBuffer()->GetBuffer() == typedArrayBase->GetArrayBuffer()->GetBuffer())
                         && destination > source && destination < source + bytes)
                     {
                         const size_t period = destination - source;

@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 var arr = [1, 2], it = arr[Symbol.iterator](), proto = Object.getPrototypeOf(it);
 print("it.next is            : " + String(it.next).replace(/\s+/g, " ").slice(0, 90));
 print("it.next own on proto  : " + Object.prototype.hasOwnProperty.call(proto, "next"));

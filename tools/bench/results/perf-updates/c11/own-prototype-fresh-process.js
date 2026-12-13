@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // Fresh process: nothing sets toString, valueOf or @@toPrimitive on any object by assignment or
 // defineProperty. A Symbol wrapper whose own prototype is an object literal: what does ToPrimitive
 // with hint string give? (Seen through a property key, which is not the ToString shortcut.)

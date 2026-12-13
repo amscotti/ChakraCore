@@ -347,10 +347,13 @@ python3 tools/bench/test_bench_tools.py
 
 ## Performance Updates Addendum (2026-12-08, `modernize/performance-updates`)
 
-Branch cut from `modernize/baseline` `989480b1a` on the same host (Apple M1 Max,
-macOS 26.6, `mise exec -- zig build -Dprofile=jit -Dwasm=true`). The full
-record is [performance-updates.md](performance-updates.md); this addendum only lists the
-receipts so the numbers below stay discoverable from this file.
+The following receipts cover individual rounds through C13, starting at
+`modernize/baseline` `989480b1a` (Apple M1 Max, macOS 26.6,
+`mise exec -- zig build -Dprofile=jit -Dwasm=true`). For the subsequent
+whole-branch comparison, see the [integrated results](performance-updates.md#integrated-results).
+The archived spread, `for...of` and absent byte-search benchmarks used
+[different operations or inputs](../tools/bench/micro/README.md) and
+should not be compared directly with the corrected tests.
 
 | Receipt | Binary | File |
 |---|---|---|
@@ -364,7 +367,7 @@ receipts so the numbers below stay discoverable from this file.
 | Round 2 interleaved micro-benchmark A/B logs | A round-1 clean build, B round 2 | `tools/bench/results/perf-updates/ab-round2-*.txt` (`ab-round2-final.txt` is the committed binary) |
 | Typed-array `length` conformance fix (owner-requested, not a performance change; no timed path affected) | `ch` `190d760e2cdd2f39...`, `libChakraCore.dylib` `916e103cbfcb77b8e...` (`out/perf-conformance/jit/`): the reference binary for round 3 | [performance-updates.md](performance-updates.md), "Out-of-scope change requested by the owner" |
 
-Suite geomeans, baseline -> after: SunSpider 161.0 -> 158.0 ms (sum; the
+Round 1, baseline -> after: SunSpider 161.0 -> 158.0 ms (sum; the
 1-9 ms tests are noise-dominated), Kraken 1915.0 -> 1904.0 ms (sum), Octane
 33145.8 -> 33449.1, JetStream 283.5 -> 284.6; per-test geomean speedup
 `1.005x`, i.e. neutral within the layout band. The standard suites barely

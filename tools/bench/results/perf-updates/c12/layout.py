@@ -1,3 +1,7 @@
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 # Is the small, stable difference in re.exec.literal.global between the C11 and the C12 build tied to
 # where the code that follows SharedArrayBuffer::NewInstance is linked? Between the two libraries every
 # function from SharedArrayBuffer::EntryGetterByteLength on is 88 bytes later in the C12 one (nm -n on

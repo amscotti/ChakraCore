@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // Timeline of the small JSON round-trip (the suite's obj.json.roundtrip.small): time of each successive
 // block of 5000 round-trips, in a fresh process (run 1) and after the keyed-store operation of the suite
 // has run in the same process (run 2). Each round-trip is JSON.parse(JSON.stringify({a:1,b:"s",c:[1,2,3]})).

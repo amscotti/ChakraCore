@@ -13,6 +13,14 @@
 
 ## 0A. Phase-4 (`G0-phase4`) Single-Pass Linux x64 Revalidation Runbook
 
+**Performance branch (2026-12-12):** Native Linux verification is pending.
+Use the same source tree as the [macOS checks](performance-updates.md#integrated-results),
+including the fixes after `65cf990b1`. The Linux `test` profile uses
+`check_smoke_linux.py`; run the `release-shared` smoke check in Step 4
+as well. Its `check_smoke.py` verifies `String(Math.LOG2E)` and JSON both
+produce `1.4426950408889634`. The counts below are expectations from the
+scripts, not Linux results.
+
 Run from the repository root on **Ubuntu 24.04 x86_64** (`x86_64-linux-gnu`, glibc `2.39`, ICU `74`, `libicu-dev binutils clang make`, pinned Node `v26.5.0`, Zig `0.17.0` via `mise exec --`; on non-Ubuntu-24.04 hosts add `-Dglibc=<M.m> -Dicu-major=<N> -Dicu-include=<dir> -Dicu-libdir=<dir>` per §2). Stop at the first unexpected failure and record all results in [b4-linux-run.md](b4-linux-run.md).
 
 1. **Step 1 — Portable `StyleChecks` & Bytecode-Header Purity:**
@@ -70,6 +78,7 @@ Run from the repository root on **Ubuntu 24.04 x86_64** (`x86_64-linux-gnu`, gli
          Date/date_set_es2025.js Function/toString_es2025_and_arrow_ub.js)
        ```
    - **How to audit & re-pin `RECORDED_BASELINE` in `tools/build/check_regression_linux.py`:**
+     - On `modernize/performance-updates`, expect **2,996 interpreted and 2,456 dynapogo passes, zero failures**. The 24 additional registrations per variant are visible in `git diff 989480b1a -- 'test/*/rlexe.xml'`. Do not substitute the macOS counts for these Linux pins.
      - Historical `G0` (`1bf42d1f6`) pinned `RECORDED_BASELINE = {"interpreted": (2868, 0), "dynapogo": (2330, 0)}`; §§30, 32, 33, 34, & Option B / Wave R2 updated it on `modernize/baseline` to `{"interpreted": (2972, 0), "dynapogo": (2432, 0)}` (`+7` `test/wasm` Option B tests + `+16` `test/wasm.simd` entries after removing `exclude_xplat`).
      - Phase-4 + Waves 1–5b + §§32–35 added new `Q1.1`–`Q3`, `I1`/`I2` (`Intl,exclude_windows`, eligible on Linux!), `P1`, `C3.1`, Option B WASM 2.0, and audit/hardening/remediation regression tests across `test/*/rlexe.xml` (macOS `gate_counts.json` moved `2064/2116 -> 2136/2188`; Linux also executes JIT/AsmJs/WASM suites).
      - Run `mise exec -- zig build check-regression`: confirm **`0` failures** in both `interpreted` and `dynapogo`, reconcile any `passed` delta against `git diff 1bf42d1f6 -- 'test/*/rlexe.xml'`, update `RECORDED_BASELINE` and its docstring in `tools/build/check_regression_linux.py` if needed (plus any matching `test_build_tools.py` pin tests), and run full `mise exec -- zig build check` to confirm exit `0`.
@@ -88,7 +97,7 @@ Run from the repository root on **Ubuntu 24.04 x86_64** (`x86_64-linux-gnu`, gli
    mise exec -- zig build check-fulljit check-wasm check-gcstress
    (cd test && python3 runtests.py --x64 --debug --variants=interpreted -b ../out/debug-static/bin/ch wasm)
    ```
-   Expected: `check-fulljit` `0` failures across `Basics/Array/Function/Regex/es6/es7` (pinned in `tools/build/gate_counts.json` at `654/0`, superseding `G0`'s `615/0`); `check-wasm` P1 **`407/407`** (record any x64 manifest deltas); `check-gcstress` completes both `in-thread` and `concurrent` legs (`>=2` walks each, `0` errors); debug `wasm` triggers zero assertions.
+   Expected on the performance branch: `check-fulljit` **`666/0`** across `Basics/Array/Function/Regex/es6/es7` ([gate_counts.json](../tools/build/gate_counts.json)). Linux uses the default selection, not the macOS `--all-jit-suites` run. `check-wasm` P1 **`407/407`** (record any x64 manifest deltas); `check-gcstress` completes both `in-thread` and `concurrent` legs (`>=2` walks each, `0` errors); debug `wasm` triggers zero assertions.
 
 6. **Step 6 — Linux Sanitizers (`ASan`, `UBSan`, & `TSan`):**
    ```sh

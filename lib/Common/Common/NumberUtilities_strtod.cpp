@@ -2161,6 +2161,10 @@ static int FormatExactDoubleFast(double dbl, NumberUtilities::FormatType ft, int
     else
     {
         const int keep = (ft == NumberUtilities::FormatExponential) ? nDigits + 1 : nDigits;
+        if (keep <= 0)
+        {
+            return 0;
+        }
         std::to_chars_result res = std::to_chars(buf, buf + sizeof(buf), dbl, std::chars_format::scientific, keep - 1);
         if (res.ec != std::errc())
         {
@@ -2380,7 +2384,7 @@ int Js::NumberUtilities::FDblToStr(double dbl, Js::NumberUtilities::FormatType f
         char16 rgchLegacy[kcchToCharsBuf];
         int nFast = FDblToStrImpl<true>(dbl, ft, nDigits, rgchFast, _countof(rgchFast));
         int nLegacy = FDblToStrImpl<false>(dbl, ft, nDigits, rgchLegacy, _countof(rgchLegacy));
-        AssertOrFailFast(nFast == nLegacy && (nFast <= 0 || 0 == wcscmp(rgchFast, rgchLegacy)));
+        AssertOrFailFast(nFast == nLegacy && nFast <= (int)_countof(rgchFast) && (nFast <= 0 || 0 == wcscmp(rgchFast, rgchLegacy)));
         if (nLegacy > 0 && cchDst >= nLegacy)
         {
             js_memcpy_s(pchDst, cchDst * sizeof(char16), rgchLegacy, nLegacy * sizeof(char16));
@@ -2393,8 +2397,9 @@ int Js::NumberUtilities::FDblToStr(double dbl, Js::NumberUtilities::FormatType f
     }
 #endif
     return FDblToStrImpl<true>(dbl, ft, nDigits, pchDst, cchDst);
-#endif
+#else
     return FDblToStrImpl<false>(dbl, ft, nDigits, pchDst, cchDst);
+#endif
 }
 
 // FDblToStr's body, shared by the legacy front end and the std::to_chars front
@@ -2440,8 +2445,7 @@ static int FDblToStrImpl(double dbl, Js::NumberUtilities::FormatType ft, int nDi
     // fast path can return fewer), so they misround at any digit count when
     // the value sits near a boundary: 1.2345e27.toPrecision(4) rounded up,
     // 0.1.toExponential(16) lost a digit, and 5e-324.toExponential(1) read
-    // "5.0e-324". The shortest -1 forms (toExponential() and toLocaleString's
-    // fixed form) stay on the legacy path.
+    // "5.0e-324". The shortest -1 forms use the shortest-digit path below.
     if (nDigits >= 0)
     {
         int nExact = fUseToChars ? FormatExactDoubleFast(dbl, ft, nDigits, pchDst, cchDst) : 0;
@@ -2602,10 +2606,11 @@ BOOL Js::NumberUtilities::FNonZeroFiniteDblToStr(double dbl, __out_ecount(cchDst
     {
         return FNonZeroFiniteDblToStrImpl<false>(dbl, pchDst, cchDst);
     }
+#endif
     return FNonZeroFiniteDblToStrImpl<true>(dbl, pchDst, cchDst);
-#endif
-#endif
+#else
     return FNonZeroFiniteDblToStrImpl<false>(dbl, pchDst, cchDst);
+#endif
 }
 
 // FNonZeroFiniteDblToStr's body, shared by the legacy front end and the

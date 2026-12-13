@@ -828,7 +828,9 @@ using namespace Js;
             charcount_t symbolNameLength = 0;
             if (ScriptFunction::GetSymbolName(computedNameVar, &symbolName, &symbolNameLength))
             {
-                if (symbolNameLength == 0)
+                // SetFunctionName brackets an empty description ("[]"),
+                // but a symbol without a description contributes no name.
+                if (VarTo<JavascriptSymbol>(computedNameVar)->GetValue()->HasNoDescription())
                 {
                     name = symbolName;
                 }

@@ -69,9 +69,9 @@ var tests = [
             assert.areEqual(-1, a.lastIndexOf(2, -Infinity), "lastIndexOf(2, -Infinity)");
             assert.areEqual("", join(a.slice(Infinity)), "slice(Infinity)");
             assert.areEqual("", join(a.slice(Infinity, -Infinity)), "slice(Infinity, -Infinity)");
-            // -(2^63) + 10 is inside the int64 range and still clamps to 0.
-            assert.areEqual(1, a.indexOf(2, -Math.pow(2, 63) + 5), "indexOf just inside the int64 range");
-            assert.areEqual(1, a.indexOf(2, -Math.pow(2, 63) + 10), "indexOf at -2^63 + 10");
+            // The adjacent binary64 values have different spacing across -2^63.
+            assert.areEqual(1, a.indexOf(2, -Math.pow(2, 63) + 1024), "indexOf just inside the int64 range");
+            assert.areEqual(1, a.indexOf(2, -Math.pow(2, 63) - 2048), "indexOf just outside the int64 range");
             assert.areEqual(3, a.indexOf(2, -3), "indexOf(-3)");
             assert.areEqual("2,1", join(a.slice(-2)), "slice(-2)");
             assert.areEqual(1, a.indexOf(2, { valueOf: function () { return -Infinity; } }), "valueOf returning -Infinity");

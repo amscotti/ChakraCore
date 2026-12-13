@@ -648,8 +648,6 @@ namespace Js
         static charcount_t Int32DecimalLength(int32 value);
         static BOOL JoinFlatOwnItem(JavascriptArray * arr, uint32 index, Var * item);
         static BOOL JoinFlatOwnItem(JavascriptNativeIntArray * arr, uint32 index, Var * item);
-        static BOOL JoinFlatOwnItem(JavascriptNativeFloatArray * arr, uint32 index, Var * item);
-        static BOOL JoinFlatOwnItem(TypedArrayBase * arr, uint32 index, Var * item);
         static charcount_t WriteInt32Decimal(char16* dst, int32 value);
         static JavascriptString* JoinOtherHelper(RecyclableObject *object, JavascriptString* separatorStr, ScriptContext* scriptContext, int64 capturedLength = -1);
 

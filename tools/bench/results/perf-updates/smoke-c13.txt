@@ -3,8 +3,8 @@ NOT a quiet machine: other jobs loaded the machine (load averages below). No eng
 started: 2026-12-11 06:29:04
 load averages: 9.23 10.55 10.26
 check_perf_smoke: mode=ab iterations=9 warmup=1 max_regression=15% timeout=60s
-check_perf_smoke: A (A): /Users/ascotti/Documents/code/ChakraCore/out/perf-c12-build/jit/ch sha256:2015f80ba8faa6e3dd413563e46050568a0c0164049e032fcdf3e01163a64e46 flags=(none)
-check_perf_smoke: B (B): /Users/ascotti/Documents/code/ChakraCore/out/perf-c13-build/jit/ch sha256:2015f80ba8faa6e3dd413563e46050568a0c0164049e032fcdf3e01163a64e46 flags=(none)
+check_perf_smoke: A (A): <repo>/out/perf-c12-build/jit/ch sha256:2015f80ba8faa6e3dd413563e46050568a0c0164049e032fcdf3e01163a64e46 flags=(none)
+check_perf_smoke: B (B): <repo>/out/perf-c13-build/jit/ch sha256:2015f80ba8faa6e3dd413563e46050568a0c0164049e032fcdf3e01163a64e46 flags=(none)
 test                                 kind               A (A)              B (B)      B/A    delta    tol status
 ------------------------------------------------------------------------------------------------------------------
 Kraken/stanford-crypto-ccm.js        time          60.0+/-1.0         60.0+/-1.0   1.000x    +0.0%  15.0% PASS

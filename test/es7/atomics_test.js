@@ -61,6 +61,11 @@ var tests = [{
                     new Uint32Array(makeSharedArrayBuffer(8))];
 
             for (var {op, fullname} of allAtomicsFunctionsList) {
+                if (op === Atomics.notify) {
+                    assert.throws(() => op(), TypeError, "a missing view is validated as undefined");
+                    assert.throws(() => op(undefined), TypeError, "explicit undefined is not a view");
+                    continue;
+                }
                 assert.throws(() => op(), RangeError, op.name +" requires parameter", fullname+": function called with too few arguments");
             }
             for (var {op, fullname, onlyInt32} of [...atomicsFunctionsList, ...atomicsFunctionsList2]) {

@@ -7,8 +7,7 @@
 //    from GetFunctionRealm(newTarget)'s realm (proxy/bound target chains).
 //  - ES2025 10.5.12/10.5.13: proxy [[Call]]/[[Construct]] validation TypeErrors
 //    and the trap arguments array belong to the CALLER's realm.
-//  - Revoked proxies stay constructable (ProxyCreate fixes [[Construct]] at
-//    creation) and surface the revoked TypeError from [[Construct]].
+//  - Revocation preserves whether a proxy was constructable at creation.
 //  - ES2025 10.4.2.4 ArraySetLength RangeError in the caller's realm.
 //  - ES2025 7.2.2 IsArray on a revoked Proxy throws in the caller's realm
 //    (JSON.stringify replacer path).
@@ -19,6 +18,73 @@ WScript.LoadScriptFile("..\\UnitTestFramework\\UnitTestFramework.js");
 var other = WScript.LoadScript('', 'samethread');
 
 var tests = [
+    {
+        name: "ProxyCreate preserves [[Construct]] through revocation and wrapping",
+        body() {
+            var calls = 0;
+            var handler = { get construct() { ++calls; return function () { return { ok: true }; }; } };
+            var arrow = Proxy.revocable(() => 1, {});
+            var before = new Proxy(arrow.proxy, handler);
+            arrow.revoke();
+            var after = new Proxy(arrow.proxy, handler);
+            for (var p of [before, after]) {
+                assert.throws(() => Reflect.construct(p, []), TypeError);
+                assert.throws(() => new p(), TypeError);
+                assert.throws(() => Reflect.construct(Object, [], p), TypeError);
+            }
+            assert.areEqual(0, calls, "a non-constructor does not even look up the trap");
+            var ctor = Proxy.revocable(new other.Function(), {});
+            ctor.revoke();
+            assert.isTrue(Reflect.construct(new Proxy(ctor.proxy, handler), []).ok);
+            assert.areEqual(1, calls);
+        }
+    },
+    {
+        name: "Proxy traps may themselves be callable proxies",
+        body() {
+            var ctor = Proxy.revocable(function () {}, {});
+            ctor.revoke();
+            var handler = {
+                construct: new Proxy(function (target, args, newTarget) {
+                    assert.isTrue(this === handler && target === ctor.proxy && newTarget === p);
+                    return { value: args[0] };
+                }, {}),
+                apply: new Proxy(function (target, receiver, args) {
+                    if (typeof CollectGarbage === "function") { CollectGarbage(); }
+                    return this === handler && receiver === w ? args[0] : "wrong receiver";
+                }, {}),
+                get: new Proxy(function (target, key) { return key; }, {})
+            };
+            var p = new Proxy(ctor.proxy, handler);
+            assert.areEqual(42, new p(42).value);
+            assert.areEqual("field", new Proxy({}, handler).field);
+            var w = Object(Symbol());
+            Object.defineProperty(w, Symbol.toPrimitive, { value: p });
+            assert.areEqual("string", String(w));
+            var trap = Proxy.revocable(function () {}, {});
+            handler.apply = trap.proxy;
+            trap.revoke();
+            assert.throws(() => String(w), TypeError);
+        }
+    },
+    {
+        name: "SharedArrayBuffer resolves a revoked newTarget before allocating the data block",
+        body() {
+            for (var size of [0, Number.MAX_SAFE_INTEGER]) {
+                var reads = 0;
+                var r = Proxy.revocable(new other.Function(), {
+                    get(target, key) {
+                        assert.areEqual("prototype", key);
+                        ++reads;
+                        r.revoke();
+                        return null;
+                    }
+                });
+                assert.throws(() => Reflect.construct(SharedArrayBuffer, [size], r.proxy), TypeError);
+                assert.areEqual(1, reads);
+            }
+        }
+    },
     {
         name: "GetPrototypeFromConstructor realm fallback: builtins via cross-realm newTarget",
         body() {
@@ -191,6 +257,22 @@ var tests = [
             var p = new Proxy(f, {});
             var d = Reflect.construct(Base, [], p);
             assert.isTrue(Object.getPrototypeOf(d) === other.Object.prototype, "Proxy newTarget default proto from newTarget realm");
+        }
+    },
+    {
+        name: "Cross-realm SAB/Iterator prototypes marshal cleanly across realms",
+        body() {
+            other.eval("function FNull() {} FNull.prototype = null; var pNull = new Proxy(FNull, {});");
+            var sab = Reflect.construct(SharedArrayBuffer, [8], other.FNull);
+            var sabProto = Object.getPrototypeOf(sab);
+            sabProto.crossProp = { x: 123 };
+            assert.areEqual(8, sab.slice(0).byteLength, "cross-realm SharedArrayBuffer slice works");
+            assert.areEqual(123, other.SharedArrayBuffer.prototype.crossProp.x, "cross-realm SAB prototype property visible");
+            delete other.SharedArrayBuffer.prototype.crossProp;
+
+            var it = Reflect.construct(Iterator, [], other.pNull);
+            var itProto = Object.getPrototypeOf(it);
+            assert.areEqual("2,3", itProto.map.call([1, 2].values(), function (x) { return x + 1; }).toArray().join(","), "cross-realm Iterator prototype map works");
         }
     },
 ];

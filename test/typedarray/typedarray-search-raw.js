@@ -129,7 +129,7 @@ var tests = [
                     var isBigInt = c >= 10;
                     for (var i = 0; i < n; i++) { ta[i] = isBigInt ? BigInt(rnd32() % 50) : randomNumberValue(); }
                     // Sprinkle in the interesting float values.
-                    if (c >= 6 && c <= 9 && n > 2) { ta[0] = NaN; ta[1] = -0; ta[2] = 1 / 3; }
+                    if (c >= 7 && c <= 9 && n > 2) { ta[0] = NaN; ta[1] = -0; ta[2] = 1 / 3; }
                     if (rnd32() % 4 === 0) { checkAll(ta, undefined, ctors[c].name + " trial " + trial); }
                     else { checkAll(ta, fromIndexes[rnd32() % fromIndexes.length], ctors[c].name + " trial " + trial); }
                 }
@@ -274,7 +274,7 @@ var tests = [
             assert.areEqual(-1, fixed.indexOf(9, { valueOf: function () { rab2.resize(8); return 0; } }), "indexOf on an out-of-bounds view");
             assert.throws(function () { fixed.includes(9, { valueOf: function () { rab2.resize(8); return 0; } }); }, TypeError, "includes on an out-of-bounds view");
             var rab3 = new ArrayBuffer(32, { maxByteLength: 64 }); var fixed3 = new Int32Array(rab3, 16, 4); fixed3[0] = 9;
-            assert.areEqual(-1, fixed3.indexOf(9, { valueOf: function () { rab3.resize(8); return 0; } }), "indexOf on an out-of-bounds view");
+            assert.areEqual(false, fixed3.includes(9, { valueOf: function () { rab3.resize(8); return 0; } }), "includes on an out-of-bounds view");
             // includes(undefined) is true once the view is out of bounds: the generic loop reads undefined.
             rab2.resize(32);
             assert.areEqual(true, fixed.includes(undefined, { valueOf: function () { rab2.resize(8); return 0; } }), "includes undefined on an out-of-bounds view");

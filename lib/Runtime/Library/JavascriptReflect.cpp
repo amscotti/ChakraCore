@@ -367,33 +367,8 @@ namespace Js
                         }
                         else
                         {
-                            RecyclableObject* receiverObj = VarTo<RecyclableObject>(receiver);
-                            PropertyId propId = propertyRecord->GetPropertyId();
-                            PropertyDescriptor existingDescriptor;
-                            if (JavascriptOperators::GetOwnPropertyDescriptor(receiverObj, propId, scriptContext, &existingDescriptor))
-                            {
-                                if (existingDescriptor.IsAccessorDescriptor()
-                                    || !existingDescriptor.WritableSpecified()
-                                    || !existingDescriptor.IsWritable())
-                                {
-                                    result = FALSE;
-                                }
-                                else
-                                {
-                                    PropertyDescriptor valueDesc;
-                                    valueDesc.SetValue(value);
-                                    result = JavascriptObject::DefineOwnPropertyHelper(receiverObj, propId, valueDesc, scriptContext, false);
-                                }
-                            }
-                            else
-                            {
-                                PropertyDescriptor createDesc;
-                                createDesc.SetValue(value);
-                                createDesc.SetWritable(true);
-                                createDesc.SetEnumerable(true);
-                                createDesc.SetConfigurable(true);
-                                result = JavascriptObject::DefineOwnPropertyHelper(receiverObj, propId, createDesc, scriptContext, false);
-                            }
+                            result = JavascriptOperators::SetWritableDataPropertyOnReceiver(
+                                VarTo<RecyclableObject>(receiver), propertyRecord->GetPropertyId(), value, scriptContext);
                         }
                     }
                     return scriptContext->GetLibrary()->GetTrueOrFalse(result);

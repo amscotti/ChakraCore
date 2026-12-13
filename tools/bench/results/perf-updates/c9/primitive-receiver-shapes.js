@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
 function out(label, fn) { var v; try { v = JSON.stringify(fn()); } catch (e) { v = "throws " + e.name; } print(label.padEnd(62) + "-> " + v); }
 out("strict (5).x = 1 (no typed array anywhere)                  ", function () { return (function () { "use strict"; (5).x = 1; return "ok"; })(); });

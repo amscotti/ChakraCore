@@ -30,3 +30,16 @@ test/LetConst/for-loop.js whitespace=cr-at-eol
 test/es6module/module-syntax.js whitespace=cr-at-eol
 # Same rationale: historical UnifiedRegex/lastIndex.js keeps CRLF while adding the combined notice.
 test/UnifiedRegex/lastIndex.js whitespace=cr-at-eol
+# Preserve existing CRLF test sources when updating expectations.
+test/TTBasic/proxy.js whitespace=cr-at-eol
+test/TTBasic/symbol.js whitespace=cr-at-eol
+test/es6/ES6TypedArrayExtensions.js whitespace=cr-at-eol
+test/es6/ProxyInProxy.js whitespace=cr-at-eol
+test/es6/definegettersetter.js whitespace=cr-at-eol
+test/es6/proxybugs.js whitespace=cr-at-eol
+test/es6/proxytest9.js whitespace=cr-at-eol
+test/typedarray/Uint8ClampedArray.js whitespace=cr-at-eol
+# Captured empty-string outputs include the space after the label.
+tools/bench/results/perf-updates/c10/ttd-*.txt whitespace=-blank-at-eol
+tools/bench/results/perf-updates/c11/proxy-prototype-before.txt whitespace=-blank-at-eol
+tools/bench/results/perf-updates/c11/wrapper-prototypes-*.txt whitespace=-blank-at-eol

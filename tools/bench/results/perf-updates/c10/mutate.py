@@ -1,3 +1,7 @@
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 # Mutation check of the Symbol().description fix. One build per mutant; the sources are restored after each.
 import pathlib, subprocess, sys, time, re
 F = {k: pathlib.Path(p) for k, p in {"sym": "lib/Runtime/Library/JavascriptSymbol.cpp", "rec": "lib/Runtime/Base/PropertyRecord.h"}.items()}

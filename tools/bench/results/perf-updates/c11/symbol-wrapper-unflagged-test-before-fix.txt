@@ -16,4 +16,4 @@ proxy prototype with @@toPrimitive: template literal: got "Symbol(d)", expected 
 proxy prototype with @@toPrimitive: * 1: threw TypeError (Number expected), expected null
 proxy prototype with @@toPrimitive: == 'p:default': got false, expected true
 after 400 rounds: got false, expected true
-   at Global code (/Users/ascotti/Documents/code/ChakraCore/test/es6/symbol-wrapper-unflagged.js:89:5)
+   at Global code (<repo>/test/es6/symbol-wrapper-unflagged.js:89:5)

@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -48,7 +49,8 @@ function testFunction()
 
     telemetryLog(`ns.description: ${ns.description}`, true); //undefined
     telemetryLog(`nus.description: ${nus.description}`, true); //undefined
-    telemetryLog(`es.description: ${es.description}`, true); //
+    telemetryLog(`es.description: "${es.description}"`, true); //""
+    telemetryLog(`symbol method names: "${({ [ns]() {} })[ns].name}", "${({ [es]() {} })[es].name}"`, true);
     telemetryLog(`ns.description === undefined: ${ns.description === undefined}`, true); //true
     telemetryLog(`nus.description === undefined: ${nus.description === undefined}`, true); //true
     telemetryLog(`es.description === '': ${es.description === ''}`, true); //true

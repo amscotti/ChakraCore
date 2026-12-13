@@ -64,8 +64,8 @@
   bench("arr.holey.forEach", 20, function () { return holey; }, function (a) { var s = 0; a.forEach(function (x) { s += x; }); return s | 0; });
   bench("arr.holey.indexOf", 60, function () { return holey; }, function (a) { return a.indexOf(-1); });
   bench("arr.from.array", 30, function () { return ints; }, function (a) { return Array.from(a).length; });
-  bench("arr.spread.copy", 40, function () { return ints; }, function (a) { var b = [].concat(a); return b.length; });
-  bench("arr.forof.ints", 20, function () { return ints; }, function (a) { var s = 0; for (var i = 0, n = a.length; i < n; i++) s += a[i]; return s | 0; });
+  bench("arr.spread.copy", 40, function () { return ints; }, function (a) { var b = [...a]; return b.length; });
+  bench("arr.forof.ints", 20, function () { return ints; }, function (a) { var s = 0; for (var v of a) s += v; return s | 0; });
 
   print("### TIME: " + total.toFixed(2) + " ms (checksum=" + totalCs + ")");
 })();

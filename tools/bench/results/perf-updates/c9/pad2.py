@@ -1,3 +1,7 @@
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 # Layout lottery test for the C9 build: the final sources, plus an irrelevant volatile counter in a store
 # function. The logic is unchanged; only the code's size and placement move. Measures the operations
 # that read slower in the per-change A/B, and typeof.

@@ -468,7 +468,7 @@ CommonNumber:
         {
             return OrdinaryToPrimitive<hint>(value, requestContext);
         }
-        if (!VarIs<JavascriptFunction>(varMethod))
+        if (!IsCallable(varMethod))
         {
             // Don't error if we disabled implicit calls
             JavascriptError::TryThrowTypeError(scriptContext, requestContext, JSERR_Property_NeedFunction, requestContext->GetPropertyName(PropertyIds::_symbolToPrimitive)->GetBuffer());
@@ -476,7 +476,7 @@ CommonNumber:
         }
 
         // Let exoticToPrim be GetMethod(input, @@toPrimitive).
-        JavascriptFunction* exoticToPrim = UnsafeVarTo<JavascriptFunction>(varMethod);
+        RecyclableObject* exoticToPrim = UnsafeVarTo<RecyclableObject>(varMethod);
         JavascriptString* hintString = nullptr;
 
         if (hint == JavascriptHint::HintString)

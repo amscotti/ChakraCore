@@ -768,7 +768,11 @@ namespace Js
 
     TypedArrayBase* TypedArrayBase::FromPrototypeChainOf(RecyclableObject* object)
     {
-        for (RecyclableObject* prototype = object->GetPrototype(); prototype != nullptr; prototype = prototype->GetPrototype())
+        // A proxy without a set trap forwards [[Set]] with its target as
+        // the starting object and the original receiver still in effect.
+        for (RecyclableObject* prototype = object;
+            prototype != nullptr && !JavascriptOperators::IsNull(prototype) && !VarIs<JavascriptProxy>(prototype);
+            prototype = prototype->GetPrototype())
         {
             if (VarIs<TypedArrayBase>(prototype))
             {
@@ -1398,14 +1402,20 @@ namespace Js
                     // while the generic read keeps finding nothing no user code runs, so the run
                     // is finished with the same loop the copy had before.
                     const uint32 holeEnd = (segment != nullptr && segment->left > i) ? min(segment->left, sourceLength) : sourceLength;
+                    const uint32 holeStart = i;
                     for (; i < holeEnd; i++)
                     {
                         if (genericElement(i))
                         {
-                            refresh = true;
                             i++;
                             break;
                         }
+                    }
+                    if (i > holeStart)
+                    {
+                        // A Proxy prototype trap getter can execute user JS and still return false
+                        // from GetItem, so refresh cached source/target state before resuming fast copies.
+                        refresh = true;
                     }
                     continue;
                 }
@@ -1496,15 +1506,12 @@ namespace Js
                     }
 
                     // Not stored from the segment: a hole inside the segment, an accessor, an
-                    // object or a symbol.
-                    if (genericElement(i))
-                    {
-                        // Something was found: user code may have run.
-                        refresh = true;
-                        i++;
-                        break;
-                    }
-                    // A hole with nothing on the prototype chain: nothing changed.
+                    // object or a symbol. Unconditionally refresh because a Proxy handler
+                    // property trap can mutate source/target even when GetItem returns false.
+                    genericElement(i);
+                    refresh = true;
+                    i++;
+                    break;
                 }
             }
         }
@@ -1549,7 +1556,9 @@ namespace Js
         }
         else
         {
-            if (source->GetArrayBuffer() != GetArrayBuffer())
+            const byte* srcBuf = source->GetArrayBuffer()->GetBuffer();
+            const byte* dstBuf = GetArrayBuffer()->GetBuffer();
+            if (source->GetArrayBuffer() != GetArrayBuffer() && (srcBuf == nullptr || srcBuf != dstBuf))
             {
                 if (!RawSetFromTypedArray(this, source, offset, sourceLength))
                 {
@@ -1603,7 +1612,7 @@ namespace Js
         Assert(!this->IsDetachedBuffer());
 
         JavascriptArray* arraySource = JavascriptOperators::TryFromVar<JavascriptArray>(source);
-        if (arraySource != nullptr && !IsBigIntElementType())
+        if (arraySource != nullptr && GetTypeId() >= TypeIds_Int8Array && GetTypeId() <= TypeIds_Float16Array)
         {
             CopyFromJavascriptArray<true>(this, arraySource, sourceLength, offset, scriptContext);
         }
@@ -1636,7 +1645,7 @@ namespace Js
         uint32 sourceLength = GetSourceLength(source, targetLength, offset);
 
         JavascriptArray* arraySource = JavascriptOperators::TryFromVar<JavascriptArray>(source);
-        if (arraySource != nullptr && !IsBigIntElementType())
+        if (arraySource != nullptr && GetTypeId() >= TypeIds_Int8Array && GetTypeId() <= TypeIds_Float16Array)
         {
             CopyFromJavascriptArray<false>(this, arraySource, sourceLength, offset, scriptContext);
         }

@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // Fresh process: no object ever receives a property named toString, valueOf or @@toPrimitive here.
 // Wrappers of each kind whose own prototype is a Proxy that hands out toString and valueOf from its
 // get trap. ToPrimitive must consult the wrapper's prototype chain for every kind of wrapper.

@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 """sha256 over the sections of a Mach-O file that have file bytes, in file order.
 
 Two links of the same objects have the same code hash and different file hashes:

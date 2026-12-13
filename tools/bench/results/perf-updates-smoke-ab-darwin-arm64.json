@@ -10,13 +10,13 @@
  "tolerances": {},
  "a": {
   "label": "baseline",
-  "binary": "/Users/ascotti/Documents/code/ChakraCore/out/perf-baseline/jit/ch",
+  "binary": "<repo>/out/perf-baseline/jit/ch",
   "sha256": "badcfe5a93c771015550d10940de8bec7818c6c0db712ad8dd861ab36939f9ca",
   "flags": []
  },
  "b": {
   "label": "perf-updates",
-  "binary": "/Users/ascotti/Documents/code/ChakraCore/out/perf-final/jit/ch",
+  "binary": "<repo>/out/perf-final/jit/ch",
   "sha256": "c6e5e5cc5b843e16ac486a770eb67f05e6c30083bc6c377d431e0a530768397f",
   "flags": []
  },

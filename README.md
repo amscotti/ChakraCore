@@ -4,23 +4,74 @@
 [![Licensed under the MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/Microsoft/ChakraCore/blob/master/LICENSE.txt)
 [![PR's Welcome](https://img.shields.io/badge/PRs%20-welcome-brightgreen.svg)](#contribute)
 
-ChakraCore is a compact, embeddable JavaScript and WebAssembly engine with a flat C API (`JsRT`, `261` `Js*` exports) and a separate Node-API v10 addon provider (`libChakraNodeApi` on `modernize/baseline` with `162` exports, refreshed to Node `26.5.0`; previously v8 / `150` exports pre-Phase-4). With Phase-4 (`Q1.1`–`Q3`, `I1`/`I2`/`I3`, `P1`, `C3.1`), Option B (**WebAssembly 2.0** `W2.0`–`W2.7a`), **Option D1 (`Temporal` `T1`–`T6`)**, **Option D2 (`lib/ZigCodec/zig_codec.zig` unified Pattern A leaf Zig codecs: `u8a_codec`, `strtod`, `utf8_codec`, `uri_codec`)**, **Wave H1-A & H1-B** downstream runtime readiness (JsRT `BigInt`, Synthetic ESM, `JsGetVersion`/`JsGetRuntimeCapabilities`, `JsAdjustExternalMemory`, `JsObjectFreeze`/`Seal`, `JsResetTimeZoneCache`, `JsGet/SetContinuationPreservedEmbedderData`, `JsSetPromiseHook`, `JsDiag*` CPU profiler / streaming heap snapshot / heap statistics / async stack traces, strict-C11/Windows-GNU header portability, `chakra_nodeapi_host.h`, `pkg-config`/CMake/`build.zig.zon` SDK packaging), Waves 1–5b + §§32–34 hardening/remediation fixes, and audited Linux/Windows bring-up fixes promoted into `modernize/baseline`, it builds with a single Zig `0.17.0` front end across **macOS ARM64** (certified), **Linux x64** (`G0` baseline verified; §§30, 32, 33 follow-ups landed, `G0-phase4` native re-certification queued), and **Windows x64** (`B6` native `x86_64-windows-msvc` `zig build`, `VS_VERSION_INFO`, `debug-static` CRT/UBSan, `SharedArrayBuffer.cpp` PCH, and packaging fixes landed, awaiting native certification), delivering a `~19.1 MB` self-contained ICU-bundled release package (`~5.5 MB` with external system ICU; `~5.3 MB` pre-Phase-4), **`99.57%`** certified ES2025 edition conformance (**`80,195 / 80,544`**) and **`88.97%`** broad conformance (**`82,866 / 93,141`** pre-`Temporal`, plus **`14,000 / 14,022`** across ES2026 `Temporal` [`9,210/9,210` **`100%`** `built-ins/Temporal`] / `Date.prototype.toTemporalInstant` / `intl402/{Temporal,DateTimeFormat,DurationFormat,Date}` / `staging/Temporal`) on macOS ARM64, 3-tier JIT + concurrent `Recycler` GC, complete C-ICU4C ECMA-402 (`Intl.js` bypassed under `INTL_ICU`) + native ES2026 **`Temporal`**, and **WebAssembly 2.0** JIT (Extended-Const, full Bulk-Memory, Multi-Value, `WebAssembly.Global` + BigInt-i64, `236/236` Fixed-Width SIMD, Reference Types, and Tail Calls all default-on; `407/407` P1 interp / `280/407` JIT via `check-wasm` / `check-wasm-jit` with `wasm.simd` and all 9 Option B standalone tests in P1).
+ChakraCore is an embeddable JavaScript and WebAssembly engine. Run scripts
+with the `ch` command-line host, embed the engine through its JsRT C API, or
+load native addons through the separate Node-API v10 provider. The engine
+does not include a browser DOM or the Node.js runtime.
+
+[Build and test](#build-and-test) · [Embedding](#using-chakracore) · [Documentation](doc/README.md) · [Roadmap](doc/vision-and-roadmap.md)
+
+## Recent runtime updates
+
+The `modernize/performance-updates` branch improves decimal formatting,
+JSON string escaping, integer array joins and typed-array search, slice
+and copy operations. It also corrects observable ECMAScript behavior:
+
+- `String(Math.LOG2E)` and JSON now agree on `1.4426950408889634` in release
+  and test builds. Shortest decimal strings can differ from older releases.
+- Array joins read holes without calling a proxy's `has` trap. Spread respects
+  custom iterators and rejects out-of-bounds typed-array views when using
+  the built-in iterator.
+- Proxy calls and construction, inherited typed-array writes, Symbol
+  descriptions and method names, and cross-realm constructors now cover
+  additional edge cases. Text snapshot replay accepts older Symbol and Proxy
+  records [with limitations](doc/performance-updates.md#runtime-behavior-after-c13).
+
+### macOS ARM64 results (2026-12-12, post-review verified 2026-12-13)
+
+Compared with `modernize/baseline` at `989480b1a` on the same machine:
+
+| Check | Result |
+|---|---|
+| Regression suites (2026-12-13) | 2,160 test, 2,212 debug-static and 977 FullJIT (`jit -Dwasm=true`) tests passed; `check-gcstress` and `check-nodeapi` (`162/162`) passed |
+| Release and sanitizer checks | Both `release-shared` and `release-jit -Dwasm=true` `check` passed (2026-12-13). ASan and UBSan each passed 35/35 test and 37/37 JIT + WebAssembly checks (2026-12-12). |
+| Test262 (`-nonative`) | Full default selection: 92,222 passed, 919 failed, 902 skipped (net +45, 2026-12-12). Targeted 6,381-scenario re-check across changed areas: 6,379/2, `0` lost, `+30` gained vs baseline (2026-12-13). |
+| WebAssembly P1 (2026-12-13) | 407/407 interpreter and 280/407 JIT, matching the expected coverage |
+| Benchmarks (2026-12-13) | Smoke `8/8 PASS`; `release-jit` 4-suite `64/64 PASS` (2026-12-12 five-iteration comparison had 1 outlier tie on a 101-iteration rerun). |
+
+Five-pair interleaved microbenchmarks vs `modernize/baseline` (`989480b1a`, 2026-12-13) measured a `-30.7%` geometric mean across `172` ops and `-39.4%` across `18` number-formatting ops (e.g. `-44.3%` integer `join`, `-94.0%` `Int32Array.slice`, `-82.7%` `toFixed(2)`). The post-review array spread fix reduced `[...a]` (`arr.spread.copy`, 15 isolated pairs) from `+4.2%` to `-0.1%` (`89.48` -> `89.38` ms, `0.999x`).
+
+These measurements apply to the [integrated working tree](doc/performance-updates.md#integrated-results).
+They do not replace the [earlier ES2025 edition result](doc/q3-es2026-wave3.md)
+(80,195/80,544, 99.57%), which used a different test selection.
+**Native Linux x64 and Windows x64 verification are pending.** See the
+[verification matrix](doc/open-cards.md#368-integrated-results),
+[reproduction steps](doc/performance-updates.md#reproducing-the-checks),
+[Linux runbook](doc/linux-handoff.md) and [Windows runbook](doc/windows-handoff.md).
 
 ## Project Direction: The Embeddable JIT Sweet Spot
 
-This fork targets the middle ground between interpreter-only embeds and heavyweight browser engines: sub-minute Zig builds, compact binaries, flat C ABIs (`JsRT` `261` `Js*` exports / `262` Linux `.so` exports + `libChakraNodeApi` `162` exports, with relocatable `pkg-config`/CMake/`build.zig.zon` SDK packaging) with zero `v8.h` shims, multi-tier x64/ARM64 JIT + **WebAssembly 2.0** (Extended-Const, Bulk-Memory, Multi-Value, `WebAssembly.Global` + BigInt-i64, `236/236` Fixed-Width SIMD, Reference Types, and Tail Calls all default-on), and narrow Zig C-ABI leaf wedges outside the C++ engine core. Highlights promoted into `modernize/baseline`:
+This fork pairs a C++ engine, multi-tier ARM64 and x64 JITs and a concurrent
+Recycler garbage collector with a Zig build and a small set of Zig codecs.
+Its focus is embedding: hosts control module loading, scheduling and native
+services through C interfaces.
 
-- **`Q1.1` + Wave H1-A/B Node-API v9/v10 + Multi-Addon (`162` exports, Node `26.5.0` oracle):** `155` `napi_*`/`node_api_*` + `7` host helpers (incl. `chakra_nodeapi_drain_finalizers` and public `include/nodeapi/chakra_nodeapi_host.h` with `pump_async_cleanup`, `drain_microtasks`, `buffer_ops`, `node_version`, and optional `async_init`/`async_destroy`/`open_callback_scope`/`close_callback_scope` hooks), `--addon` multi-addon registry, per-context shared `Buffer` marker, `napi_float16_array` wired (`JsArrayTypeFloat16`), direct JsRT `BigInt`/`Freeze`/`Seal`/`AdjustExternalMemory` backing, `20/20` probes (incl. `h1_host_readiness_probe`), `43/27/0` C matrix parity with Node `26.5.0` (historically `52/17/0` on Node `22.22.3`).
-- **`Q1.2`–`Q1.5` ES2025 Conformance Sweeps I–III:** Lifted certified ES2025 edition conformance from `98.89%` (historical pre-Phase-4 baseline) through `99.06%` (`Q1.2`), `99.25%` (`Q1.4`), `99.26%` (`Q2`/`C3.1`), and `99.56%` (`Q1.5`, `+247` non-`waitAsync` fixes across `133` files with `0` JIT diffs) to **`99.57%`** (`Q3`).
-- **`Q1.3` / `Q2` / `Q3` ES2026 Waves 1–3 & `Z1` Zig Codec:** `Error.isError`, `Math.sumPrecise`, `Array.fromAsync`, `Uint8Array` Base64/Hex backed by `lib/ZigCodec/zig_codec.zig` (`u8a_codec.zig`, `Z1`), `Iterator.concat`, `Map`/`WeakMap` `getOrInsert*`, `JSON.rawJSON`/`isRawJSON`/`context.source`, `Iterator.{zip,zipKeyed}`, `Iterator.prototype.{chunks,windows,includes,join}`, and `Promise.{allKeyed,allSettledKeyed}` (`+578` broad Test262 in `Q3` with `622/0` JIT parity).
-- **`I1` / `I2` / `I3` Complete Modern ECMA-402 over C ICU4C:** `Intl.{Locale,ListFormat,RelativeTimeFormat,DisplayNames,Segmenter,getCanonicalLocales,supportedValuesOf,DurationFormat}` (`I1`/`I2`) plus native `Intl.{Collator,PluralRules,NumberFormat,DateTimeFormat}` and `String`/`Number`/`BigInt`/`Date` `.prototype.toLocale*String` fast paths (`I3.1`–`I3.4`, bypassing legacy `Intl.js` under `INTL_ICU`) implemented strictly in C++ over `@stable <= 67` C ICU4C APIs (`Intl.js` and `JsBuiltIn*.bc.*.h` untouched).
-- **Option B WebAssembly 2.0 (`W2.0`–`W2.7a`):** Extended-Const, full Bulk-Memory (`memory.copy`/`fill`/`init`, `data.drop`, `table.init`/`copy`, `elem.drop`, `DataCount` section 12), Multi-Value, `WebAssembly.Global` + JS BigInt-i64, `236/236` Fixed-Width SIMD default-on (ARM64 NEON + x64 FullJit), Reference Types (`funcref`/`externref`, multi-table `table.{get,set,size,grow,fill}`), and Tail Calls (`return_call`/`return_call_indirect`); `407/407` P1 interp / `280/407` JIT across both `jit` and `jit-debug` (`0` debug asserts), `34/34` ASan & UBSan clean.
-- **Wave H1-A & H1-B Downstream Runtime Readiness & SDK Packaging:** Public JsRT `BigInt` (`JsBigInt = 13`, `JsCreateBigIntFrom*`, `JsBigIntTo*`, `JsBigIntGetWordCount`), Synthetic ESM (`JsCreateSyntheticModuleRecord`, `JsSetSyntheticModuleExport`), `JsGetVersion` & `JsGetRuntimeCapabilities`, `JsAdjustExternalMemory` (synced with `Recycler` + `JsDiagGetHeapStatistics().externalMemoryBytes`), `JsObjectFreeze`/`JsObjectSeal`, `JsResetTimeZoneCache`, true continuation-preserved embedder data (`JsGet/SetContinuationPreservedEmbedderData`) & `JsSetPromiseHook`, inspector CPU sampling profiler / streaming Chrome DevTools `.heapsnapshot` / heap statistics / async stack traces (`JsDiag*`), strict-C11 & `x86_64-windows-gnu` header portability (`0` warnings), relocatable `pkg-config` (`chakracore.pc`, `chakracore-nodeapi.pc`) + `ChakraCoreConfig.cmake` + root `build.zig.zon`, and strict C11 consumer compile+link+run smoke testing in `check-package`.
-- **Option D1 ES2026 `Temporal` (`T1`–`T6`, Backend B — Native C++ + ICU4C 74+ `@stable <= 73`):** Complete `Temporal` namespace (`Temporal.Now`, `Temporal.Instant`, `Temporal.Duration`, `Temporal.PlainTime`, `Temporal.PlainDate`, `Temporal.PlainYearMonth`, `Temporal.PlainMonthDay`, `Temporal.PlainDateTime`, `Temporal.ZonedDateTime`, `Date.prototype.toTemporalInstant`), all 16 canonical calendars + 2 aliases (`iso8601`, `gregory`, `buddhist`, `roc`, `japanese`, `coptic`, `ethiopic`, `ethioaa`, `hebrew`, `indian`, `persian`, `islamic-civil`/`islamicc`, `islamic-tbla`, `islamic-umalqura`, `chinese`, `dangi`, `ethiopic-amete-alem`), full IANA/offset TimeZone + DST/transition engine, `Intl.DurationFormat` direct-slot hook, full `Intl.DateTimeFormat` Temporal formatting (`format`, `formatToParts`, `formatRange`, `formatRangeToParts`, proleptic Gregorian `-DBL_MAX`), and all 7 date/time `toLocaleString` hooks (with graceful ISO fallback under `-intl-`/`!INTL_ICU`), implemented in `+8` C++ TUs (`550` macOS / `694` Linux static archive members) with `0` genuine Temporal/DTF bugs across `14,000 / 14,022` Test262 scenarios (**`9,210/9,210` `100%`** `built-ins/Temporal` after `D2.1` exact `strtod`, `16/16` `Date.prototype.toTemporalInstant`, `4,040/4,058` `intl402/Temporal`, `486/490` `intl402/DateTimeFormat` [`130/130` Temporal], `220/220` `intl402/DurationFormat`, `4/4` `staging/Temporal`, `24/24` `intl402/Date`).
-- **Option D2 Unified Pattern A Leaf Zig Codecs (`lib/ZigCodec/zig_codec.zig` -> `zig_codec.o`, 0 heap allocs, 0 libc/libcpp, hidden visibility):** Consolidates `u8a_codec.zig` (`Z1` Base64/Hex), `strtod.zig` (`D2.1` 3-tier exact IEEE-754 binary64 parser with Eisel-Lemire + Nigel Tao 768-digit stack `Decimal`, closing `IH-5`/`GR-FE16` and taking `built-ins/Temporal` to `9,210/9,210` `100%`), `utf8_codec.zig` (`D2.2` `@Vector(16, u8)`/`@Vector(16, u16)` SIMD UTF-8/CESU-8/UTF-16 codec preserving `OS 1713952`/`GR-EN1`/`doChunkedEncoding`/`doThrowOnInvalidWCHARs`), and `uri_codec.zig` (`D2.3` SIMD `encodeURI*`/`decodeURI*` codec with `ENTER_PINNED_SCOPE` GC pinning in `UriHelper.cpp`), preserving `550` macOS / `694` Linux static archive members and `0` leaked `zig_*` exports (`20` hidden exports, `2,669/2,669` targeted Test262 on both `test` and `jit`, `22/22` Zig unit tests via `check-selftest`).
-- **`P1`, `C3.1`, `ARM64 WB`, & Waves 1–5b + §§32–34 Hardening & Remediation:** Pathological JIT bailout/ReJIT and ARM64 asm.js tier-up fixes (`1.453x` 64-test geomean vs pre-Phase-4 JIT; `Kraken/audio-fft.js` `65.94x`), Explicit Resource Management (`Symbol.{dispose,asyncDispose}`, `SuppressedError`, `DisposableStack`, `AsyncDisposableStack`, `using`/`await using` + JIT lowering, `947/0` Test262), ARM64 JIT software write-barrier fix under `ConcurrentCollect`, boxed `BigIntObject` TTD snapshots, ARM64 `jit-debug` WASM-JIT & `AsmJsJitCall` unwind fixes, and Waves 1–5b + §§32–34 runtime/conformance/security/UB/Node-API/CI/packaging fixes (`2139/0` `test`, `2191/0` `debug-static` [`550` archive members], `656/0` `check-fulljit` / `967/967` `--all-jit-suites`, `32/32` & `34/34` Mac sanitize, `129` build-tool tests, `22` package-tool tests).
+- **JavaScript:** [Explicit resource management](doc/c31-explicit-resource-management.md),
+  iterator helpers, `Array.fromAsync`, `Math.sumPrecise`, raw JSON and
+  `Uint8Array` Base64/hex conversions.
+- **Internationalization and time:** Native ICU-backed `Intl` and `Temporal`,
+  including calendars, time zones and date/time formatting.
+- **WebAssembly:** Bulk memory, multi-value returns, BigInt/i64 integration,
+  fixed-width SIMD, reference types, tail calls and extended constants.
+- **Embedding and packaging:** JsRT BigInt and synthetic modules, promise
+  hooks, inspector profiling, heap snapshots, a [Node-API provider](#node-api-provider-libchakranodeapi)
+  and [relocatable SDK packages](doc/b5-package.md) for CMake, pkg-config and Zig.
+- **Codecs:** [ZigCodec](lib/ZigCodec/zig_codec.zig) handles binary64 parsing,
+  Base64/hex, UTF-8/CESU-8 and URI conversion behind C interfaces.
 
-See [doc/modernization-plan.md](doc/modernization-plan.md#active-next-up-execution-queue-modernizebaseline) for the active Now/Next/Later queue, [doc/vision-and-roadmap.md](doc/vision-and-roadmap.md) for Phase-4 tracks (`G0-phase4`, `B6`, `I3`, `WASM 2.0`, `H1`), and [doc/open-cards.md](doc/open-cards.md) for verified gates and open items.
+See the [modernization plan](doc/modernization-plan.md#active-next-up-execution-queue-modernizebaseline)
+for the execution queue and the [status register](doc/open-cards.md) for
+milestones, test results and outstanding work.
 
 ## Upstream History
 
@@ -49,24 +100,26 @@ If you find a security issue in the Master branch of Chakracore but not in 1.11 
 * [Blogs, talks and other resources](https://github.com/chakra-core/ChakraCore/wiki/Resources)
 * [Modernization documentation and verified baselines](doc/README.md)
 
-## Zig `0.17.0` Build & Test Quickstarts (`modernize/baseline`)
+## Build and test
 
 All active platform builds use the Zig `0.17.0` front end pinned in [mise.toml](mise.toml) (`zig` on `PATH` or `mise exec -- zig ...`).
 
 | Platform | Target / Toolchain | Default Install | Verification & Handoff |
 |---|---|---|---|
-| **macOS ARM64** | `aarch64-macos.26.0`, Xcode 26.5 SDK, Homebrew `icu4c` | `zig-out/` (`out/<profile>/`) | Certified on `modernize/baseline`; CI [.github/workflows/zig-macos.yml](.github/workflows/zig-macos.yml) |
-| **Linux x64** | `x86_64-linux-gnu` (Ubuntu 24.04: `glibc 2.39`, `ICU 74`, `clang` for sanitizers) | `zig-out/` (`out/<profile>/`) | `G0` verified; §30 fixes landed, `G0-phase4` re-certification in [doc/linux-handoff.md](doc/linux-handoff.md) §0A; CI [.github/workflows/zig-linux.yml](.github/workflows/zig-linux.yml) |
+| **macOS ARM64** | `aarch64-macos.26.0`, Xcode 26.5 SDK, Homebrew `icu4c` | `zig-out/` (`out/<profile>/`) | [Performance branch results](#macos-arm64-results-2026-12-12); CI [.github/workflows/zig-macos.yml](.github/workflows/zig-macos.yml) |
+| **Linux x64** | `x86_64-linux-gnu` (Ubuntu 24.04: `glibc 2.39`, `ICU 74`, `clang` for sanitizers) | `zig-out/` (`out/<profile>/`) | Native verification pending; [Linux runbook](doc/linux-handoff.md) §0A; CI [.github/workflows/zig-linux.yml](.github/workflows/zig-linux.yml) |
 | **Windows x64** | `x86_64-windows-msvc`, VS 2022 Build Tools + Win10/11 SDK (`ml64.exe` only; no `midl.exe`/`mc.exe`), `vcpkg` `icu:x64-windows` | `zig-out\` (`out\<profile>\`) | `B6` bring-up + `VS_VERSION_INFO`/`debug-static` fixes landed, awaiting native certification; runbook [doc/windows-handoff.md](doc/windows-handoff.md); CI [.github/workflows/zig-windows.yml](.github/workflows/zig-windows.yml) |
 
 ### macOS ARM64
 
 ```sh
 mise exec -- zig build                              # default (test) profile -> zig-out/
-mise exec -- zig build check                        # regression (2139/0) + bytecode + native + smoke + metadata + selftest
-mise exec -- zig build -Dprofile=debug-static check # static Debug archive + 8/8 native suites (2191/0)
+mise exec -- zig build check                        # regression (2160/0) + bytecode + native + smoke + metadata + selftest
+mise exec -- zig build -Dprofile=debug-static check # static Debug archive + 8/8 native suites (2212/0)
+mise exec -- zig build -Dprofile=release-shared check
+mise exec -- zig build -Dprofile=release-jit -Dwasm=true check
 mise exec -- zig build -Dprofile=release-shared check-package
-mise exec -- zig build -Dprofile=jit -Dwasm=true check-wasm check-wasm-jit check-fulljit # WASM 2.0 P1 (407/407 interp, 280/407 JIT incl. default-on wasm.simd & 9 Option B tests) & FullJit (--all-jit-suites 967/967; default suites 656/0)
+mise exec -- zig build -Dprofile=jit -Dwasm=true check check-wasm check-wasm-jit check-fulljit check-gcstress
 mise exec -- zig build -Dsanitize=address check-sanitize
 mise exec -- zig build -Dsanitize=undefined check-sanitize
 ```
@@ -80,7 +133,7 @@ mise exec -- zig build                              # default (test) profile w/ 
 mise exec -- zig build check                        # regression + bytecode + native + smoke + jit + metadata + selftest
 mise exec -- zig build -Djit=false check-smoke check-metadata verify-bytecode check-native
 mise exec -- zig build -Dprofile=debug-static check
-mise exec -- zig build -Dprofile=release-shared package check-package
+mise exec -- zig build -Dprofile=release-shared check-smoke package check-package
 mise exec -- zig build check-fulljit check-wasm check-gcstress
 mise exec -- zig build -Dsanitize=address check-sanitize   # also undefined, thread
 mise exec -- zig build libChakraNodeApi ch-nodeapi check-nodeapi
@@ -151,7 +204,7 @@ probe-backed record):
   finalizer synchronously.
 - Async work / thread-safe functions / `napi_get_uv_event_loop`
   return `napi_generic_failure` unless the host injects the §3.2
-  scheduling/uv services (the tree's `tools/nodeapi/ch-nodeapi` test host
+  scheduling/uv services (the `ch-nodeapi` test host built from `tools/nodeapi/ch-nodeapi.cpp`
   injects `post_task`/`post_work`/`cancel_work`/`ref_loop`/`unref_loop`,
   with `uv_loop = NULL` so `napi_get_uv_event_loop` still fails cleanly).
 - `napi_async_init`/`napi_async_destroy` and
@@ -170,7 +223,7 @@ mise exec -- zig build libChakraNodeApi ch-nodeapi check-nodeapi
 # and lib/pkgconfig/{chakracore,chakracore-nodeapi}.pc + lib/cmake/ChakraCore/ChakraCoreConfig.cmake
 ```
 
-The exports gate (`check-nodeapi`) stays separate from `zig build check` so engine regression pins in `tools/build/gate_counts.json` remain decoupled. A from-scratch consumer (`zig cc -DNAPI_VERSION=10 -I<installed>/include/nodeapi`, linking the built provider, run through `tools/nodeapi/ch-nodeapi` -- no Node executable; note upstream `include/nodeapi/js_native_api_types.h` defaults `NAPI_VERSION` to `8` when `-DNAPI_VERSION=...` is omitted) is the packaging proof. macOS ARM64 v10 verification (`20/20` probes, stress, `43/27/0` C matrix parity with Node `26.5.0` [historically `52/17/0` on Node `22.22.3`], `52/61/6` `node-addon-api` matrix) is recorded in [doc/node-api-receipt.md](doc/node-api-receipt.md) §14 and [doc/open-cards.md](doc/open-cards.md) §27; Linux x64 (`G0-phase4`) and Windows x64 (`B6`) validation queues live in [doc/linux-handoff.md](doc/linux-handoff.md) §0A and [doc/windows-handoff.md](doc/windows-handoff.md).
+The exports gate (`check-nodeapi`) stays separate from `zig build check` so engine regression pins in `tools/build/gate_counts.json` remain decoupled. A from-scratch consumer (`zig cc -DNAPI_VERSION=10 -I<installed>/include/nodeapi`, linking the built provider, run through `ch-nodeapi` (`tools/nodeapi/ch-nodeapi.cpp`) -- no Node executable; note upstream `include/nodeapi/js_native_api_types.h` defaults `NAPI_VERSION` to `8` when `-DNAPI_VERSION=...` is omitted) is the packaging proof. macOS ARM64 v10 verification (`20/20` probes, stress, `43/27/0` C matrix parity with Node `26.5.0` [historically `52/17/0` on Node `22.22.3`], `52/61/6` `node-addon-api` matrix) is recorded in [doc/node-api-receipt.md](doc/node-api-receipt.md) §14 and [doc/open-cards.md](doc/open-cards.md) §27; Linux x64 (`G0-phase4`) and Windows x64 (`B6`) validation queues live in [doc/linux-handoff.md](doc/linux-handoff.md) §0A and [doc/windows-handoff.md](doc/windows-handoff.md).
 
 ## Contribute
 

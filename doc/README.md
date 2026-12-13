@@ -1,11 +1,11 @@
 # ChakraCore Documentation
 
-In-repo documentation for the ChakraCore modernization effort. Engine and legacy
-build references are pinned to baseline `97e68c917`; execution results and
-modernization decisions are updated through **2026-11-26** (`modernize/baseline`,
-including `G0` Linux baseline sync, `Q1.1`-`Q1.5`, `I1`/`I2`, `Q2`, `Q3`, `P1`,
-`C3.1`, `ARM64 WB`, `Pre-Q1.5`, Windows x64 `B6` `zig build`, and Waves 1-5b +
-open-cards Sections 30-33 hardening/remediation waves). See
+For `modernize/performance-updates` (2026-12-12), start with the
+[integrated results](performance-updates.md#integrated-results),
+[verification matrix](open-cards.md#368-integrated-results) and
+[reproduction steps](performance-updates.md#reproducing-the-checks).
+The comparison baseline is `989480b1a`. The original engine and legacy
+build inventory remains pinned to `97e68c917`. See
 [vision-and-roadmap.md](vision-and-roadmap.md) for strategic positioning and
 Phase-4 expansion tracks (`G0-phase4`, `Q1`, `I1`/`I2`, `P1`, `C3.1`, `Q3`, `H1`),
 [current-state.md](current-state.md) Section 7 for historical activity context,
@@ -26,6 +26,8 @@ primary receipts.
 | [windows-handoff.md](windows-handoff.md) | **B6 Windows x64 `zig build` bring-up and certification handoff**: VS 2022 / WinSDK / `vcpkg` ICU4C prerequisites, 10-step runbook, troubleshooting, and `b6-windows-run.md` receipt template |
 | [b4-linux-run.md](b4-linux-run.md) | Native Linux x64 behavior proofs and `G0` single-pass revalidation receipt (`8b447ac48..1bf42d1f6`) |
 | [perf-baseline.md](perf-baseline.md) | Darwin ARM64 quiet-machine benchmark receipts (`baseline` vs `HEAD` JIT/Interpreter across SunSpider, Kraken, Octane, JetStream) |
+| [performance-updates.md](performance-updates.md) | Number formatting, arrays, typed arrays, JSON, ECMAScript fixes, TTD compatibility, Test262 and interleaved A/B results |
+| [Microbenchmarks](../tools/bench/micro/README.md) | Operation definitions, timing units, checksums and limits on historical comparisons |
 | [node-api-receipt.md](node-api-receipt.md) / [node-api-kickoff.md](node-api-kickoff.md) / [node-api-status-mapping.md](node-api-status-mapping.md) | Node-API provider/host verification (`NAPI_VERSION=10` `161` exports in §14; `v8` `150` exports historical baseline in §§1-13), kickoff brief, and N0.6 status mapping |
 | [z1-u8a-codec.md](z1-u8a-codec.md) | `Z1` Zig 0.17.0 SIMD `Uint8Array` Base64/Hex C-ABI codec boundary contract and ownership record (`Q1.3`) |
 | [i1-modern-intl.md](i1-modern-intl.md) | Track `I1` modern ECMA-402 C++ wrappers over C ICU4C (`Locale`, `ListFormat`, `RelativeTimeFormat`, `DisplayNames`, `Segmenter`, `getCanonicalLocales`) |

@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 var mode = WScript.Arguments.length ? WScript.Arguments[0] : "a";
 var N = 200000, exhausted = [][Symbol.iterator](), arr = [], sink = 0;
 for (var i = 0; i < N; i++) arr.push(i);

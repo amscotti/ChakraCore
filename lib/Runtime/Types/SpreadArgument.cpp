@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #include "RuntimeTypePch.h"
@@ -43,7 +44,9 @@ namespace Js
             {
                 TypedArrayBase *typedArray = UnsafeVarTo<TypedArrayBase>(iterator);
 
-                if (typedArray->IsDetachedBuffer())
+                // This path skips %TypedArray%.prototype.values, including
+                // its validation. A shrunken view is not an empty iterator.
+                if (typedArray->IsDetachedBuffer() || typedArray->IsOutOfBounds())
                 {
                     JavascriptError::ThrowTypeError(scriptContext, JSERR_DetachedTypedArray);
                 }

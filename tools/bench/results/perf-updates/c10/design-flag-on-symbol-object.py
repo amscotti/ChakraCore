@@ -1,3 +1,7 @@
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 # Design A for comparison: the flag on the JavascriptSymbol object, carried by the explicit clone of a symbol value.
 import pathlib
 def rep(path, old, new):

@@ -19,9 +19,9 @@ never the exit code alone:
      `--this-flag-does-not-exist` DOES execute). The gate asserts
      the legacy-exact exit per --profile, the text for test/debug,
      and byte-empty output for release-shared.
-  3. A one-line JS snippet (`print("zig-smoke-ok " + (1+1));`) written
-     to a temp file runs with exit 0 and stdout exactly
-     `zig-smoke-ok 2`.
+  3. A JS snippet checks arithmetic and the closest decimal spelling
+     of Math.LOG2E via String and JSON, including in release builds
+     without the -VerifyNumberToString flag.
 
 Release-shared runs a 4th sub-check, the legacy smoke-check leg
 itself (test/CMakeLists.txt:23-45): `ch test/Basics/hello.js`
@@ -29,7 +29,7 @@ exits 0 with stdout exactly `hello world` + `PASS`.
 
 Usage: check_smoke.py <ch> [--profile test|debug-static|release-shared]
        [--self-test]
-Defaults: --profile test (the B2 assertions, unchanged).
+Defaults: --profile test.
 Exit code: 0 iff every sub-check passes.
 """
 
@@ -44,8 +44,9 @@ import common
 
 VERSION_RE = re.compile(r"^ch version \d+\.\d+")
 BOGUS_FLAG = "--this-flag-does-not-exist"
-SNIPPET = 'print("zig-smoke-ok " + (1+1));\n'
-SNIPPET_WANT = "zig-smoke-ok 2"
+SNIPPET = ('print("zig-smoke-ok " + (1+1) + " " + String(Math.LOG2E)'
+           ' + " " + JSON.stringify(Math.LOG2E));\n')
+SNIPPET_WANT = "zig-smoke-ok 2 1.4426950408889634 1.4426950408889634"
 # Legacy-verified invalid-flag exit per profile: Debug ch exits 0,
 # Test ch exits 5 (build-legacy-debug/ch vs the B2 test ch; the
 # printed text is identical); Release ch exits 0 SILENT (the flag is

@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // The [[Prototype]] of a SharedArrayBuffer made with a newTarget of another script context
 // (ES2025 10.1.14 GetPrototypeFromConstructor): newTarget.prototype when it is an object, else the
 // SharedArrayBuffer.prototype of GetFunctionRealm(newTarget). Each line prints its check's value.

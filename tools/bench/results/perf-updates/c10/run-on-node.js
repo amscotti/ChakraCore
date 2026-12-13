@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // Runs a ch-host test on Node with the two host objects the in-tree tests use: print, and
 // WScript.LoadScript(code, 'samethread'), which in ch returns the global object of a new script
 // context of the same runtime. Usage: node run-on-node.js <test.js>

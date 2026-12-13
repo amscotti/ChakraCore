@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -508,6 +509,9 @@ namespace TTD
 
         virtual void ReadSeparator(bool readSeparator) = 0;
         virtual void ReadKey(NSTokens::Key keyCheck, bool readSeparator = false) = 0;
+        // Text snapshots can omit fields introduced after recording. Binary
+        // records are positional and always require the current layout.
+        virtual bool HasNextKey(NSTokens::Key) { return true; }
 
         uint32 ReadLengthValue(bool readSeparator = false);
 
@@ -593,6 +597,7 @@ namespace TTD
         JsUtil::List<char16, HeapAllocator> m_charListPrimary;
         JsUtil::List<char16, HeapAllocator> m_charListOpt;
         JsUtil::List<char16, HeapAllocator> m_charListDiscard;
+        bool m_keyPending = false;
 
         //Array of key names and their lengths
         const char16** m_keyNameArray;
@@ -622,6 +627,7 @@ namespace TTD
 
         virtual void ReadSeparator(bool readSeparator) override;
         virtual void ReadKey(NSTokens::Key keyCheck, bool readSeparator = false) override;
+        virtual bool HasNextKey(NSTokens::Key key) override;
 
         virtual void ReadSequenceStart(bool readSeparator = false) override;
         virtual void ReadSequenceEnd() override;

@@ -2526,9 +2526,10 @@ case_2:
         Var symbolFn = GetRegExSymbolFunction(regExpVar, PropertyIds::_symbolSplit, scriptContext);
         if (!JavascriptOperators::IsUndefinedOrNull(symbolFn))
         {
-            const bool hasLimit = (limit != UINT_MAX);
-            Var limitVar = hasLimit ? JavascriptNumber::ToVar(limit, scriptContext) : nullptr;
-            return CallRegExSymbolFunctionCore(symbolFn, regExpVar, input, hasLimit, limitVar, varName, scriptContext);
+            // The two-operand JIT helper encodes a missing limit as UINT_MAX.
+            // @@split still observes two arguments, just like CallRegExFunction<2>.
+            Var limitVar = limit == UINT_MAX ? scriptContext->GetLibrary()->GetUndefined() : JavascriptNumber::ToVar(limit, scriptContext);
+            return CallRegExSymbolFunctionCore(symbolFn, regExpVar, input, true, limitVar, varName, scriptContext);
         }
 
         JavascriptString* separator = JavascriptConversion::ToString(regExpVar, scriptContext);
@@ -2569,7 +2570,7 @@ case_2:
         // args[1]: RegExp (ignored since we need to create one when the argument is "undefined")
         // args[2]: Var
 
-        // The specification passes both arguments (« O, replaceValue » / « O, limit »):
+        // The specification passes both arguments (O, replaceValue) or (O, limit):
         // an absent second argument is passed as undefined, not omitted.
         Var arg2 = args.Info.Count >= 3 ? args[2] : scriptContext->GetLibrary()->GetUndefined();
         return CallRegExSymbolFunctionCore(fnObj, regExp, args[0], true, arg2, _u(""), scriptContext);

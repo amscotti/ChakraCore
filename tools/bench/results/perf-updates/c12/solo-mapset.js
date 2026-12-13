@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // Ten operations of the suite alone in one file: the three Map / Set operations that read 8% or more
 // apart between the C11 and the C12 build in ab-c12.txt, three more of that family, and four that
 // did not move. Their bench() definitions are cut verbatim from tools/bench/micro; the data is built

@@ -1,3 +1,7 @@
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 import pathlib, subprocess, re, sys
 OPS = pathlib.Path("lib/Runtime/Language/JavascriptOperators.cpp"); TA = pathlib.Path("lib/Runtime/Library/TypedArray.cpp"); TAH = pathlib.Path("lib/Runtime/Library/TypedArray.h")
 FINAL = {"ops": pathlib.Path("out/perf/c9/JavascriptOperators.cpp.c9final").read_text(encoding="utf-8"), "ta": pathlib.Path("out/perf/c9/TypedArray.cpp.c9final").read_text(encoding="utf-8"), "tah": pathlib.Path("out/perf/c9/TypedArray.h.c9final").read_text(encoding="utf-8")}
@@ -34,7 +38,7 @@ def measure(label):
     t = ab(["out/perf/c9/typeof-only.js"], 7); i = ab(["out/perf/c9/solo-includes.js"], 7)
     s = ab(["tools/bench/micro/60_misc.js"], 5, "obj.write.keyed,re.exec.literal.global") if os.environ.get("FULL") else {}
     ok = subprocess.run(["out/jit/bin/ch", "test/typedarray/set-through-prototype-chain.js"], capture_output=True, text=True).stdout.strip()[:4]
-    f = lambda d, k: "%s%s" % (d[k][0] if k in d else "?", "") 
+    f = lambda d, k: "%s%s" % (d[k][0] if k in d else "?", "")
     line = "typeof %s->%s %s | includes %s->%s %s | indexOf %s->%s | keyed %s | exec %s | test %s" % (f(t, "typeof.mixed.1e6"), (t.get("typeof.mixed.1e6", ("", ""))[1] and "->" + t["typeof.mixed.1e6"][1]), "", f(i, "ta.includes.i32.absent"), i.get("ta.includes.i32.absent", ("", ""))[1], "", i.get("ta.indexOf.i32.absent", ("", ""))[0], i.get("ta.indexOf.i32.absent", ("", ""))[1], s.get("obj.write.keyed", ("", ""))[1], s.get("re.exec.literal.global", ("", ""))[1], ok)
     print("%-44s %s" % (label, re.sub(r"\s+", " ", line)), flush=True)
     return t, i, s

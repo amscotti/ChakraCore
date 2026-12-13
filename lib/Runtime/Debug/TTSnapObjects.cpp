@@ -2218,7 +2218,14 @@ namespace TTD
             Js::RecyclableObject* handlerObj = (proxyInfo->HandlerId != TTD_INVALID_PTR_ID) ? inflator->LookupObject(proxyInfo->HandlerId) : nullptr;
             Js::RecyclableObject* targetObj = (proxyInfo->TargetId != TTD_INVALID_PTR_ID) ? inflator->LookupObject(proxyInfo->TargetId) : nullptr;
 
-            return  ctx->GetLibrary()->CreateProxy_TTD(handlerObj, targetObj);
+            // Legacy snapshots only stored the target and handler. Reconstruct
+            // live proxies from the target, and retain the old non-callable
+            // replay behavior if revocation had already cleared the target.
+            const bool callable = proxyInfo->HasCapabilities ? proxyInfo->IsCallable :
+                targetObj != nullptr && Js::JavascriptConversion::IsCallable(targetObj);
+            const bool constructable = proxyInfo->HasCapabilities ? proxyInfo->HasConstruct :
+                targetObj != nullptr && Js::JavascriptOperators::IsConstructor(targetObj);
+            return ctx->GetLibrary()->CreateProxy_TTD(handlerObj, targetObj, callable, constructable);
         }
 
         void EmitAddtlInfo_SnapProxyInfo(const SnapObject* snpObject, FileWriter* writer)
@@ -2227,6 +2234,11 @@ namespace TTD
 
             writer->WriteAddr(NSTokens::Key::handlerId, proxyInfo->HandlerId, NSTokens::Separator::CommaSeparator);
             writer->WriteAddr(NSTokens::Key::objectId, proxyInfo->TargetId, NSTokens::Separator::CommaSeparator);
+            if (proxyInfo->HasCapabilities)
+            {
+                writer->WriteBool(NSTokens::Key::isCallable, proxyInfo->IsCallable, NSTokens::Separator::CommaSeparator);
+                writer->WriteBool(NSTokens::Key::hasConstruct, proxyInfo->HasConstruct, NSTokens::Separator::CommaSeparator);
+            }
         }
 
         void ParseAddtlInfo_SnapProxyInfo(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc)
@@ -2235,6 +2247,9 @@ namespace TTD
 
             proxyInfo->HandlerId = reader->ReadAddr(NSTokens::Key::handlerId, true);
             proxyInfo->TargetId = reader->ReadAddr(NSTokens::Key::objectId, true);
+            proxyInfo->HasCapabilities = reader->HasNextKey(NSTokens::Key::isCallable);
+            proxyInfo->IsCallable = proxyInfo->HasCapabilities && reader->ReadBool(NSTokens::Key::isCallable, true);
+            proxyInfo->HasConstruct = proxyInfo->HasCapabilities && reader->ReadBool(NSTokens::Key::hasConstruct, true);
 
             SnapObjectSetAddtlInfoAs<SnapProxyInfo*, SnapObjectType::SnapProxyObject>(snpObject, proxyInfo);
         }
@@ -2247,6 +2262,11 @@ namespace TTD
 
             compareMap.CheckConsistentAndAddPtrIdMapping_Special(proxyInfo1->HandlerId, proxyInfo2->HandlerId, _u("handlerId"));
             compareMap.CheckConsistentAndAddPtrIdMapping_Special(proxyInfo1->TargetId, proxyInfo2->TargetId, _u("targetId"));
+            if (proxyInfo1->HasCapabilities && proxyInfo2->HasCapabilities)
+            {
+                compareMap.DiagnosticAssert(proxyInfo1->IsCallable == proxyInfo2->IsCallable);
+                compareMap.DiagnosticAssert(proxyInfo1->HasConstruct == proxyInfo2->HasConstruct);
+            }
         }
 #endif
 

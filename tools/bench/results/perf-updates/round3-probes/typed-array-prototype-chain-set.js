@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // A typed array in an object's prototype chain: what a store of a canonical numeric index does.
 // Specification ([[Set]]): with another receiver, an index that is not a valid integer index of
 // the typed array returns true and creates nothing; a valid index creates a data property on the

@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // Cross-context symbols without a description. A symbol created in another script context of the
 // same runtime can reach this context as a value, or only as the name of a property of an object
 // from there. In each case Symbol.prototype.description must be undefined for it.

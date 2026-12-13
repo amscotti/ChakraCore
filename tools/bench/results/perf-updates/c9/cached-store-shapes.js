@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
 function mk() { var t = new Int32Array(2), o = Object.create(t); return { t: t, o: o }; }
 var out = [];

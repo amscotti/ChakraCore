@@ -1,3 +1,7 @@
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 # LLDB helper: evidence for what runs on each array-iterator next() call.
 # Used by isinst-receipt.lldb: a breakpoint on JavascriptOperators::OP_IsInst is hit (2000 ignored) inside a
 # JIT-compiled loop that only does `exhausted.next()` on an array iterator; this prints what the debugger sees.

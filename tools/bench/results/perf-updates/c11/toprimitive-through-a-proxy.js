@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // Fresh process: nothing here defines a property named toString, valueOf, @@toPrimitive or
 // @@toStringTag on any object. An object's prototype chain contains a Proxy whose get trap hands
 // out @@toPrimitive. ToPrimitive must fetch @@toPrimitive from the object, for every kind of

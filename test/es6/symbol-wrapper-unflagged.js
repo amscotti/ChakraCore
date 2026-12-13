@@ -1,7 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
-// Copyright (c) 2026 ChakraCore Project Contributors.
-// All rights reserved.
-// Licensed under the MIT License. See LICENSE.txt in the LICENSE file in the project root for license information.
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
 // A Symbol wrapper is converted like any other object: ToPrimitive looks @@toPrimitive up on the

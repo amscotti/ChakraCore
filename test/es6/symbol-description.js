@@ -151,6 +151,35 @@ var ok = true;
 for (var i = 0; i < 400; i++) { var r = warmed(); if (!(r[0] === undefined && r[1] === "" && r[2] === undefined && r[3] === undefined)) { ok = false; break; } }
 expect("after 400 rounds", function () { return ok; }, true);
 
+// SetFunctionName distinguishes an absent description from an empty string.
+function checkNames(label, key, name) {
+    expect(label, function () {
+        var pair = Object.getOwnPropertyDescriptor({ get [key]() {}, set [key](v) {} }, key);
+        return [({ [key]() {} })[key].name, ({ [key]: function () {} })[key].name,
+                pair.get.name, pair.set.name];
+    }, [name, name, "get " + name, "set " + name]);
+}
+checkNames("no description", Symbol(), "");
+checkNames("empty description", Symbol(""), "[]");
+checkNames("empty registered description", Symbol.for(""), "[]");
+checkNames("other realm empty description", made.empty, "[]");
+checkNames("nonempty description", Symbol("x"), "[x]");
+
+// Symbol.prototype.description must return a plain string, not a PropertyString backed by the Symbol's PropertyRecord.
+(function () {
+    var s1 = Symbol("foo"), d1 = s1.description, o1 = {};
+    o1[d1] = 42;
+    expect("description key writes string property", function () {
+        return [typeof d1, d1 === "foo", o1["foo"], o1[s1], Object.keys(o1).join(","), Object.getOwnPropertySymbols(o1).length];
+    }, ["string", true, 42, undefined, "foo", 0]);
+
+    var s2 = Symbol(""), d2 = s2.description, o2 = {};
+    o2[d2] = 99;
+    expect("empty description key writes empty string property", function () {
+        return [d2 === "", o2[""], o2[s2], Object.keys(o2).join(","), Object.getOwnPropertySymbols(o2).length];
+    }, [true, 99, undefined, "", 0]);
+})();
+
 if (failures.length) {
     throw new Error(failures.length + " of " + checks + " checks failed:\n" + failures.join("\n"));
 }

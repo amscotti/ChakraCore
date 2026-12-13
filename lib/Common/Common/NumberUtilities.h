@@ -21,10 +21,13 @@
 #endif
 #endif
 #if defined(NUMBERUTILS_HAS_CHARCONV) && \
-    ((defined(_LIBCPP_VERSION) && _LIBCPP_VERSION >= 14000 && \
+    ((defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L) || \
+     (defined(_LIBCPP_VERSION) && _LIBCPP_VERSION >= 14000 && \
       defined(_LIBCPP_STD_VER) && _LIBCPP_STD_VER >= 17) || \
-     (defined(__GLIBCXX__) && __GLIBCXX__ >= 20210427) || \
-     (defined(_MSC_VER) && _MSC_VER >= 1924))
+     (defined(_GLIBCXX_RELEASE) && _GLIBCXX_RELEASE >= 11 && \
+      __cplusplus >= 201703L) || \
+     (defined(_MSC_VER) && _MSC_VER >= 1924 && \
+      defined(_MSVC_LANG) && _MSVC_LANG >= 201703L))
 #define NUMBERUTILS_EXACT_FORMATTING 1
 #else
 #define NUMBERUTILS_EXACT_FORMATTING 0

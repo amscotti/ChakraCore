@@ -126,7 +126,9 @@ namespace TTD
             sRecord->IsNumeric = reader->ReadBool(NSTokens::Key::isNumeric, true);
             sRecord->IsBound = reader->ReadBool(NSTokens::Key::isBound, true);
             sRecord->IsSymbol = reader->ReadBool(NSTokens::Key::isSymbol, true);
-            sRecord->NoDescription = reader->ReadBool(NSTokens::Key::noDescription, true);
+            // Older recordings represented both Symbol() and Symbol("") as "".
+            sRecord->NoDescription = reader->HasNextKey(NSTokens::Key::noDescription) &&
+                reader->ReadBool(NSTokens::Key::noDescription, true);
 
             reader->ReadString(NSTokens::Key::name, alloc, sRecord->PropertyName, true);
 

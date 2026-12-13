@@ -68,9 +68,15 @@ function rnd32() {
 }
 
 function pow10(e) {
-    return Math.pow(10, e);
+    // The corpus hash must not depend on platform libm rounding.
+    return Number("1e" + e);
 }
 function pow2(e) {
+    if (e < -1022) {
+        // Subnormals encode 2^(e+1074) in the significand, with exponent zero.
+        var bit = e + 1074;
+        return bit < 32 ? fromParts(0, 1 << bit) : fromParts(1 << (bit - 32), 0);
+    }
     return fromParts((e + 1023) << 20, 0);
 }
 function zeros(n) {
@@ -113,7 +119,6 @@ function corpusValue(i) {
         case 5: { // 2^k and its immediate neighbours
             var k5 = (rnd32() % 2098) - 1074;
             var v5 = pow2(k5);
-            if (k5 === -1074) { v5 = fromParts(0, 1); }
             var n5 = rnd32() % 4;
             for (var q5 = 0; q5 < n5; q5++) { v5 = nextUp(v5); }
             return v5;
@@ -204,7 +209,7 @@ var tests = [
             }
             // Every neighbour of a power of ten round trips through String.
             for (var k = -307; k <= 308; k += 7) {
-                var v = Math.pow(10, k);
+                var v = pow10(k);
                 for (var n = 0; n < 5; n++) {
                     assert.areEqual(v, Number(String(v)), "round trip 10^" + k + " + " + n + " ulp");
                     v = nextUp(v);
@@ -243,7 +248,8 @@ var tests = [
                 [0.1, 16, "1.0000000000000001e-1"], [5e-324, 1, "4.9e-324"], [5e-324, 0, "5e-324"],
                 [-1.25, 1, "-1.3e+0"], [0, 3, "0.000e+0"], [-0, 0, "0e+0"], [1e21, 2, "1.00e+21"],
                 [1.7976931348623157e308, 20, "1.79769313486231570815e+308"], [77.7, 0, "8e+1"],
-                [1.2345e27, 4, "1.2345e+27"], [0.000001234, 2, "1.23e-6"], [99.95, 1, "1.0e+2"]
+                [1.2345e27, 4, "1.2345e+27"], [0.000001234, 2, "1.23e-6"], [99.95, 1, "1.0e+2"],
+                [8.5e21, 0, "9e+21"]
             ];
             for (var i = 0; i < cases.length; i++) {
                 assert.areEqual(cases[i][2], cases[i][0].toExponential(cases[i][1]),
@@ -259,7 +265,8 @@ var tests = [
                 [123.456, 1, "1e+2"], [123.456, 2, "1.2e+2"], [123456, 4, "1.235e+5"], [0.000012345, 5, "0.000012345"],
                 [1e21, 5, "1.0000e+21"], [77.7, 1, "8e+1"], [0.07, 1, "0.07"], [1.115, 2, "1.1"],
                 [1.125, 2, "1.1"], [1.135, 2, "1.1"], [0.5, 1, "0.5"], [250, 1, "3e+2"], [9.5, 1, "1e+1"],
-                [0.995, 2, "0.99"], [0.005, 1, "0.005"], [0.05, 1, "0.05"], [2.5e-7, 7, "2.500000e-7"]
+                [0.995, 2, "0.99"], [0.005, 1, "0.005"], [0.05, 1, "0.05"], [2.5e-7, 7, "2.500000e-7"],
+                [2.5e21, 1, "3e+21"], [4.5e21, 1, "5e+21"], [1.25e21, 2, "1.3e+21"], [1.5e22, 1, "2e+22"]
             ];
             for (var i = 0; i < prec.length; i++) {
                 assert.areEqual(prec[i][2], prec[i][0].toPrecision(prec[i][1]),
@@ -274,6 +281,9 @@ var tests = [
     {
         name: "corpus of doubles formats byte-identically to V8 and passes the differential check",
         body: function () {
+            for (var e = -1074, expected = Number.MIN_VALUE; e <= -1022; ++e, expected *= 2) {
+                assert.areEqual(expected, pow2(e), "binary power " + e);
+            }
             var stress = WScript.Arguments.length > 1 && WScript.Arguments[1] === "stress";
             var count = stress ? kcorpusStress : kcorpusDefault;
             var r = runCorpus(count);
@@ -282,14 +292,14 @@ var tests = [
             if (stress)
             {
                 assert.areEqual(44006496, r[0], "formatted values (stress corpus)");
-                assert.areEqual(606545568, r[1], "corpus hash (stress)");
-                assert.areEqual(1045179335, r[2], "corpus characters (stress)");
+                assert.areEqual(1337225172, r[1], "corpus hash (stress)");
+                assert.areEqual(1044684331, r[2], "corpus characters (stress)");
             }
             else
             {
                 assert.areEqual(880132, r[0], "formatted values (default corpus)");
-                assert.areEqual(255646500, r[1], "corpus hash");
-                assert.areEqual(20905991, r[2], "corpus characters");
+                assert.areEqual(1522990960, r[1], "corpus hash");
+                assert.areEqual(20894369, r[2], "corpus characters");
             }
         }
     }

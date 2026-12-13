@@ -1,3 +1,7 @@
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 # The in-tree runner on three engine mutants: do the registered entries (es6, es7, TTBasic with its record and replay baselines) catch them?
 import pathlib, subprocess, re, sys
 P = pathlib.Path("lib/Runtime/Library/JavascriptSymbol.cpp"); FINAL = open(P, encoding="utf-8", newline="").read()

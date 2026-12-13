@@ -36,7 +36,12 @@
   bench("ta.fill.i32.1m", 60, function () { return dst; }, function (a) { a.fill(7); return a[0]; });
   bench("ta.indexOf.i32.absent", 20, function () { return i32; }, function (a) { return a.indexOf(-559038737); });
   bench("ta.includes.i32.absent", 20, function () { return i32; }, function (a) { return a.includes(-559038737); });
-  bench("ta.indexOf.u8.absent", 100, function () { return u8; }, function (a) { return a.indexOf(254) + a.lastIndexOf(253); });
+  bench("ta.indexOf.u8.absent", 100, function () {
+    // Keep the full byte range for the other benchmarks but force two misses here.
+    var a = new Uint8Array(N);
+    for (var j = 0; j < N; j++) a[j] = u8[j] & 0x7f;
+    return a;
+  }, function (a) { return a.indexOf(254) + a.lastIndexOf(253); });
   // Typed-array search (raw-scan candidate): match at the very end (worst case), absent, NaN, lastIndexOf.
   var i8 = new Int8Array(N); for (i = 0; i < N; i++) i8[i] = (r() & 0xff) | 0x80;
   var u32 = new Uint32Array(N); for (i = 0; i < N; i++) u32[i] = (r() >>> 1) & 0x3fffffff;

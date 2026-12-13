@@ -1,3 +1,7 @@
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 # Mutation check of the C11 fix (the Symbol-wrapper case deleted from JavascriptConversion::ToString).
 # One build per mutant; the source is restored after each. Run only when no gate or benchmark uses the tree.
 # Every run of the engine has a timeout: a mutant that makes a conversion loop forever is reported, not waited for.

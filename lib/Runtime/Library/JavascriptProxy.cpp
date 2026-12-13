@@ -88,7 +88,8 @@ namespace Js
         // proxy still is one, so it is accepted here; an operation that reaches it
         // through the new proxy throws the revoked-proxy TypeError at that point.
 
-        JavascriptProxy* newProxy = RecyclerNew(scriptContext->GetRecycler(), JavascriptProxy, scriptContext->GetLibrary()->GetProxyType(), scriptContext, target, handler);
+        const bool hasConstruct = JavascriptOperators::IsConstructor(target);
+        JavascriptProxy* newProxy = RecyclerNew(scriptContext->GetRecycler(), JavascriptProxy, scriptContext->GetLibrary()->GetProxyType(), scriptContext, target, handler, hasConstruct);
         if (JavascriptConversion::IsCallable(target))
         {
             newProxy->ChangeType();
@@ -167,10 +168,11 @@ namespace Js
         type->SetHasSpecialPrototype(true);
     }
 
-    JavascriptProxy::JavascriptProxy(DynamicType * type, ScriptContext * scriptContext, RecyclableObject* target, RecyclableObject* handler) :
+    JavascriptProxy::JavascriptProxy(DynamicType * type, ScriptContext * scriptContext, RecyclableObject* target, RecyclableObject* handler, bool hasConstruct) :
         DynamicObject(type),
         handler(handler),
-        target(target)
+        target(target),
+        hasConstruct(hasConstruct)
     {
         type->SetHasSpecialPrototype(true);
     }
@@ -209,7 +211,7 @@ namespace Js
         Assert((static_cast<DynamicType*>(GetType()))->GetTypeHandler()->GetPropertyCount() == 0 ||
             (static_cast<DynamicType*>(GetType()))->GetTypeHandler()->GetPropertyId(GetScriptContext(), 0) == InternalPropertyIds::WeakMapKeyMap);
 
-        JavascriptFunction* gOPDMethod = GetMethodHelper(PropertyIds::getOwnPropertyDescriptor, requestContext);
+        RecyclableObject* gOPDMethod = GetMethodHelper(PropertyIds::getOwnPropertyDescriptor, requestContext);
 
         //7. If trap is undefined, then
         //    a.Return the result of calling the[[GetOwnProperty]] internal method of target with argument P.
@@ -334,7 +336,7 @@ namespace Js
 
         RecyclableObject *targetObj = this->MarshalTarget(requestContext);
 
-        JavascriptFunction* getGetMethod = GetMethodHelper(PropertyIds::get, requestContext);
+        RecyclableObject* getGetMethod = GetMethodHelper(PropertyIds::get, requestContext);
 
         if (nullptr == getGetMethod || requestContext->IsHeapEnumInProgress())
         {
@@ -417,7 +419,7 @@ namespace Js
 
         Js::RecyclableObject *targetObj = this->MarshalTarget(requestContext);
 
-        JavascriptFunction* hasMethod = GetMethodHelper(PropertyIds::has, requestContext);
+        RecyclableObject* hasMethod = GetMethodHelper(PropertyIds::has, requestContext);
 
         if (nullptr == hasMethod || requestContext->IsHeapEnumInProgress())
         {
@@ -786,7 +788,7 @@ namespace Js
         RecyclableObject * targetObj = this->MarshalTarget(requestContext);
 
         //5. Let trap be the result of GetMethod(handler, "deleteProperty").
-        JavascriptFunction* deleteMethod = GetMethodHelper(PropertyIds::deleteProperty, requestContext);
+        RecyclableObject* deleteMethod = GetMethodHelper(PropertyIds::deleteProperty, requestContext);
 
         //7. If trap is undefined, then
         //a.Return the result of calling the[[Delete]] internal method of target with argument P.
@@ -1163,7 +1165,7 @@ namespace Js
         //11. ReturnIfAbrupt(targetResult).
         //12. If SameValue(booleanTrapResult, targetResult) is false, then throw a TypeError exception.
         //13. Return booleanTrapResult.
-        JavascriptFunction* isExtensibleMethod = GetMethodHelper(PropertyIds::isExtensible, requestContext);
+        RecyclableObject* isExtensibleMethod = GetMethodHelper(PropertyIds::isExtensible, requestContext);
         Assert(!requestContext->IsHeapEnumInProgress());
         if (nullptr == isExtensibleMethod)
         {
@@ -1219,7 +1221,7 @@ namespace Js
         //6. If trap is undefined, then
         //a.Return the result of calling the[[PreventExtensions]] internal method of target.
         //7. Let trapResult be the result of calling the[[Call]] internal method of trap with handler as the this value and a new List containing target.
-        JavascriptFunction* preventExtensionsMethod = GetMethodHelper(PropertyIds::preventExtensions, requestContext);
+        RecyclableObject* preventExtensionsMethod = GetMethodHelper(PropertyIds::preventExtensions, requestContext);
         Assert(!GetScriptContext()->IsHeapEnumInProgress());
         if (nullptr == preventExtensionsMethod)
         {
@@ -1473,7 +1475,7 @@ namespace Js
 
         Js::RecyclableObject *targetObj = this->MarshalTarget(requestContext);
 
-        JavascriptFunction* getPrototypeOfMethod = GetMethodHelper(PropertyIds::getPrototypeOf, requestContext);
+        RecyclableObject* getPrototypeOfMethod = GetMethodHelper(PropertyIds::getPrototypeOf, requestContext);
 
         if (nullptr == getPrototypeOfMethod || GetScriptContext()->IsHeapEnumInProgress())
         {
@@ -1553,7 +1555,7 @@ namespace Js
         //6. ReturnIfAbrupt(trap).
         //7. If trap is undefined, then
         //a.Return the result of calling the[[SetPrototypeOf]] internal method of target with argument V.
-        JavascriptFunction* setPrototypeOfMethod = GetMethodHelper(PropertyIds::setPrototypeOf, requestContext);
+        RecyclableObject* setPrototypeOfMethod = GetMethodHelper(PropertyIds::setPrototypeOf, requestContext);
         Assert(!GetScriptContext()->IsHeapEnumInProgress());
         if (nullptr == setPrototypeOfMethod)
         {
@@ -1721,7 +1723,7 @@ namespace Js
         //6. Let trap be ? GetMethod(handler, "defineProperty").
         //7. If trap is undefined, then
         //a. Return ? target.[[DefineOwnProperty]](P, Desc).
-        JavascriptFunction* defineOwnPropertyMethod = proxy->GetMethodHelper(PropertyIds::defineProperty, requestContext);
+        RecyclableObject* defineOwnPropertyMethod = proxy->GetMethodHelper(PropertyIds::defineProperty, requestContext);
 
         Assert(!requestContext->IsHeapEnumInProgress());
         if (nullptr == defineOwnPropertyMethod)
@@ -1840,7 +1842,7 @@ namespace Js
         //6. ReturnIfAbrupt(trap).
         //7. If trap is undefined, then
         //a.Return the result of calling the[[Set]] internal method of target with arguments P, V, and Receiver.
-        JavascriptFunction* setMethod = GetMethodHelper(PropertyIds::set, requestContext);
+        RecyclableObject* setMethod = GetMethodHelper(PropertyIds::set, requestContext);
 
         Assert(!GetScriptContext()->IsHeapEnumInProgress());
         if (nullptr == setMethod)
@@ -1939,7 +1941,7 @@ namespace Js
 
     }
 
-    JavascriptFunction* JavascriptProxy::GetMethodHelper(PropertyId methodId, ScriptContext* requestContext)
+    RecyclableObject* JavascriptProxy::GetMethodHelper(PropertyId methodId, ScriptContext* requestContext)
     {
         //2. Let handler be the value of the[[ProxyHandler]] internal slot of O.
         //3. If handler is null, then throw a TypeError exception.
@@ -1966,14 +1968,14 @@ namespace Js
         {
             return nullptr;
         }
-        if (!VarIs<JavascriptFunction>(varMethod))
+        if (!JavascriptConversion::IsCallable(varMethod))
         {
             JavascriptError::ThrowTypeError(requestContext, JSERR_NeedFunction, requestContext->GetPropertyName(methodId)->GetBuffer());
         }
 
-        JavascriptFunction* function = VarTo<JavascriptFunction>(varMethod);
+        RecyclableObject* function = VarTo<RecyclableObject>(varMethod);
 
-        return VarTo<JavascriptFunction>(CrossSite::MarshalVar(requestContext,
+        return VarTo<RecyclableObject>(CrossSite::MarshalVar(requestContext,
           function, function->GetScriptContext()));
     }
 
@@ -2137,7 +2139,7 @@ namespace Js
         Js::RecyclableObject *handlerObj = proxy->handler;
         Js::RecyclableObject *targetObj = proxy->target;
 
-        JavascriptFunction* callMethod;
+        RecyclableObject* callMethod;
         Assert(!scriptContext->IsHeapEnumInProgress());
 
         // To conform with ES6 spec 7.3.13
@@ -2152,6 +2154,10 @@ namespace Js
 
         if (args.Info.Flags & CallFlags_New)
         {
+            if (!proxy->hasConstruct)
+            {
+                JavascriptError::ThrowTypeError(requestContext, JSERR_NotAConstructor);
+            }
             callMethod = proxy->GetMethodHelper(PropertyIds::construct, requestContext);
         }
         else
@@ -2184,22 +2190,22 @@ namespace Js
                 // args.Values[0] will be null in the case where NewTarget is initially provided by proxy.
                 if (!isCtorSuperCall || !args.Values[0])
                 {
-                    if (isCtorSuperCall && newTarget != nullptr)
+                    // Defer CreateFromConstructor / NewScObject when forwarding [[Construct]] to a nested Proxy,
+                    // BoundFunction (whose NewInstance handles SameValue + target classification), SkipDefaultNewObject
+                    // built-in, or class ctor (also avoids reading proxy.prototype before forwarding).
+                    bool skipCreateFromConstructor = VarIs<JavascriptProxy>(targetObj) || VarIs<BoundFunction>(targetObj);
+                    if (!skipCreateFromConstructor)
                     {
-                        // Defer CreateFromConstructor when forwarding to a nested Proxy,
-                        // BoundFunction (whose NewInstance handles SameValue + target
-                        // classification), SkipDefaultNewObject built-in, or class ctor.
-                        bool skipCreateFromConstructor = VarIs<JavascriptProxy>(targetObj) || VarIs<BoundFunction>(targetObj);
-                        if (!skipCreateFromConstructor)
+                        FunctionInfo* targetInfo = JavascriptOperators::GetConstructorFunctionInfo(targetObj, requestContext);
+                        if (targetInfo && ((targetInfo->GetAttributes() & FunctionInfo::SkipDefaultNewObject) != 0 || targetInfo->IsClassConstructor()))
                         {
-                            FunctionInfo* targetInfo = JavascriptOperators::GetConstructorFunctionInfo(targetObj, requestContext);
-                            if (targetInfo && ((targetInfo->GetAttributes() & FunctionInfo::SkipDefaultNewObject) != 0 || targetInfo->IsClassConstructor()))
-                            {
-                                skipCreateFromConstructor = true;
-                            }
+                            skipCreateFromConstructor = true;
                         }
+                    }
 
-                        if (!skipCreateFromConstructor)
+                    if (!skipCreateFromConstructor)
+                    {
+                        if (isCtorSuperCall && newTarget != nullptr)
                         {
                             Var marshaledNewTarget = CrossSite::MarshalVar(requestContext, newTarget);
                             BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
@@ -2209,15 +2215,15 @@ namespace Js
                             END_SAFE_REENTRANT_CALL
                             newThisObject = CrossSite::MarshalVar(scriptContext, newThisObject);
                         }
-                    }
-                    else
-                    {
-                        BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
+                        else
                         {
-                            newThisObject = JavascriptOperators::NewScObjectNoCtorCommon(proxy, requestContext, false);
+                            BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
+                            {
+                                newThisObject = JavascriptOperators::NewScObjectNoCtorCommon(proxy, requestContext, false);
+                            }
+                            END_SAFE_REENTRANT_CALL
+                            newThisObject = CrossSite::MarshalVar(scriptContext, newThisObject);
                         }
-                        END_SAFE_REENTRANT_CALL
-                        newThisObject = CrossSite::MarshalVar(scriptContext, newThisObject);
                     }
                     args.Values[0] = newThisObject;
                 }
@@ -2341,7 +2347,7 @@ namespace Js
         Var trapResult = nullptr;
         BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
         {
-            trapResult = callMethod->CallFunction(arguments);
+            trapResult = JavascriptFunction::CallFunction<true>(callMethod, callMethod->GetEntryPoint(), arguments);
         }
         END_SAFE_REENTRANT_CALL
         if (args.Info.Flags & CallFlags_New)
@@ -2387,7 +2393,7 @@ namespace Js
         //6. ReturnIfAbrupt(trap).
         //7. If trap is undefined, then
         //      a. Return target.[[OwnPropertyKeys]]().
-        JavascriptFunction* ownKeysMethod = GetMethodHelper(PropertyIds::ownKeys, requestContext);
+        RecyclableObject* ownKeysMethod = GetMethodHelper(PropertyIds::ownKeys, requestContext);
         Assert(!GetScriptContext()->IsHeapEnumInProgress());
 
         JavascriptArray *targetKeys;
@@ -2654,6 +2660,9 @@ namespace Js
     void JavascriptProxy::ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc)
     {
         TTD::NSSnapObjects::SnapProxyInfo* spi = alloc.SlabAllocateStruct<TTD::NSSnapObjects::SnapProxyInfo>();
+        spi->HasCapabilities = true;
+        spi->IsCallable = JavascriptConversion::IsCallable(this);
+        spi->HasConstruct = this->hasConstruct;
 
         const uint32 reserveSize = 2;
         uint32 depOnCount = 0;

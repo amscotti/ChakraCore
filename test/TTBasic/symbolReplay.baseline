@@ -10,7 +10,8 @@ obj[zs]: 3
 obj[symObj]: 3
 ns.description: undefined
 nus.description: undefined
-es.description: 
+es.description: ""
+symbol method names: "", "[]"
 ns.description === undefined: true
 nus.description === undefined: true
 es.description === '': true

@@ -29,4 +29,4 @@ our object behind a proxy made there, listed here: got ["",""], expected ["undef
 their object with our symbol as a key: got [""], expected ["undefined"]
 their symbols as keys of our object: got ["",""], expected ["undefined",""]
 after 400 rounds: got false, expected true
-   at Global code (/Users/ascotti/Documents/code/ChakraCore/test/es6/symbol-description.js:155:5)
+   at Global code (<repo>/test/es6/symbol-description.js:155:5)

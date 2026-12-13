@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // Each case runs first in its own process? No: one process, but nothing here ever assigns toString,
 // valueOf or @@toPrimitive by setProperty or defineProperty before the cases that must not trip the
 // engine's override flags. (Cases that do are at the end.)

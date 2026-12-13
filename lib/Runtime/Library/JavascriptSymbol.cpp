@@ -243,7 +243,7 @@ namespace Js
             return scriptContext->GetLibrary()->GetUndefined();
         }
 
-        return scriptContext->GetPropertyString(val->GetPropertyId());
+        return JavascriptString::NewCopyBuffer(val->GetBuffer(), val->GetLength(), scriptContext);
     }
 
     RecyclableObject * JavascriptSymbol::CloneToScriptContext(ScriptContext* requestContext)
@@ -282,7 +282,7 @@ namespace Js
     BOOL JavascriptSymbol::Equals(JavascriptSymbol* left, Var right, BOOL* value, ScriptContext * requestContext)
     {
         TypeId typeId = JavascriptOperators::GetTypeId(right);
-        if (typeId != TypeIds_Symbol && typeId != TypeIds_SymbolObject)
+        if (typeId != TypeIds_Symbol)
         {
             right = JavascriptConversion::ToPrimitive<JavascriptHint::None>(right, requestContext);
             typeId = JavascriptOperators::GetTypeId(right);
@@ -293,10 +293,6 @@ namespace Js
         case TypeIds_Symbol:
             *value = left == UnsafeVarTo<JavascriptSymbol>(right);
             Assert((left->GetValue() == UnsafeVarTo<JavascriptSymbol>(right)->GetValue()) == *value);
-            break;
-        case TypeIds_SymbolObject:
-            *value = left == UnsafeVarTo<JavascriptSymbol>(UnsafeVarTo<JavascriptSymbolObject>(right)->Unwrap());
-            Assert((left->GetValue() == UnsafeVarTo<JavascriptSymbolObject>(right)->GetValue()) == *value);
             break;
         default:
             *value = FALSE;

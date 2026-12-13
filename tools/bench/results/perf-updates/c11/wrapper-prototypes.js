@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 // Fresh process: nothing here defines a property named toString, valueOf or @@toPrimitive.
 // Number, String and Date wrappers whose prototype chain is not the original one, so that the
 // stock methods are gone or come from elsewhere. ToPrimitive must consult the chain that is

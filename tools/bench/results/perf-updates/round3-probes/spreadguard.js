@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 function attempt(label, fn) { try { print(label + " -> " + JSON.stringify(fn())); } catch (e) { print(label + " -> " + e.name + ": " + String(e.message).slice(0, 44)); } }
 function collect() { return Array.prototype.slice.call(arguments); }
 var a = [1, 2, 3];

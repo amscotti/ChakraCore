@@ -2180,14 +2180,18 @@ namespace Js
 #ifdef ENABLE_JS_BUILTINS
         if (scriptContext->IsJsBuiltInEnabled())
         {
-            ScriptFunction * scriptFunction = JavascriptOperators::TryFromVar<ScriptFunction>(function);
-            if (scriptFunction)
+            JavascriptLibrary * library = scriptContext->GetLibrary();
+            JavascriptFunction * defaultValues = library->GetArrayPrototypeValuesFunction();
+            if (function == defaultValues && defaultValues != nullptr)
             {
-                EnsureBuiltInEngineIsReady(JsBuiltInFile::Array_prototype, scriptContext);
+                return true;
+            }
+            if (JavascriptOperators::TryFromVar<ScriptFunction>(function) != nullptr)
+            {
                 // It is the default iterator method only if it is that one function object. Every other
                 // function compiled from the bundle (keys, entries, forEach, a Math function, another
                 // realm's values) carries the same IsJsBuiltInCode mark without iterating an array's values.
-                return function == scriptContext->GetLibrary()->EnsureArrayPrototypeValuesFunction();
+                return function == (defaultValues != nullptr ? defaultValues : library->EnsureArrayPrototypeValuesFunction());
             }
         }
 #endif
@@ -6630,11 +6634,11 @@ namespace Js
         return BoundFunction::InflateBoundFunction(this->scriptContext, function, bThis, ct, args);
     }
 
-    Js::RecyclableObject* JavascriptLibrary::CreateProxy_TTD(RecyclableObject* handler, RecyclableObject* target)
+    Js::RecyclableObject* JavascriptLibrary::CreateProxy_TTD(RecyclableObject* handler, RecyclableObject* target, bool isCallable, bool hasConstruct)
     {
-        JavascriptProxy* newProxy = RecyclerNew(this->scriptContext->GetRecycler(), JavascriptProxy, this->GetProxyType(), this->scriptContext, target, handler);
+        JavascriptProxy* newProxy = RecyclerNew(this->scriptContext->GetRecycler(), JavascriptProxy, this->GetProxyType(), this->scriptContext, target, handler, hasConstruct);
 
-        if(target != nullptr && JavascriptConversion::IsCallable(target))
+        if (isCallable)
         {
             newProxy->ChangeType();
             newProxy->GetDynamicType()->SetEntryPoint(JavascriptProxy::FunctionCallTrap);

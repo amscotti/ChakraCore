@@ -64,7 +64,7 @@ line("21 non-writable data '5' on Int32Array.prototype: own? throw?   ", functio
   Object.defineProperty(Int32Array.prototype, "5", { value: 1, writable: false, configurable: true });
   try { (function () { "use strict"; s.o[5] = 7; })(); } catch (e) { threw = e.name; }
   var r = [threw || "no throw", own(s.o, "5")]; delete Int32Array.prototype[5]; return r; });
-line("22 o has its own accessor for '5': setter runs with this = o    ", function () { var s = fresh(), got = null; Object.defineProperty(s.o, "5", { set: function (v) { got = [this === s.o, v]; }, configurable: true, writable: true }); s.o[5] = 7; return [got, own(s.o, "5")]; });
+line("22 o has its own accessor for '5': setter runs with this = o    ", function () { var s = fresh(), got = null; Object.defineProperty(s.o, "5", { set: function (v) { got = [this === s.o, v]; }, configurable: true }); s.o[5] = 7; return [got, own(s.o, "5")]; });
 line("23 o has its own writable data '5': assigned                    ", function () { var s = fresh(); Object.defineProperty(s.o, "5", { value: 0, writable: true, configurable: true, enumerable: true }); s.o[5] = 7; return [s.o[5], own(s.o, "5")]; });
 line("24 frozen o: o[5] = 5 sloppy / strict                           ", function () { var s = fresh(); Object.freeze(s.o); var a = (function () { s.o[5] = 5; return own(s.o, "5"); })(); var b = ""; try { (function () { "use strict"; s.o[5] = 5; })(); } catch (e) { b = e.name; } return [a, b || "no throw"]; });
 line("26 o -> x (plain) -> t: o[5] = 5, o[0] = 5                      ", function () { var s = fresh(), x = Object.create(s.t), o = Object.create(x); o[5] = 5; var a = own(o, "5"); o[0] = 5; return [a, own(o, "0"), own(x, "0")]; });
@@ -177,9 +177,10 @@ line("same receiver: valueOf detaches the buffer", function () { var t = new Int
 line("same receiver: valueOf throws a RangeError", function () { var t = new Int32Array(2), o = Object.create(t), r; try { r = Reflect.set(o, 100, { valueOf: function () { throw new RangeError("x"); } }, t); } catch (e) { r = "throws " + e.name; } return [r, own(o, "100")]; });
 line("the receiver of a plain assignment is the object itself: o[5] = value", function () { var t = new Int32Array(2), o = Object.create(t), v = counting(); o[5] = v; return [v.calls, own(o, "5")]; });
 
-// Immutable buffers: an immutable view in the chain fails the store, whatever the index. V8 has no
-// immutable buffers, so these expectations come from the proposal's text; store() hands its case a
-// fresh ordinary typed array, so these cases build their own immutable view.
+// Immutable buffers: valid canonical indices have [[Writable]]: false and fail the store;
+// invalid indices with a distinct receiver return true without defining anything (matching Reflect.set).
+// V8 has no immutable buffers, so these expectations come from the proposal's text; store() hands
+// its case a fresh ordinary typed array, so these cases build their own immutable view.
 var immutableSupported = typeof ArrayBuffer.prototype.transferToImmutable === "function";
 if (immutableSupported)
 {
@@ -215,7 +216,7 @@ var expected = {
     "19 fixed view out of bounds after shrink: o[0] = 5": "[0,false]",
     "20 accessor for '5' on Int32Array.prototype: runs? own?": "[\"no throw\",0,false]",
     "21 non-writable data '5' on Int32Array.prototype: own? throw?": "[\"no throw\",false]",
-    "22 o has its own accessor for '5': setter runs with this = o": "throws TypeError",
+    "22 o has its own accessor for '5': setter runs with this = o": "[[true,7],true]",
     "23 o has its own writable data '5': assigned": "[7,true]",
     "24 frozen o: o[5] = 5 sloppy / strict": "[false,\"no throw\"]",
     "26 o -> x (plain) -> t: o[5] = 5, o[0] = 5": "[false,true,false]",
@@ -264,10 +265,97 @@ var expected = {
     "immutable: o[0] = 5 (valid) sloppy": "[false,0]",
     "immutable: o[0] = 5 (valid) strict": "[\"throws TypeError\",false,0]",
     "immutable: o[5] = 5 (invalid) sloppy": "[false]",
-    "immutable: o[5] = 5 (invalid) strict": "[\"throws TypeError\",false]",
+    "immutable: o[5] = 5 (invalid) strict": "[false]",
 };
 
 var failures = [], checks = 0;
+// A missing proxy set trap forwards to the typed array itself. Preserve the
+// original receiver without consulting its descriptors for invalid indices.
+var view = new Uint8Array(1);
+var forwarded = Object.create(new Proxy(view, {}));
+for (var key of ["5", "-1", "1.5", "0"]) {
+    var setterCalls = 0;
+    var receiverWithSetter = Object.defineProperty({}, key, { set: function () { ++setterCalls; } });
+    if (Reflect.set(forwarded, key, 7, receiverWithSetter) !== (key !== "0") || setterCalls ||
+        !Reflect.set(forwarded, key, "7") || own(forwarded, key) !== (key === "0") ||
+        view[0] !== 0 || (key === "0" && forwarded[0] !== "7")) {
+        failures.push("proxy forwarding to typed array: " + key);
+    }
+    checks++;
+}
+// A distinct receiver is consulted only for a valid index. In that case
+// OrdinarySetWithOwnDescriptor defines a value; it never calls a receiver setter.
+var target = Object.create(new Uint8Array(1));
+for (var key of ["-1", "1.5", "5", "0"]) {
+    var readOnly = Object.defineProperty({}, key, { value: 3 });
+    var calls = 0;
+    var accessor = Object.defineProperty({}, key, { set: function () { ++calls; } });
+    if (Reflect.set(target, key, 7, readOnly) !== (key !== "0") || readOnly[key] !== 3 ||
+        Reflect.set(target, key, 7, accessor) !== (key !== "0") || calls !== 0) {
+        failures.push("distinct receiver descriptor: " + key);
+    }
+    checks++;
+}
+var traps = [];
+var receiver = new Proxy({}, {
+    getOwnPropertyDescriptor() {
+        traps.push("get");
+        if (typeof CollectGarbage === "function") { CollectGarbage(); }
+    },
+    defineProperty(t, k, desc) {
+        traps.push("define");
+        return Reflect.defineProperty(t, k, desc);
+    },
+    set() { throw new Error("must define, not set"); }
+});
+for (var key of ["-1", "1.5", "5"]) {
+    if (!Reflect.set(target, key, 7, receiver) || traps.length !== 0) {
+        failures.push("invalid index consulted proxy receiver: " + key);
+    }
+    checks++;
+}
+if (!Reflect.set(target, "0", "7", receiver) || receiver[0] !== "7" || traps.join() !== "get,define") {
+    failures.push("distinct proxy receiver: " + traps);
+}
+checks++;
+// TypedArrays whose prototype chain has only writable data properties (Reflect.construct or setPrototypeOf(null))
+// must not bypass TypedArray [[Set]] via HasOnlyWritableDataProperties fast paths.
+function NullProtoCtor() {}
+NullProtoCtor.prototype = Object.create(null);
+var customTa = Reflect.construct(Int8Array, [2], NullProtoCtor);
+var customChild = Object.create(customTa);
+customChild[5] = 42; customChild["-0"] = 42; customChild.NaN = 42;
+if (customChild[5] !== undefined || customChild["-0"] !== undefined || customChild.NaN !== undefined || Object.keys(customChild).length !== 0) {
+    failures.push("Reflect.construct null-proto bypassed TypedArray [[Set]]: " + JSON.stringify(Object.keys(customChild)));
+}
+checks++;
+var arrChild = [1, 2];
+var nullTa = new Int8Array(2);
+Object.setPrototypeOf(nullTa, null);
+Object.setPrototypeOf(arrChild, nullTa);
+arrChild[5] = 42;
+if (arrChild[5] !== undefined || arrChild.length !== 2) {
+    failures.push("Array inheriting null-proto TypedArray bypassed [[Set]]: len=" + arrChild.length);
+}
+checks++;
+if (typeof ArrayBuffer.prototype.transferToImmutable === "function") {
+    var immNull = new Int8Array(new ArrayBuffer(4).transferToImmutable());
+    Object.setPrototypeOf(immNull, null);
+    var immChild = Object.create(immNull);
+    var immStrictThrew = false;
+    try { (function () { "use strict"; immChild[0] = 42; })(); } catch (e) { immStrictThrew = e instanceof TypeError; }
+    if (!immStrictThrew || immChild[0] !== 0) {
+        failures.push("strict write through null-proto immutable TypedArray did not throw");
+    }
+    checks++;
+    // Distinct receiver + invalid canonical index on immutable TypedArray must return true and create nothing.
+    var immWithProto = new Int8Array(new ArrayBuffer(2).transferToImmutable());
+    if (!Reflect.set(immWithProto, 5, 1, {}) || !Reflect.set(Object.create(immWithProto), 5, 1, {}) || !Reflect.set(new Proxy(immWithProto, {}), 5, 1, {}) ||
+        !Reflect.set(immNull, 5, 1, {}) || !Reflect.set(Object.create(immNull), 5, 1, {})) {
+        failures.push("immutable TypedArray invalid index with distinct receiver returned false");
+    }
+    checks++;
+}
 for (var i = 0; i < out.length; i++)
 {
     var separator = out[i].lastIndexOf(" -> "), label = out[i].slice(0, separator).trim(), actual = out[i].slice(separator + 4);

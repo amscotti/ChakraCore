@@ -1,5 +1,5 @@
 {
- "binary": "/Users/ascotti/Documents/code/ChakraCore/out/perf-round3-reference/jit/ch",
+ "binary": "<repo>/out/perf-round3-reference/jit/ch",
  "binarySha256": "190d760e2cdd2f39cada11e762b697be3cf2f4780c51fd5b32732498e67776f2",
  "platform": "darwin",
  "machine": "arm64",

@@ -1,3 +1,7 @@
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
 import pathlib, subprocess, time
 F = {"ops": pathlib.Path("lib/Runtime/Language/JavascriptOperators.cpp"), "ta": pathlib.Path("lib/Runtime/Library/TypedArray.cpp"), "tah": pathlib.Path("lib/Runtime/Library/TypedArray.h")}
 FINAL = {k: pathlib.Path("out/perf/c9/" + {"ops": "JavascriptOperators.cpp", "ta": "TypedArray.cpp", "tah": "TypedArray.h"}[k] + ".c9final").read_text(encoding="utf-8") for k in F}

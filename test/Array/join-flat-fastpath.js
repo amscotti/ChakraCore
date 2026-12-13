@@ -5,20 +5,17 @@
 
 WScript.LoadScriptFile("..\\UnitTestFramework\\UnitTestFramework.js");
 
-// Array.prototype.join / %TypedArray%.prototype.join: the engine writes the
-// result into one flat string when every element is a number, undefined or
-// null (nothing that can run user code or needs a string per element), and
-// takes the generic rope path for strings, holes and everything else. This
-// file checks both paths against a spec reference:
+// The Array.prototype.join flat path handles tagged integers and nullish
+// elements. Check it, generic fallbacks and the separate typed array path
+// against a spec reference:
 // a separator between every pair of consecutive elements, holes and
 // undefined/null contributing "", and String(element) for everything else.
 
-function referenceJoin(arr, sep, isTyped) {
+function referenceJoin(arr, sep) {
     var out = "";
     var n = arr.length;
     for (var i = 0; i < n; i++) {
         if (i > 0) { out += sep; }
-        if (!isTyped && !(i in arr)) { continue; }
         var v = arr[i];
         if (v === undefined || v === null) { continue; }
         out += String(v);
@@ -86,8 +83,8 @@ var ktrials = gcMode ? 60 : 4000;
 var kmaxLen = gcMode ? 24 : 200;
 var ktypedTrials = gcMode ? 4 : 60;
 
-function checkArray(arr, sep, label, isTyped) {
-    var expected = referenceJoin(arr, sep, !!isTyped);
+function checkArray(arr, sep, label) {
+    var expected = referenceJoin(arr, sep);
     var actual = arr.join(sep);
     assert.areEqual(expected.length, actual.length, label + " length");
     assert.areEqual(expected, actual, label);
@@ -172,6 +169,39 @@ var tests = [
         }
     },
     {
+        name: "join reads inherited indices with Get only, including after a type change",
+        body: function () {
+            function check(a, sep, expected, keys) {
+                var log = [];
+                Object.setPrototypeOf(a, new Proxy({}, {
+                    has: function () { throw new Error("unexpected HasProperty"); },
+                    get: function (target, key, receiver) {
+                        assert.isTrue(receiver === a);
+                        log.push(key);
+                        return 7;
+                    }
+                }));
+                assert.areEqual(expected, Array.prototype.join.call(a, sep));
+                assert.areEqual(keys, log.join());
+            }
+            check([,], ",", "7", "0");
+            check([, ,], "", "77", "0,1");
+            check([1.25, , 3.5], ",", "1.25,7,3.5", "1");
+            var a = [, 2, , 4];
+            Object.setPrototypeOf(a, new Proxy({}, {
+                has: function () { throw new Error("unexpected HasProperty"); },
+                get: function (t, key) {
+                    if (key === "0") {
+                        Object.defineProperty(a, 1, { get: function () { return "changed"; } });
+                        if (typeof CollectGarbage === "function") { CollectGarbage(); }
+                    }
+                    return key;
+                }
+            }));
+            assert.areEqual("0,changed,2,4", Array.prototype.join.call(a));
+        }
+    },
+    {
         name: "join handles large arrays, -0, NaN, Infinity and boundary integers",
         body: function () {
             var kbig = gcMode ? 300 : 200000;
@@ -179,6 +209,10 @@ var tests = [
             for (var i = 0; i < kbig; i++) { big.push((i * 7919) | 0); }
             checkArray(big, ",", kbig + " ints");
             checkArray(big, "", kbig + " ints, empty separator");
+            var boundary = [1, 2, 3];
+            boundary[1] = 2147483647;
+            assert.areEqual("1,2147483647,3", boundary.join(","), "int32 outside a 31-bit tag");
+            assert.areEqual("1.25,2.5,3.75", [1.25, 2.5, 3.75].join(","), "floating-point fallback");
             var bigStr = [];
             for (i = 0; i < kbig / 3; i++) { bigStr.push("item" + (i % 1000)); }
             checkArray(bigStr, "\n", "strings");
@@ -200,7 +234,7 @@ var tests = [
                     var ta = new ctors[c](n);
                     for (var i = 0; i < n; i++) { ta[i] = randomNumber(); }
                     var sep = separators[rnd32() % separators.length];
-                    checkArray(ta, sep, ctors[c].name + " trial " + trial, true);
+                    checkArray(ta, sep, ctors[c].name + " trial " + trial);
                 }
             }
             var f = new Float64Array([-0, NaN, Infinity, -Infinity, 0.1, 1e300, 5e-324]);
@@ -209,7 +243,7 @@ var tests = [
             var rab = new ArrayBuffer(64, { maxByteLength: 128 });
             var tracking = new Int32Array(rab);
             for (var i = 0; i < 16; i++) { tracking[i] = i * 11; }
-            checkArray(tracking, "-", "length-tracking view", true);
+            checkArray(tracking, "-", "length-tracking view");
         }
     },
     {

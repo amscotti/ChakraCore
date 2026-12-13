@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 var N = 100000, MN = Date.now;
 function best(label, iters, f) { var b = Infinity, cs; for (var rep = 0; rep < 9; rep++) { var t0 = MN(); for (var i = 0; i < iters; i++) cs = f(); var dt = MN() - t0; if (dt < b) b = dt; } print(label + ": " + (b / iters * 1e6 / N).toFixed(1) + " ns/call  (" + cs + ")"); }
 var arr = []; for (var i = 0; i < N; i++) arr.push(i);

@@ -567,11 +567,12 @@ namespace Js
     {
         // Atomics.notify ( typedArray [ , index [ , count ] ] ): index and count are optional
         // (an absent index is ToIndex(undefined), i.e. 0).
-        ATOMICS_FUNCTION_ENTRY_CHECKS(1, "Atomics.notify");
+        ATOMICS_FUNCTION_ENTRY_CHECKS(0, "Atomics.notify");
 
         uint32 accessIndex = 0;
+        Var viewArg = (args.Info.Count > 1) ? args[1] : scriptContext->GetLibrary()->GetUndefined();
         Var indexArg = (args.Info.Count > 2) ? args[2] : scriptContext->GetLibrary()->GetUndefined();
-        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(args[1], indexArg, &accessIndex, scriptContext, true /*waitable*/);
+        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(viewArg, indexArg, &accessIndex, scriptContext, true /*waitable*/);
         int32 count = INT_MAX;
         if (args.Info.Count > 3 && !JavascriptOperators::IsUndefinedObject(args[3]))
         {

@@ -1,3 +1,7 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
 function show(label, fn) { try { var r = fn(); print(label.padEnd(52) + "-> " + JSON.stringify(r)); } catch (e) { print(label.padEnd(52) + "-> throws " + e.name); } }
 var ab = new ArrayBuffer(16), ta = new Int32Array(ab), it = ta[Symbol.iterator]();
 it.next();

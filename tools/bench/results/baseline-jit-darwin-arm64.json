@@ -1,5 +1,5 @@
 {
- "binary": "/Users/ascotti/Documents/code/ChakraCore/out/jit/bin/ch",
+ "binary": "<repo>/out/jit/bin/ch",
  "binarySha256": "6692be5ab852e378",
  "platform": "darwin",
  "machine": "arm64",

@@ -19,6 +19,9 @@ namespace Js
     private:
         Field(RecyclableObject*) handler;
         Field(RecyclableObject*) target;
+        // ProxyCreate fixes [[Construct]] for life. Revocation must release
+        // both objects without losing this capability or retaining the target.
+        Field(bool) hasConstruct = false;
 
         void RevokeObject();
     public:
@@ -50,7 +53,7 @@ namespace Js
         };
 
         JavascriptProxy(DynamicType * type);
-        JavascriptProxy(DynamicType * type, ScriptContext * scriptContext, RecyclableObject* target, RecyclableObject* handler);
+        JavascriptProxy(DynamicType * type, ScriptContext * scriptContext, RecyclableObject* target, RecyclableObject* handler, bool hasConstruct);
 
         // before recursively calling something on 'target' use this helper in case there is nesting of proxies.
         // the proxies could be deep nested and cause SO when processed recursively.
@@ -202,7 +205,7 @@ namespace Js
 #endif
 
     private:
-        JavascriptFunction* GetMethodHelper(PropertyId methodId, ScriptContext* requestContext);
+        RecyclableObject* GetMethodHelper(PropertyId methodId, ScriptContext* requestContext);
         Var GetValueFromDescriptor(Var instance, PropertyDescriptor propertyDescriptor, ScriptContext* requestContext);
         static Var GetName(ScriptContext* requestContext, PropertyId propertyId);
 
