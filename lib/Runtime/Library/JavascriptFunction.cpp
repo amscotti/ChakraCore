@@ -3590,7 +3590,7 @@ LABEL1:
         {
             PropertyValueInfo::SetNoCache(info, this);
             InvalidateConstructorCacheOnPrototypeChange();
-            this->GetScriptContext()->GetThreadContext()->InvalidateIsInstInlineCachesForFunction(this);
+            InvalidateIsInstCachesOnMutation();
         }
 
         return result;
@@ -3604,10 +3604,46 @@ LABEL1:
         {
             PropertyValueInfo::SetNoCache(info, this);
             InvalidateConstructorCacheOnPrototypeChange();
-            this->GetScriptContext()->GetThreadContext()->InvalidateIsInstInlineCachesForFunction(this);
+            InvalidateIsInstCachesOnMutation();
         }
 
         return result;
+    }
+
+    BOOL JavascriptFunction::SetAccessors(PropertyId propertyId, Var getter, Var setter, PropertyOperationFlags flags)
+    {
+        BOOL result = __super::SetAccessors(propertyId, getter, setter, flags);
+
+        if (result && (propertyId == PropertyIds::prototype || propertyId == PropertyIds::_symbolHasInstance))
+        {
+            InvalidateConstructorCacheOnPrototypeChange();
+            InvalidateIsInstCachesOnMutation();
+            if (propertyId == PropertyIds::prototype)
+            {
+                this->GetTypeHandler()->ClearHasKnownSlot0();
+            }
+        }
+
+        return result;
+    }
+
+    void JavascriptFunction::SetPrototype(RecyclableObject* newPrototype)
+    {
+        __super::SetPrototype(newPrototype);
+        InvalidateIsInstCachesOnMutation();
+    }
+
+    void JavascriptFunction::InvalidateIsInstCachesOnMutation()
+    {
+        ThreadContext* threadContext = this->GetScriptContext()->GetThreadContext();
+        if (this->GetTypeHandler()->GetIsPrototype())
+        {
+            threadContext->InvalidateAllIsInstInlineCaches();
+        }
+        else
+        {
+            threadContext->InvalidateIsInstInlineCachesForFunction(this);
+        }
     }
 
     BOOL JavascriptFunction::SetProperty(JavascriptString* propertyNameString, Var value, PropertyOperationFlags flags, PropertyValueInfo* info)
@@ -3634,7 +3670,7 @@ LABEL1:
         if (result && (propertyId == PropertyIds::prototype || propertyId == PropertyIds::_symbolHasInstance))
         {
             InvalidateConstructorCacheOnPrototypeChange();
-            this->GetScriptContext()->GetThreadContext()->InvalidateIsInstInlineCachesForFunction(this);
+            InvalidateIsInstCachesOnMutation();
             if (propertyId == PropertyIds::prototype)
             {
                 this->GetTypeHandler()->ClearHasKnownSlot0();
@@ -3651,7 +3687,7 @@ LABEL1:
         if (result && (BuiltInPropertyRecords::prototype.Equals(propertyNameString) || BuiltInPropertyRecords::_symbolHasInstance.Equals(propertyNameString)))
         {
             InvalidateConstructorCacheOnPrototypeChange();
-            this->GetScriptContext()->GetThreadContext()->InvalidateIsInstInlineCachesForFunction(this);
+            InvalidateIsInstCachesOnMutation();
             if (BuiltInPropertyRecords::prototype.Equals(propertyNameString))
             {
                 this->GetTypeHandler()->ClearHasKnownSlot0();
@@ -3877,7 +3913,7 @@ LABEL1:
         return !this->IsScriptFunction() || this->GetFunctionProxy()->GetUtf8SourceInfo()->GetIsLibraryCode();
     }
 
-    // Implementation of Function.prototype[@@hasInstance](V) as specified in 19.2.3.6 of ES6 spec
+    // Implementation of Function.prototype[@@hasInstance](V) as specified in ES2025 20.2.3.6 / 7.3.21
     Var JavascriptFunction::EntrySymbolHasInstance(RecyclableObject* function, CallInfo callInfo, ...)
     {
         PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
@@ -3887,13 +3923,26 @@ LABEL1:
 
         Assert(!(callInfo.Flags & CallFlags_New));
 
-        if (!JavascriptConversion::IsCallable(args[0]) || args.Info.Count < 2)
+        if (args.Info.Count < 1 || !JavascriptConversion::IsCallable(args[0]))
         {
             return JavascriptBoolean::ToVar(FALSE, scriptContext);
         }
 
         RecyclableObject * constructor = VarTo<RecyclableObject>(args[0]);
-        Var instance = args[1];
+        Var instance = args.Info.Count >= 2 ? args[1] : scriptContext->GetLibrary()->GetUndefined();
+
+        if (VarIs<BoundFunction>(constructor))
+        {
+            // ES2025 7.3.21 step 2: OrdinaryHasInstance delegates [[BoundTargetFunction]] to InstanceofOperator(V, BC).
+            RecyclableObject* target = UnsafeVarTo<BoundFunction>(constructor)->GetDirectTargetFunction();
+            target = VarTo<RecyclableObject>(CrossSite::MarshalVar(scriptContext, target));
+            return JavascriptOperators::OP_IsInst(instance, target, scriptContext, nullptr);
+        }
+
+        if (!JavascriptOperators::IsObject(instance))
+        {
+            return JavascriptBoolean::ToVar(FALSE, scriptContext);
+        }
 
         Assert(VarIs<JavascriptProxy>(constructor) || VarIs<JavascriptFunction>(constructor));
         return JavascriptBoolean::ToVar(constructor->HasInstance(instance, scriptContext, NULL), scriptContext);
@@ -3901,7 +3950,31 @@ LABEL1:
 
     BOOL JavascriptFunction::HasInstance(Var instance, ScriptContext* scriptContext, IsInstInlineCache* inlineCache)
     {
+        // ES2025 7.3.21 OrdinaryHasInstance step 3: check Type(O) is Object before Get(C, "prototype").
+        if (!JavascriptOperators::IsObject(instance))
+        {
+            // Only update the cache for primitive cache if it is empty already for the JIT fast path
+            if (inlineCache && inlineCache->function == nullptr
+                && scriptContext == this->GetScriptContext())// only register when function has same scriptContext
+            {
+                inlineCache->Cache(VarIs<RecyclableObject>(instance) ?
+                    UnsafeVarTo<RecyclableObject>(instance)->GetType() : nullptr,
+                    this, scriptContext->GetLibrary()->GetFalse(), scriptContext);
+            }
+            return FALSE;
+        }
+
+        if (inlineCache != nullptr)
+        {
+            JavascriptBoolean* javascriptResult;
+            if (inlineCache->TryGetResult(instance, this, &javascriptResult))
+            {
+                return javascriptResult == scriptContext->GetLibrary()->GetTrue();
+            }
+        }
+
         Var funcPrototype;
+        IsInstInlineCache* effectiveCache = inlineCache;
 
         if (this->GetTypeHandler()->GetHasKnownSlot0())
         {
@@ -3910,10 +3983,20 @@ LABEL1:
         }
         else
         {
+            if (effectiveCache != nullptr)
+            {
+                Var getter = nullptr;
+                Var setter = nullptr;
+                if (!this->HasOwnPropertyNoHostObject(PropertyIds::prototype) ||
+                    this->GetAccessors(PropertyIds::prototype, &getter, &setter, scriptContext))
+                {
+                    effectiveCache = nullptr;
+                }
+            }
             funcPrototype = JavascriptOperators::GetPropertyNoCache(this, PropertyIds::prototype, scriptContext);
         }
         funcPrototype = CrossSite::MarshalVar(scriptContext, funcPrototype);
-        return JavascriptFunction::HasInstance(funcPrototype, instance, scriptContext, inlineCache, this);
+        return JavascriptFunction::HasInstance(funcPrototype, instance, scriptContext, effectiveCache, this);
     }
 
     BOOL JavascriptFunction::HasInstance(Var funcPrototype, Var instance, ScriptContext * scriptContext, IsInstInlineCache* inlineCache, JavascriptFunction *function)

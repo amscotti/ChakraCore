@@ -8666,37 +8666,91 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
         }
 
         RecyclableObject* constructor = VarTo<RecyclableObject>(aClass);
-        if (VarIs<JavascriptFunction>(constructor))
+        for (;;)
         {
-            JavascriptFunction* func = VarTo<JavascriptFunction>(constructor);
-            if (func->IsBoundFunction())
+            // Fast path: non-bound, same-realm JavascriptFunction whose prototype chain up to
+            // %FunctionPrototype% consists solely of non-bound, same-realm JavascriptFunctions with
+            // no own [Symbol.hasInstance] property. Because Function.prototype[Symbol.hasInstance]
+            // is non-writable and non-configurable, @@hasInstance is guaranteed to resolve to the
+            // built-in OrdinaryHasInstance dispatch, allowing direct HasInstance with inlineCache.
+            if (VarIs<JavascriptFunction>(constructor))
             {
-                BoundFunction* boundFunc = (BoundFunction*)func;
-                constructor = boundFunc->GetTargetFunction();
+                JavascriptFunction* func = UnsafeVarTo<JavascriptFunction>(constructor);
+                if (!func->IsBoundFunction() &&
+                    func->GetScriptContext() == scriptContext &&
+                    !func->HasOwnPropertyNoHostObject(PropertyIds::_symbolHasInstance))
+                {
+                    DynamicObject* functionPrototype = scriptContext->GetLibrary()->GetFunctionPrototype();
+                    RecyclableObject* proto = func->GetPrototype();
+                    bool usesBuiltinHasInstance = false;
+                    while (true)
+                    {
+                        if (proto == functionPrototype)
+                        {
+                            usesBuiltinHasInstance = true;
+                            break;
+                        }
+                        if (!VarIs<JavascriptFunction>(proto))
+                        {
+                            break;
+                        }
+                        JavascriptFunction* protoFunc = UnsafeVarTo<JavascriptFunction>(proto);
+                        if (protoFunc->IsBoundFunction() ||
+                            protoFunc->GetScriptContext() != scriptContext ||
+                            protoFunc->HasOwnPropertyNoHostObject(PropertyIds::_symbolHasInstance))
+                        {
+                            break;
+                        }
+                        proto = protoFunc->GetPrototype();
+                    }
+
+                    if (usesBuiltinHasInstance)
+                    {
+                        return JavascriptBoolean::ToVar(func->HasInstance(instance, scriptContext, inlineCache), scriptContext);
+                    }
+                }
             }
-        }
 
-        Var instOfHandler = JavascriptOperators::GetPropertyNoCache(constructor,
-            PropertyIds::_symbolHasInstance, scriptContext);
-        if (JavascriptOperators::IsUndefinedObject(instOfHandler))
-        {
-            return JavascriptBoolean::ToVar(constructor->HasInstance(instance, scriptContext, inlineCache), scriptContext);
-        }
-        else
-        {
-            if (!JavascriptConversion::IsCallable(instOfHandler))
+            // ES2025 13.10.2 step 2: GetMethod(constructor, @@hasInstance) before unwrapping BoundFunction.
+            Var instOfHandler = JavascriptOperators::GetPropertyNoCache(constructor,
+                PropertyIds::_symbolHasInstance, scriptContext);
+            if (JavascriptOperators::IsUndefinedOrNull(instOfHandler))
             {
-                JavascriptError::ThrowTypeError(scriptContext, JSERR_Property_NeedFunction, _u("Symbol[Symbol.hasInstance]"));
+                if (!JavascriptConversion::IsCallable(constructor))
+                {
+                    JavascriptError::ThrowTypeError(scriptContext, JSERR_Operand_Invalid_NeedFunction, _u("instanceof"));
+                }
+                if (VarIs<BoundFunction>(constructor))
+                {
+                    RecyclableObject* target = UnsafeVarTo<BoundFunction>(constructor)->GetDirectTargetFunction();
+                    constructor = VarTo<RecyclableObject>(CrossSite::MarshalVar(scriptContext, target));
+                    inlineCache = nullptr;
+                    continue;
+                }
+                if (VarIs<JavascriptProxy>(constructor) && !JavascriptOperators::IsObject(instance))
+                {
+                    return scriptContext->GetLibrary()->GetFalse();
+                }
+                // Do not populate inlineCache on the slow path (e.g. null/undefined override or
+                // non-function prototype chain that could mutate without invalidating func's cache).
+                return JavascriptBoolean::ToVar(constructor->HasInstance(instance, scriptContext, nullptr), scriptContext);
             }
-
-            ThreadContext * threadContext = scriptContext->GetThreadContext();
-            RecyclableObject *instFunc = VarTo<RecyclableObject>(instOfHandler);
-            Var result = threadContext->ExecuteImplicitCall(instFunc, ImplicitCall_Accessor, [=]()->Js::Var
+            else
             {
-                return CALL_FUNCTION(scriptContext->GetThreadContext(), instFunc, CallInfo(CallFlags_Value, 2), constructor, instance);
-            });
+                if (!JavascriptConversion::IsCallable(instOfHandler))
+                {
+                    JavascriptError::ThrowTypeError(scriptContext, JSERR_Property_NeedFunction, _u("Symbol[Symbol.hasInstance]"));
+                }
 
-            return  JavascriptBoolean::ToVar(JavascriptConversion::ToBoolean(result, scriptContext) ? TRUE : FALSE, scriptContext);
+                ThreadContext * threadContext = scriptContext->GetThreadContext();
+                RecyclableObject *instFunc = VarTo<RecyclableObject>(instOfHandler);
+                Var result = threadContext->ExecuteImplicitCall(instFunc, ImplicitCall_Accessor, [=]()->Js::Var
+                {
+                    return CALL_FUNCTION(scriptContext->GetThreadContext(), instFunc, CallInfo(CallFlags_Value, 2), constructor, instance);
+                });
+
+                return JavascriptBoolean::ToVar(JavascriptConversion::ToBoolean(result, scriptContext) ? TRUE : FALSE, scriptContext);
+            }
         }
         JIT_HELPER_END(ScrObj_OP_IsInst);
     }
