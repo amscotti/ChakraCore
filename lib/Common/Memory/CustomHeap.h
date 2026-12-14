@@ -4,6 +4,7 @@
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #pragma once
+#include <atomic>
 
 #if ENABLE_NATIVE_CODEGEN || DYNAMIC_INTERPRETER_THUNK
 namespace Memory
@@ -193,7 +194,37 @@ public:
     bool IsInNonPreReservedPageAllocator(_In_ void *address)
     {
         Assert(this->cs.IsLocked());
-        return this->pageAllocator.IsAddressFromAllocator(address);
+        if (!MayContainNonPreReservedAddress(address))
+        {
+            return false;
+        }
+        const uintptr_t addr = reinterpret_cast<uintptr_t>(address);
+        const uintptr_t pageMask = static_cast<uintptr_t>(AutoSystemInfo::PageSize) - 1;
+        const uintptr_t pageBase = addr & ~pageMask;
+        if (pageBase != 0 && pageBase == this->lastNonPreReservedPageBase)
+        {
+            return true;
+        }
+        if (this->pageAllocator.IsAddressFromAllocator(address))
+        {
+            this->lastNonPreReservedPageBase = pageBase;
+            return true;
+        }
+        return false;
+    }
+
+    bool MayContainNonPreReservedAddress(_In_ const void *address) const
+    {
+        const uintptr_t addr = reinterpret_cast<uintptr_t>(address);
+        // Load maxAddr (acquire) before minAddr so an empty or first-allocation
+        // state sees minAddr already published before maxAddr becomes non-zero.
+        const uintptr_t maxAddr = this->nonPreReservedMaxAddr.load(std::memory_order_acquire);
+        if (addr >= maxAddr)
+        {
+            return false;
+        }
+        const uintptr_t minAddr = this->nonPreReservedMinAddr.load(std::memory_order_acquire);
+        return addr >= minAddr;
     }
 
     char * Alloc(size_t * pages, void ** segment, bool canAllocInPreReservedHeapPageSegment, bool isAnyJittedCode, bool * isAllJITCodeInPreReservedRegion)
@@ -212,6 +243,10 @@ public:
                 *isAllJITCodeInPreReservedRegion = false;
             }
             address = this->pageAllocator.Alloc(pages, (SegmentBase<TAlloc>**)segment);
+            if (address != nullptr)
+            {
+                RecordNonPreReservedRange(address, *pages);
+            }
         }
         return address;
     }
@@ -240,6 +275,10 @@ public:
                 *isAllJITCodeInPreReservedRegion = false;
             }
             address = this->pageAllocator.AllocPages(pages, (PageSegmentBase<TAlloc>**)pageSegment);
+            if (address != nullptr)
+            {
+                RecordNonPreReservedRange(address, pages);
+            }
         }
         else
         {
@@ -259,6 +298,7 @@ public:
         }
         else
         {
+            this->lastNonPreReservedPageBase = 0;
             this->GetPageAllocator(segment)->ReleasePages(pageAddress, pageCount, segment);
         }
     }
@@ -288,6 +328,7 @@ public:
         }
         else
         {
+            this->lastNonPreReservedPageBase = 0;
             this->GetPageAllocator(segment)->TrackDecommittedPages(address, pageCount, segment);
         }
     }
@@ -357,6 +398,7 @@ public:
         }
         else
         {
+            this->lastNonPreReservedPageBase = 0;
             this->GetPageAllocator(segment)->Release(address, pageCount, segment);
         }
     }
@@ -371,6 +413,7 @@ public:
         }
         else
         {
+            this->lastNonPreReservedPageBase = 0;
             this->GetPageAllocator(segment)->ReleaseDecommitted(address, pageCount, segment);
         }
     }
@@ -400,9 +443,33 @@ private:
         return (HeapPageAllocator<TPreReservedAlloc> *)(segment->GetAllocator());
     }
 
+    void RecordNonPreReservedRange(_In_ void *address, size_t pageCount)
+    {
+        Assert(this->cs.IsLocked());
+        if (pageCount == 0)
+        {
+            return;
+        }
+        const uintptr_t start = reinterpret_cast<uintptr_t>(address);
+        const size_t byteSize = pageCount * static_cast<size_t>(AutoSystemInfo::PageSize);
+        const uintptr_t end = start + byteSize;
+        Assert(end > start);
+        if (start < this->nonPreReservedMinAddr.load(std::memory_order_relaxed))
+        {
+            this->nonPreReservedMinAddr.store(start, std::memory_order_release);
+        }
+        if (end > this->nonPreReservedMaxAddr.load(std::memory_order_relaxed))
+        {
+            this->nonPreReservedMaxAddr.store(end, std::memory_order_release);
+        }
+    }
+
     HeapPageAllocator<TAlloc>               pageAllocator;
     HeapPageAllocator<TPreReservedAlloc>  preReservedHeapAllocator;
     HANDLE processHandle;
+    std::atomic<uintptr_t> nonPreReservedMinAddr{ ~static_cast<uintptr_t>(0) };
+    std::atomic<uintptr_t> nonPreReservedMaxAddr{ 0 };
+    uintptr_t lastNonPreReservedPageBase{ 0 };
 
     // Track the number of time a segment's secondary allocate change from full to available to allocate.
     // So that we know whether CustomHeap to know when to update their "full page"

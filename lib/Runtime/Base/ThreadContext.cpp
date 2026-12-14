@@ -4336,6 +4336,10 @@ bool ThreadContext::IsNativeAddressHelper(void * pCodeAddr, Js::ScriptContext* c
 
 BOOL ThreadContext::IsNativeAddress(void * pCodeAddr, Js::ScriptContext* currentScriptContext)
 {
+    if (pCodeAddr == nullptr)
+    {
+        return FALSE;
+    }
 #if ENABLE_OOP_NATIVE_CODEGEN
     if (JITManager::GetJITManager()->IsOOPJITEnabled())
     {
@@ -4373,6 +4377,10 @@ BOOL ThreadContext::IsNativeAddress(void * pCodeAddr, Js::ScriptContext* current
 
         if (!this->IsAllJITCodeInPreReservedRegion())
         {
+            if (!this->codePageAllocators.MayContainNonPreReservedAddress(pCodeAddr))
+            {
+                return FALSE;
+            }
 #if DBG
             AutoCriticalSection autoLock(&this->codePageAllocators.cs);
 #endif

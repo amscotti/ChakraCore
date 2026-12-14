@@ -659,7 +659,7 @@ namespace Js
         // TODO : Revisit when we start inlining functions with try-catch/try-finally
         while (this->Walk(true))
         {
-            if (JavascriptFunction::IsNativeAddress(this->scriptContext, this->currentFrame.GetInstructionPointer()))
+            if (this->isNativeFrame || this->IsNativeAddressCached(this->currentFrame.GetInstructionPointer()))
             {
                 if (HasInlinedFramesOnStack())
                 {
@@ -700,6 +700,8 @@ namespace Js
         this->interpreterFrame = NULL;
         this->isJavascriptFrame = false;
         this->isNativeLibraryFrame = false;
+        this->isNativeFrame = false;
+        this->isNativeFrame = false;
 
         if (entryExitRecord->frameIdOfScriptExitFunction != NULL)
         {
@@ -751,6 +753,7 @@ namespace Js
                     // in order to skip the loop body frame.
                     this->SetCachedInternalFrameInfo(InternalFrameType_LoopBody, this->GetCurrentFunctionFromPhysicalFrame(), true /*hasInlinedFramesOnStack*/, previousInterpreterFrameIsFromBailout);
                     isJavascriptFrame = false;
+                    isNativeFrame = false;
                 }
             }
 
@@ -765,6 +768,7 @@ namespace Js
         else if (!this->currentFrame.Next())
         {
             this->isJavascriptFrame = false;
+            this->isNativeFrame = false;
             return false;
         }
 
@@ -781,6 +785,7 @@ namespace Js
             if (this->entryExitRecord == NULL)
             {
                 this->isJavascriptFrame = false;
+                this->isNativeFrame = false;
                 return false;
             }
 
@@ -793,6 +798,7 @@ namespace Js
                 }
 #endif
                 this->isJavascriptFrame = false;
+                this->isNativeFrame = false;
                 return false;
             }
 
@@ -925,7 +931,11 @@ namespace Js
         Assert(this->IsJavascriptFrame());
         Assert(this->interpreterFrame != nullptr ||
                (this->prevNativeLibraryEntry && AlignAndCheckAddressOfReturnAddressMatch(this->currentFrame.GetAddressOfReturnAddress(), this->prevNativeLibraryEntry->addr)) ||
-               JavascriptFunction::IsNativeAddress(this->scriptContext, (void*)this->currentFrame.GetInstructionPointer()));
+               this->isNativeFrame
+#if ENABLE_NATIVE_CODEGEN
+               || this->IsNativeAddressCached(this->currentFrame.GetInstructionPointer())
+#endif
+               );
 
         bool isNativeAddr = (this->interpreterFrame == nullptr) &&
                             (!this->prevNativeLibraryEntry || !AlignAndCheckAddressOfReturnAddressMatch(this->currentFrame.GetAddressOfReturnAddress(), this->prevNativeLibraryEntry->addr));
@@ -934,9 +944,31 @@ namespace Js
         return argv;
     }
 
+#if ENABLE_NATIVE_CODEGEN
+    bool JavascriptStackWalker::IsNativeAddressCached(void *codeAddr) const
+    {
+        if (codeAddr == nullptr)
+        {
+            return false;
+        }
+        const uintptr_t addr = reinterpret_cast<uintptr_t>(codeAddr);
+        const size_t idx = ((addr >> 2) ^ (addr >> 12)) & (NativeAddrCacheSize - 1);
+        NativeAddrCacheEntry& entry = this->nativeAddrCache[idx];
+        if (entry.codeAddr == codeAddr)
+        {
+            return entry.isNative;
+        }
+        const bool isNative = !!JavascriptFunction::IsNativeAddress(this->scriptContext, codeAddr);
+        entry.codeAddr = codeAddr;
+        entry.isNative = isNative;
+        return isNative;
+    }
+#endif
+
     bool JavascriptStackWalker::CheckJavascriptFrame(bool includeInlineFrames)
     {
         this->isNativeLibraryFrame = false; // Clear previous result
+        this->isNativeFrame = false;
 
         void * codeAddr = this->currentFrame.GetInstructionPointer();
         if (this->tempInterpreterFrame && codeAddr == this->tempInterpreterFrame->GetReturnAddress())
@@ -1002,9 +1034,10 @@ namespace Js
         }
 
 #if ENABLE_NATIVE_CODEGEN
-        BOOL isNativeAddr = JavascriptFunction::IsNativeAddress(this->scriptContext, codeAddr);
+        BOOL isNativeAddr = this->IsNativeAddressCached(codeAddr);
         if (isNativeAddr)
         {
+            this->isNativeFrame = true;
             this->shouldDetectPartiallyInitializedInterpreterFrame = false;
             void ** argv = this->currentFrame.GetArgv(true /*isCurrentContextNative*/, false /*shouldCheckForNativeAddr*/);
             if (argv == nullptr)

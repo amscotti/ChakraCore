@@ -206,7 +206,11 @@ namespace Js
         bool IsBailedOutFromFunction() const
         {
             Assert(this->IsJavascriptFrame() && this->interpreterFrame);
-            return !!JavascriptFunction::IsNativeAddress(this->scriptContext, this->currentFrame.GetInstructionPointer());
+#if ENABLE_NATIVE_CODEGEN
+            return this->IsNativeAddressCached(this->currentFrame.GetInstructionPointer());
+#else
+            return false;
+#endif
         }
 
         Var GetPermanentArguments() const;
@@ -334,6 +338,7 @@ namespace Js
         bool                    hasInlinedFramesOnStack     : 1;
         bool                    isJavascriptFrame           : 1;
         bool                    isNativeLibraryFrame        : 1;
+        bool                    isNativeFrame               : 1;
         bool                    isInitialFrame              : 1; // If we need to walk the initial frame
         bool                    shouldDetectPartiallyInitializedInterpreterFrame : 1;
         bool                    previousInterpreterFrameIsFromBailout : 1;
@@ -359,6 +364,18 @@ namespace Js
 
         Js::JavascriptFunction * UpdateFrame(bool includeInlineFrames);
         bool CheckJavascriptFrame(bool includeInlineFrames);
+
+#if ENABLE_NATIVE_CODEGEN
+        struct NativeAddrCacheEntry
+        {
+            void *codeAddr = nullptr;
+            bool isNative = false;
+        };
+        static constexpr size_t NativeAddrCacheSize = 16;
+        mutable NativeAddrCacheEntry nativeAddrCache[NativeAddrCacheSize];
+
+        bool IsNativeAddressCached(void *codeAddr) const;
+#endif
 
         JavascriptFunction *GetCurrentFunctionFromPhysicalFrame() const;
      };
