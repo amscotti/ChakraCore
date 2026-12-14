@@ -154,14 +154,22 @@ namespace WAsmJs
             return false;
         }
 #ifdef ENABLE_WASM
-        // W7 / W2.3a: the JIT single-return convention cannot carry N results
-        // (LowerRet/LowerAsmJsCallI still single-valued), so both multi-value
-        // callees AND callers that invoke a multi-value callee must never tier
-        // up (mirrors AsmJsUtils.cpp dispatch gate).
+        // W7 / W2.3a: ARM64 JIT supports multi-value callees and callers via
+        // IRBuilder-level retBuf capture; keep x64/arm guards and tail calls blocked.
         {
             Js::AsmJsFunctionInfo* info = body->GetAsmJsFunctionInfo();
             if (info != nullptr)
             {
+#if defined(_M_ARM64)
+                if (info->HasTailCall()
+#ifdef ENABLE_WASM_SIMD
+                    || info->HasJsV128Import()
+#endif
+                    )
+                {
+                    return false;
+                }
+#else
                 const Wasm::WasmSignature* wasmSig = info->GetWasmSignature();
                 if ((wasmSig != nullptr && wasmSig->IsMultiValue()) || info->CallsMultiValue() || info->HasTailCall()
 #ifdef ENABLE_WASM_SIMD
@@ -171,6 +179,7 @@ namespace WAsmJs
                 {
                     return false;
                 }
+#endif
             }
         }
 #endif

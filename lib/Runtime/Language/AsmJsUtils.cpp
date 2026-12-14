@@ -748,6 +748,169 @@ namespace Js
     // Copies the 16-aligned slot image below its CFI-tracked bridge frame, loads
     // x0-x7 (+ [sp] overflow), calls the entrypoint, and writes x0/d0 to outRet.
     extern "C" void AsmJsJitCall(void* entry, const void* layout, size_t layoutBytes, void* outRet);
+#ifdef ENABLE_WASM
+    extern "C" void WasmMultiCallInterpreterStub();
+
+    // Ownership & reentrancy record (doc/memory-management.md):
+    // - Allocation domain: `layout` is stack-local _alloca memory in this C++
+    //   frame (after PROBE_STACK_CALL covers argSize + retBufBytes + MinStackDefault);
+    //   `retBuf` belongs to the caller JIT frame (conservatively scanned stack).
+    // - Reentrancy: AsmJsInterpreterMulti may invoke reentrant JS imports / GC;
+    //   only stack slotImage values and retBuf are read/written.
+    extern "C" void WasmMultiCallInterpreterBridge(ScriptFunction* func, uint64* retBuf, const uint64* slotImage)
+    {
+        ScriptContext* scriptContext = func->GetScriptContext();
+        FunctionBody* body = func->GetFunctionBody();
+        if (body->IsWasmFunction())
+        {
+            if (func->GetEntryPointInfo()->jsMethod == (JavascriptMethod)&WasmLibrary::WasmLazyTrapCallback ||
+                body->GetByteCodeCount() == 0)
+            {
+                JavascriptMethod next = WasmLibrary::EnsureWasmEntrypoint(func);
+                if (next == (JavascriptMethod)&WasmLibrary::WasmLazyTrapCallback ||
+                    func->GetEntryPointInfo()->jsMethod == (JavascriptMethod)&WasmLibrary::WasmLazyTrapCallback)
+                {
+                    WasmLibrary::WasmLazyTrapCallback(func, CallInfo());
+                    return;
+                }
+            }
+        }
+
+        AsmJsFunctionInfo* info = body->GetAsmJsFunctionInfo();
+        const Wasm::WasmSignature* sig = info->GetWasmSignature();
+        AssertOrFailFast(sig != nullptr && sig->IsMultiValue());
+
+        const int argSize = GetStackSizeForAsmJsUnboxing(func);
+        const size_t retBufBytes = GetWasmMultiRetBufSize(sig);
+        size_t probeSize = static_cast<size_t>(argSize) + Js::Constants::MinStackDefault;
+        if (retBufBytes > SIZE_MAX - probeSize)
+        {
+            probeSize = SIZE_MAX;
+        }
+        else
+        {
+            probeSize += retBufBytes;
+        }
+        PROBE_STACK_CALL(scriptContext, func, probeSize);
+
+        void* buf = _alloca(argSize);
+        AsmJsCallStackLayout* layout = (AsmJsCallStackLayout*)buf;
+        layout->functionObject = func;
+        Assert(info->GetArgByteSize() == (int)info->GetArgCount() * MachPtr);
+        for (uint32 k = 0; k < info->GetArgCount(); ++k)
+        {
+            *(uint64*)((byte*)layout + sizeof(Js::JavascriptFunction*) + k * MachPtr) = slotImage[3 + k];
+        }
+        memset(retBuf, 0, retBufBytes);
+        InterpreterStackFrame::AsmJsInterpreterMulti(layout, retBuf);
+    }
+
+    // Ownership & reentrancy record (doc/memory-management.md):
+    // - Allocation domain: `collected` is a Recycler-managed Field(Var) array
+    //   (conservatively rooted on this C++ frame across iterator steps and
+    //   coercions); `unboxed` is stack-local _alloca after PROBE_STACK; `retBuf`
+    //   lives in the caller JIT frame's stack allocation.
+    // - Reentrancy: GetIterator, DoIteratorStepAndValue, and ToInt32/ToNumber/ToBigInt
+    //   run inside BEGIN_SAFE_REENTRANT_REGION; caller reloads heap buffer afterwards.
+    void WasmUnpackMultiRetHelper(uint64* retBuf, FunctionBody* callerBody, uint32 callSiteIdx)
+    {
+        Var retVal = (Var)(uintptr_t)retBuf[0];
+        ScriptContext* scriptContext = callerBody->GetScriptContext();
+        AsmJsFunctionInfo* callerAsmInfo = callerBody->GetAsmJsFunctionInfo();
+        const AsmJsFunctionInfo::WasmMultiRetCallSite& callSite = callerAsmInfo->GetMultiRetCallSite(callSiteIdx);
+        const Wasm::WasmSignature* sig = &callerAsmInfo->GetWebAssemblyModule()->GetSignatures()[callSite.signatureId];
+        AssertOrFailFast(sig != nullptr && sig->IsMultiValue());
+        AssertOrFailFast(sig->GetResultCount() == callSite.resultCount);
+
+        const uint32 resultCount = callSite.resultCount;
+        const size_t retBufSize = GetWasmMultiRetBufSize(sig);
+        size_t probeSize = Js::Constants::MinStackDefault;
+        if (retBufSize > SIZE_MAX - probeSize)
+        {
+            probeSize = SIZE_MAX;
+        }
+        else
+        {
+            probeSize += retBufSize;
+        }
+        PROBE_STACK(scriptContext, probeSize);
+        uint64* unboxed = (uint64*)_alloca(retBufSize);
+        memset(unboxed, 0, retBufSize);
+
+        Field(Var)* collected = RecyclerNewArrayZ(scriptContext->GetRecycler(), Field(Var), resultCount);
+        uint32 count = 0;
+
+        BEGIN_SAFE_REENTRANT_REGION(scriptContext->GetThreadContext())
+        {
+            RecyclableObject* iterator = JavascriptOperators::GetIterator(retVal, scriptContext);
+            JavascriptOperators::DoIteratorStepAndValue(iterator, scriptContext, [&](Var nextItem)
+            {
+                if (count >= resultCount)
+                {
+                    JavascriptError::ThrowTypeError(scriptContext, WASMERR_InvalidTypeConversion);
+                }
+                collected[count] = nextItem;
+                ++count;
+            });
+
+            if (count != resultCount)
+            {
+                JavascriptError::ThrowTypeError(scriptContext, WASMERR_InvalidTypeConversion);
+            }
+
+            for (uint32 k = 0; k < resultCount; ++k)
+            {
+                Var elem = collected[k];
+                uint64* slot = unboxed + (static_cast<size_t>(k) * 2);
+                const Wasm::WasmTypes::WasmType resType = sig->GetResult(k);
+                switch (resType)
+                {
+                case Wasm::WasmTypes::I32:
+                {
+                    int32 v = JavascriptMath::ToInt32(elem, scriptContext);
+                    slot[0] = (uint64)(int64)v;
+                    break;
+                }
+                case Wasm::WasmTypes::F32:
+                {
+                    float v = (float)JavascriptConversion::ToNumber(elem, scriptContext);
+                    uint32 bits32 = 0;
+                    __builtin_memcpy(&bits32, &v, sizeof(float));
+                    slot[0] = (uint64)bits32;
+                    break;
+                }
+                case Wasm::WasmTypes::F64:
+                {
+                    double v = JavascriptConversion::ToNumber(elem, scriptContext);
+                    uint64 bits64 = 0;
+                    __builtin_memcpy(&bits64, &v, sizeof(double));
+                    slot[0] = bits64;
+                    break;
+                }
+                case Wasm::WasmTypes::I64:
+                {
+                    JavascriptBigInt* bigInt = JavascriptConversion::ToBigInt(elem, scriptContext);
+                    slot[0] = bigInt->ToUInt64Low();
+                    break;
+                }
+                case Wasm::WasmTypes::FuncRef:
+                case Wasm::WasmTypes::ExternRef:
+                {
+                    Var refVal = WebAssembly::ToWebAssemblyRefValue(elem, resType, scriptContext);
+                    slot[0] = (uint64)(uintptr_t)refVal;
+                    break;
+                }
+                default:
+                    JavascriptError::ThrowTypeErrorVar(scriptContext, WASMERR_InvalidTypeConversion, _u("Javascript Variable"), Wasm::WasmTypes::GetTypeName(resType));
+                    break;
+                }
+            }
+        }
+        END_SAFE_REENTRANT_REGION
+
+        memcpy(retBuf, unboxed, retBufSize);
+    }
+#endif
 
     // doc/memory-management.md section 3 Stack-reserve & JIT entrypoint invariant:
     // - Domain / owner: per-call _alloca source slot image in InvokeAsmJsJitSlotImage
@@ -778,13 +941,7 @@ namespace Js
             return nullptr;
         }
 #ifdef ENABLE_WASM
-        // W7 / W2.3a: the JIT single-return convention cannot carry N results
-        // (LowerRet/LowerAsmJsCallI still single-valued), so both multi-value
-        // callees AND callers that invoke a multi-value callee stay on the
-        // interpreter path (preventing a JIT caller from entering
-        // AsmJsDelayDynamicInterpreterThunk and receiving a boxed JS Array).
-        const Wasm::WasmSignature* wasmSig = info->GetWasmSignature();
-        if ((wasmSig != nullptr && wasmSig->IsMultiValue()) || info->CallsMultiValue() || info->HasTailCall())
+        if (info->HasTailCall())
         {
             return nullptr;
         }
@@ -828,7 +985,31 @@ namespace Js
         return jsMethod;
     }
 
-    void InvokeAsmJsJitSlotImage(
+#ifdef ENABLE_WASM
+    JavascriptMethod WasmMultiCallGetEntryPoint(ScriptFunction* func)
+    {
+        JavascriptMethod jitEntry = ResolveAsmJsJitEntryPoint(func);
+        if (jitEntry != nullptr)
+        {
+            return jitEntry;
+        }
+        FunctionBody* body = func != nullptr ? func->GetFunctionBody() : nullptr;
+        if (body != nullptr && body->IsWasmFunction() &&
+            (body->GetByteCodeCount() == 0 ||
+             func->GetEntryPointInfo()->jsMethod == InterpreterStackFrame::AsmJsDelayDynamicInterpreterThunk))
+        {
+            WasmLibrary::EnsureWasmEntrypoint(func);
+            jitEntry = ResolveAsmJsJitEntryPoint(func);
+            if (jitEntry != nullptr)
+            {
+                return jitEntry;
+            }
+        }
+        return (JavascriptMethod)&WasmMultiCallInterpreterStub;
+    }
+#endif
+
+    static void InvokeAsmJsJitSlotImageCore(
         ScriptFunction* func,
         JavascriptMethod jsMethod,
         bool unboxExternalArgs,
@@ -836,7 +1017,8 @@ namespace Js
         CallInfo callInfo,
         const Var* internalArgv,
         uint internalArgBytes,
-        byte* outRet)
+        byte* outRet,
+        uint64* multiRetBuf)
     {
         AsmJsFunctionInfo* info = func->GetFunctionBody()->GetAsmJsFunctionInfo();
         uint slotImageBytes = info->GetArgByteSize() + (uint)(3 * MachPtr);
@@ -852,6 +1034,10 @@ namespace Js
         byte* base = (byte*)(((uintptr_t)raw + 15) & ~(uintptr_t)15);
         memset(base, 0, slotImageBytes);
         *(ScriptFunction**)base = func;
+        if (multiRetBuf != nullptr)
+        {
+            *(uint64**)(base + MachPtr) = multiRetBuf;
+        }
         if (unboxExternalArgs)
         {
             // UnboxAsmJsArguments skips one MachPtr slot (argDst + MachPtr);
@@ -864,6 +1050,28 @@ namespace Js
             memcpy(base + 3 * MachPtr, (const byte*)internalArgv + MachPtr, internalArgBytes);
         }
         AsmJsJitCall((void*)jsMethod, (void*)base, (size_t)slotImageBytes, outRet);
+    }
+
+    void InvokeAsmJsJitSlotImage(
+        ScriptFunction* func,
+        JavascriptMethod jsMethod,
+        bool unboxExternalArgs,
+        Var* origArgs,
+        CallInfo callInfo,
+        const Var* internalArgv,
+        uint internalArgBytes,
+        byte* outRet)
+    {
+        InvokeAsmJsJitSlotImageCore(
+            func,
+            jsMethod,
+            unboxExternalArgs,
+            origArgs,
+            callInfo,
+            internalArgv,
+            internalArgBytes,
+            outRet,
+            nullptr);
     }
 
     // ARM64 external (JS -> wasm/asm.js) entry, W3 interpreter-only
@@ -927,6 +1135,45 @@ namespace Js
             JavascriptMethod jsMethod = ResolveAsmJsJitEntryPoint(func);
             if (jsMethod != nullptr)
             {
+#ifdef ENABLE_WASM
+                const Wasm::WasmSignature* wasmSig = info->GetWasmSignature();
+                if (wasmSig != nullptr && wasmSig->IsMultiValue())
+                {
+#ifdef ENABLE_WASM_SIMD
+                    for (uint32 k = 0; k < wasmSig->GetResultCount(); ++k)
+                    {
+                        if (wasmSig->GetResult(k) == Wasm::WasmTypes::V128)
+                        {
+                            JavascriptError::ThrowTypeError(scriptContext, WASMERR_InvalidTypeConversion);
+                        }
+                    }
+#endif
+                    const size_t retBufSize = GetWasmMultiRetBufSize(wasmSig);
+                    uint slotImageBytes = info->GetArgByteSize() + (uint)(3 * MachPtr);
+                    if (slotImageBytes < (uint)(8 * MachPtr))
+                    {
+                        slotImageBytes = (uint)(8 * MachPtr);
+                    }
+                    slotImageBytes = ::Math::Align<uint>(slotImageBytes, 16);
+                    size_t probeSize = (size_t)slotImageBytes * 2 + 64 + Js::Constants::MinStackDefault;
+                    probeSize = (retBufSize > SIZE_MAX - probeSize) ? SIZE_MAX : probeSize + retBufSize;
+                    PROBE_STACK_CALL(scriptContext, func, probeSize);
+                    uint64* multiRetBuf = (uint64*)_alloca(retBufSize);
+                    memset(multiRetBuf, 0, retBufSize);
+                    byte outRet[16];
+                    InvokeAsmJsJitSlotImageCore(
+                        func,
+                        jsMethod,
+                        true,
+                        args.Values + 1,
+                        callInfo,
+                        nullptr,
+                        0,
+                        outRet,
+                        multiRetBuf);
+                    return BoxWasmMultiResult(func, wasmSig, multiRetBuf);
+                }
+#endif
                 byte outRet[16];
                 InvokeAsmJsJitSlotImage(
                     func,
@@ -1000,6 +1247,9 @@ namespace Js
                 }
 #endif
                 const size_t retBufSize = GetWasmMultiRetBufSize(wasmSig);
+                size_t probeSize = static_cast<size_t>(argSize) + Js::Constants::MinStackDefault;
+                probeSize = (retBufSize > SIZE_MAX - probeSize) ? SIZE_MAX : probeSize + retBufSize;
+                PROBE_STACK_CALL(scriptContext, func, probeSize);
                 uint64* retBuf = (uint64*)_alloca(retBufSize);
                 memset(retBuf, 0, retBufSize);
                 InterpreterStackFrame::AsmJsInterpreterMulti(layout, retBuf);

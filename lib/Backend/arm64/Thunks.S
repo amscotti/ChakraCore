@@ -120,3 +120,21 @@ LOCAL_LABEL(AsmJsJitCallCopy):
     EPILOG_RESTORE_REG_PAIR_INDEXED  fp, lr, 32
     ret
 NESTED_END AsmJsJitCall, _TEXT
+
+;;============================================================================================================
+; WasmMultiCallInterpreterStub: bridge from JIT internal multi-value WASM call
+; (I_CallMulti -> AsmJsCallI) to C++ interpreter fallback when the callee is
+; still uncompiled, interpreted, SIMD-typed, or lazy-trapping.
+; Caller presents:
+;   x0 = ScriptFunction* func
+;   x1 = uint64* retBuf
+;   [sp + 0..] = homed Darwin slot image [func][retBuf][gap][wasm args...]
+; Calls WasmMultiCallInterpreterBridge(func, retBuf, slotImage).
+;;============================================================================================================
+NESTED_ENTRY WasmMultiCallInterpreterStub, _TEXT, NoHandler
+    mov     x2, sp              ; x2 = caller slot image pointer (&slot[0]) before frame push
+    PROLOG_SAVE_REG_PAIR_INDEXED  fp, lr, -16
+    bl      C_FUNC(WasmMultiCallInterpreterBridge)
+    EPILOG_RESTORE_REG_PAIR_INDEXED  fp, lr, 16
+    ret
+NESTED_END WasmMultiCallInterpreterStub, _TEXT

@@ -645,9 +645,12 @@ void NativeCodeGenerator::GenerateLoopBody(Js::FunctionBody * fn, Js::LoopHeader
     {
         Js::AsmJsFunctionInfo* asmInfo = fn->GetAsmJsFunctionInfo();
         if (asmInfo != nullptr &&
-            (asmInfo->CallsMultiValue() ||
-             asmInfo->HasTailCall() ||
-             (asmInfo->GetWasmSignature() != nullptr && asmInfo->GetWasmSignature()->IsMultiValue())))
+            (asmInfo->HasTailCall()
+#if !defined(_M_ARM64)
+             || asmInfo->CallsMultiValue() ||
+             (asmInfo->GetWasmSignature() != nullptr && asmInfo->GetWasmSignature()->IsMultiValue())
+#endif
+             ))
         {
             loopHeader->isUnjittable = true;
             return;

@@ -8,6 +8,14 @@
 #include "Arm64StackLayout.h"
 #include "Language/JavascriptFunctionArgIndex.h"
 
+#if defined(ENABLE_WASM)
+namespace Js
+{
+    JavascriptMethod WasmMultiCallGetEntryPoint(ScriptFunction * func);
+    void WasmUnpackMultiRetHelper(uint64 * retBuf, FunctionBody * callerBody, uint32 callSiteIdx);
+}
+#endif
+
 const Js::OpCode LowererMD::MDUncondBranchOpcode = Js::OpCode::B;
 const Js::OpCode LowererMD::MDMultiBranchOpcode = Js::OpCode::BR;
 const Js::OpCode LowererMD::MDTestOpcode = Js::OpCode::TST;
@@ -709,12 +717,12 @@ LowererMD::LowerCallI(IR::Instr * callInstr, ushort callFlags, bool isHelper, IR
 // like x64. External (wasm -> JS import) calls load the Type entrypoint and
 // pass Var args (boxing already done by IRBuilder ToVar conversions).
 IR::Instr *
-LowererMD::GeneratePreCallAsmJs(IR::Instr * callInstr, IR::Opnd * functionObjOpnd, IR::Instr * insertBeforeInstrForCFGCheck, IR::RegOpnd ** entryPointOpndOut)
+LowererMD::GeneratePreCallAsmJs(IR::Instr * callInstr, IR::Opnd * functionObjOpnd, IR::Instr * insertBeforeInstrForCFGCheck, IR::RegOpnd ** entryPointOpndOut, bool isMultiValueCall)
 {
 #if !defined(ENABLE_WASM)
     // Asm.js entrypoint resolution (JnHelper AsmJsGetEntryPoint) only
     // exists in wasm builds; unreachable otherwise.
-    (void)callInstr; (void)functionObjOpnd; (void)insertBeforeInstrForCFGCheck; (void)entryPointOpndOut;
+    (void)callInstr; (void)functionObjOpnd; (void)insertBeforeInstrForCFGCheck; (void)entryPointOpndOut; (void)isMultiValueCall;
     Assert(UNREACHED);
     return nullptr;
 #else
@@ -734,14 +742,29 @@ LowererMD::GeneratePreCallAsmJs(IR::Instr * callInstr, IR::Opnd * functionObjOpn
     IR::Instr * helperCall = IR::Instr::New(Js::OpCode::Call, entryPointOpnd, m_func);
     insertBeforeInstrForCFGCheck->InsertBefore(helperCall);
     LoadHelperArgument(helperCall, functionObjOpnd);
-    IR::Instr * call = ChangeToHelperCall(helperCall, IR::HelperOp_GetAsmJsEntryPoint);
-    // (ChangeToHelperCall's LowerCall forces entryPointOpnd's result into x0.)
+    IR::Instr * stackInsertAnchor = helperCall;
+    if (isMultiValueCall)
+    {
+        IR::AddrOpnd * targetAddr = IR::AddrOpnd::New((void *)&Js::WasmMultiCallGetEntryPoint, IR::AddrOpndKindDynamicMisc, m_func);
+        IR::RegOpnd * targetOpnd = IR::RegOpnd::New(nullptr, RegLR, TyMachPtr, m_func);
+        IR::Instr * movInstr = IR::Instr::New(Js::OpCode::LDIMM, targetOpnd, targetAddr, m_func);
+        targetOpnd->m_isCallArg = true;
+        helperCall->InsertBefore(movInstr);
+        helperCall->SetSrc1(targetOpnd);
+        this->LowerCall(helperCall, 0);
+        stackInsertAnchor = movInstr;
+    }
+    else
+    {
+        ChangeToHelperCall(helperCall, IR::HelperOp_GetAsmJsEntryPoint);
+    }
+    // (LowerCall forces entryPointOpnd's result into x0.)
     // The park/restore moves are emitted by the caller AFTER LowerCallArgs:
     // arg materialization may need scratch regs, and a restore emitted here
     // would be a dead def (no IR consumer reads x0) that the allocator may
     // clobber before the branch.
     *entryPointOpndOut = entryPointOpnd;
-    return helperCall;
+    return stackInsertAnchor;
 #endif
 }
 
@@ -749,14 +772,41 @@ IR::Instr *
 LowererMD::LowerAsmJsCallI(IR::Instr * callInstr)
 {
     IR::Opnd * functionObjOpnd = callInstr->UnlinkSrc1();
+#if defined(ENABLE_WASM)
+    bool isMultiValueCall = false;
+    IR::Opnd * multiRetBufOpnd = nullptr;
+    if (callInstr->GetSrc2() && callInstr->GetSrc2()->IsSymOpnd())
+    {
+        StackSym * headArgSym = callInstr->GetSrc2()->AsSymOpnd()->m_sym->AsStackSym();
+        if (headArgSym->IsArgSlotSym() && headArgSym->GetArgSlotNum() == UINT16_MAX)
+        {
+            isMultiValueCall = true;
+        }
+    }
+#else
+    const bool isMultiValueCall = false;
+#endif
     IR::RegOpnd * entryPointOpnd = nullptr;
-    IR::Instr * stackParamInsert = GeneratePreCallAsmJs(callInstr, functionObjOpnd, nullptr, &entryPointOpnd);
+    IR::Instr * stackParamInsert = GeneratePreCallAsmJs(callInstr, functionObjOpnd, nullptr, &entryPointOpnd, isMultiValueCall);
     // W4 slice 1: wasm params occupy arg slots 3+k in the callee (the codegen
-    // param layout: slot 0 = function, 1,2 = callinfo/env, 3+k = wasm args;
+    // param layout: slot 0 = function, 1 = multi-value retBuf / gap, 2 = gap, 3+k = wasm args;
     // see IRBuilderAsmJs ParamSlotSym(k+1) + formal-param offset). The other
-    // helpers/agreement with the external bridge (which presents [func][gap]
+    // helpers/agreement with the external bridge (which presents [func][retBuf/gap]
     // [gap][args] in the slot image) agree on slots 3+k, so extraParams = 2.
-    int32 argCount = this->LowerCallArgs(callInstr, stackParamInsert, Js::CallFlags_Value, 2);
+    int32 argCount = this->LowerCallArgs(callInstr, stackParamInsert, Js::CallFlags_Value, 2, nullptr
+#if defined(ENABLE_WASM)
+        , isMultiValueCall ? &multiRetBufOpnd : nullptr
+#endif
+    );
+#if defined(ENABLE_WASM)
+    if (isMultiValueCall)
+    {
+        Assert(multiRetBufOpnd != nullptr);
+        IR::RegOpnd * x1Opnd = IR::RegOpnd::New(nullptr, RegR1, TyMachPtr, m_func);
+        x1Opnd->m_isCallArg = true;
+        Lowerer::InsertMove(x1Opnd, multiRetBufOpnd, callInstr);
+    }
+#endif
     // The internal call must present the callee function object in x0
     // (slot 0): the callee reads [fp+0x10] as its function object for its own
     // module lookups, and a JIT->JIT caller must establish it (the blr
@@ -772,6 +822,36 @@ LowererMD::LowerAsmJsCallI(IR::Instr * callInstr)
     callInstr->SetSrc1(x16Opnd);
     IR::Instr * ret = this->LowerCall(callInstr, (Js::ArgSlot)argCount);
     return ret;
+}
+
+IR::Instr *
+LowererMD::LowerWasmUnpackMultiRet(IR::Instr * instr, uint32 callSiteIdx)
+{
+#if defined(ENABLE_WASM)
+    IR::Instr * instrPrev = instr->m_prev;
+    IR::Opnd * retBufOpnd = instr->UnlinkSrc1();
+    instr->FreeSrc2();
+
+    // Reverse C++ arg order: (retBuf, callerBody, callSiteIdx)
+    this->LoadHelperArgument(instr, IR::IntConstOpnd::New((int32)callSiteIdx, TyUint32, m_func));
+    this->LoadHelperArgument(instr, this->m_lowerer->LoadFunctionBodyOpnd(instr));
+    this->LoadHelperArgument(instr, retBufOpnd);
+
+    IR::AddrOpnd * targetAddr = IR::AddrOpnd::New((void *)&Js::WasmUnpackMultiRetHelper, IR::AddrOpndKindDynamicMisc, m_func);
+    IR::RegOpnd * targetOpnd = IR::RegOpnd::New(nullptr, RegLR, TyMachPtr, m_func);
+    IR::Instr * movInstr = IR::Instr::New(Js::OpCode::LDIMM, targetOpnd, targetAddr, m_func);
+    targetOpnd->m_isCallArg = true;
+    instr->InsertBefore(movInstr);
+    instr->SetSrc1(targetOpnd);
+    instr->m_opcode = Js::OpCode::Call;
+    this->LowerCall(instr, 0);
+    return instrPrev;
+#else
+    Unused(instr);
+    Unused(callSiteIdx);
+    Assert(UNREACHED);
+    return instr;
+#endif
 }
 
 IR::Instr *
@@ -1038,7 +1118,7 @@ LowererMD::LowerAsmJsStElemHelper(IR::Instr * instr)
 }
 
 int32
-LowererMD::LowerCallArgs(IR::Instr *callInstr, IR::Instr *stackParamInsert, ushort callFlags, Js::ArgSlot extraParams, IR::IntConstOpnd **callInfoOpndRef)
+LowererMD::LowerCallArgs(IR::Instr *callInstr, IR::Instr *stackParamInsert, ushort callFlags, Js::ArgSlot extraParams, IR::IntConstOpnd **callInfoOpndRef, IR::Opnd ** multiRetBufOut)
 {
     AssertMsg(this->helperCallArgsCount == 0, "We don't support nested helper calls yet");
 
@@ -1066,6 +1146,14 @@ LowererMD::LowerCallArgs(IR::Instr *callInstr, IR::Instr *stackParamInsert, usho
 
         // The arg slot nums are 1-based, so subtract 1. Then add 1 for the non-user args (callinfo).
         auto argSlotNum = argLinkSym->GetArgSlotNum();
+        if (callInstr->m_opcode == Js::OpCode::AsmJsCallI && argSlotNum == UINT16_MAX)
+        {
+            Assert(multiRetBufOut != nullptr && *multiRetBufOut == nullptr);
+            *multiRetBufOut = argInstr->UnlinkSrc1();
+            src2Opnd = argInstr->UnlinkSrc2();
+            argInstr->Remove();
+            continue;
+        }
         if(argSlotNum + extraParams < argSlotNum)
         {
             Js::Throw::OutOfMemory();
@@ -5456,6 +5544,16 @@ LowererMD::LowerRet(IR::Instr * retInstr)
 #if defined(ENABLE_WASM)
     if (m_func->GetJITFunctionBody()->IsAsmJsMode() && !m_func->IsLoopBody())
     {
+        if (m_func->GetJITFunctionBody()->IsWasmFunction())
+        {
+            Js::FunctionBody * fnBody = reinterpret_cast<Js::FunctionBody *>(m_func->GetJITFunctionBody()->GetAddr());
+            Js::AsmJsFunctionInfo * wasmInfo = fnBody != nullptr ? fnBody->GetAsmJsFunctionInfo() : nullptr;
+            const Wasm::WasmSignature * wasmSig = wasmInfo != nullptr ? wasmInfo->GetWasmSignature() : nullptr;
+            if (wasmSig != nullptr && wasmSig->IsMultiValue())
+            {
+                return retInstr;
+            }
+        }
         Js::AsmJsRetType::Which asmType = m_func->GetJITFunctionBody()->GetAsmJsInfo()->GetRetType();
         if (asmType == Js::AsmJsRetType::Void)
         {

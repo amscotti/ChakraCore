@@ -3080,6 +3080,10 @@ void WasmBytecodeGenerator::YieldToBlock(BlockInfo* blockInfo, PolymorphicEmitIn
                 EmitInfo yieldInfo = polyYieldInfo.GetInfo(i);
                 if (yieldInfo.location != expr.location)
                 {
+                    if (yieldInfo.isBlockParam)
+                    {
+                        m_writer->EmptyAsm(Js::OpCodeAsmJs::Nop);
+                    }
                     m_writer->AsmReg2(GetReturnOp(expr.type), yieldInfo.location, expr.location);
                 }
             }

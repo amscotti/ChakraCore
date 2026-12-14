@@ -10,6 +10,192 @@
 #include "../../WasmReader/WasmParseTree.h"
 
 void
+IRBuilderAsmJs::InitWasmMultiValueState()
+{
+#if defined(ENABLE_WASM) && defined(_M_ARM64)
+    if (!m_func->GetJITFunctionBody()->IsWasmFunction())
+    {
+        return;
+    }
+    Js::FunctionBody * fnBody = reinterpret_cast<Js::FunctionBody *>(m_func->GetJITFunctionBody()->GetAddr());
+    Js::AsmJsFunctionInfo * wasmFuncInfo = fnBody != nullptr ? fnBody->GetAsmJsFunctionInfo() : nullptr;
+    if (wasmFuncInfo == nullptr)
+    {
+        return;
+    }
+    m_callsMultiValue = wasmFuncInfo->CallsMultiValue();
+    const Wasm::WasmSignature * wasmSig = wasmFuncInfo->GetWasmSignature();
+    if (wasmSig != nullptr && wasmSig->IsMultiValue())
+    {
+        m_isWasmMultiValue = true;
+        m_multiValueResultCount = wasmSig->GetResultCount();
+    }
+#endif
+}
+
+bool
+IRBuilderAsmJs::TryEmitWasmMultiValueReturnStore(
+    uint32 offset,
+    Js::RegSlot dstRegSlot,
+    IR::RegOpnd * srcOpnd,
+    WAsmJs::Types wasmType,
+    IRType storeIRType)
+{
+#if defined(ENABLE_WASM) && defined(_M_ARM64)
+    if (IsLoopBody() || !m_isWasmMultiValue || !RegIsTypedConst(dstRegSlot, wasmType))
+    {
+        return false;
+    }
+    AssertOrFailFast(m_multiRetBufSym != nullptr);
+    const uint32 resultIdx = GetTypedRegFromRegSlot(dstRegSlot, wasmType);
+    AssertOrFailFast(resultIdx < m_multiValueResultCount);
+
+    IR::RegOpnd * retBufOpnd = IR::RegOpnd::New(m_multiRetBufSym, TyMachPtr, m_func);
+    const int32 byteOffset = (int32)(resultIdx * 2 * sizeof(uint64));
+    IR::IndirOpnd * dstIndir = IR::IndirOpnd::New(retBufOpnd, byteOffset, storeIRType, m_func);
+    IR::Instr * storeInstr = IR::Instr::New(Js::OpCode::StArrViewElem, dstIndir, srcOpnd, m_func);
+    storeInstr->hasSideEffects = true;
+    AddInstr(storeInstr, offset);
+    return true;
+#else
+    Unused(offset);
+    Unused(dstRegSlot);
+    Unused(srcOpnd);
+    Unused(wasmType);
+    Unused(storeIRType);
+    return false;
+#endif
+}
+
+IR::RegOpnd *
+IRBuilderAsmJs::BuildWasmReturnOrYieldDstOpnd(Js::RegSlot dstRegSlot, IRType type)
+{
+    const bool isBlockParamYield = m_nextReturnIsBlockParamYield;
+    m_nextReturnIsBlockParamYield = false;
+    // Loop-carried params (loop (param ...)) are marked by Nop before YieldToBlock
+    // Return_*. Keep their existing mapped SymID across back-edges instead of
+    // SSA-renaming on GetTempUsed(dstRegSlot), while preserving normal SSA-renaming
+    // for block/if yields (e.g. unreachable else EnsureYield).
+    if (isBlockParamYield && RegIsTemp(dstRegSlot) && (!IsLoopBody() || !RegIsJitLoopYield(dstRegSlot)))
+    {
+        SymID symID = GetMappedTemp(dstRegSlot);
+        if (symID != 0)
+        {
+            if (IRType_IsSimd128(type))
+            {
+                StackSym * stackSym = m_func->m_symTable->FindStackSym(symID);
+                if (!stackSym || stackSym->GetType() != type)
+                {
+                    symID = m_func->m_symTable->NewID();
+                    SetMappedTemp(dstRegSlot, symID);
+                }
+            }
+            if (RegIsSimd128ReturnVar(symID))
+            {
+                type = TySimd128F4;
+            }
+            StackSym * symDst = StackSym::FindOrCreate(symID, dstRegSlot, m_func, type);
+            symDst->m_isSafeThis = false;
+            return IR::RegOpnd::New(symDst, type, m_func);
+        }
+    }
+    return BuildDstOpnd(dstRegSlot, type);
+}
+
+void
+IRBuilderAsmJs::GetWasmMultiValueTypeInfo(
+    Wasm::WasmTypes::WasmType wasmType,
+    Js::RegSlot typedReg,
+    _Out_ Js::RegSlot * outRegSlot,
+    _Out_ IRType * outIRType,
+    _Out_ ValueType * outValueType)
+{
+    switch (wasmType)
+    {
+    case Wasm::WasmTypes::I32:
+        *outRegSlot = GetRegSlotFromIntReg(typedReg);
+        *outIRType = TyInt32;
+        *outValueType = ValueType::GetInt(false);
+        break;
+    case Wasm::WasmTypes::I64:
+        *outRegSlot = GetRegSlotFromInt64Reg(typedReg);
+        *outIRType = TyInt64;
+        *outValueType = ValueType::GetInt(false);
+        break;
+    case Wasm::WasmTypes::F32:
+        *outRegSlot = GetRegSlotFromFloatReg(typedReg);
+        *outIRType = TyFloat32;
+        *outValueType = ValueType::Float;
+        break;
+    case Wasm::WasmTypes::F64:
+        *outRegSlot = GetRegSlotFromDoubleReg(typedReg);
+        *outIRType = TyFloat64;
+        *outValueType = ValueType::Float;
+        break;
+    case Wasm::WasmTypes::FuncRef:
+    case Wasm::WasmTypes::ExternRef:
+        *outRegSlot = GetRegSlotFromRefReg(typedReg);
+        *outIRType = TyVar;
+        *outValueType = ValueType::Uninitialized;
+        break;
+#ifdef ENABLE_WASM_SIMD
+    case Wasm::WasmTypes::V128:
+        *outRegSlot = GetRegSlotFromSimd128Reg(typedReg);
+        *outIRType = TySimd128F4;
+        *outValueType = ValueType::Simd;
+        break;
+#endif
+    default:
+        AssertOrFailFast(UNREACHED);
+        *outRegSlot = Js::Constants::NoRegister;
+        *outIRType = TyIllegal;
+        *outValueType = ValueType::Uninitialized;
+        break;
+    }
+}
+
+void
+IRBuilderAsmJs::EmitWasmMultiValueReadback(uint32 offset, uint32 callSiteIdx)
+{
+#if defined(ENABLE_WASM) && defined(_M_ARM64)
+    AssertOrFailFast(m_callsMultiValue && m_callerMultiRetBufSym != nullptr);
+    Js::FunctionBody * fnBody = reinterpret_cast<Js::FunctionBody *>(m_func->GetJITFunctionBody()->GetAddr());
+    Js::AsmJsFunctionInfo * wasmFuncInfo = fnBody->GetAsmJsFunctionInfo();
+    const Js::AsmJsFunctionInfo::WasmMultiRetCallSite & callSite = wasmFuncInfo->GetMultiRetCallSite(callSiteIdx);
+    const Wasm::WasmSignature * calleeSig = m_asmFuncInfo->GetWasmSignature(callSite.signatureId);
+    AssertOrFailFast(calleeSig != nullptr && calleeSig->IsMultiValue());
+    AssertOrFailFast(calleeSig->GetResultCount() == callSite.resultCount);
+
+    const Js::RegSlot * dstRegs = wasmFuncInfo->GetMultiRetDstRegs(callSite);
+    const size_t siteBytes = (size_t)callSite.resultCount * 2 * sizeof(uint64);
+    AssertOrFailFast(siteBytes <= (size_t)INT32_MAX);
+    if ((uint32)siteBytes > m_maxCallerMultiRetBufBytes)
+    {
+        m_maxCallerMultiRetBufBytes = (uint32)siteBytes;
+    }
+    for (uint32 k = 0; k < callSite.resultCount; ++k)
+    {
+        Js::RegSlot dstRegSlot = Js::Constants::NoRegister;
+        IRType irType = TyIllegal;
+        ValueType valueType = ValueType::Uninitialized;
+        GetWasmMultiValueTypeInfo(calleeSig->GetResult(k), dstRegs[k], &dstRegSlot, &irType, &valueType);
+
+        IR::RegOpnd * dstOpnd = BuildDstOpnd(dstRegSlot, irType);
+        dstOpnd->SetValueType(valueType);
+        IR::RegOpnd * retBufBase = IR::RegOpnd::New(m_callerMultiRetBufSym, TyMachPtr, m_func);
+        const int32 byteOffset = (int32)(k * 2 * sizeof(uint64));
+        IR::IndirOpnd * srcIndir = IR::IndirOpnd::New(retBufBase, byteOffset, irType, m_func);
+        IR::Instr * ldInstr = IR::Instr::New(Js::OpCode::LdIndir, dstOpnd, srcIndir, m_func);
+        AddInstr(ldInstr, offset);
+    }
+#else
+    Unused(offset);
+    Unused(callSiteIdx);
+    AssertOrFailFast(UNREACHED);
+#endif
+}
+
+void
 IRBuilderAsmJs::Build()
 {
     m_funcAlloc = m_func->m_alloc;
@@ -118,6 +304,7 @@ IRBuilderAsmJs::Build()
 
     LoadNativeCodeData();
 
+    InitWasmMultiValueState();
     BuildConstantLoads();
     if (!this->IsLoopBody() && m_func->GetJITFunctionBody()->HasImplicitArgIns())
     {
@@ -187,6 +374,11 @@ IRBuilderAsmJs::Build()
         IR::Instr *      retInstr = IR::Instr::New(Js::OpCode::Ret, m_func);
         retInstr->SetSrc1(retOpnd);
         this->AddInstr(retInstr, lastOffset + 1);
+    }
+
+    if (m_ldCallerMultiRetBufInstr != nullptr && m_maxCallerMultiRetBufBytes > 32)
+    {
+        m_ldCallerMultiRetBufInstr->ReplaceSrc2(IR::IntConstOpnd::New((int32)m_maxCallerMultiRetBufBytes, TyInt32, m_func));
     }
 
     // Now fix up the targets for all the branches we've introduced.
@@ -788,11 +980,13 @@ void IRBuilderAsmJs::CreateLoadConstInstrForType(
     T* typedTable = (T*)(table + byteOffset);
     AssertOrFailFast(byteOffset < UInt32Math::Mul<sizeof(Js::Var)>(m_func->GetJITFunctionBody()->GetConstCount()));
     AssertOrFailFast(AllocSizeMath::Add((size_t)typedTable, UInt32Math::Mul<sizeof(T)>(constCount)) <= (size_t)((Js::Var*)m_func->GetJITFunctionBody()->GetConstTable() + m_func->GetJITFunctionBody()->GetConstCount()));
-    // 1 for return register
-    ++regAllocated;
-    ++typedTable;
+    // Reserve leading slots for return registers (1 for single/void, N for multi-value wasm).
+    const uint32 reservedRetSlots = m_multiValueResultCount > 1 ? m_multiValueResultCount : 1;
+    AssertOrFailFast(constCount >= reservedRetSlots);
+    regAllocated += reservedRetSlots;
+    typedTable += reservedRetSlots;
 
-    for (uint32 i = 1; i < constCount; ++i)
+    for (uint32 i = reservedRetSlots; i < constCount; ++i)
     {
         uint32 reg = regAllocated++;
         T constVal = *typedTable++;
@@ -821,6 +1015,34 @@ IRBuilderAsmJs::BuildConstantLoads()
     {
         BuildHeapBufferReload(Js::Constants::NoByteCodeOffset, true);
     }
+#if defined(ENABLE_WASM) && defined(_M_ARM64)
+    if (!IsLoopBody() && m_isWasmMultiValue)
+    {
+        // Multi-value callee receives caller's uint64* retBuf in internal slot 1 (x1 / [fp + 24]).
+        m_multiRetBufSym = StackSym::New(TyMachPtr, m_func);
+        IR::RegOpnd * multiRetBufDst = IR::RegOpnd::New(m_multiRetBufSym, TyMachPtr, m_func);
+        IR::RegOpnd * envSrc = BuildSrcOpnd(AsmJsRegSlots::ModuleMemReg, TyVar);
+        IR::Instr * ldMultiRetBuf = IR::Instr::New(Js::OpCode::LdAsmJsEnv, multiRetBufDst, envSrc, m_func);
+        AddInstr(ldMultiRetBuf, Js::Constants::NoByteCodeOffset);
+    }
+    if (m_callsMultiValue)
+    {
+        // Caller stack-allocates a single 16B-strided multi-value return buffer sized
+        // to the largest call site (LowerLdAsmJsEnv handles src1 != nullptr && src2 != nullptr).
+        m_callerMultiRetBufSym = StackSym::New(TyMachPtr, m_func);
+        IR::RegOpnd * callerRetBufDst = IR::RegOpnd::New(m_callerMultiRetBufSym, TyMachPtr, m_func);
+        IR::RegOpnd * envSrc1 = BuildSrcOpnd(AsmJsRegSlots::ModuleMemReg, TyVar);
+        m_maxCallerMultiRetBufBytes = 32;
+        IR::Instr * ldCallerRetBuf = IR::Instr::New(
+            Js::OpCode::LdAsmJsEnv,
+            callerRetBufDst,
+            envSrc1,
+            IR::IntConstOpnd::New((int32)m_maxCallerMultiRetBufBytes, TyInt32, m_func),
+            m_func);
+        m_ldCallerMultiRetBufInstr = ldCallerRetBuf;
+        AddInstr(ldCallerRetBuf, Js::Constants::NoByteCodeOffset);
+    }
+#endif
     if (!constTable)
     {
         return;
@@ -937,10 +1159,13 @@ IRBuilderAsmJs::BuildConstantLoads()
             );
             break;
         case WAsmJs::REF:
-            // Return register slot (0) is reserved; Wasm emits Ld_RefNull rather than const table entries.
-            Assert(info.constCount == 1);
-            ++regAllocated;
+        {
+            // Return register slots are reserved; Wasm emits Ld_RefNull rather than const table entries.
+            const uint32 reservedRetSlots = m_multiValueResultCount > 1 ? m_multiValueResultCount : 1;
+            AssertOrFailFast(info.constCount == reservedRetSlots);
+            regAllocated += info.constCount;
             break;
+        }
         default:
             Assert(false);
             break;
@@ -1147,6 +1372,14 @@ IRBuilderAsmJs::BuildEmpty(Js::OpCodeAsmJs newOpcode, uint32 offset)
         break;
     case Js::OpCodeAsmJs::Ret:
         instr = IR::Instr::New(Js::OpCode::Ret, m_func);
+#if defined(ENABLE_WASM) && defined(_M_ARM64)
+        if (!IsLoopBody() && m_isWasmMultiValue)
+        {
+            // Multi-value results were written directly into retBuf before Ret.
+            AddInstr(instr, offset);
+            break;
+        }
+#endif
 
         switch (m_asmFuncInfo->GetRetType())
         {
@@ -1199,6 +1432,10 @@ IRBuilderAsmJs::BuildEmpty(Js::OpCodeAsmJs newOpcode, uint32 offset)
             instr->SetSrc1(regOpnd);
         }
         AddInstr(instr, offset);
+        break;
+
+    case Js::OpCodeAsmJs::Nop:
+        m_nextReturnIsBlockParamYield = true;
         break;
 
     case Js::OpCodeAsmJs::Label:
@@ -1817,92 +2054,96 @@ IRBuilderAsmJs::BuildAsmCall(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::ArgSl
     {
     case Js::OpCodeAsmJs::I_Call:
     case Js::OpCodeAsmJs::ProfiledI_Call:
+    case Js::OpCodeAsmJs::I_CallMulti:
         srcRegSlot = GetRegSlotFromPtrReg(function);
         srcOpnd = BuildSrcOpnd(srcRegSlot, TyMachReg);
 
-        switch ((Js::AsmJsRetType::Which)returnType)
+        if (newOpcode != Js::OpCodeAsmJs::I_CallMulti)
         {
-        case Js::AsmJsRetType::Which::Signed:
-            dstRegSlot = GetRegSlotFromIntReg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TyInt32);
-            dstOpnd->SetValueType(ValueType::GetInt(false));
-            break;
+            switch ((Js::AsmJsRetType::Which)returnType)
+            {
+            case Js::AsmJsRetType::Which::Signed:
+                dstRegSlot = GetRegSlotFromIntReg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TyInt32);
+                dstOpnd->SetValueType(ValueType::GetInt(false));
+                break;
 
-        case Js::AsmJsRetType::Which::Float:
-            dstRegSlot = GetRegSlotFromFloatReg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TyFloat32);
-            dstOpnd->SetValueType(ValueType::Float);
-            break;
+            case Js::AsmJsRetType::Which::Float:
+                dstRegSlot = GetRegSlotFromFloatReg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TyFloat32);
+                dstOpnd->SetValueType(ValueType::Float);
+                break;
 
-        case Js::AsmJsRetType::Which::Double:
-            dstRegSlot = GetRegSlotFromDoubleReg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TyFloat64);
-            dstOpnd->SetValueType(ValueType::Float);
-            break;
+            case Js::AsmJsRetType::Which::Double:
+                dstRegSlot = GetRegSlotFromDoubleReg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TyFloat64);
+                dstOpnd->SetValueType(ValueType::Float);
+                break;
 
-        case Js::AsmJsRetType::Which::Int64:
-            dstRegSlot = GetRegSlotFromInt64Reg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TyInt64);
-            dstOpnd->SetValueType(ValueType::GetInt(false));
-            break;
+            case Js::AsmJsRetType::Which::Int64:
+                dstRegSlot = GetRegSlotFromInt64Reg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TyInt64);
+                dstOpnd->SetValueType(ValueType::GetInt(false));
+                break;
 
-        case Js::AsmJsRetType::Which::WasmRef:
-            dstRegSlot = GetRegSlotFromRefReg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TyVar);
-            dstOpnd->SetValueType(ValueType::Uninitialized);
-            break;
+            case Js::AsmJsRetType::Which::WasmRef:
+                dstRegSlot = GetRegSlotFromRefReg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TyVar);
+                dstOpnd->SetValueType(ValueType::Uninitialized);
+                break;
 
-        case Js::AsmJsRetType::Which::Void:
-            break;
+            case Js::AsmJsRetType::Which::Void:
+                break;
 
 #ifdef ENABLE_WASM_SIMD
-        case Js::AsmJsRetType::Which::Float32x4:
-            dstRegSlot = GetRegSlotFromSimd128Reg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128F4);
-            break;
-        case Js::AsmJsRetType::Which::Int32x4:
-            dstRegSlot = GetRegSlotFromSimd128Reg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128I4);
-            break;
-        case Js::AsmJsRetType::Which::Bool32x4:
-            dstRegSlot = GetRegSlotFromSimd128Reg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128B4);
-            break;
-        case Js::AsmJsRetType::Which::Bool16x8:
-            dstRegSlot = GetRegSlotFromSimd128Reg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128B8);
-            break;
-        case Js::AsmJsRetType::Which::Bool8x16:
-            dstRegSlot = GetRegSlotFromSimd128Reg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128B16);
-            break;
-        case Js::AsmJsRetType::Which::Float64x2:
-            dstRegSlot = GetRegSlotFromSimd128Reg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128D2);
-            break;
-        case Js::AsmJsRetType::Which::Int16x8:
-            dstRegSlot = GetRegSlotFromSimd128Reg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128I8);
-            break;
-        case Js::AsmJsRetType::Which::Int8x16:
-            dstRegSlot = GetRegSlotFromSimd128Reg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128I16);
-            break;
-        case Js::AsmJsRetType::Which::Uint32x4:
-            dstRegSlot = GetRegSlotFromSimd128Reg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128U4);
-            break;
-        case Js::AsmJsRetType::Which::Uint16x8:
-            dstRegSlot = GetRegSlotFromSimd128Reg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128U8);
-            break;
-        case Js::AsmJsRetType::Which::Uint8x16:
-            dstRegSlot = GetRegSlotFromSimd128Reg(ret);
-            dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128U16);
-            break;
+            case Js::AsmJsRetType::Which::Float32x4:
+                dstRegSlot = GetRegSlotFromSimd128Reg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128F4);
+                break;
+            case Js::AsmJsRetType::Which::Int32x4:
+                dstRegSlot = GetRegSlotFromSimd128Reg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128I4);
+                break;
+            case Js::AsmJsRetType::Which::Bool32x4:
+                dstRegSlot = GetRegSlotFromSimd128Reg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128B4);
+                break;
+            case Js::AsmJsRetType::Which::Bool16x8:
+                dstRegSlot = GetRegSlotFromSimd128Reg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128B8);
+                break;
+            case Js::AsmJsRetType::Which::Bool8x16:
+                dstRegSlot = GetRegSlotFromSimd128Reg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128B16);
+                break;
+            case Js::AsmJsRetType::Which::Float64x2:
+                dstRegSlot = GetRegSlotFromSimd128Reg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128D2);
+                break;
+            case Js::AsmJsRetType::Which::Int16x8:
+                dstRegSlot = GetRegSlotFromSimd128Reg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128I8);
+                break;
+            case Js::AsmJsRetType::Which::Int8x16:
+                dstRegSlot = GetRegSlotFromSimd128Reg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128I16);
+                break;
+            case Js::AsmJsRetType::Which::Uint32x4:
+                dstRegSlot = GetRegSlotFromSimd128Reg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128U4);
+                break;
+            case Js::AsmJsRetType::Which::Uint16x8:
+                dstRegSlot = GetRegSlotFromSimd128Reg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128U8);
+                break;
+            case Js::AsmJsRetType::Which::Uint8x16:
+                dstRegSlot = GetRegSlotFromSimd128Reg(ret);
+                dstOpnd = BuildDstOpnd(dstRegSlot, TySimd128U16);
+                break;
 #endif
-        default:
-            Assume(UNREACHED);
+            default:
+                Assume(UNREACHED);
+            }
         }
 
         {
@@ -1943,7 +2184,7 @@ IRBuilderAsmJs::BuildAsmCall(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::ArgSl
     AssertOrFailFast(!this->m_argStack->Empty());
     for (argInstr = m_argStack->Pop(); !m_argStack->Empty() && argInstr->m_opcode != Js::OpCode::StartCall; argInstr = m_argStack->Pop())
     {
-        if (newOpcode == Js::OpCodeAsmJs::I_Call || newOpcode == Js::OpCodeAsmJs::ProfiledI_Call)
+        if (newOpcode == Js::OpCodeAsmJs::I_Call || newOpcode == Js::OpCodeAsmJs::ProfiledI_Call || newOpcode == Js::OpCodeAsmJs::I_CallMulti)
         {
 #if _M_IX86
             argOffset -= argInstr->GetDst()->GetSize();
@@ -1962,10 +2203,31 @@ IRBuilderAsmJs::BuildAsmCall(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::ArgSl
     }
 
     AssertOrFailFast(argInstr->m_opcode == Js::OpCode::StartCall);
-    argInstr->SetSrc1(IR::IntConstOpnd::New(count, TyUint16, m_func));
+#if defined(ENABLE_WASM) && defined(_M_ARM64)
+    const uint startCallArgCount = (newOpcode == Js::OpCodeAsmJs::I_CallMulti) ? (count + 1) : count;
+#else
+    const uint startCallArgCount = count;
+#endif
+    argInstr->SetSrc1(IR::IntConstOpnd::New(startCallArgCount, TyUint16, m_func));
 
     AssertOrFailFast(argOffset == 0);
     prevInstr->SetSrc2(argInstr->GetDst());
+
+#if defined(ENABLE_WASM) && defined(_M_ARM64)
+    if (newOpcode == Js::OpCodeAsmJs::I_CallMulti)
+    {
+        AssertOrFailFast(m_callsMultiValue && m_callerMultiRetBufSym != nullptr);
+        StackSym * retBufArgSym = StackSym::NewArgSlotSym(UINT16_MAX, m_func, TyMachPtr);
+        retBufArgSym->m_allocated = true;
+        IR::SymOpnd * retBufArgDst = IR::SymOpnd::New(retBufArgSym, TyMachPtr, m_func);
+        IR::RegOpnd * retBufArgSrc = IR::RegOpnd::New(m_callerMultiRetBufSym, TyMachPtr, m_func);
+        IR::Instr * retBufArgInstr = IR::Instr::New(Js::OpCode::ArgOut_A, retBufArgDst, retBufArgSrc, m_func);
+        instr->InsertBefore(retBufArgInstr);
+        retBufArgInstr->SetByteCodeOffset(offset);
+        retBufArgInstr->SetSrc2(instr->UnlinkSrc2());
+        instr->SetSrc2(retBufArgDst);
+    }
+#endif
 
     // todo:: are we sure we don't need this for wasm ?
 #ifdef ENABLE_SIMDJS
@@ -2004,6 +2266,12 @@ IRBuilderAsmJs::BuildAsmCall(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::ArgSl
     {
         BuildHeapBufferReload(offset);
     }
+#if defined(_M_ARM64)
+    if (newOpcode == Js::OpCodeAsmJs::I_CallMulti)
+    {
+        EmitWasmMultiValueReadback(offset, (uint32)ret);
+    }
+#endif
 #endif
 }
 
@@ -2434,6 +2702,38 @@ IRBuilderAsmJs::BuildInt1Const1(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::Re
 void
 IRBuilderAsmJs::BuildReg1IntConst1(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot reg1, int constInt)
 {
+#if defined(ENABLE_WASM) && defined(_M_ARM64)
+    if (newOpcode == Js::OpCodeAsmJs::UnpackMultiRet)
+    {
+        AssertOrFailFast(m_callsMultiValue && m_callerMultiRetBufSym != nullptr);
+        const uint32 callSiteIdx = (uint32)constInt;
+        IR::RegOpnd * varRetOpnd = BuildSrcOpnd(GetRegSlotFromPtrReg(reg1), TyVar);
+        varRetOpnd->SetValueType(ValueType::Uninitialized);
+
+        // Stash the JS return Var into [callerRetBuf + 0] (with write barrier via StArrViewElem)
+        // and pass callerRetBuf + negative callSiteIdx token through WasmDataDrop (OpSideEffect).
+        IR::RegOpnd * retBufStoreOpnd = IR::RegOpnd::New(m_callerMultiRetBufSym, TyMachPtr, m_func);
+        IR::IndirOpnd * dstIndir = IR::IndirOpnd::New(retBufStoreOpnd, 0, TyVar, m_func);
+        IR::Instr * storeInstr = IR::Instr::New(Js::OpCode::StArrViewElem, dstIndir, varRetOpnd, m_func);
+        storeInstr->hasSideEffects = true;
+        AddInstr(storeInstr, offset);
+
+        IR::RegOpnd * retBufArgOpnd = IR::RegOpnd::New(m_callerMultiRetBufSym, TyMachPtr, m_func);
+        const int32 encodedSite = -((int32)callSiteIdx + 1);
+        AssertOrFailFast(encodedSite < 0);
+        IR::Instr * unpackInstr = IR::Instr::New(Js::OpCode::WasmDataDrop, m_func);
+        unpackInstr->SetSrc1(retBufArgOpnd);
+        unpackInstr->SetSrc2(IR::IntConstOpnd::New(encodedSite, TyInt32, m_func));
+        AddInstr(unpackInstr, offset);
+
+        if (m_asmFuncInfo->UsesHeapBuffer() && m_func->GetJITFunctionBody()->IsWasmFunction())
+        {
+            BuildHeapBufferReload(offset);
+        }
+        EmitWasmMultiValueReadback(offset, callSiteIdx);
+        return;
+    }
+#endif
     if (newOpcode == Js::OpCodeAsmJs::WasmDataDrop || newOpcode == Js::OpCodeAsmJs::WasmElemDrop)
     {
         IR::RegOpnd * stateOpnd = BuildLoadWasmInstanceState(offset);
@@ -2584,8 +2884,12 @@ IRBuilderAsmJs::BuildInt2(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot 
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(srcRegSlot, TyInt32);
     srcOpnd->SetValueType(ValueType::GetInt(false));
 
-    IR::RegOpnd * dstOpnd = BuildDstOpnd(dstRegSlot, TyInt32);
-    dstOpnd->SetValueType(ValueType::GetInt(false));
+    IR::RegOpnd * dstOpnd = nullptr;
+    if (newOpcode != Js::OpCodeAsmJs::Return_Int)
+    {
+        dstOpnd = BuildDstOpnd(dstRegSlot, TyInt32);
+        dstOpnd->SetValueType(ValueType::GetInt(false));
+    }
 
     IR::Instr * instr = nullptr;
     switch (newOpcode)
@@ -2630,6 +2934,12 @@ IRBuilderAsmJs::BuildInt2(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot 
         break;
 
     case Js::OpCodeAsmJs::Return_Int:
+        if (TryEmitWasmMultiValueReturnStore(offset, dstRegSlot, srcOpnd, WAsmJs::INT32, TyInt32))
+        {
+            return;
+        }
+        dstOpnd = BuildWasmReturnOrYieldDstOpnd(dstRegSlot, TyInt32);
+        dstOpnd->SetValueType(ValueType::GetInt(false));
         instr = IR::Instr::New(Js::OpCode::Ld_I4, dstOpnd, srcOpnd, m_func);
         CheckJitLoopReturn(dstRegSlot, TyInt32);
         break;
@@ -2834,8 +3144,12 @@ IRBuilderAsmJs::BuildRef2(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot 
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(srcRegSlot, TyVar);
     srcOpnd->SetValueType(ValueType::Uninitialized);
 
-    IR::RegOpnd * dstOpnd = BuildDstOpnd(dstRegSlot, TyVar);
-    dstOpnd->SetValueType(ValueType::Uninitialized);
+    IR::RegOpnd * dstOpnd = nullptr;
+    if (newOpcode != Js::OpCodeAsmJs::Return_Ref)
+    {
+        dstOpnd = BuildDstOpnd(dstRegSlot, TyVar);
+        dstOpnd->SetValueType(ValueType::Uninitialized);
+    }
 
     IR::Instr * instr = nullptr;
     switch (newOpcode)
@@ -2844,6 +3158,12 @@ IRBuilderAsmJs::BuildRef2(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot 
         instr = IR::Instr::New(Js::OpCode::Ld_A, dstOpnd, srcOpnd, m_func);
         break;
     case Js::OpCodeAsmJs::Return_Ref:
+        if (TryEmitWasmMultiValueReturnStore(offset, dstRegSlot, srcOpnd, WAsmJs::REF, TyVar))
+        {
+            return;
+        }
+        dstOpnd = BuildWasmReturnOrYieldDstOpnd(dstRegSlot, TyVar);
+        dstOpnd->SetValueType(ValueType::Uninitialized);
         instr = IR::Instr::New(Js::OpCode::Ld_A, dstOpnd, srcOpnd, m_func);
         CheckJitLoopReturn(dstRegSlot, TyVar);
         break;
@@ -3203,8 +3523,12 @@ IRBuilderAsmJs::BuildDouble2(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSl
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(srcRegSlot, TyFloat64);
     srcOpnd->SetValueType(ValueType::Float);
 
-    IR::RegOpnd * dstOpnd = BuildDstOpnd(dstRegSlot, TyFloat64);
-    dstOpnd->SetValueType(ValueType::Float);
+    IR::RegOpnd * dstOpnd = nullptr;
+    if (newOpcode != Js::OpCodeAsmJs::Return_Db)
+    {
+        dstOpnd = BuildDstOpnd(dstRegSlot, TyFloat64);
+        dstOpnd->SetValueType(ValueType::Float);
+    }
 
     IR::Instr * instr = nullptr;
     switch (newOpcode)
@@ -3252,6 +3576,12 @@ IRBuilderAsmJs::BuildDouble2(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSl
         instr = IR::Instr::New(Js::OpCode::InlineMathSqrt, dstOpnd, srcOpnd, m_func);
         break;
     case Js::OpCodeAsmJs::Return_Db:
+        if (TryEmitWasmMultiValueReturnStore(offset, dstRegSlot, srcOpnd, WAsmJs::FLOAT64, TyFloat64))
+        {
+            return;
+        }
+        dstOpnd = BuildWasmReturnOrYieldDstOpnd(dstRegSlot, TyFloat64);
+        dstOpnd->SetValueType(ValueType::Float);
         instr = IR::Instr::New(Js::OpCode::Ld_A, dstOpnd, srcOpnd, m_func);
         CheckJitLoopReturn(dstRegSlot, TyFloat64);
         break;
@@ -3273,8 +3603,12 @@ IRBuilderAsmJs::BuildFloat2(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlo
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(srcRegSlot, TyFloat32);
     srcOpnd->SetValueType(ValueType::Float);
 
-    IR::RegOpnd * dstOpnd = BuildDstOpnd(dstRegSlot, TyFloat32);
-    dstOpnd->SetValueType(ValueType::Float);
+    IR::RegOpnd * dstOpnd = nullptr;
+    if (newOpcode != Js::OpCodeAsmJs::Return_Flt)
+    {
+        dstOpnd = BuildDstOpnd(dstRegSlot, TyFloat32);
+        dstOpnd->SetValueType(ValueType::Float);
+    }
 
     IR::Instr * instr = nullptr;
     switch (newOpcode)
@@ -3301,6 +3635,12 @@ IRBuilderAsmJs::BuildFloat2(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlo
         instr = IR::Instr::New(Js::OpCode::Ld_A, dstOpnd, srcOpnd, m_func);
         break;
     case Js::OpCodeAsmJs::Return_Flt:
+        if (TryEmitWasmMultiValueReturnStore(offset, dstRegSlot, srcOpnd, WAsmJs::FLOAT32, TyFloat32))
+        {
+            return;
+        }
+        dstOpnd = BuildWasmReturnOrYieldDstOpnd(dstRegSlot, TyFloat32);
+        dstOpnd->SetValueType(ValueType::Float);
         instr = IR::Instr::New(Js::OpCode::Ld_A, dstOpnd, srcOpnd, m_func);
         CheckJitLoopReturn(dstRegSlot, TyFloat32);
         break;
@@ -3660,8 +4000,12 @@ IRBuilderAsmJs::BuildLong2(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot
     IR::RegOpnd * srcOpnd = BuildSrcOpnd(srcRegSlot, TyInt64);
     srcOpnd->SetValueType(ValueType::GetInt(false));
 
-    IR::RegOpnd * dstOpnd = BuildDstOpnd(dstRegSlot, TyInt64);
-    dstOpnd->SetValueType(ValueType::GetInt(false));
+    IR::RegOpnd * dstOpnd = nullptr;
+    if (newOpcode != Js::OpCodeAsmJs::Return_Long)
+    {
+        dstOpnd = BuildDstOpnd(dstRegSlot, TyInt64);
+        dstOpnd->SetValueType(ValueType::GetInt(false));
+    }
 
     IR::Instr * instr = nullptr;
     switch (newOpcode)
@@ -3683,6 +4027,12 @@ IRBuilderAsmJs::BuildLong2(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot
         break;
 
     case Js::OpCodeAsmJs::Return_Long:
+        if (TryEmitWasmMultiValueReturnStore(offset, dstRegSlot, srcOpnd, WAsmJs::INT64, TyInt64))
+        {
+            return;
+        }
+        dstOpnd = BuildWasmReturnOrYieldDstOpnd(dstRegSlot, TyInt64);
+        dstOpnd->SetValueType(ValueType::GetInt(false));
         instr = IR::Instr::New(Js::OpCode::Ld_I4, dstOpnd, srcOpnd, m_func);
         CheckJitLoopReturn(dstRegSlot, TyInt64);
         break;
@@ -6895,8 +7245,25 @@ void IRBuilderAsmJs::BuildSimd_2(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::R
     IR::RegOpnd * src1Opnd = BuildSrcOpnd(src1RegSlot, simdType);
     src1Opnd->SetValueType(valueType);
 
-    IR::RegOpnd * dstOpnd = BuildDstOpnd(dstRegSlot, simdType);
-    dstOpnd->SetValueType(valueType);
+    IR::RegOpnd * dstOpnd = nullptr;
+    switch (newOpcode)
+    {
+    case Js::OpCodeAsmJs::Simd128_Return_F4:
+    case Js::OpCodeAsmJs::Simd128_Return_I4:
+    case Js::OpCodeAsmJs::Simd128_Return_I8:
+    case Js::OpCodeAsmJs::Simd128_Return_I16:
+    case Js::OpCodeAsmJs::Simd128_Return_U4:
+    case Js::OpCodeAsmJs::Simd128_Return_U8:
+    case Js::OpCodeAsmJs::Simd128_Return_U16:
+    case Js::OpCodeAsmJs::Simd128_Return_B4:
+    case Js::OpCodeAsmJs::Simd128_Return_B8:
+    case Js::OpCodeAsmJs::Simd128_Return_B16:
+        break;
+    default:
+        dstOpnd = BuildDstOpnd(dstRegSlot, simdType);
+        dstOpnd->SetValueType(valueType);
+        break;
+    }
 
     Js::OpCode opcode;
 
@@ -6912,6 +7279,12 @@ void IRBuilderAsmJs::BuildSimd_2(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::R
     case Js::OpCodeAsmJs::Simd128_Return_B4:
     case Js::OpCodeAsmJs::Simd128_Return_B8:
     case Js::OpCodeAsmJs::Simd128_Return_B16:
+        if (TryEmitWasmMultiValueReturnStore(offset, dstRegSlot, src1Opnd, WAsmJs::SIMD, simdType))
+        {
+            return;
+        }
+        dstOpnd = BuildWasmReturnOrYieldDstOpnd(dstRegSlot, simdType);
+        dstOpnd->SetValueType(valueType);
         CheckJitLoopReturn(dstRegSlot, simdType);
     case Js::OpCodeAsmJs::Simd128_Ld_F4:
     case Js::OpCodeAsmJs::Simd128_Ld_I4:

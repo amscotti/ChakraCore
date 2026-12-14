@@ -223,6 +223,11 @@ private:
     IR::Instr*              CreateSignExtendInstr(IR::Opnd* dst, IR::Opnd* src, IRType fromType);
     IR::RegOpnd *           BuildLoadWasmInstanceState(uint32 offset);
     void                    BuildWasmBulkMemoryOp(Js::OpCodeAsmJs newOpcode, uint32 offset, Js::RegSlot dstRegSlot, Js::RegSlot srcOrValRegSlot, Js::RegSlot lenRegSlot);
+    void                    InitWasmMultiValueState();
+    bool                    TryEmitWasmMultiValueReturnStore(uint32 offset, Js::RegSlot dstRegSlot, IR::RegOpnd * srcOpnd, WAsmJs::Types wasmType, IRType storeIRType);
+    IR::RegOpnd *           BuildWasmReturnOrYieldDstOpnd(Js::RegSlot dstRegSlot, IRType type);
+    void                    GetWasmMultiValueTypeInfo(Wasm::WasmTypes::WasmType wasmType, Js::RegSlot typedReg, _Out_ Js::RegSlot * outRegSlot, _Out_ IRType * outIRType, _Out_ ValueType * outValueType);
+    void                    EmitWasmMultiValueReadback(uint32 offset, uint32 callSiteIdx);
 
     JitArenaAllocator *     m_tempAlloc;
     JitArenaAllocator *     m_funcAlloc;
@@ -258,6 +263,14 @@ private:
     BVFixed *               m_fbvTempUsed;
     uint32                  m_functionStartOffset;
     const AsmJsJITInfo *    m_asmFuncInfo;
+    StackSym *              m_multiRetBufSym = nullptr;
+    StackSym *              m_callerMultiRetBufSym = nullptr;
+    IR::Instr *             m_ldCallerMultiRetBufInstr = nullptr;
+    bool                    m_isWasmMultiValue = false;
+    uint32                  m_multiValueResultCount = 0;
+    uint32                  m_maxCallerMultiRetBufBytes = 0;
+    bool                    m_callsMultiValue = false;
+    bool                    m_nextReturnIsBlockParamYield = false;
     JitLoopBodyData*        m_jitLoopBodyData = nullptr;
     IRBuilderAsmJsSwitchAdapter m_switchAdapter;
     SwitchIRBuilder         m_switchBuilder;

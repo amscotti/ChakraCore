@@ -1771,6 +1771,14 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
             this->LowerWasmBulkMemory(instr, IR::HelperOp_WasmMemoryInit);
             break;
         case Js::OpCode::WasmDataDrop:
+#if defined(ENABLE_WASM) && defined(_M_ARM64)
+            if (instr->GetSrc2() && instr->GetSrc2()->IsIntConstOpnd() && instr->GetSrc2()->AsIntConstOpnd()->GetValue() < 0)
+            {
+                const uint32 callSiteIdx = (uint32)(-instr->GetSrc2()->AsIntConstOpnd()->AsInt32() - 1);
+                instrPrev = m_lowererMD.LowerWasmUnpackMultiRet(instr, callSiteIdx);
+                break;
+            }
+#endif
             this->LowerWasmSegmentDrop(instr, IR::HelperOp_WasmDataDrop);
             break;
         case Js::OpCode::WasmTableInit:
@@ -3356,7 +3364,7 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
         // ARM64 WASM SIMD dispatch: Simd128Instruction lowers supported NEON
         // families and fails safe otherwise. FunctionUsesSimd only returns
         // true for v128 signature params/returns, and ShouldJitFunction skips
-        // those and IsMultiValue(), while body-only SIMD functions tier up.
+        // those, while body-only SIMD functions and multi-value wasm functions tier up.
             if (IsSimd128Opcode(instr->m_opcode))
             {
                 instrPrev = m_lowererMD.Simd128Instruction(instr);
@@ -10235,6 +10243,16 @@ Lowerer::LowerStArrViewElem(IR::Instr * instr)
     // type of dst is the type of array
     IR::RegOpnd * indexOpnd = dst->AsIndirOpnd()->GetIndexOpnd();
     int32 offset = dst->AsIndirOpnd()->GetOffset();
+
+#if defined(ENABLE_WASM) && defined(_M_ARM64)
+    // IRBuilderAsmJs emits StArrViewElem with hasSideEffects = true, indexOpnd == nullptr,
+    // and src2 == nullptr for multi-value return buffer writes (no linear-memory bounds check).
+    if (m_func->GetJITFunctionBody()->IsWasmFunction() && instr->hasSideEffects && src2 == nullptr && indexOpnd == nullptr)
+    {
+        m_lowererMD.ChangeToAssign(instr);
+        return instrPrev;
+    }
+#endif
 
     Assert(!dst->IsFloat32() || src1->IsFloat32());
     Assert(!dst->IsFloat64() || src1->IsFloat64());
@@ -29266,6 +29284,34 @@ IR::Instr *
 Lowerer::LowerLdAsmJsEnv(IR::Instr * instr)
 {
     Assert(m_func->GetJITFunctionBody()->IsAsmJsMode());
+#if defined(ENABLE_WASM) && defined(_M_ARM64)
+    if (instr->GetSrc1() != nullptr)
+    {
+        IR::Instr * instrPrev = instr->m_prev;
+        if (instr->GetSrc2() == nullptr)
+        {
+            // Multi-value callee return buffer passed in internal slot 1 (x1 / [fp + 24]).
+            instr->FreeSrc1();
+            IR::SymOpnd * paramOpnd = IR::SymOpnd::New(m_lowererMD.GetImplicitParamSlotSym(1), TyMachPtr, m_func);
+            instr->SetSrc1(paramOpnd);
+            LowererMD::ChangeToAssign(instr);
+            return instrPrev;
+        }
+        else
+        {
+            // Caller stack-allocated multi-value return buffer; src2 holds byte size.
+            Assert(instr->GetSrc2()->IsIntConstOpnd());
+            const int32 maxBufBytes = ::Math::Align<int32>(instr->GetSrc2()->AsIntConstOpnd()->AsInt32(), 16);
+            instr->FreeSrc1();
+            instr->FreeSrc2();
+            StackSym * bufSym = StackSym::New(TyMisc, m_func);
+            m_func->StackAllocate(bufSym, maxBufBytes);
+            InsertLea(instr->UnlinkDst()->AsRegOpnd(), IR::SymOpnd::New(bufSym, TyMachPtr, m_func), instr);
+            instr->Remove();
+            return instrPrev;
+        }
+    }
+#endif
     IR::Opnd * functionObjOpnd;
     IR::Instr * instrPrev = this->m_lowererMD.LoadFunctionObjectOpnd(instr, functionObjOpnd);
     Assert(!instr->GetSrc1());
