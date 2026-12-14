@@ -1131,6 +1131,28 @@
   </test>
   <test>
     <default>
+      <files>wrapper-toprimitive-conversion.js</files>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>wrapper-toprimitive-conversion.js</files>
+      <compile-flags>-forceNative -off:simpleJit -bgJitDelay:0</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>wrapper-toprimitive-unflagged.js</files>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>wrapper-toprimitive-unflagged.js</files>
+      <compile-flags>-forceNative -off:simpleJit -bgJitDelay:0</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
       <files>regex-w-sharp-s-kelvin-sign.js</files>
     </default>
   </test>

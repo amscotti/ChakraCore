@@ -104,7 +104,8 @@ var tests = [
 
             delete Date.prototype[Symbol.toPrimitive];
             assert.isFalse(Date.prototype.hasOwnProperty(Symbol.toPrimitive),"Property is configurable, should be able to delete");
-            assert.areEqual(d.toString()+10,d+10,"(fall back to OriginalToPrimitive) addition provides no hint resulting default hint which is string");
+            // Without Date.prototype[@@toPrimitive], ES2025 ToPrimitive falls back to OrdinaryToPrimitive with hint "number" when preferredType is omitted.
+            assert.areEqual(d.valueOf()+10,d+10,"(fall back to OrdinaryToPrimitive) addition provides no hint resulting default hint which is number");
             assert.areEqual(d.valueOf(), (new Number(d)).valueOf(),"(fall back to OriginalToPrimitive) conversion toNumber calls toPrimitive with hint number");
             Object.defineProperty(Date.prototype, Symbol.toPrimitive, o); // restore deleted [@@toPrimitive] property
 

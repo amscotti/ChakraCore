@@ -320,6 +320,43 @@ CommonNumber:
     //              The behavior of the [[DefaultValue]] internal method is defined by this specification
     //              for all native ECMAScript objects (8.12.9).
     //----------------------------------------------------------------------------
+    static bool IsStockWrapperForFastToPrimitive(
+        _In_ DynamicObject* wrapper,
+        _In_ DynamicObject* expectedProto,
+        _In_ ScriptContext* requestContext)
+    {
+        ScriptContext* objectScriptContext = wrapper->GetScriptContext();
+        if (objectScriptContext != requestContext || wrapper->IsCrossSiteObject())
+        {
+            return false;
+        }
+        if (!requestContext->GetConfig()->IsES6ToPrimitiveEnabled())
+        {
+            return false;
+        }
+        if (objectScriptContext->optimizationOverrides.GetSideEffects() & SideEffects_ToPrimitive)
+        {
+            return false;
+        }
+        if (wrapper->HasAnySpecialProperties() || wrapper->HasDeferredTypeHandler())
+        {
+            return false;
+        }
+        JavascriptLibrary* library = requestContext->GetLibrary();
+        DynamicObject* objectProto = library->GetObjectPrototype();
+        if (wrapper->GetPrototype() != expectedProto
+            || expectedProto->GetPrototype() != objectProto
+            || objectProto->GetPrototype() != library->GetNull())
+        {
+            return false;
+        }
+        if (objectProto->HasAnySpecialProperties())
+        {
+            return false;
+        }
+        return true;
+    }
+
     template <JavascriptHint hint>
     Var JavascriptConversion::ToPrimitive(_In_ Var aValue, _In_ ScriptContext * requestContext)
     {
@@ -338,38 +375,26 @@ CommonNumber:
         case TypeIds_StringObject:
             {
                 JavascriptStringObject * stringObject = UnsafeVarTo<JavascriptStringObject>(aValue);
-                ScriptContext * objectScriptContext = stringObject->GetScriptContext();
-                if (objectScriptContext->optimizationOverrides.GetSideEffects() & (hint == JavascriptHint::HintString ? SideEffects_ToString : SideEffects_ValueOf))
+                if (IsStockWrapperForFastToPrimitive(stringObject, requestContext->GetLibrary()->GetStringPrototype(), requestContext))
                 {
-                    return MethodCallToPrimitive<hint>(stringObject, requestContext);
+                    return stringObject->Unwrap();
                 }
-
-                return CrossSite::MarshalVar(requestContext, stringObject->Unwrap(), objectScriptContext);
+                return MethodCallToPrimitive<hint>(stringObject, requestContext);
             }
 
         case TypeIds_NumberObject:
             {
                 JavascriptNumberObject * numberObject = UnsafeVarTo<JavascriptNumberObject>(aValue);
-                ScriptContext * objectScriptContext = numberObject->GetScriptContext();
-                if (hint == JavascriptHint::HintString)
+                if (IsStockWrapperForFastToPrimitive(numberObject, requestContext->GetLibrary()->GetNumberPrototype(), requestContext))
                 {
-                    if (objectScriptContext->optimizationOverrides.GetSideEffects() & SideEffects_ToString)
+                    if (hint == JavascriptHint::HintString)
                     {
-                        return MethodCallToPrimitive<hint>(numberObject, requestContext);
+                        return JavascriptNumber::ToStringRadix10(numberObject->GetValue(), requestContext);
                     }
-                    return JavascriptNumber::ToStringRadix10(numberObject->GetValue(), requestContext);
+                    return numberObject->Unwrap();
                 }
-                else
-                {
-                    if (objectScriptContext->optimizationOverrides.GetSideEffects() & SideEffects_ValueOf)
-                    {
-                        return MethodCallToPrimitive<hint>(numberObject, requestContext);
-                    }
-
-                    return CrossSite::MarshalVar(requestContext, numberObject->Unwrap(), objectScriptContext);
-                }
+                return MethodCallToPrimitive<hint>(numberObject, requestContext);
             }
-
 
         // No case for TypeIds_SymbolObject: a Symbol wrapper takes the default path below, like any
         // other object. Unwrapping it to its symbol here, which is what its stock @@toPrimitive
@@ -380,26 +405,15 @@ CommonNumber:
         case TypeIds_Date:
             {
                 JavascriptDate* dateObject = UnsafeVarTo<JavascriptDate>(aValue);
-                if(hint == JavascriptHint::HintNumber)
+                if (IsStockWrapperForFastToPrimitive(dateObject, requestContext->GetLibrary()->GetDatePrototype(), requestContext))
                 {
-                    if (dateObject->GetScriptContext()->optimizationOverrides.GetSideEffects() & SideEffects_ValueOf)
+                    if (hint == JavascriptHint::HintNumber)
                     {
-                        // if no Method exists this function falls back to OrdinaryToPrimitive
-                        // if IsES6ToPrimitiveEnabled flag is off we also fall back to OrdinaryToPrimitive
-                        return MethodCallToPrimitive<hint>(dateObject, requestContext);
-                    }
-                    return JavascriptNumber::ToVarNoCheck(dateObject->GetTime(), requestContext);
-                }
-                else
-                {
-                    if (dateObject->GetScriptContext()->optimizationOverrides.GetSideEffects() & SideEffects_ToString)
-                    {
-                        // if no Method exists this function falls back to OrdinaryToPrimitive
-                        // if IsES6ToPrimitiveEnabled flag is off we also fall back to OrdinaryToPrimitive
-                        return MethodCallToPrimitive<hint>(dateObject, requestContext);
+                        return JavascriptNumber::ToVarNoCheck(dateObject->GetTime(), requestContext);
                     }
                     return JavascriptDate::ToString(dateObject, requestContext);
                 }
+                return MethodCallToPrimitive<hint>(dateObject, requestContext);
             }
 
         // convert to JavascriptNumber
@@ -530,7 +544,17 @@ CommonNumber:
     Var JavascriptConversion::OrdinaryToPrimitive(_In_ RecyclableObject* value, _In_ ScriptContext* requestContext)
     {
         Var result;
-        if (!value->ToPrimitive(hint, &result, requestContext))
+        // ES2025 7.1.1 step 2.e-g: when @@toPrimitive is absent, an omitted hint
+        // ("default" / JavascriptHint::None) becomes "number" before OrdinaryToPrimitive.
+        // JavascriptDate::ToPrimitive maps None -> HintString for legacy ES5 mode;
+        // pass HintNumber for Date when ES6 ToPrimitive is enabled while keeping
+        // the existing error message when hint is None.
+        JavascriptHint callHint = (hint == JavascriptHint::None
+            && requestContext->GetConfig()->IsES6ToPrimitiveEnabled()
+            && JavascriptOperators::GetTypeId(value) == TypeIds_Date)
+            ? JavascriptHint::HintNumber
+            : hint;
+        if (!value->ToPrimitive(callHint, &result, requestContext))
         {
             ScriptContext *const scriptContext = value->GetScriptContext();
 
@@ -548,7 +572,7 @@ CommonNumber:
                 hCode = VBSERR_OLENoPropOrMethod;
                 break;
             }
-            JavascriptError::TryThrowTypeError(scriptContext, scriptContext, hCode);
+            JavascriptError::TryThrowTypeError(scriptContext, requestContext, hCode);
             return requestContext->GetLibrary()->GetNull();
         }
         return result;
@@ -556,6 +580,12 @@ CommonNumber:
     template Var JavascriptConversion::OrdinaryToPrimitive<JavascriptHint::HintNumber>(RecyclableObject* value, ScriptContext* requestContext);
     template Var JavascriptConversion::OrdinaryToPrimitive<JavascriptHint::HintString>(RecyclableObject* value, ScriptContext* requestContext);
     template Var JavascriptConversion::OrdinaryToPrimitive<JavascriptHint::None>(RecyclableObject* value, ScriptContext* requestContext);
+    template Var JavascriptConversion::MethodCallToPrimitive<JavascriptHint::HintNumber>(RecyclableObject* value, ScriptContext* requestContext);
+    template Var JavascriptConversion::MethodCallToPrimitive<JavascriptHint::HintString>(RecyclableObject* value, ScriptContext* requestContext);
+    template Var JavascriptConversion::MethodCallToPrimitive<JavascriptHint::None>(RecyclableObject* value, ScriptContext* requestContext);
+    template Var JavascriptConversion::ToPrimitive<JavascriptHint::HintNumber>(Var aValue, ScriptContext* requestContext);
+    template Var JavascriptConversion::ToPrimitive<JavascriptHint::HintString>(Var aValue, ScriptContext* requestContext);
+    template Var JavascriptConversion::ToPrimitive<JavascriptHint::None>(Var aValue, ScriptContext* requestContext);
 
     JavascriptString *JavascriptConversion::CoerseString(Var aValue, ScriptContext* scriptContext, const char16* apiNameForErrorMsg)
     {
