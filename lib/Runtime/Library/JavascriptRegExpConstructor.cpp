@@ -85,7 +85,15 @@ namespace Js
         JavascriptString* prefix = JavascriptString::NewCopySz(isSetter ? _u("set ") : _u("get "), scriptContext);
         JavascriptString* fnName = JavascriptString::Concat(prefix, scriptContext->GetPropertyString(propertyId));
         fn->SetPropertyWithAttributes(PropertyIds::length, TaggedInt::ToVarUnchecked(isSetter ? 1 : 0), PropertyConfigurable, nullptr);
-        fn->SetFunctionNameId(fnName);
+        if (propertyId != PropertyIds::$Ampersand &&
+            propertyId != PropertyIds::$Plus &&
+            propertyId != PropertyIds::$BackTick &&
+            propertyId != PropertyIds::$Tick)
+        {
+            // Keep Function.prototype.toString() conforming to ES2025 NativeFunction syntax;
+            // non-identifier accessor names fall back to anonymous "[native code]" representation.
+            fn->SetFunctionNameId(fnName);
+        }
         fn->SetPropertyWithAttributes(PropertyIds::name, fnName, PropertyConfigurable, nullptr);
         return fn;
     }

@@ -125,13 +125,13 @@ var tests = [
         name: "Enumerating RegExp constructor is a bit of a special case",
         body: function() {
             var result = forInKeysToArray(RegExp);
-            assert.areEqual(['$1','$2','$3','$4','$5','$6','$7','$8','$9','input','rightContext','leftContext','lastParen','lastMatch'], result, "for..in of RegExp constructor returns some special properties");
-            
+            assert.areEqual([], result, "for..in of RegExp constructor yields no enumerable properties");
+
             var result = Object.keys(RegExp);
-            assert.areEqual(['$1','$2','$3','$4','$5','$6','$7','$8','$9','input','rightContext','leftContext','lastParen','lastMatch'], result, "Object.keys returns the same set of properties for RegExp as for..in");
-            
+            assert.areEqual([], result, "Object.keys returns the same set of properties for RegExp as for..in");
+
             var result = Object.getOwnPropertyNames(RegExp);
-            assert.areEqual(['$1','$2','$3','$4','$5','$6','$7','$8','$9','input','rightContext','leftContext','lastParen','lastMatch','length','prototype','name','escape','$_','$&','$+','$`',"$'",'index'], result, "Object.getOwnPropertyNames returns special non-enumerable properties too");
+            assert.areEqual(['length','prototype','name','escape','input','$_','lastMatch','$&','lastParen','$+','leftContext','$`','rightContext',"$'",'$1','$2','$3','$4','$5','$6','$7','$8','$9','index'], result, "Object.getOwnPropertyNames returns special non-enumerable properties too");
         }
     },
     {

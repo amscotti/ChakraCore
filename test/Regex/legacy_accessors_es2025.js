@@ -45,6 +45,13 @@ for (var i = 0; i < allProps.length; i++) {
     assert(typeof desc.get === "function", prop + " getter is function");
     assert(desc.get.name === "get " + prop, prop + " getter name === 'get " + prop + "'");
     assert(desc.get.length === 0, prop + " getter length === 0");
+    var getSrc = desc.get.toString();
+    assert(getSrc.indexOf("[native code]") !== -1, prop + " getter toString includes [native code]");
+    if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(prop)) {
+        assert(getSrc.indexOf("function get " + prop + "()") === 0, prop + " getter toString has identifier name");
+    } else {
+        assert(getSrc.indexOf(prop) === -1, prop + " non-identifier getter toString omits bare symbol name");
+    }
     if (writableProps.indexOf(prop) !== -1) {
         assert(typeof desc.set === "function", prop + " setter is function");
         assert(desc.set.name === "set " + prop, prop + " setter name === 'set " + prop + "'");

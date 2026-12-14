@@ -216,10 +216,14 @@ function maybeGC() {
     }
 })();
 
-// 8. RegExp.$1..$9 writable & value descriptor consistency
+// 8. RegExp.$1..$9 accessor-to-data conversion & non-configurable descriptor consistency (ES2025 Annex B)
 (function testRegExpConstructorWritable() {
     /(x)/.exec("x");
     assertSameValue(RegExp.$1, "x", "RegExp.$1 populated");
+    var desc0 = Reflect.getOwnPropertyDescriptor(RegExp, "$1");
+    assertSameValue(typeof desc0.get, "function", "$1 starts as an accessor property");
+    assertSameValue(desc0.enumerable, false, "$1 starts non-enumerable");
+    assertSameValue(desc0.configurable, true, "$1 starts configurable");
 
     assertSameValue(
         Reflect.defineProperty(RegExp, "$1", { writable: false, configurable: false }),
@@ -228,13 +232,14 @@ function maybeGC() {
     );
     var desc1 = Reflect.getOwnPropertyDescriptor(RegExp, "$1");
     assertSameValue(desc1.writable, false, "$1 reports non-writable");
-    assertSameValue(desc1.configurable, false, "$1 remains non-configurable");
-    assertSameValue(desc1.value, "x", "$1 retains value");
+    assertSameValue(desc1.configurable, false, "$1 is non-configurable");
+    assertSameValue(desc1.value, undefined, "$1 converts from accessor to data property with value undefined");
 
     // Subsequent regex match must not mutate frozen $1, while non-frozen $2 still updates
     /(y)(z)/.exec("yz");
     var desc2 = Reflect.getOwnPropertyDescriptor(RegExp, "$1");
-    assertSameValue(desc2.value, "x", "frozen $1 value unchanged after exec");
+    assertSameValue(desc2.value, undefined, "frozen $1 value remains undefined after exec");
+    assertSameValue(RegExp.$1, undefined, "frozen $1 getter no longer reads $1 capture");
     assertSameValue(RegExp.$2, "z", "non-frozen $2 still updates");
     assertSameValue(
         Reflect.defineProperty(RegExp, "$1", { writable: true }),
