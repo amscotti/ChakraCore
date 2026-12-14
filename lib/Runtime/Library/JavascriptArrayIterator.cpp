@@ -108,6 +108,7 @@ namespace Js
         {
             value = JavascriptOperators::OP_GetElementI(iterable, JavascriptNumber::ToVar(index, scriptContext), scriptContext);
         }
+        value = CrossSite::MarshalVar(scriptContext, value);
 
         if (iterator->m_kind == JavascriptArrayIteratorKind::Value)
         {

@@ -8776,7 +8776,7 @@ void EmitAssignmentWithReferenceBase(
     {
         Js::ByteCodeLabel notNullLabel = byteCodeGenerator->Writer()->DefineLabel();
         byteCodeGenerator->Writer()->BrReg2(Js::OpCode::BrNeq_A, notNullLabel, referenceBaseLocation, funcInfo->nullConstantRegister);
-        byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_CantAssignTo));
+        byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_RefErrorUndefVariable));
         byteCodeGenerator->Writer()->Br(doneLabel);
         byteCodeGenerator->Writer()->MarkLabel(notNullLabel);
     }
@@ -8789,7 +8789,7 @@ void EmitAssignmentWithReferenceBase(
     byteCodeGenerator->Writer()->BrProperty(Js::OpCode::BrOnHasProperty, presentLabel, referenceBaseLocation, propertyIndex);
     if (isStrict)
     {
-        byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_CantAssignTo));
+        byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_RefErrorUndefVariable));
         byteCodeGenerator->Writer()->Br(doneLabel);
     }
     byteCodeGenerator->Writer()->MarkLabel(presentLabel);
@@ -9001,7 +9001,7 @@ void EmitLoad(
         {
             Js::ByteCodeLabel notNullLabel = byteCodeGenerator->Writer()->DefineLabel();
             byteCodeGenerator->Writer()->BrReg2(Js::OpCode::BrNeq_A, notNullLabel, referenceBaseLocation, funcInfo->nullConstantRegister);
-            byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_CantAssignTo));
+            byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_RefErrorUndefVariable));
             byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef_ReuseLoc, lhs->location);
             byteCodeGenerator->Writer()->Br(doneLabel);
             byteCodeGenerator->Writer()->MarkLabel(notNullLabel);
@@ -9016,7 +9016,7 @@ void EmitLoad(
         byteCodeGenerator->Writer()->BrProperty(Js::OpCode::BrOnHasProperty, presentLabel, referenceBaseLocation, propertyIndex);
         if (funcInfo->GetIsStrictMode() || byteCodeGenerator->forceStrictModeForClassComputedPropertyName)
         {
-            byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_CantAssignTo));
+            byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_RefErrorUndefVariable));
             byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef_ReuseLoc, lhs->location);
         }
         else

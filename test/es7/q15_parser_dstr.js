@@ -365,9 +365,10 @@ addAsyncTest("for-await-of destructuring SetFunctionName & async LHS", async fun
     assertThrows(SyntaxError, function () {
         eval("1 --> 0");
     }, "--> after token on line 1 is not comment");
+    assertSame(eval("/* */ --> comment\n45;"), 45, "eval line 1 /* */ --> allowed per ES2025 Annex B.1.3");
     assertThrows(SyntaxError, function () {
-        eval("/* */ --> comment");
-    }, "eval /* */ --> preserves legacy HTMLComments.js contract");
+        eval("var z = 0; /* */ --> comment");
+    }, "eval /* */ --> after token throws SyntaxError");
 
     assertThrows(SyntaxError, function () {
         eval("'use strict'; f() = 1;");

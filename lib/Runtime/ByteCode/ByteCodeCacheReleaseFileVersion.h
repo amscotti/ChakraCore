@@ -6,7 +6,7 @@
 // NOTE: If there is a merge conflict the correct fix is to make a new GUID.
 // This file was generated with tools/regenByteCode.py
 
-// {7b201a08-3aa8-4f9a-9629-9623abac9fa7}
+// {b02c0c65-4c9c-4b84-932d-13413a4c7392}
 const GUID byteCodeCacheReleaseFileVersion =
-{ 0x7b201a08, 0x3aa8, 0x4f9a, {0x96, 0x29, 0x96, 0x23, 0xab, 0xac, 0x9f, 0xa7 } };
+{ 0xb02c0c65, 0x4c9c, 0x4b84, {0x93, 0x2d, 0x13, 0x41, 0x3a, 0x4c, 0x73, 0x92 } };
 

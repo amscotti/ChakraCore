@@ -82,12 +82,12 @@ var tests = [
             testModuleScript('export default function* _gn2 () { } if (true) { }', 'Named generator function expression default export');
             testModuleScript('export default class { } if (true) { }', 'Unnamed class expression default export');
             testModuleScript('export default class _cl2 { } if (true) { }', 'Named class default expression export');
-            testModuleScript('export default 1 if (true) { }', 'Primitive type default export');
-            testModuleScript('var a; export default a = 10 if (true) { }', 'Variable in assignment expression default export');
-            testModuleScript('function _default() { }; export default _default if (true) { }', 'Named function statement default export');
-            testModuleScript('function* g() { }; export default g if (true) { }', 'Named generator function statement default export');
-            testModuleScript('class c { }; export default c if (true) { }', 'Named class statement default export');
-            testModuleScript("var _ = { method: function() { return 'method_result'; }, method2: function() { return 'method2_result'; } }; export default _ if (true) { }", 'Export object with methods - framework model');
+            testModuleScript('export default 1\nif (true) { }', 'Primitive type default export');
+            testModuleScript('var a; export default a = 10\nif (true) { }', 'Variable in assignment expression default export');
+            testModuleScript('function _default() { }; export default _default\nif (true) { }', 'Named function statement default export');
+            testModuleScript('function* g() { }; export default g\nif (true) { }', 'Named generator function statement default export');
+            testModuleScript('class c { }; export default c\nif (true) { }', 'Named class statement default export');
+            testModuleScript("var _ = { method: function() { return 'method_result'; }, method2: function() { return 'method2_result'; } }; export default _\nif (true) { }", 'Export object with methods - framework model');
         }
     },
     {
@@ -105,6 +105,7 @@ var tests = [
             testModuleScript('function foo() { }; try { export { foo }; } catch(e) { }', 'Syntax error if export statement is in try catch statement', true);
             testModuleScript('function foo() { }; { export { foo }; }', 'Syntax error if export statement is in any block', true);
             testModuleScript('export default 1, 2, 3;', "Export default takes an assignment expression which doesn't allow comma expressions", true);
+            testModuleScript('export default 1 if (true) { }', "Export default AssignmentExpression requires semicolon or ASI", true);
             testModuleScript('export 12;', 'Syntax error if export is followed by non-identifier', true);
             testModuleScript("export 'string_constant';", 'Syntax error if export is followed by string constant', true);
             testModuleScript('export ', 'Syntax error if export is followed by EOF', true);

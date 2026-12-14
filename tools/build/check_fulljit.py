@@ -612,12 +612,12 @@ def self_test():
 
     # 2c. Gate counts & default expected count selection (B-6).
     bad += report(
-        "gate_counts.json fulljit test pin is 670/0",
-        FULLJIT_PINS.get("test") == (670, 0)
-        and default_expected_counts(DEFAULT_SUITES, "test", plat="darwin") == (670, 0)
-        and default_expected_counts(DEFAULT_SUITES, "test", plat="linux") == (670, 0)
-        and default_expected_counts(DEFAULT_SUITES, "debug", plat="darwin") == (689, 0)
-        and default_expected_counts(DEFAULT_SUITES, "test", plat="win32") == (669, 0)
+        "gate_counts.json fulljit test pin is 677/0",
+        FULLJIT_PINS.get("test") == (677, 0)
+        and default_expected_counts(DEFAULT_SUITES, "test", plat="darwin") == (677, 0)
+        and default_expected_counts(DEFAULT_SUITES, "test", plat="linux") == (677, 0)
+        and default_expected_counts(DEFAULT_SUITES, "debug", plat="darwin") == (696, 0)
+        and default_expected_counts(DEFAULT_SUITES, "test", plat="win32") == (676, 0)
         and default_expected_counts(("S1",), "test") == (None, 0),
         repr(FULLJIT_PINS),
     )
