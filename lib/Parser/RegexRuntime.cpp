@@ -61,7 +61,7 @@ namespace UnifiedRegex
 #endif
         ;
 
-    const uint Matcher::TicksPerQcTimeCheck = Matcher::TicksPerQc >> 2;
+    const uint Matcher::TicksPerQcTimeCheck = 1u << 12;
     const uint Matcher::TimePerQc = AutoSystemInfo::ShouldQCMoreFrequently() ? 50 : 100; // milliseconds
 
 #if ENABLE_REGEX_CONFIG_OPTIONS
@@ -139,15 +139,11 @@ namespace UnifiedRegex
     {
         // See definition of TimePerQc for description of regex QC heuristics
 
-        Assert(!(TicksPerQc & TicksPerQc - 1)); // must be a power of 2
-        Assert(!(TicksPerQcTimeCheck & TicksPerQcTimeCheck - 1)); // must be a power of 2
+        Assert(!(TicksPerQc & (TicksPerQc - 1))); // must be a power of 2
+        Assert(!(TicksPerQcTimeCheck & (TicksPerQcTimeCheck - 1))); // must be a power of 2
         Assert(TicksPerQcTimeCheck < TicksPerQc);
 
-        if (PHASE_OFF1(Js::RegexQcPhase))
-        {
-            return;
-        }
-        if (++qcTicks & TicksPerQcTimeCheck - 1)
+        if ((++qcTicks & (TicksPerQcTimeCheck - 1)) != 0)
         {
             return;
         }
@@ -5357,31 +5353,44 @@ namespace UnifiedRegex
 
         // Run the body single-shot from its entry label over the sub-frame.
         RegexStacks stacks(scriptContext->GetThreadContext()->GetPageAllocator());
-        const Char* const savedRealInput = matcher.realInput;
-        const CharCount savedFrameBase = matcher.frameBase;
-        const bool savedFrameReversed = matcher.frameReversed;
-        // A nested assertion's EndLookbehindInst (a suffix-frame lookahead,
-        // or a deeper lookbehind) sets this flag during our body's Run. Save
-        // and restore it around the Run so a nested sub-match's success
-        // cannot leak out as our own body's result after our body later
-        // fails (and so nested Begins see the value their enclosing Run
-        // expects on unwind).
-        const bool savedBodySucceeded = matcher.lookbehindBodySucceeded;
-        matcher.frameBase = subBase;
-        matcher.frameReversed = subReversed;
-        matcher.lookbehindBodySucceeded = false;
+        struct AutoSubFrameSave
+        {
+            Matcher& matcher;
+            const Char* const savedRealInput;
+            const CharCount savedFrameBase;
+            const bool savedFrameReversed;
+            const bool savedBodySucceeded;
 
-        CharCount subMatchStart = 0;
-        CharCount subNextSyncInputOffset = 0;
-        matcher.Run(subBuf, subLen, subMatchStart, subNextSyncInputOffset, stacks.contStack, stacks.assertionStack,
-            qcTicks, false, matcher.InstPointerToLabel(instPointer) + sizeof(*this));
+            AutoSubFrameSave(Matcher& m, CharCount subBase, bool subReversed)
+                : matcher(m)
+                , savedRealInput(m.realInput)
+                , savedFrameBase(m.frameBase)
+                , savedFrameReversed(m.frameReversed)
+                , savedBodySucceeded(m.lookbehindBodySucceeded)
+            {
+                m.frameBase = subBase;
+                m.frameReversed = subReversed;
+                m.lookbehindBodySucceeded = false;
+            }
 
-        matcher.frameBase = savedFrameBase;
-        matcher.frameReversed = savedFrameReversed;
-        matcher.realInput = savedRealInput;
+            ~AutoSubFrameSave()
+            {
+                matcher.frameBase = savedFrameBase;
+                matcher.frameReversed = savedFrameReversed;
+                matcher.realInput = savedRealInput;
+                matcher.lookbehindBodySucceeded = savedBodySucceeded;
+            }
+        };
 
-        const bool succeeded = matcher.lookbehindBodySucceeded;
-        matcher.lookbehindBodySucceeded = savedBodySucceeded;
+        bool succeeded = false;
+        {
+            AutoSubFrameSave autoSubFrameSave(matcher, subBase, subReversed);
+            CharCount subMatchStart = 0;
+            CharCount subNextSyncInputOffset = 0;
+            matcher.Run(subBuf, subLen, subMatchStart, subNextSyncInputOffset, stacks.contStack, stacks.assertionStack,
+                qcTicks, false, matcher.InstPointerToLabel(instPointer) + sizeof(*this));
+            succeeded = matcher.lookbehindBodySucceeded;
+        }
 
         // succeeded  isNegation  action
         // ---------  ----------  ---------------------------------------------------------
@@ -5624,8 +5633,6 @@ namespace UnifiedRegex
 
     inline bool RestoreLoopCont::Exec(REGEX_CONT_EXEC_PARAMETERS)
     {
-        matcher.QueryContinue(qcTicks);
-
         *matcher.LoopIdToLoopInfo(loopId) = origLoopInfo;
         return false; // KEEP BACKTRACKING
     }
@@ -5703,8 +5710,6 @@ namespace UnifiedRegex
 
     inline bool RepeatLoopCont::Exec(REGEX_CONT_EXEC_PARAMETERS)
     {
-        matcher.QueryContinue(qcTicks);
-
         // Try one more iteration of a non-greedy loop
         BeginLoopInst* begin = matcher.L2I(BeginLoop, beginLabel);
         LoopInfo* loopInfo = matcher.LoopIdToLoopInfo(begin->loopId);
@@ -5766,8 +5771,6 @@ namespace UnifiedRegex
 
     inline bool RewindLoopFixedCont::Exec(REGEX_CONT_EXEC_PARAMETERS)
     {
-        matcher.QueryContinue(qcTicks);
-
         BeginLoopFixedInst* begin = matcher.L2I(BeginLoopFixed, beginLabel);
         LoopInfo* loopInfo = matcher.LoopIdToLoopInfo(begin->loopId);
 
@@ -5816,8 +5819,6 @@ namespace UnifiedRegex
 
     inline bool RewindLoopSetCont::Exec(REGEX_CONT_EXEC_PARAMETERS)
     {
-        matcher.QueryContinue(qcTicks);
-
         LoopSetInst* begin = matcher.L2I(LoopSet, beginLabel);
         LoopInfo* loopInfo = matcher.LoopIdToLoopInfo(begin->loopId);
 
@@ -5857,8 +5858,6 @@ namespace UnifiedRegex
 
     inline bool RewindLoopSetWithFollowFirstCont::Exec(REGEX_CONT_EXEC_PARAMETERS)
     {
-        matcher.QueryContinue(qcTicks);
-
         LoopSetWithFollowFirstInst* begin = matcher.L2I(LoopSetWithFollowFirst, beginLabel);
         LoopInfo* loopInfo = matcher.LoopIdToLoopInfo(begin->loopId);
 
@@ -5934,8 +5933,6 @@ namespace UnifiedRegex
 
     inline bool RewindLoopFixedGroupLastIterationCont::Exec(REGEX_CONT_EXEC_PARAMETERS)
     {
-        matcher.QueryContinue(qcTicks);
-
         BeginLoopFixedGroupLastIterationInst* begin = matcher.L2I(BeginLoopFixedGroupLastIteration, beginLabel);
         LoopInfo* loopInfo = matcher.LoopIdToLoopInfo(begin->loopId);
         GroupInfo* groupInfo = matcher.GroupIdToGroupInfo(begin->groupId);
@@ -6079,16 +6076,32 @@ namespace UnifiedRegex
     void Matcher::DoQueryContinue(const uint qcTicks)
     {
         // See definition of TimePerQc for description of regex QC heuristics
-
-        const uint before = previousQcTime;
-        const uint now = GetTickCount();
-        if ((!before || now - before < TimePerQc) && qcTicks & TicksPerQc - 1)
+        if (PHASE_OFF1(Js::RegexQcPhase))
         {
             return;
         }
 
-        previousQcTime = now;
-        TraceQueryContinue(now);
+        Js::ScriptContext* const scriptContext = pattern->GetScriptContext();
+        ThreadContext* const threadContext = scriptContext->GetThreadContext();
+        if (!threadContext->IsExecutionDisabled())
+        {
+            const uint before = previousQcTime;
+            const uint now = GetTickCount();
+            if (before == 0)
+            {
+                previousQcTime = now;
+                if ((qcTicks & (TicksPerQc - 1)) != 0)
+                {
+                    return;
+                }
+            }
+            else if (now - before < TimePerQc && (qcTicks & (TicksPerQc - 1)) != 0)
+            {
+                return;
+            }
+            previousQcTime = now;
+        }
+        TraceQueryContinue(previousQcTime);
 
         // Query-continue can be reentrant and run the same regex again. To prevent the matcher and other persistent objects
         // from being reused reentrantly, save and restore them around the QC call.
@@ -6121,7 +6134,7 @@ namespace UnifiedRegex
             }
         } autoCleanup(pattern, this);
 
-        pattern->GetScriptContext()->GetThreadContext()->CheckScriptInterrupt();
+        threadContext->CheckScriptInterrupt();
     }
 
     void Matcher::TraceQueryContinue(const uint now)
@@ -6169,6 +6182,8 @@ namespace UnifiedRegex
     {
         while (true)
         {
+            QueryContinue(qcTicks);
+
 #if ENABLE_REGEX_CONFIG_OPTIONS
             PopStats(contStack, input);
 #endif
@@ -6678,13 +6693,34 @@ namespace UnifiedRegex
         }
 
         // Establish the top frame (the real input). Held for the whole match;
-        // see the frame-state comment in RegexRuntime.h. Cleared on return so
-        // a stale realInput is never observable between matches.
-        this->realInput = input;
-        this->realLength = inputLength;
-        this->frameBase = 0;
-        this->frameReversed = false;
-        this->lookbehindBodySucceeded = false;
+        // see the frame-state comment in RegexRuntime.h. Cleared on normal and
+        // exception/abort unwind so stale state is never observable between matches.
+        struct AutoMatchReset
+        {
+            Matcher* const matcher;
+
+            AutoMatchReset(Matcher* m, const Char* const input, const CharCount inputLength) : matcher(m)
+            {
+                m->realInput = input;
+                m->realLength = inputLength;
+                m->frameBase = 0;
+                m->frameReversed = false;
+                m->lookbehindBodySucceeded = false;
+            }
+
+            ~AutoMatchReset()
+            {
+                matcher->realInput = nullptr;
+                matcher->realLength = 0;
+                matcher->frameBase = 0;
+                matcher->frameReversed = false;
+                matcher->lookbehindBodySucceeded = false;
+#if ENABLE_REGEX_CONFIG_OPTIONS
+                matcher->stats = 0;
+                matcher->w = 0;
+#endif
+            }
+        } autoMatchReset(this, input, inputLength);
 
         switch (prog->tag)
         {
@@ -6735,6 +6771,7 @@ namespace UnifiedRegex
                     {
                         break;
                     }
+                    QueryContinue(qcTicks);
                     if (isUnicodeMode && offset < inputLength &&
                         Js::NumberUtilities::IsSurrogateLowerPart(input[offset]) &&
                         offset + 1 < inputLength &&
@@ -6783,14 +6820,6 @@ namespace UnifiedRegex
             Assert(false);
             __assume(false);
         }
-
-#if ENABLE_REGEX_CONFIG_OPTIONS
-        this->stats = 0;
-        this->w = 0;
-#endif
-
-        // Drop the top frame; realInput must not be observable between matches.
-        this->realInput = nullptr;
 
         return res;
     }

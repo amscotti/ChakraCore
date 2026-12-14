@@ -588,6 +588,12 @@ using namespace Js;
         ScriptContext* scriptContext = function->GetScriptContext();
 
         JavascriptRegExp* thisRegularExpression = GetJavascriptRegExp(args, _u("RegExp.prototype.compile"), scriptContext);
+        if (scriptContext->GetConfig()->IsES6PrototypeChain() &&
+            (thisRegularExpression->GetScriptContext() != scriptContext ||
+             thisRegularExpression->GetPrototype() != scriptContext->GetLibrary()->GetRegExpPrototype()))
+        {
+            JavascriptError::ThrowTypeError(scriptContext, JSERR_This_NeedRegExp, _u("RegExp.prototype.compile"));
+        }
 
         UnifiedRegex::RegexPattern* pattern;
         UnifiedRegex::RegexPattern* splitPattern = nullptr;

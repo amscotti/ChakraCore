@@ -15,10 +15,28 @@ namespace Js
     const int JavascriptRegExpConstructor::NumCtorCaptures;
 #endif
 
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::GetterInput(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntryGetterInput), FunctionInfo::ErrorOnNew);
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::SetterInput(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntrySetterInput), FunctionInfo::ErrorOnNew);
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::GetterLastMatch(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntryGetterLastMatch), FunctionInfo::ErrorOnNew);
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::GetterLastParen(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntryGetterLastParen), FunctionInfo::ErrorOnNew);
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::GetterLeftContext(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntryGetterLeftContext), FunctionInfo::ErrorOnNew);
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::GetterRightContext(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntryGetterRightContext), FunctionInfo::ErrorOnNew);
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::GetterIndex(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntryGetterIndex), FunctionInfo::ErrorOnNew);
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::GetterCapture1(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntryGetterCapture<1>), FunctionInfo::ErrorOnNew);
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::GetterCapture2(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntryGetterCapture<2>), FunctionInfo::ErrorOnNew);
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::GetterCapture3(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntryGetterCapture<3>), FunctionInfo::ErrorOnNew);
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::GetterCapture4(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntryGetterCapture<4>), FunctionInfo::ErrorOnNew);
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::GetterCapture5(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntryGetterCapture<5>), FunctionInfo::ErrorOnNew);
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::GetterCapture6(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntryGetterCapture<6>), FunctionInfo::ErrorOnNew);
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::GetterCapture7(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntryGetterCapture<7>), FunctionInfo::ErrorOnNew);
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::GetterCapture8(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntryGetterCapture<8>), FunctionInfo::ErrorOnNew);
+    FunctionInfo JavascriptRegExpConstructor::EntryInfo::GetterCapture9(FORCE_NO_WRITE_BARRIER_TAG(JavascriptRegExpConstructor::EntryGetterCapture<9>), FunctionInfo::ErrorOnNew);
+
     JavascriptRegExpConstructor::JavascriptRegExpConstructor(DynamicType* type, ConstructorCache* cache) :
         RuntimeFunction(type, &JavascriptRegExp::EntryInfo::NewInstance, cache),
         reset(false),
         invalidatedLastMatch(false),
+        legacyAccessorsInitialized(false),
         frozenSpecialMask(0),
         lastPattern(nullptr),
         frozenLastInput(nullptr),
@@ -41,9 +59,208 @@ namespace Js
 
     BOOL JavascriptRegExpConstructor::GetEnumerator(JavascriptStaticEnumerator * enumerator, EnumeratorFlags flags, ScriptContext* requestContext, EnumeratorCache * enumeratorCache)
     {
+        if (UseLegacyAccessors())
+        {
+            return RuntimeFunction::GetEnumerator(enumerator, flags, requestContext, enumeratorCache);
+        }
         return GetEnumeratorWithPrefix(
             RecyclerNew(GetScriptContext()->GetRecycler(), JavascriptRegExpEnumerator, this, flags, requestContext),
             enumerator, flags, requestContext, enumeratorCache);
+    }
+
+    RuntimeFunction* CreateLegacyRegExpAccessorFunction(
+        ScriptContext* scriptContext,
+        PropertyId propertyId,
+        FunctionInfo* functionInfo,
+        bool isSetter)
+    {
+        JavascriptLibrary* library = scriptContext->GetLibrary();
+        DynamicType* funcType = library->CreateFunctionWithLengthAndNameType(functionInfo);
+        RuntimeFunction* fn = RecyclerNewEnumClass(
+            scriptContext->GetRecycler(),
+            JavascriptLibrary::EnumFunctionClass,
+            RuntimeFunction,
+            funcType,
+            functionInfo);
+        JavascriptString* prefix = JavascriptString::NewCopySz(isSetter ? _u("set ") : _u("get "), scriptContext);
+        JavascriptString* fnName = JavascriptString::Concat(prefix, scriptContext->GetPropertyString(propertyId));
+        fn->SetPropertyWithAttributes(PropertyIds::length, TaggedInt::ToVarUnchecked(isSetter ? 1 : 0), PropertyConfigurable, nullptr);
+        fn->SetFunctionNameId(fnName);
+        fn->SetPropertyWithAttributes(PropertyIds::name, fnName, PropertyConfigurable, nullptr);
+        return fn;
+    }
+
+    void JavascriptRegExpConstructor::InstallLegacyAccessor(PropertyId propertyId, FunctionInfo* getterInfo, FunctionInfo* setterInfo)
+    {
+        ScriptContext* scriptContext = this->GetScriptContext();
+        JavascriptLibrary* library = scriptContext->GetLibrary();
+        Var getter = CreateLegacyRegExpAccessorFunction(scriptContext, propertyId, getterInfo, false);
+        Var setter = setterInfo != nullptr
+            ? static_cast<Var>(CreateLegacyRegExpAccessorFunction(scriptContext, propertyId, setterInfo, true))
+            : static_cast<Var>(library->GetUndefined());
+        RuntimeFunction::SetAccessors(propertyId, getter, setter);
+        RuntimeFunction::SetAttributes(propertyId, PropertyConfigurable | PropertyWritable);
+    }
+
+    void JavascriptRegExpConstructor::EnsureLegacyAccessors()
+    {
+        if (this->legacyAccessorsInitialized)
+        {
+            return;
+        }
+        ScriptContext* scriptContext = this->GetScriptContext();
+        if (!scriptContext->GetConfig()->IsES6RegExPrototypePropertiesEnabled())
+        {
+            return;
+        }
+        this->legacyAccessorsInitialized = true;
+
+        // Materialize deferred constructor properties before adding Annex B accessors so
+        // InitializeRegexConstructor does not run inside our SetAccessors/SetAttributes calls.
+        if (this->HasDeferredTypeHandler())
+        {
+            this->GetTypeHandler()->EnsureObjectReady(this);
+        }
+
+        InstallLegacyAccessor(PropertyIds::input, &EntryInfo::GetterInput, &EntryInfo::SetterInput);
+        InstallLegacyAccessor(PropertyIds::$_, &EntryInfo::GetterInput, &EntryInfo::SetterInput);
+        InstallLegacyAccessor(PropertyIds::lastMatch, &EntryInfo::GetterLastMatch, nullptr);
+        InstallLegacyAccessor(PropertyIds::$Ampersand, &EntryInfo::GetterLastMatch, nullptr);
+        InstallLegacyAccessor(PropertyIds::lastParen, &EntryInfo::GetterLastParen, nullptr);
+        InstallLegacyAccessor(PropertyIds::$Plus, &EntryInfo::GetterLastParen, nullptr);
+        InstallLegacyAccessor(PropertyIds::leftContext, &EntryInfo::GetterLeftContext, nullptr);
+        InstallLegacyAccessor(PropertyIds::$BackTick, &EntryInfo::GetterLeftContext, nullptr);
+        InstallLegacyAccessor(PropertyIds::rightContext, &EntryInfo::GetterRightContext, nullptr);
+        InstallLegacyAccessor(PropertyIds::$Tick, &EntryInfo::GetterRightContext, nullptr);
+        InstallLegacyAccessor(PropertyIds::$1, &EntryInfo::GetterCapture1, nullptr);
+        InstallLegacyAccessor(PropertyIds::$2, &EntryInfo::GetterCapture2, nullptr);
+        InstallLegacyAccessor(PropertyIds::$3, &EntryInfo::GetterCapture3, nullptr);
+        InstallLegacyAccessor(PropertyIds::$4, &EntryInfo::GetterCapture4, nullptr);
+        InstallLegacyAccessor(PropertyIds::$5, &EntryInfo::GetterCapture5, nullptr);
+        InstallLegacyAccessor(PropertyIds::$6, &EntryInfo::GetterCapture6, nullptr);
+        InstallLegacyAccessor(PropertyIds::$7, &EntryInfo::GetterCapture7, nullptr);
+        InstallLegacyAccessor(PropertyIds::$8, &EntryInfo::GetterCapture8, nullptr);
+        InstallLegacyAccessor(PropertyIds::$9, &EntryInfo::GetterCapture9, nullptr);
+        InstallLegacyAccessor(PropertyIds::index, &EntryInfo::GetterIndex, nullptr);
+    }
+
+    bool JavascriptRegExpConstructor::UseLegacyAccessors()
+    {
+        if (this->GetScriptContext()->GetConfig()->IsES6RegExPrototypePropertiesEnabled())
+        {
+            this->EnsureLegacyAccessors();
+            return true;
+        }
+        return false;
+    }
+
+    JavascriptRegExpConstructor* JavascriptRegExpConstructor::ValidateLegacyAccessorReceiver(
+        RecyclableObject* function,
+        Arguments& args,
+        PCWSTR propName)
+    {
+        ScriptContext* scriptContext = function->GetScriptContext();
+        JavascriptRegExpConstructor* ctor = scriptContext->GetLibrary()->GetRegExpConstructor();
+        if (args.Info.Count == 0 || args[0] != ctor)
+        {
+            JavascriptError::ThrowTypeError(scriptContext, JSERR_This_NeedRegExp, propName);
+        }
+        return ctor;
+    }
+
+    Var JavascriptRegExpConstructor::EntryGetterInput(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        Assert(!(callInfo.Flags & CallFlags_New));
+
+        JavascriptRegExpConstructor* ctor = ValidateLegacyAccessorReceiver(function, args, _u("RegExp.input"));
+        ctor->EnsureValues();
+        return ctor->lastInput;
+    }
+
+    Var JavascriptRegExpConstructor::EntrySetterInput(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        Assert(!(callInfo.Flags & CallFlags_New));
+
+        JavascriptRegExpConstructor* ctor = ValidateLegacyAccessorReceiver(function, args, _u("RegExp.input"));
+        ScriptContext* scriptContext = function->GetScriptContext();
+        Var val = args.Info.Count > 1 ? args[1] : scriptContext->GetLibrary()->GetUndefined();
+        JavascriptString* tempInput = JavascriptConversion::ToString(val, scriptContext);
+        // ToString may execute user code that updates regex state; ensure dependent fields before overwriting lastInput.
+        ctor->EnsureValues();
+        ctor->lastInput = tempInput;
+        scriptContext->GetThreadContext()->AddImplicitCallFlags(ImplicitCall_Accessor);
+        return scriptContext->GetLibrary()->GetUndefined();
+    }
+
+    Var JavascriptRegExpConstructor::EntryGetterLastMatch(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        Assert(!(callInfo.Flags & CallFlags_New));
+
+        JavascriptRegExpConstructor* ctor = ValidateLegacyAccessorReceiver(function, args, _u("RegExp.lastMatch"));
+        ctor->EnsureValues();
+        return ctor->captures[0];
+    }
+
+    Var JavascriptRegExpConstructor::EntryGetterLastParen(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        Assert(!(callInfo.Flags & CallFlags_New));
+
+        JavascriptRegExpConstructor* ctor = ValidateLegacyAccessorReceiver(function, args, _u("RegExp.lastParen"));
+        ctor->EnsureValues();
+        return ctor->lastParen;
+    }
+
+    Var JavascriptRegExpConstructor::EntryGetterLeftContext(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        Assert(!(callInfo.Flags & CallFlags_New));
+
+        JavascriptRegExpConstructor* ctor = ValidateLegacyAccessorReceiver(function, args, _u("RegExp.leftContext"));
+        ctor->EnsureValues();
+        return ctor->leftContext;
+    }
+
+    Var JavascriptRegExpConstructor::EntryGetterRightContext(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        Assert(!(callInfo.Flags & CallFlags_New));
+
+        JavascriptRegExpConstructor* ctor = ValidateLegacyAccessorReceiver(function, args, _u("RegExp.rightContext"));
+        ctor->EnsureValues();
+        return ctor->rightContext;
+    }
+
+    Var JavascriptRegExpConstructor::EntryGetterIndex(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        Assert(!(callInfo.Flags & CallFlags_New));
+
+        JavascriptRegExpConstructor* ctor = ValidateLegacyAccessorReceiver(function, args, _u("RegExp.index"));
+        ctor->EnsureValues();
+        return ctor->index;
+    }
+
+    template <int CaptureIndex>
+    Var JavascriptRegExpConstructor::EntryGetterCapture(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        Assert(!(callInfo.Flags & CallFlags_New));
+
+        JavascriptRegExpConstructor* ctor = ValidateLegacyAccessorReceiver(function, args, _u("RegExp.$1"));
+        ctor->EnsureValues();
+        return ctor->captures[CaptureIndex];
     }
 
     void JavascriptRegExpConstructor::SetLastMatch(UnifiedRegex::RegexPattern* lastPattern, JavascriptString* lastInput, UnifiedRegex::GroupInfo lastMatch)
@@ -261,8 +478,18 @@ namespace Js
         PropertyIds::index,
     };
 
+    BOOL JavascriptRegExpConstructor::HasOwnProperty(PropertyId propertyId)
+    {
+        UseLegacyAccessors();
+        return RuntimeFunction::HasOwnProperty(propertyId);
+    }
+
     PropertyQueryFlags JavascriptRegExpConstructor::HasPropertyQuery(PropertyId propertyId, _Inout_opt_ PropertyValueInfo* info)
     {
+        if (UseLegacyAccessors())
+        {
+            return JavascriptFunction::HasPropertyQuery(propertyId, info);
+        }
         switch (propertyId)
         {
         case PropertyIds::lastMatch:
@@ -298,6 +525,10 @@ namespace Js
 
     PropertyQueryFlags JavascriptRegExpConstructor::GetPropertyQuery(Var originalInstance, PropertyId propertyId, Var* value, PropertyValueInfo* info, ScriptContext* requestContext)
     {
+        if (UseLegacyAccessors())
+        {
+            return JavascriptFunction::GetPropertyQuery(originalInstance, propertyId, value, info, requestContext);
+        }
         BOOL result;
         if (GetPropertyBuiltIns(propertyId, value, &result))
         {
@@ -309,6 +540,10 @@ namespace Js
 
     PropertyQueryFlags JavascriptRegExpConstructor::GetPropertyQuery(Var originalInstance, JavascriptString* propertyNameString, Var* value, PropertyValueInfo* info, ScriptContext* requestContext)
     {
+        if (UseLegacyAccessors())
+        {
+            return JavascriptFunction::GetPropertyQuery(originalInstance, propertyNameString, value, info, requestContext);
+        }
         BOOL result;
         PropertyRecord const* propertyRecord;
         this->GetScriptContext()->FindPropertyRecord(propertyNameString, &propertyRecord);
@@ -319,6 +554,24 @@ namespace Js
         }
 
         return JavascriptFunction::GetPropertyQuery(originalInstance, propertyNameString, value, info, requestContext);
+    }
+
+    _Check_return_ _Success_(return) BOOL JavascriptRegExpConstructor::GetAccessors(PropertyId propertyId, _Outptr_result_maybenull_ Var* getter, _Outptr_result_maybenull_ Var* setter, ScriptContext * requestContext)
+    {
+        UseLegacyAccessors();
+        return RuntimeFunction::GetAccessors(propertyId, getter, setter, requestContext);
+    }
+
+    DescriptorFlags JavascriptRegExpConstructor::GetSetter(PropertyId propertyId, Var* setterValue, PropertyValueInfo* info, ScriptContext* requestContext)
+    {
+        UseLegacyAccessors();
+        return RuntimeFunction::GetSetter(propertyId, setterValue, info, requestContext);
+    }
+
+    DescriptorFlags JavascriptRegExpConstructor::GetSetter(JavascriptString* propertyNameString, Var* setterValue, PropertyValueInfo* info, ScriptContext* requestContext)
+    {
+        UseLegacyAccessors();
+        return RuntimeFunction::GetSetter(propertyNameString, setterValue, info, requestContext);
     }
 
     bool JavascriptRegExpConstructor::GetPropertyBuiltIns(PropertyId propertyId, Var* value, BOOL* result)
@@ -412,6 +665,10 @@ namespace Js
 
     BOOL JavascriptRegExpConstructor::SetProperty(PropertyId propertyId, Var value, PropertyOperationFlags flags, PropertyValueInfo* info)
     {
+        if (UseLegacyAccessors())
+        {
+            return JavascriptFunction::SetProperty(propertyId, value, flags, info);
+        }
         BOOL result;
         if (SetPropertyBuiltIns(propertyId, value, &result))
         {
@@ -423,6 +680,10 @@ namespace Js
 
     BOOL JavascriptRegExpConstructor::SetProperty(JavascriptString* propertyNameString, Var value, PropertyOperationFlags flags, PropertyValueInfo* info)
     {
+        if (UseLegacyAccessors())
+        {
+            return JavascriptFunction::SetProperty(propertyNameString, value, flags, info);
+        }
         BOOL result;
         PropertyRecord const * propertyRecord;
         this->GetScriptContext()->FindPropertyRecord(propertyNameString, &propertyRecord);
@@ -491,6 +752,10 @@ namespace Js
 
     BOOL JavascriptRegExpConstructor::DeleteProperty(PropertyId propertyId, PropertyOperationFlags flags)
     {
+        if (UseLegacyAccessors())
+        {
+            return JavascriptFunction::DeleteProperty(propertyId, flags);
+        }
         switch (propertyId)
         {
             // all globals are 'fNoDelete' in V5.8
@@ -524,6 +789,10 @@ namespace Js
 
     BOOL JavascriptRegExpConstructor::DeleteProperty(JavascriptString *propertyNameString, PropertyOperationFlags flags)
     {
+        if (UseLegacyAccessors())
+        {
+            return JavascriptFunction::DeleteProperty(propertyNameString, flags);
+        }
         PropertyRecord const * propertyRecord = nullptr;
         propertyNameString->GetScriptContext()->GetOrAddPropertyRecord(propertyNameString, &propertyRecord);
         PropertyId propertyId = propertyRecord->GetPropertyId();
@@ -570,6 +839,10 @@ namespace Js
 
     BOOL JavascriptRegExpConstructor::IsEnumerable(PropertyId propertyId)
     {
+        if (UseLegacyAccessors())
+        {
+            return JavascriptFunction::IsEnumerable(propertyId);
+        }
         switch (propertyId)
         {
         case PropertyIds::input:
@@ -601,6 +874,10 @@ namespace Js
 
     BOOL JavascriptRegExpConstructor::IsConfigurable(PropertyId propertyId)
     {
+        if (UseLegacyAccessors())
+        {
+            return JavascriptFunction::IsConfigurable(propertyId);
+        }
         switch (propertyId)
         {
         case PropertyIds::input:
@@ -636,6 +913,10 @@ namespace Js
 
     BOOL JavascriptRegExpConstructor::IsWritable(PropertyId propertyId)
     {
+        if (UseLegacyAccessors())
+        {
+            return JavascriptFunction::IsWritable(propertyId);
+        }
         uint32 mask = GetSpecialFreezeMask(propertyId);
         if (mask != 0)
         {
@@ -646,6 +927,10 @@ namespace Js
 
     BOOL JavascriptRegExpConstructor::SetWritable(PropertyId propertyId, BOOL value)
     {
+        if (UseLegacyAccessors())
+        {
+            return JavascriptFunction::SetWritable(propertyId, value);
+        }
         uint32 mask = GetSpecialFreezeMask(propertyId);
         if (mask != 0)
         {
@@ -664,8 +949,72 @@ namespace Js
         return JavascriptFunction::SetWritable(propertyId, value);
     }
 
+    BOOL JavascriptRegExpConstructor::SetConfigurable(PropertyId propertyId, BOOL value)
+    {
+        UseLegacyAccessors();
+        return RuntimeFunction::SetConfigurable(propertyId, value);
+    }
+
+    BOOL JavascriptRegExpConstructor::SetEnumerable(PropertyId propertyId, BOOL value)
+    {
+        UseLegacyAccessors();
+        return RuntimeFunction::SetEnumerable(propertyId, value);
+    }
+
+    BOOL JavascriptRegExpConstructor::SetAttributes(PropertyId propertyId, PropertyAttributes attributes)
+    {
+        UseLegacyAccessors();
+        return RuntimeFunction::SetAttributes(propertyId, attributes);
+    }
+
+    BOOL JavascriptRegExpConstructor::IsExtensible()
+    {
+        UseLegacyAccessors();
+        return RuntimeFunction::IsExtensible();
+    }
+
+    BOOL JavascriptRegExpConstructor::PreventExtensions()
+    {
+        UseLegacyAccessors();
+        return RuntimeFunction::PreventExtensions();
+    }
+
+    BOOL JavascriptRegExpConstructor::Seal()
+    {
+        UseLegacyAccessors();
+        return RuntimeFunction::Seal();
+    }
+
+    BOOL JavascriptRegExpConstructor::Freeze()
+    {
+        UseLegacyAccessors();
+        return RuntimeFunction::Freeze();
+    }
+
+    BOOL JavascriptRegExpConstructor::IsSealed()
+    {
+        UseLegacyAccessors();
+        return RuntimeFunction::IsSealed();
+    }
+
+    BOOL JavascriptRegExpConstructor::IsFrozen()
+    {
+        UseLegacyAccessors();
+        return RuntimeFunction::IsFrozen();
+    }
+
+    BOOL JavascriptRegExpConstructor::SetAccessors(PropertyId propertyId, Var getter, Var setter, PropertyOperationFlags flags)
+    {
+        UseLegacyAccessors();
+        return RuntimeFunction::SetAccessors(propertyId, getter, setter, flags);
+    }
+
     BOOL JavascriptRegExpConstructor::SetPropertyWithAttributes(PropertyId propertyId, Var value, PropertyAttributes attributes, PropertyValueInfo* info, PropertyOperationFlags flags, SideEffects possibleSideEffects)
     {
+        if (UseLegacyAccessors())
+        {
+            return JavascriptFunction::SetPropertyWithAttributes(propertyId, value, attributes, info, flags, possibleSideEffects);
+        }
         uint32 mask = GetSpecialFreezeMask(propertyId);
         if (mask != 0)
         {
@@ -702,6 +1051,10 @@ namespace Js
     // Returns the number of special non-enumerable properties this type has.
     uint JavascriptRegExpConstructor::GetSpecialNonEnumerablePropertyCount() const
     {
+        if (this->GetScriptContext()->GetConfig()->IsES6RegExPrototypePropertiesEnabled())
+        {
+            return 0;
+        }
         return _countof(specialnonEnumPropertyIds);
     }
 
@@ -731,6 +1084,10 @@ namespace Js
     // Returns the number of special non-enumerable properties this type has.
     uint JavascriptRegExpConstructor::GetSpecialEnumerablePropertyCount() const
     {
+        if (this->GetScriptContext()->GetConfig()->IsES6RegExPrototypePropertiesEnabled())
+        {
+            return 0;
+        }
         return _countof(specialEnumPropertyIds);
     }
 
@@ -742,6 +1099,10 @@ namespace Js
 
     uint JavascriptRegExpConstructor::GetSpecialPropertyCount() const
     {
+        if (this->GetScriptContext()->GetConfig()->IsES6RegExPrototypePropertiesEnabled())
+        {
+            return 0;
+        }
         return _countof(specialPropertyIds);
     }
 

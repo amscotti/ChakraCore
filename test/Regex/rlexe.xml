@@ -285,4 +285,15 @@
       <files>gr_regex_regressions.js</files>
     </default>
   </test>
+  <test>
+    <default>
+      <files>legacy_accessors_es2025.js</files>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>legacy_accessors_es2025.js</files>
+      <compile-flags>-CollectGarbage</compile-flags>
+    </default>
+  </test>
 </regress-exe>

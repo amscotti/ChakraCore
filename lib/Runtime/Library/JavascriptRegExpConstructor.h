@@ -25,10 +25,14 @@ namespace Js
     public:
         JavascriptRegExpConstructor(DynamicType* type, ConstructorCache* cache);
 
+        virtual BOOL HasOwnProperty(PropertyId propertyId) override;
         virtual PropertyQueryFlags HasPropertyQuery(PropertyId propertyId, _Inout_opt_ PropertyValueInfo* info) override;
         virtual PropertyQueryFlags GetPropertyQuery(Var originalInstance, PropertyId propertyId, Var* value, PropertyValueInfo* info, ScriptContext* requestContext) override;
         virtual PropertyQueryFlags GetPropertyQuery(Var originalInstance, JavascriptString* propertyNameString, Var* value, PropertyValueInfo* info, ScriptContext* requestContext) override;
         virtual PropertyQueryFlags GetPropertyReferenceQuery(Var originalInstance, PropertyId propertyId, Var* value, PropertyValueInfo* info, ScriptContext* requestContext) override;
+        _Check_return_ _Success_(return) virtual BOOL GetAccessors(PropertyId propertyId, _Outptr_result_maybenull_ Var* getter, _Outptr_result_maybenull_ Var* setter, ScriptContext * requestContext) override;
+        virtual DescriptorFlags GetSetter(PropertyId propertyId, Var* setterValue, PropertyValueInfo* info, ScriptContext* requestContext) override;
+        virtual DescriptorFlags GetSetter(JavascriptString* propertyNameString, Var* setterValue, PropertyValueInfo* info, ScriptContext* requestContext) override;
         virtual BOOL SetProperty(PropertyId propertyId, Var value, PropertyOperationFlags flags, PropertyValueInfo* info) override;
         virtual BOOL SetProperty(JavascriptString* propertyNameString, Var value, PropertyOperationFlags flags, PropertyValueInfo* info) override;
         virtual BOOL InitProperty(PropertyId propertyId, Var value, PropertyOperationFlags flags = PropertyOperation_None, PropertyValueInfo* info = NULL) override;
@@ -40,8 +44,18 @@ namespace Js
         virtual BOOL IsConfigurable(PropertyId propertyId) override;
         virtual BOOL IsWritable(PropertyId propertyId) override;
         virtual BOOL SetWritable(PropertyId propertyId, BOOL value) override;
-        virtual BOOL SetPropertyWithAttributes(PropertyId propertyId, Var value, PropertyAttributes attributes, PropertyValueInfo* info, PropertyOperationFlags flags = PropertyOperation_None, SideEffects possibleSideEffects = SideEffects_Any) override;
+        virtual BOOL SetConfigurable(PropertyId propertyId, BOOL value) override;
+        virtual BOOL SetEnumerable(PropertyId propertyId, BOOL value) override;
+        virtual BOOL SetAttributes(PropertyId propertyId, PropertyAttributes attributes) override;
+        virtual BOOL IsExtensible() override;
+        virtual BOOL PreventExtensions() override;
+        virtual BOOL Seal() override;
+        virtual BOOL Freeze() override;
+        virtual BOOL IsSealed() override;
+        virtual BOOL IsFrozen() override;
+        virtual BOOL SetAccessors(PropertyId propertyId, Var getter, Var setter, PropertyOperationFlags flags = PropertyOperation_None) override;
         virtual BOOL GetEnumerator(JavascriptStaticEnumerator * enumerator, EnumeratorFlags flags, ScriptContext* requestContext, EnumeratorCache * enumeratorCache = nullptr) override;
+        virtual BOOL SetPropertyWithAttributes(PropertyId propertyId, Var value, PropertyAttributes attributes, PropertyValueInfo* info, PropertyOperationFlags flags = PropertyOperation_None, SideEffects possibleSideEffects = SideEffects_Any) override;
         BOOL GetSpecialNonEnumerablePropertyName(uint32 index, Var *propertyName, ScriptContext * requestContext);
         uint GetSpecialNonEnumerablePropertyCount() const;
         PropertyId const * GetSpecialNonEnumerablePropertyIds() const;
@@ -53,7 +67,42 @@ namespace Js
         virtual PropertyId const * GetSpecialPropertyIds() const override;
         UnifiedRegex::RegexPattern* GetLastPattern() const { return lastPattern; }
 
+        class EntryInfo
+        {
+        public:
+            static FunctionInfo GetterInput;
+            static FunctionInfo SetterInput;
+            static FunctionInfo GetterLastMatch;
+            static FunctionInfo GetterLastParen;
+            static FunctionInfo GetterLeftContext;
+            static FunctionInfo GetterRightContext;
+            static FunctionInfo GetterIndex;
+            static FunctionInfo GetterCapture1;
+            static FunctionInfo GetterCapture2;
+            static FunctionInfo GetterCapture3;
+            static FunctionInfo GetterCapture4;
+            static FunctionInfo GetterCapture5;
+            static FunctionInfo GetterCapture6;
+            static FunctionInfo GetterCapture7;
+            static FunctionInfo GetterCapture8;
+            static FunctionInfo GetterCapture9;
+        };
+
+        static Var EntryGetterInput(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntrySetterInput(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryGetterLastMatch(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryGetterLastParen(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryGetterLeftContext(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryGetterRightContext(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryGetterIndex(RecyclableObject* function, CallInfo callInfo, ...);
+        template <int CaptureIndex>
+        static Var EntryGetterCapture(RecyclableObject* function, CallInfo callInfo, ...);
+
     private:
+        bool UseLegacyAccessors();
+        void EnsureLegacyAccessors();
+        void InstallLegacyAccessor(PropertyId propertyId, FunctionInfo* getterInfo, FunctionInfo* setterInfo);
+        static JavascriptRegExpConstructor* ValidateLegacyAccessorReceiver(RecyclableObject* function, Arguments& args, PCWSTR propName);
         bool GetPropertyBuiltIns(PropertyId propertyId, Var* value, BOOL* result);
         bool SetPropertyBuiltIns(PropertyId propertyId, Var value, BOOL* result);
         void SetLastMatch(UnifiedRegex::RegexPattern* lastPattern, JavascriptString* lastInput, UnifiedRegex::GroupInfo lastMatch);
@@ -68,6 +117,7 @@ namespace Js
         Field(UnifiedRegex::GroupInfo) lastMatch;
         Field(bool) invalidatedLastMatch; // true if last match must be recalculated before use
         Field(bool) reset; // true if following fields must be recalculated from above before first use
+        Field(bool) legacyAccessorsInitialized;
         Field(uint32) frozenSpecialMask; // bitmask of special properties frozen via SetWritable(..., FALSE)
         Field(Var) lastParen;
         Field(Var) lastIndex;
