@@ -553,4 +553,17 @@ Below test fails with difference in space. Investigate the cause and re-enable t
       <tags>typedarray</tags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>open_cards_ta_reflect_set.js</files>
+      <tags>typedarray</tags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>open_cards_ta_reflect_set.js</files>
+      <compile-flags>-forceNative -off:simpleJit -bgJitDelay:0</compile-flags>
+      <tags>typedarray</tags>
+    </default>
+  </test>
 </regress-exe>

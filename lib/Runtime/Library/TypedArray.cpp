@@ -925,18 +925,35 @@ namespace Js
         return __super::SetEnumerable(propertyId, value);
     }
 
+    static void VerifyTypedArrayItemAttributes(TypedArrayBase* typedArray, PropertyId propId, PropertyAttributes attributes)
+    {
+        // ES2025 10.4.5.1: integer-indexed properties are configurable: true
+        // (and writable: true, enumerable: true), except on immutable buffers
+        // where they are non-writable and non-configurable (enumerable only).
+        PropertyAttributes expected = IsImmutableBuffer(typedArray->GetArrayBuffer())
+            ? PropertyEnumerable
+            : (PropertyEnumerable | PropertyWritable | PropertyConfigurable);
+        if (attributes != expected)
+        {
+            ScriptContext* scriptContext = typedArray->GetScriptContext();
+            JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotConfigurable,
+                propId != Constants::NoProperty ?
+                    scriptContext->GetThreadContext()->GetPropertyName(propId)->GetBuffer() : nullptr);
+        }
+    }
+
     BOOL TypedArrayBase::SetWritable(PropertyId propertyId, BOOL value)
     {
         ScriptContext* scriptContext = GetScriptContext();
         uint32 index;
 
-        // default is writable
+        // default is writable (immutable buffers are non-writable)
         if (scriptContext->IsNumericPropertyId(propertyId, &index))
         {
-            if (!value)
+            if (IsImmutableBuffer(GetArrayBuffer()) ? value : !value)
             {
-            JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotConfigurable,
-                scriptContext->GetThreadContext()->GetPropertyName(propertyId)->GetBuffer());
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotConfigurable,
+                    scriptContext->GetThreadContext()->GetPropertyName(propertyId)->GetBuffer());
             }
             return true;
         }
@@ -969,7 +986,7 @@ namespace Js
 
         if (scriptContext->IsNumericPropertyId(propertyId, &index))
         {
-            VerifySetItemAttributes(propertyId, attributes);
+            VerifyTypedArrayItemAttributes(this, propertyId, attributes);
             return true;
         }
 
@@ -997,8 +1014,17 @@ namespace Js
         const PropertyRecord* propertyRecord = scriptContext->GetPropertyName(propertyId);
         if (propertyRecord->IsNumeric())
         {
-            VerifySetItemAttributes(propertyId, attributes);
-            return SetItem(propertyRecord->GetNumericValue(), value);
+            uint32 index = propertyRecord->GetNumericValue();
+            if (index >= GetLength())
+            {
+                return FALSE;
+            }
+            VerifyTypedArrayItemAttributes(this, propertyId, attributes);
+            if (IsImmutableBuffer(GetArrayBuffer()))
+            {
+                return JavascriptConversion::SameValue(DirectGetItem(index), value);
+            }
+            return SetItem(index, value);
         }
 
         if (!propertyRecord->IsSymbol() && CanonicalNumericIndexString(propertyId, scriptContext))
@@ -1011,7 +1037,15 @@ namespace Js
 
     BOOL TypedArrayBase::SetItemWithAttributes(uint32 index, Var value, PropertyAttributes attributes)
     {
-        VerifySetItemAttributes(Constants::NoProperty, attributes);
+        if (index >= GetLength())
+        {
+            return FALSE;
+        }
+        VerifyTypedArrayItemAttributes(this, Constants::NoProperty, attributes);
+        if (IsImmutableBuffer(GetArrayBuffer()))
+        {
+            return JavascriptConversion::SameValue(DirectGetItem(index), value);
+        }
         return SetItem(index, value);
     }
 

@@ -4746,23 +4746,33 @@ using namespace Js;
 
         SETOBJECT_FOR_MUTATION(jsReentLock, args[0]);
 
-        // 23.1.3.18 Array.prototype.join step 2 reads `length` BEFORE the
-        // separator ToString (step 4). The separator conversion can run user
-        // code that resizes a TypedArray's buffer, changes an Array's own
-        // `.length`, or re-shapes an array-like, so capture the length before
-        // converting `separator`.
+        // ES2025 23.1.3.15 Array.prototype.join:
+        // Step 1: Let O be ? ToObject(this value).
+        // Step 2: Let len be ? LengthOfArrayLike(O) BEFORE step 4 ToString(separator).
+        // All primitives (number, string, boolean, symbol, bigint) must be boxed
+        // via ToObject so strict-mode prototype getters observe an object
+        // receiver and length is read before separator conversion. Already-object
+        // values (including revoked Proxies) bypass ToObject so OP_GetLength
+        // observes the [[Get]] trap/revocation error rather than ToObject.
+        RecyclableObject* thisObj = nullptr;
         int64 capturedLength = -1;
-        if (VarIs<RecyclableObject>(args[0]))
+        JavascriptArray* fastArray = JavascriptArray::TryVarToNonES5Array(args[0]);
+        if (fastArray != nullptr && fastArray->GetScriptContext() == scriptContext)
         {
-            JavascriptArray* fastArray = JavascriptArray::TryVarToNonES5Array(args[0]);
-            if (fastArray != nullptr && fastArray->GetScriptContext() == scriptContext)
+            thisObj = fastArray;
+            capturedLength = static_cast<int64>(fastArray->GetLength());
+        }
+        else
+        {
+            if (JavascriptOperators::IsObject(args[0]))
             {
-                capturedLength = static_cast<int64>(fastArray->GetLength());
+                thisObj = UnsafeVarTo<RecyclableObject>(args[0]);
             }
-            else
+            else if (!JavascriptConversion::ToObject(args[0], scriptContext, &thisObj))
             {
-                JS_REENTRANT(jsReentLock, capturedLength = (int64)JavascriptArray::OP_GetLength(args[0], scriptContext));
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_This_NullOrUndefined, _u("Array.prototype.join"));
             }
+            JS_REENTRANT(jsReentLock, capturedLength = (int64)JavascriptArray::OP_GetLength(thisObj, scriptContext));
         }
 
         JavascriptString* separator;
@@ -4784,7 +4794,7 @@ using namespace Js;
             separator = scriptContext->GetLibrary()->GetCommaDisplayString();
         }
 
-        JS_REENTRANT_UNLOCK(jsReentLock, return JoinHelper(args[0], separator, scriptContext, capturedLength));
+        JS_REENTRANT_UNLOCK(jsReentLock, return JoinHelper(thisObj, separator, scriptContext, capturedLength));
         JIT_HELPER_END(Array_Join);
     }
 
