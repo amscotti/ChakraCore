@@ -1647,4 +1647,10 @@
     <compile-flags>-force:deferparse -args summary -endargs</compile-flags>
   </default>
 </test>
+<test>
+  <default>
+    <files>arguments-non-simple-callee-throwtypeerror.js</files>
+    <compile-flags>-CollectGarbage</compile-flags>
+  </default>
+</test>
 </regress-exe>

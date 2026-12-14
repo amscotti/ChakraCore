@@ -281,6 +281,28 @@ namespace Js
             es5ArgsObj->DisconnectFormalFromNamedArgument(i);
         }
 
+        // ES2025 10.4.4.7 CreateUnmappedArgumentsObject step 8:
+        // Unmapped arguments objects (both strict-mode and sloppy functions with
+        // non-simple parameter lists) must define "callee" with %ThrowTypeError%
+        // as non-configurable, non-enumerable getter/setter accessors.
+        ScriptContext* scriptContext = es5ArgsObj->GetScriptContext();
+        JavascriptFunction* restrictedPropertyAccessor =
+            scriptContext->GetLibrary()->GetThrowTypeErrorRestrictedPropertyAccessorFunction();
+        Var getter = nullptr;
+        Var setter = nullptr;
+        if (!es5ArgsObj->GetAccessors(PropertyIds::callee, &getter, &setter, scriptContext) ||
+            getter != restrictedPropertyAccessor ||
+            setter != restrictedPropertyAccessor)
+        {
+            es5ArgsObj->SetAccessors(
+                PropertyIds::callee,
+                restrictedPropertyAccessor,
+                restrictedPropertyAccessor,
+                PropertyOperation_NonFixedValue);
+            es5ArgsObj->SetConfigurable(PropertyIds::callee, FALSE);
+            es5ArgsObj->SetEnumerable(PropertyIds::callee, FALSE);
+        }
+
         return es5ArgsObj;
     }
 
