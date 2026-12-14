@@ -428,8 +428,25 @@ JSONStringifier::ReadArray(_In_ RecyclableObject* arr, _In_ JSONObjectStack* obj
     JSONArray * jsonArray = RecyclerNewPlusZ(recycler, arraySize, JSONArray);
 
     jsonArray->length = arrayLength;
-    JavascriptArray* jsArray = JavascriptArray::TryVarToNonES5Array(arr);
-    bool canDirectGet = (jsArray != nullptr && !jsArray->IsCrossSiteObject());
+    auto computeArrayAccessState = [arrayLength](RecyclableObject* target, JavascriptArray*& outJsArray, bool& outCanDirectGet, bool& outIsDense)
+    {
+        outJsArray = JavascriptArray::TryVarToNonES5Array(target);
+        outCanDirectGet = (outJsArray != nullptr && !outJsArray->IsCrossSiteObject());
+        outIsDense = outCanDirectGet
+            && outJsArray->HasNoMissingValues()
+            && outJsArray->GetHead() != nullptr
+            && outJsArray->GetHead()->left == 0
+            && outJsArray->GetHead()->length >= arrayLength
+#if ENABLE_COPYONACCESS_ARRAY
+            && !VirtualTableInfo<JavascriptCopyOnAccessNativeIntArray>::HasVirtualTable(outJsArray)
+#endif
+            ;
+    };
+
+    JavascriptArray* jsArray = nullptr;
+    bool canDirectGet = false;
+    bool isDense = false;
+    computeArrayAccessState(arr, jsArray, canDirectGet, isDense);
     const bool hasReplacer = this->HasReplacerFunction();
 
     for (uint32 i = 0; i < arrayLength; ++i)
@@ -444,9 +461,11 @@ JSONStringifier::ReadArray(_In_ RecyclableObject* arr, _In_ JSONObjectStack* obj
             JavascriptOperators::GetItem(arr, i, &value, this->scriptContext);
         }
 
-        // Defer GetIntegerString(i) until ToJSON or replacer actually needs the string key;
-        // re-check array representation after any path that may reenter user code.
-        bool mayReenter = hasReplacer || !canDirectGet;
+        // Defer GetIntegerString(i) until ToJSON or replacer actually needs the string key.
+        // Non-dense arrays can invoke prototype getters on holes via DirectGetItem; refresh
+        // array representation after any potentially reentrant access before advancing.
+        bool mayReenter = hasReplacer || !isDense;
+        bool elementHandled = false;
         if (!hasReplacer)
         {
             if (TaggedInt::Is(value))
@@ -456,66 +475,69 @@ JSONStringifier::ReadArray(_In_ RecyclableObject* arr, _In_ JSONObjectStack* obj
                 prop->numericValue.value = value;
                 prop->numericValue.string = this->scriptContext->GetIntegerString(value);
                 this->totalStringLength = UInt32Math::Add(this->totalStringLength, prop->numericValue.string->GetLength());
-                continue;
+                elementHandled = true;
             }
 #if FLOATVAR
-            if (JavascriptNumber::Is_NoTaggedIntCheck(value))
+            else if (JavascriptNumber::Is_NoTaggedIntCheck(value))
             {
                 this->SetNumericProperty(JavascriptNumber::GetValue(value), value, &jsonArray->arr[i]);
-                continue;
+                elementHandled = true;
             }
 #endif
-            RecyclableObject* valueObj = JavascriptOperators::TryFromVar<RecyclableObject>(value);
-            if (valueObj != nullptr)
+            else
             {
-                TypeId typeId = JavascriptOperators::GetTypeId(valueObj);
-                if (typeId == TypeIds_String)
+                RecyclableObject* valueObj = JavascriptOperators::TryFromVar<RecyclableObject>(value);
+                if (valueObj != nullptr)
                 {
-                    JSONProperty* prop = &jsonArray->arr[i];
-                    prop->stringValue = UnsafeVarTo<JavascriptString>(valueObj);
-                    prop->type = JSONContentType::String;
-                    this->totalStringLength = UInt32Math::Add(this->totalStringLength, this->CalculateStringElementLengthCached(prop->stringValue));
-                    continue;
-                }
-                if (typeId == TypeIds_Undefined || typeId == TypeIds_Symbol)
-                {
-                    this->SetNullProperty(&jsonArray->arr[i]);
-                    continue;
-                }
-                if (typeId == TypeIds_Null)
-                {
-                    this->SetNullProperty(&jsonArray->arr[i]);
-                    continue;
-                }
-                if (typeId == TypeIds_Boolean)
-                {
-                    JSONProperty* prop = &jsonArray->arr[i];
-                    if (UnsafeVarTo<JavascriptBoolean>(valueObj)->GetValue() != FALSE)
+                    TypeId typeId = JavascriptOperators::GetTypeId(valueObj);
+                    if (typeId == TypeIds_String)
                     {
-                        prop->type = JSONContentType::True;
-                        this->totalStringLength = UInt32Math::Add(this->totalStringLength, Constants::TrueStringLength);
+                        JSONProperty* prop = &jsonArray->arr[i];
+                        prop->stringValue = UnsafeVarTo<JavascriptString>(valueObj);
+                        prop->type = JSONContentType::String;
+                        this->totalStringLength = UInt32Math::Add(this->totalStringLength, this->CalculateStringElementLengthCached(prop->stringValue));
+                        elementHandled = true;
+                    }
+                    else if (typeId == TypeIds_Undefined || typeId == TypeIds_Symbol || typeId == TypeIds_Null)
+                    {
+                        this->SetNullProperty(&jsonArray->arr[i]);
+                        elementHandled = true;
+                    }
+                    else if (typeId == TypeIds_Boolean)
+                    {
+                        JSONProperty* prop = &jsonArray->arr[i];
+                        if (UnsafeVarTo<JavascriptBoolean>(valueObj)->GetValue() != FALSE)
+                        {
+                            prop->type = JSONContentType::True;
+                            this->totalStringLength = UInt32Math::Add(this->totalStringLength, Constants::TrueStringLength);
+                        }
+                        else
+                        {
+                            prop->type = JSONContentType::False;
+                            this->totalStringLength = UInt32Math::Add(this->totalStringLength, Constants::FalseStringLength);
+                        }
+                        elementHandled = true;
                     }
                     else
                     {
-                        prop->type = JSONContentType::False;
-                        this->totalStringLength = UInt32Math::Add(this->totalStringLength, Constants::FalseStringLength);
+                        mayReenter = true;
                     }
-                    continue;
                 }
-                mayReenter = true;
             }
         }
 
-        this->ReadPropertyCore(nullptr, i, arr, &jsonArray->arr[i], value, &stack);
-        if (jsonArray->arr[i].type == JSONContentType::Undefined)
+        if (!elementHandled)
         {
-            // We append null string in case of Undefined
-            this->SetNullProperty(&jsonArray->arr[i]);
+            this->ReadPropertyCore(nullptr, i, arr, &jsonArray->arr[i], value, &stack);
+            if (jsonArray->arr[i].type == JSONContentType::Undefined)
+            {
+                // We append null string in case of Undefined
+                this->SetNullProperty(&jsonArray->arr[i]);
+            }
         }
         if (mayReenter)
         {
-            jsArray = JavascriptArray::TryVarToNonES5Array(arr);
-            canDirectGet = (jsArray != nullptr && !jsArray->IsCrossSiteObject());
+            computeArrayAccessState(arr, jsArray, canDirectGet, isDense);
         }
     }
 

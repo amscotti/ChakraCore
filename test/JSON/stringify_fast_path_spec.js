@@ -101,6 +101,43 @@ var tests = [
                 }
             }, "two", "orig-3", "orig-4"];
             assert.areEqual('["zero","one","two","from-getter","mutated-4"]', JSON.stringify(mutArr));
+
+            // Reentrancy via prototype getter on a hole converting holey array to ES5Array while returning a primitive
+            var holeyArr = [1, , 3];
+            try {
+                Object.defineProperty(Array.prototype, 1, {
+                    configurable: true,
+                    get: function () {
+                        Object.defineProperty(holeyArr, 2, {
+                            configurable: true,
+                            get: function () { return "from-es5-getter"; }
+                        });
+                        return "from-proto";
+                    }
+                });
+                assert.areEqual('[1,"from-proto","from-es5-getter"]', JSON.stringify(holeyArr));
+            } finally {
+                delete Array.prototype[1];
+            }
+
+            // Truncated/sparse tail where head->length < arr.length with prototype getter
+            var sparseTail = [10, 20];
+            sparseTail.length = 4;
+            try {
+                Object.defineProperty(Array.prototype, 2, {
+                    configurable: true,
+                    get: function () {
+                        Object.defineProperty(sparseTail, 3, {
+                            configurable: true,
+                            get: function () { return 40; }
+                        });
+                        return 30;
+                    }
+                });
+                assert.areEqual('[10,20,30,40]', JSON.stringify(sparseTail));
+            } finally {
+                delete Array.prototype[2];
+            }
         }
     },
     {
