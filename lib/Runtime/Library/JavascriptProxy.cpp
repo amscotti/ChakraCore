@@ -534,6 +534,11 @@ namespace Js
         PropertyValueInfo::SetNoCache(info, this);
         PropertyValueInfo::DisablePrototypeCache(info, this); // We can't cache prototype property either
         auto fn = [&](RecyclableObject* object)-> BOOL {
+            uint32 indexVal;
+            if (DynamicObject::IsAnyTypedArray(object) && requestContext->IsNumericPropertyId(propertyId, &indexVal))
+            {
+                return JavascriptOperators::GetItem(originalInstance, object, indexVal, value, requestContext);
+            }
             return JavascriptOperators::GetProperty(originalInstance, object, propertyId, value, requestContext, nullptr);
         };
         auto getPropertyId = [&]()->PropertyId {return propertyId; };
@@ -622,6 +627,11 @@ namespace Js
         PropertyValueInfo::SetNoCache(info, this);
         PropertyValueInfo::DisablePrototypeCache(info, this); // We can't cache prototype property either
         auto fn = [&](RecyclableObject* object)-> BOOL {
+            uint32 indexVal;
+            if (DynamicObject::IsAnyTypedArray(object) && requestContext->IsNumericPropertyId(propertyId, &indexVal))
+            {
+                return JavascriptOperators::GetItemReference(originalInstance, object, indexVal, value, requestContext);
+            }
             return JavascriptOperators::GetPropertyReference(originalInstance, object, propertyId, value, requestContext, nullptr);
         };
         auto getPropertyId = [&]() -> PropertyId {return propertyId; };
@@ -1225,6 +1235,20 @@ namespace Js
         Assert(!GetScriptContext()->IsHeapEnumInProgress());
         if (nullptr == preventExtensionsMethod)
         {
+            if (DynamicObject::IsAnyTypedArray(targetObj))
+            {
+                TypedArrayBase* typedArray = UnsafeVarTo<TypedArrayBase>(targetObj);
+                ArrayBufferBase* buffer = typedArray->GetArrayBuffer();
+                // ES2025 10.4.5.2 [[PreventExtensions]]: resizable ArrayBuffer views and
+                // length-tracking growable SharedArrayBuffer views cannot be made non-extensible.
+                bool canRegainProperties =
+                    (VarIs<ArrayBuffer>(buffer) && VarTo<ArrayBuffer>(buffer)->IsResizable()) ||
+                    (VarIs<SharedArrayBuffer>(buffer) && VarTo<SharedArrayBuffer>(buffer)->IsGrowable() && typedArray->IsLengthTracking());
+                if (canRegainProperties)
+                {
+                    return FALSE;
+                }
+            }
             return targetObj->PreventExtensions();
         }
 
@@ -1728,6 +1752,10 @@ namespace Js
         Assert(!requestContext->IsHeapEnumInProgress());
         if (nullptr == defineOwnPropertyMethod)
         {
+            if (DynamicObject::IsAnyTypedArray(targetObj))
+            {
+                return JavascriptObject::DefineOwnPropertyHelper(targetObj, propId, descriptor, requestContext, throwOnError);
+            }
             return JavascriptOperators::DefineOwnPropertyDescriptor(targetObj, propId, descriptor, throwOnError, requestContext, flags);
         }
 

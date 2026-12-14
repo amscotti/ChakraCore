@@ -1658,4 +1658,9 @@
     <files>open_cards_array_join_locale.js</files>
   </default>
 </test>
+<test>
+  <default>
+    <files>proxy_typedarray_descriptors.js</files>
+  </default>
+</test>
 </regress-exe>
