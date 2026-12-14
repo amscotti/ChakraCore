@@ -2854,6 +2854,44 @@ case_2:
         return PadCore(args, pThis, false /*isPadStart*/, scriptContext);
     }
 
+    // Ownership & GC lifetime record (doc/memory-management.md section 3):
+    //   - Allocation domain: Recycler leaf heap (`scriptContext->GetRecycler()`), via
+    //     `RecyclerNewArrayLeaf`. Output size is strictly < (1u << 30) char16 units.
+    //   - Borrowed inputs & GC pinning: `RepeatCore` and `PadCore` pin their source
+    //     `JavascriptString*` inputs with `ENTER_PINNED_SCOPE` across `RecyclerNewArrayLeaf`
+    //     and `GetString()` (which can flatten virtual strings and trigger GC), and read
+    //     raw `char16*` pointers only after allocation and immediately before copying.
+    //   - Owner transfer: Ownership of the leaf buffer transfers to `JavascriptString::NewWithBuffer`.
+    //   - Failure / reentrancy: User coercions (`ToLength`, `ToString`) and length/overflow
+    //     `RangeError` checks execute before pinning or buffer allocation; OOM throws cleanly.
+    static void FillRepeatedPattern(char16* dst, charcount_t totalLen, const char16* pattern, charcount_t patternLen)
+    {
+        Assert(patternLen > 0);
+        if (totalLen == 0)
+        {
+            return;
+        }
+        if (patternLen == 1)
+        {
+            wmemset(dst, pattern[0], totalLen);
+            return;
+        }
+        if (totalLen <= patternLen)
+        {
+            memcpy(dst, pattern, static_cast<size_t>(totalLen) * sizeof(char16));
+            return;
+        }
+
+        memcpy(dst, pattern, static_cast<size_t>(patternLen) * sizeof(char16));
+        charcount_t written = patternLen;
+        while (written < totalLen)
+        {
+            const charcount_t toCopy = min(written, totalLen - written);
+            memcpy(dst + written, dst, static_cast<size_t>(toCopy) * sizeof(char16));
+            written += toCopy;
+        }
+    }
+
     JavascriptString* JavascriptString::PadCore(ArgumentReader& args, JavascriptString *mainString, bool isPadStart, ScriptContext* scriptContext)
     {
         Assert(mainString != nullptr);
@@ -2875,43 +2913,55 @@ case_2:
         if (args.Info.Count > 2 && !JavascriptOperators::IsUndefinedObject(args[2]))
         {
             JavascriptString *argStr = JavascriptConversion::ToString(args[2], scriptContext);
-            if (argStr->GetLength() > 0)
-            {
-                fillerString = argStr;
-            }
-            else
+            if (argStr->GetLength() == 0)
             {
                 return mainString;
             }
+            fillerString = argStr;
         }
 
-        if (maxLength > JavascriptString::MaxCharLength)
+        // The recycler aborts the process for a single allocation at or above
+        // MaxSingleAllocSizeInMB (2048 MB default); throw RangeError instead.
+        if (maxLength > JavascriptString::MaxCharLength || (maxLength + 1) >= (1u << 30))
         {
             JavascriptError::ThrowRangeError(scriptContext, JSERR_OutOfBoundString);
         }
 
-        if (fillerString == nullptr)
+        const charcount_t finalLen = static_cast<charcount_t>(maxLength);
+        const charcount_t fillLength = finalLen - currentLength;
+        const charcount_t finalBufferCount = finalLen + 1;
+
+        JavascriptString* result = nullptr;
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedMain);
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedFiller);
+        pinnedMain = mainString;
+        pinnedFiller = fillerString;
+
+        char16* buffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, finalBufferCount);
+        if (currentLength > 0)
         {
-            fillerString = NewWithBuffer(_u(" "), 1, scriptContext);
+            const char16* mainRaw = pinnedMain->GetString();
+            char16* mainDst = isPadStart ? (buffer + fillLength) : buffer;
+            memcpy(mainDst, mainRaw, static_cast<size_t>(currentLength) * sizeof(char16));
         }
 
-        Assert(fillerString->GetLength() > 0);
-
-        charcount_t fillLength = (charcount_t)(maxLength - currentLength);
-        charcount_t count = fillLength / fillerString->GetLength();
-        JavascriptString * finalPad = scriptContext->GetLibrary()->GetEmptyString();
-        if (count > 0)
+        char16* padDst = isPadStart ? buffer : (buffer + currentLength);
+        if (pinnedFiller == nullptr)
         {
-            finalPad = RepeatCore(fillerString, count, scriptContext);
-            fillLength -= (count * fillerString->GetLength());
+            wmemset(padDst, _u(' '), fillLength);
         }
-
-        if (fillLength > 0)
+        else
         {
-            finalPad = Concat(finalPad, SubString::New(fillerString, 0, fillLength));
+            const charcount_t fillerLen = pinnedFiller->GetLength();
+            const char16* fillerRaw = pinnedFiller->GetString();
+            FillRepeatedPattern(padDst, fillLength, fillerRaw, fillerLen);
         }
+        buffer[finalLen] = _u('\0');
+        result = JavascriptString::NewWithBuffer(buffer, finalLen, scriptContext);
 
-        return isPadStart ? Concat(finalPad, mainString) : Concat(mainString, finalPad);
+        LEAVE_PINNED_SCOPE();
+        LEAVE_PINNED_SCOPE();
+        return result;
     }
 
 #ifdef INTL_ICU
@@ -3469,16 +3519,15 @@ case_2:
         Assert(currentString->GetLength() > 0);
         Assert(count > 0);
 
-        const char16* currentRawString = currentString->GetString();
         charcount_t currentLength = currentString->GetLength();
 
-        charcount_t finalBufferCount = 0;
-        bool hasOverflow = UInt32Math::Mul(count, currentLength, &finalBufferCount);
-        if (hasOverflow || !IsValidCharCount(finalBufferCount))
+        charcount_t finalCharCount = 0;
+        bool hasOverflow = UInt32Math::Mul(count, currentLength, &finalCharCount);
+        if (hasOverflow || !IsValidCharCount(finalCharCount))
         {
             JavascriptError::ThrowRangeError(scriptContext, JSERR_OutOfBoundString);
         }
-        finalBufferCount = finalBufferCount + 1;
+        charcount_t finalBufferCount = finalCharCount + 1;
 
         // The recycler aborts the process for a single allocation at or above
         // MaxSingleAllocSizeInMB (2048 MB default), and MaxCharLength allows a
@@ -3489,30 +3538,18 @@ case_2:
             JavascriptError::ThrowRangeError(scriptContext, JSERR_OutOfBoundString);
         }
 
+        JavascriptString* result = nullptr;
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedCurrent);
+        pinnedCurrent = currentString;
+
         char16* buffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, finalBufferCount);
+        const char16* currentRawString = pinnedCurrent->GetString();
+        FillRepeatedPattern(buffer, finalCharCount, currentRawString, currentLength);
+        buffer[finalCharCount] = _u('\0');
+        result = JavascriptString::NewWithBuffer(buffer, finalCharCount, scriptContext);
 
-        if (currentLength == 1)
-        {
-            wmemset(buffer, currentRawString[0], finalBufferCount - 1);
-            buffer[finalBufferCount - 1] = '\0';
-        }
-        else
-        {
-            char16* bufferDst = buffer;
-            size_t bufferDstSize = finalBufferCount;
-            AnalysisAssert(bufferDstSize > currentLength);
-
-            for (charcount_t i = 0; i < count; i += 1)
-            {
-                js_wmemcpy_s(bufferDst, bufferDstSize, currentRawString, currentLength);
-                bufferDst += currentLength;
-                bufferDstSize -= currentLength;
-            }
-            Assert(bufferDstSize == 1);
-            *bufferDst = '\0';
-        }
-
-        return JavascriptString::NewWithBuffer(buffer, finalBufferCount - 1, scriptContext);
+        LEAVE_PINNED_SCOPE();
+        return result;
     }
 
     ///----------------------------------------------------------------------------
