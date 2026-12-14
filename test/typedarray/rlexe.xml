@@ -566,4 +566,17 @@ Below test fails with difference in space. Investigate the cause and re-enable t
       <tags>typedarray</tags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>typedarray_from_fastpath.js</files>
+      <tags>typedarray</tags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>typedarray_from_fastpath.js</files>
+      <compile-flags>-CollectGarbage</compile-flags>
+      <tags>typedarray</tags>
+    </default>
+  </test>
 </regress-exe>

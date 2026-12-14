@@ -1550,6 +1550,235 @@ namespace Js
             }
         }
 
+        // Snapshot source[start..len) into a temporary guest-arena list, resolving holes
+        // to undefined. Called only when an object element is about to run ToNumber/ToBigInt
+        // user code so later source mutations cannot affect remaining elements.
+        JsUtil::List<Var, ArenaAllocator>* SnapshotArrayTail(JavascriptArray* source, uint32 start, uint32 len, ArenaAllocator* alloc, ScriptContext* scriptContext)
+        {
+            JsUtil::List<Var, ArenaAllocator>* list = JsUtil::List<Var, ArenaAllocator>::New(alloc);
+            Var const undefinedValue = scriptContext->GetLibrary()->GetUndefined();
+            const SourceKind kind = GetSourceKind(source);
+            const uint32 liveLen = min(len, source->GetLength());
+            SparseArraySegmentBase* seg = source->FindSegmentOfIndex(start);
+            uint32 i = start;
+            while (i < liveLen)
+            {
+                while (seg != nullptr && static_cast<uint64>(seg->left) + seg->length <= i)
+                {
+                    seg = seg->next;
+                }
+                if (seg == nullptr || seg->left > i)
+                {
+                    const uint32 gapEnd = (seg != nullptr && seg->left > i) ? min(seg->left, liveLen) : liveLen;
+                    for (; i < gapEnd; i++)
+                    {
+                        list->Add(undefinedValue);
+                    }
+                    continue;
+                }
+                const uint32 segEnd = static_cast<uint32>(min<uint64>(static_cast<uint64>(seg->left) + seg->length, liveLen));
+                for (uint32 k = i - seg->left; i < segEnd; k++, i++)
+                {
+                    if (kind == SourceKind::Int32)
+                    {
+                        const int32 el = SparseArraySegment<int32>::From(seg)->elements[k];
+                        list->Add(SparseArraySegment<int32>::IsMissingItem(&el) ? undefinedValue : JavascriptNumber::ToVar(el, scriptContext));
+                    }
+                    else if (kind == SourceKind::Float64)
+                    {
+                        const Field(double)* elements = SparseArraySegment<double>::From(seg)->elements;
+                        list->Add(SparseArraySegment<double>::IsMissingItem(&elements[k]) ? undefinedValue : JavascriptNumber::ToVarWithCheck(elements[k], scriptContext));
+                    }
+                    else
+                    {
+                        const Field(Var)* elements = SparseArraySegment<Var>::From(seg)->elements;
+                        const Var el = elements[k];
+                        list->Add(SparseArraySegment<Var>::IsMissingItem(&elements[k]) ? undefinedValue : el);
+                    }
+                }
+            }
+            for (; i < len; i++)
+            {
+                list->Add(undefinedValue);
+            }
+            return list;
+        }
+
+        // Direct copy from a non-ES5 JavascriptArray for TypedArray.from when
+        // target was created by a built-in TypedArray constructor, no mapping
+        // function is present, and prototype chain has no indexed properties
+        // when holes exist.
+        void FromJavascriptArrayDirect(TypedArrayBase* target, JavascriptArray* source, uint32 len, ScriptContext* scriptContext)
+        {
+            if (len == 0)
+            {
+                return;
+            }
+
+            const bool isDense = (source->GetHead()->next == nullptr &&
+                source->GetHead()->left == 0 &&
+                source->GetHead()->length == len &&
+                source->HasNoMissingValues());
+            const SourceKind kind = GetSourceKind(source);
+
+            if (isDense && !target->IsBigIntElementType())
+            {
+                if (kind == SourceKind::Int32)
+                {
+                    if (SetFromRawSource<int32, true>(target, 0, len, reinterpret_cast<const int32*>(SparseArraySegment<int32>::From(source->GetHead())->elements)))
+                    {
+                        return;
+                    }
+                }
+                else if (kind == SourceKind::Float64)
+                {
+                    if (SetFromRawSource<double, false>(target, 0, len, reinterpret_cast<const double*>(SparseArraySegment<double>::From(source->GetHead())->elements)))
+                    {
+                        return;
+                    }
+                }
+            }
+
+            JavascriptLibrary* library = scriptContext->GetLibrary();
+            Var const undefinedValue = library->GetUndefined();
+            Var const nullValue = library->GetNull();
+            Var const trueValue = library->GetTrue();
+            Var const falseValue = library->GetFalse();
+            const TypeId targetType = target->GetTypeId();
+            const bool isFloatTarget = (targetType == TypeIds_Float32Array || targetType == TypeIds_Float64Array || targetType == TypeIds_Float16Array);
+            const bool isBigIntTarget = target->IsBigIntElementType();
+            byte* const buffer = target->GetByteBuffer();
+
+            auto fillHoleRange = [&](uint32 fromIdx, uint32 toIdx)
+            {
+                if (isBigIntTarget && fromIdx < toIdx)
+                {
+                    // ToBigInt(undefined) throws TypeError.
+                    target->DirectSetItemNoDetachCheck(fromIdx, undefinedValue);
+                }
+                if (isFloatTarget)
+                {
+                    for (uint32 j = fromIdx; j < toIdx; j++)
+                    {
+                        StoreNumberElement<false, double>(target, buffer, j, JavascriptNumber::NaN);
+                    }
+                }
+            };
+
+            uint32 expectedNext = 0;
+            for (SparseArraySegmentBase* seg = source->GetHead(); seg != nullptr && seg->left < len; seg = seg->next)
+            {
+                if (seg->left > expectedNext)
+                {
+                    fillHoleRange(expectedNext, seg->left);
+                }
+
+                const uint32 startIdx = max(expectedNext, seg->left);
+                const uint32 endIdx = static_cast<uint32>(min<uint64>(len, static_cast<uint64>(seg->left) + seg->length));
+                for (uint32 idx = startIdx, k = startIdx - seg->left; idx < endIdx; idx++, k++)
+                {
+                    if (kind == SourceKind::Int32)
+                    {
+                        const int32 el = SparseArraySegment<int32>::From(seg)->elements[k];
+                        if (SparseArraySegment<int32>::IsMissingItem(&el))
+                        {
+                            fillHoleRange(idx, idx + 1);
+                        }
+                        else if (isBigIntTarget)
+                        {
+                            target->DirectSetItemNoDetachCheck(idx, JavascriptNumber::ToVar(el, scriptContext));
+                        }
+                        else
+                        {
+                            StoreNumberElement<true, int64>(target, buffer, idx, el);
+                        }
+                    }
+                    else if (kind == SourceKind::Float64)
+                    {
+                        const Field(double)* elements = SparseArraySegment<double>::From(seg)->elements;
+                        if (SparseArraySegment<double>::IsMissingItem(&elements[k]))
+                        {
+                            fillHoleRange(idx, idx + 1);
+                        }
+                        else if (isBigIntTarget)
+                        {
+                            target->DirectSetItemNoDetachCheck(idx, JavascriptNumber::ToVarWithCheck(elements[k], scriptContext));
+                        }
+                        else
+                        {
+                            StoreNumberElement<false, double>(target, buffer, idx, elements[k]);
+                        }
+                    }
+                    else
+                    {
+                        const Field(Var)* elements = SparseArraySegment<Var>::From(seg)->elements;
+                        if (SparseArraySegment<Var>::IsMissingItem(&elements[k]))
+                        {
+                            fillHoleRange(idx, idx + 1);
+                            continue;
+                        }
+
+                        const Var el = elements[k];
+                        if (!isBigIntTarget)
+                        {
+                            if (TaggedInt::Is(el))
+                            {
+                                StoreNumberElement<true, int64>(target, buffer, idx, TaggedInt::ToInt32(el));
+                                continue;
+                            }
+                            if (JavascriptNumber::Is_NoTaggedIntCheck(el))
+                            {
+                                StoreNumberElement<false, double>(target, buffer, idx, JavascriptNumber::GetValue(el));
+                                continue;
+                            }
+                            if (IsPrimitiveNonNumber(el, undefinedValue, nullValue, trueValue, falseValue))
+                            {
+                                target->DirectSetItemNoDetachCheck(idx, el);
+                                continue;
+                            }
+                        }
+
+                        if (!JavascriptOperators::IsObject(el))
+                        {
+                            // Symbol, BigInt, String, null, undefined, boolean: no user code runs.
+                            target->DirectSetItemNoDetachCheck(idx, el);
+                            continue;
+                        }
+
+                        // Object coercion (valueOf/toString/Symbol.toPrimitive) may mutate source.
+                        // Snapshot remaining elements first to match IteratorToList semantics.
+                        DECLARE_TEMP_GUEST_ALLOCATOR(tempAlloc);
+                        ACQUIRE_TEMP_GUEST_ALLOCATOR(tempAlloc, scriptContext, _u("Runtime"));
+                        TryFinally([&]()
+                        {
+                            JsUtil::List<Var, ArenaAllocator>* tail =
+                                (idx + 1 < len) ? SnapshotArrayTail(source, idx + 1, len, tempAlloc, scriptContext) : nullptr;
+                            target->DirectSetItemNoDetachCheck(idx, el);
+                            if (tail != nullptr)
+                            {
+                                const uint32 tailCount = static_cast<uint32>(tail->Count());
+                                for (uint32 t = 0; t < tailCount; t++)
+                                {
+                                    target->DirectSetItemNoDetachCheck(idx + 1 + t, tail->Item(t));
+                                }
+                            }
+                        },
+                        [&](bool /*hasException*/)
+                        {
+                            RELEASE_TEMP_GUEST_ALLOCATOR(tempAlloc, scriptContext);
+                        });
+                        return;
+                    }
+                }
+                expectedNext = endIdx;
+            }
+
+            if (expectedNext < len)
+            {
+                fillHoleRange(expectedNext, len);
+            }
+        }
+
     }
 
     void TypedArrayBase::Set(TypedArrayBase* source, uint32 offset)
@@ -2192,10 +2421,86 @@ namespace Js
         }
 
         Var newObj;
-        RecyclableObject* iterator = JavascriptOperators::GetIterator(items, scriptContext, true /* optional */);
+        RecyclableObject* iteratorFn = JavascriptOperators::GetIteratorFunction(items, scriptContext, true /* optional */);
 
-        if (iterator != nullptr)
+        if (iteratorFn != nullptr)
         {
+            if (!mapping &&
+                isDefaultConstructor &&
+                !JavascriptLibrary::ArrayIteratorPrototypeHasUserDefinedNext(scriptContext))
+            {
+                // Re-check items after GetIteratorFunction in case [Symbol.iterator] getter mutated it.
+                JavascriptArray* itemsArr = JavascriptArray::TryVarToNonES5Array(items);
+                if (itemsArr != nullptr)
+                {
+#if ENABLE_COPYONACCESS_ARRAY
+                    JavascriptLibrary::CheckAndConvertCopyOnAccessNativeIntArray<Var>(itemsArr);
+#endif
+                    const uint32 len = itemsArr->GetLength();
+                    const bool isDense = (itemsArr->GetHead()->next == nullptr &&
+                        itemsArr->GetHead()->left == 0 &&
+                        itemsArr->GetHead()->length == len &&
+                        itemsArr->HasNoMissingValues());
+                    if (!itemsArr->IsCrossSiteObject() &&
+                        itemsArr->GetScriptContext() == scriptContext &&
+                        JavascriptLibrary::IsDefaultArrayValuesFunction(iteratorFn, scriptContext) &&
+                        (isDense || !JavascriptArray::HasIndexedPropertiesOnPrototypeChain(itemsArr, scriptContext)))
+                    {
+                        ENTER_PINNED_SCOPE(JavascriptArray, pinnedItems);
+                        pinnedItems = itemsArr;
+                        newObj = JavascriptOperators::NewObjectCreationHelper_ReentrancySafe(constructor, true, scriptContext->GetThreadContext(), [=]()->Js::Var
+                        {
+                            Js::Var constructorArgs[] = { constructor, JavascriptNumber::ToVar(len, scriptContext) };
+                            Js::CallInfo constructorCallInfo(Js::CallFlags_New, _countof(constructorArgs));
+                            return TypedArrayCreate(constructor, &Js::Arguments(constructorCallInfo, constructorArgs), len, scriptContext, true);
+                        });
+                        FromJavascriptArrayDirect(VarTo<TypedArrayBase>(newObj), pinnedItems, len, scriptContext);
+                        LEAVE_PINNED_SCOPE();
+                        return newObj;
+                    }
+                }
+                else
+                {
+                    TypedArrayBase* itemsTa = JavascriptOperators::TryFromVar<TypedArrayBase>(items);
+                    if (itemsTa != nullptr &&
+                        !itemsTa->IsCrossSiteObject() &&
+                        itemsTa->GetScriptContext() == scriptContext &&
+                        itemsTa->GetTypeId() >= TypeIds_Int8Array &&
+                        itemsTa->GetTypeId() <= TypeIds_Uint64Array &&
+                        iteratorFn->GetEntryPoint() == TypedArrayBase::EntryInfo::Values.GetOriginalEntryPoint() &&
+                        !itemsTa->IsDetachedBuffer() &&
+                        !itemsTa->IsOutOfBounds())
+                    {
+                        const uint32 len = itemsTa->GetLength();
+                        ENTER_PINNED_SCOPE(TypedArrayBase, pinnedTa);
+                        pinnedTa = itemsTa;
+                        newObj = JavascriptOperators::NewObjectCreationHelper_ReentrancySafe(constructor, true, scriptContext->GetThreadContext(), [=]()->Js::Var
+                        {
+                            Js::Var constructorArgs[] = { constructor, JavascriptNumber::ToVar(len, scriptContext) };
+                            Js::CallInfo constructorCallInfo(Js::CallFlags_New, _countof(constructorArgs));
+                            return TypedArrayCreate(constructor, &Js::Arguments(constructorCallInfo, constructorArgs), len, scriptContext, true);
+                        });
+                        if (len > 0)
+                        {
+                            VarTo<TypedArrayBase>(newObj)->Set(pinnedTa, 0);
+                        }
+                        LEAVE_PINNED_SCOPE();
+                        return newObj;
+                    }
+                }
+            }
+
+            Var iteratorVar = scriptContext->GetThreadContext()->ExecuteImplicitCall(iteratorFn, Js::ImplicitCall_Accessor, [=]()->Js::Var
+            {
+                return CALL_FUNCTION(scriptContext->GetThreadContext(), iteratorFn, CallInfo(Js::CallFlags_Value, 1), items);
+            });
+
+            if (!JavascriptOperators::IsObject(iteratorVar))
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_NeedObject);
+            }
+            RecyclableObject* iterator = VarTo<RecyclableObject>(iteratorVar);
+
             DECLARE_TEMP_GUEST_ALLOCATOR(tempAlloc);
 
             ACQUIRE_TEMP_GUEST_ALLOCATOR(tempAlloc, scriptContext, _u("Runtime"));

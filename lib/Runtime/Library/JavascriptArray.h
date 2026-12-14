@@ -480,6 +480,7 @@ namespace Js
         bool HasNoMissingValues_Unchecked() const; // do not use except in extreme circumstances
         void SetHasNoMissingValues(const bool hasNoMissingValues = true);
         bool IsFillFromPrototypes();
+        static bool HasIndexedPropertiesOnPrototypeChain(RecyclableObject* obj, ScriptContext* scriptContext);
 
         template<typename T>
         bool IsMissingItemAt(uint32 index) const;
@@ -654,7 +655,11 @@ namespace Js
         template <bool includesAlgorithm>
         static Var IndexOfHelper(Arguments const & args, ScriptContext *scriptContext);
 
+        template <bool includesAlgorithm>
+        static Var SegmentIndexOfHelper(JavascriptArray * pArr, Var search, uint32 fromIndex, uint32 toIndex, ScriptContext * scriptContext);
+
         virtual int32 HeadSegmentIndexOfHelper(Var search, uint32 &fromIndex, uint32 toIndex, bool includesAlgorithm, ScriptContext * scriptContext);
+        static JavascriptArray* TryFastFromBuiltinSource(RecyclableObject* items, RecyclableObject* iteratorFn, ScriptContext* scriptContext);
 
         template<typename T>
         static void ReallocateNonLeafLastSegmentIfLeaf(JavascriptArray * arr, Recycler * recycler);

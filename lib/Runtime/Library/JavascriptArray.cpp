@@ -4045,6 +4045,16 @@ using namespace Js;
                     }
                 }
 
+                // Holey or multi-segment non-ES5 array with no indexed properties on its
+                // prototype chain can scan sparse segments directly without running user code.
+                if (!pArr->IsCrossSiteObject() &&
+                    pArr->GetScriptContext() == scriptContext &&
+                    pArr->GetTypeId() != TypeIds_CopyOnAccessNativeIntArray &&
+                    !HasIndexedPropertiesOnPrototypeChain(pArr, scriptContext))
+                {
+                    JS_REENTRANT_UNLOCK(jsReentLock, return SegmentIndexOfHelper<includesAlgorithm>(pArr, search, fromIndex, len, scriptContext));
+                }
+
                 //  If we really must search other segments, let's do it now. We'll have to search the slow way (dealing with holes, etc.).
                 switch (pArr->GetTypeId())
                 {
@@ -4452,6 +4462,170 @@ using namespace Js;
         }
         *result = JavascriptNumber::ToVar(foundIndex, scriptContext);
         return true;
+    }
+
+    template <bool includesAlgorithm>
+    Var JavascriptArray::SegmentIndexOfHelper(JavascriptArray * pArr, Var search, uint32 fromIndex, uint32 toIndex, ScriptContext * scriptContext)
+    {
+        Var trueValue = scriptContext->GetLibrary()->GetTrue();
+        Var falseValue = scriptContext->GetLibrary()->GetFalse();
+        const bool doUndefinedSearch = includesAlgorithm && JavascriptOperators::GetTypeId(search) == TypeIds_Undefined;
+
+        const TypeId arrayTypeId = pArr->GetTypeId();
+        const bool isSearchTaggedInt = TaggedInt::Is(search);
+        int32 searchAsInt32 = 0;
+        double searchAsDouble = 0.0;
+        bool searchIsNumber = false;
+        bool searchIsInt32 = false;
+        bool matchNaN = false;
+
+        if (arrayTypeId == TypeIds_NativeIntArray)
+        {
+            if (isSearchTaggedInt)
+            {
+                searchAsInt32 = TaggedInt::ToInt32(search);
+                searchIsInt32 = (searchAsInt32 != JavascriptNativeIntArray::MissingItem);
+            }
+            else if (JavascriptNumber::Is_NoTaggedIntCheck(search))
+            {
+                if (JavascriptNumber::TryGetInt32Value<true>(JavascriptNumber::GetValue(search), &searchAsInt32))
+                {
+                    searchIsInt32 = (searchAsInt32 != JavascriptNativeIntArray::MissingItem);
+                }
+            }
+            if (!searchIsInt32 && !doUndefinedSearch)
+            {
+                return includesAlgorithm ? falseValue : TaggedInt::ToVarUnchecked(-1);
+            }
+        }
+        else if (arrayTypeId == TypeIds_NativeFloatArray)
+        {
+            if (isSearchTaggedInt)
+            {
+                searchAsDouble = TaggedInt::ToDouble(search);
+                searchIsNumber = true;
+            }
+            else if (JavascriptNumber::Is_NoTaggedIntCheck(search))
+            {
+                searchAsDouble = JavascriptNumber::GetValue(search);
+                searchIsNumber = true;
+                matchNaN = includesAlgorithm && JavascriptNumber::IsNan(searchAsDouble);
+            }
+            if (!searchIsNumber && !doUndefinedSearch)
+            {
+                return includesAlgorithm ? falseValue : TaggedInt::ToVarUnchecked(-1);
+            }
+        }
+
+        SparseArraySegmentBase * seg = pArr->GetBeginLookupSegment(fromIndex);
+        while (seg != nullptr && (static_cast<uint64>(seg->left) + seg->length) <= fromIndex)
+        {
+            seg = seg->next;
+        }
+
+        uint32 expectedNext = fromIndex;
+        while (seg != nullptr && seg->left < toIndex)
+        {
+            const uint32 startIdx = max(fromIndex, seg->left);
+            if (doUndefinedSearch && startIdx > expectedNext)
+            {
+                return trueValue;
+            }
+
+            const uint64 segEnd64 = static_cast<uint64>(seg->left) + seg->length;
+            const uint32 endIdx = static_cast<uint32>(min<uint64>(toIndex, segEnd64));
+            const uint32 kStart = startIdx - seg->left;
+            const uint32 kEnd = endIdx - seg->left;
+
+            if (arrayTypeId == TypeIds_NativeIntArray)
+            {
+                const Field(int32)* elements = SparseArraySegment<int32>::From(seg)->elements;
+                for (uint32 k = kStart; k < kEnd; k++)
+                {
+                    const int32 element = elements[k];
+                    if (SparseArraySegment<int32>::IsMissingItem(&element))
+                    {
+                        if (doUndefinedSearch)
+                        {
+                            return trueValue;
+                        }
+                        continue;
+                    }
+                    if (searchIsInt32 && element == searchAsInt32)
+                    {
+                        return includesAlgorithm ? trueValue : JavascriptNumber::ToVar(seg->left + k, scriptContext);
+                    }
+                }
+            }
+            else if (arrayTypeId == TypeIds_NativeFloatArray)
+            {
+                const Field(double)* elements = SparseArraySegment<double>::From(seg)->elements;
+                for (uint32 k = kStart; k < kEnd; k++)
+                {
+                    if (SparseArraySegment<double>::IsMissingItem(&elements[k]))
+                    {
+                        if (doUndefinedSearch)
+                        {
+                            return trueValue;
+                        }
+                        continue;
+                    }
+                    const double element = elements[k];
+                    if ((searchIsNumber && element == searchAsDouble) || (matchNaN && JavascriptNumber::IsNan(element)))
+                    {
+                        return includesAlgorithm ? trueValue : JavascriptNumber::ToVar(seg->left + k, scriptContext);
+                    }
+                }
+            }
+            else
+            {
+                const Field(Var)* elements = SparseArraySegment<Var>::From(seg)->elements;
+                for (uint32 k = kStart; k < kEnd; k++)
+                {
+                    const Var element = elements[k];
+                    if (SparseArraySegment<Var>::IsMissingItem(&elements[k]))
+                    {
+                        if (doUndefinedSearch)
+                        {
+                            return trueValue;
+                        }
+                        continue;
+                    }
+                    if (isSearchTaggedInt && TaggedInt::Is(element))
+                    {
+                        if (element == search)
+                        {
+                            return includesAlgorithm ? trueValue : JavascriptNumber::ToVar(seg->left + k, scriptContext);
+                        }
+                        continue;
+                    }
+                    if constexpr (includesAlgorithm)
+                    {
+                        if (JavascriptConversion::SameValueZero(element, search))
+                        {
+                            return trueValue;
+                        }
+                    }
+                    else
+                    {
+                        if (JavascriptOperators::StrictEqual(element, search, scriptContext))
+                        {
+                            return JavascriptNumber::ToVar(seg->left + k, scriptContext);
+                        }
+                    }
+                }
+            }
+
+            expectedNext = endIdx;
+            seg = seg->next;
+        }
+
+        if (doUndefinedSearch && expectedNext < toIndex)
+        {
+            return trueValue;
+        }
+
+        return includesAlgorithm ? falseValue : TaggedInt::ToVarUnchecked(-1);
     }
 
     template <bool includesAlgorithm, typename T, typename P>
@@ -11604,6 +11778,16 @@ Case0:
 
         JS_REENTRANT(jsReentLock, RecyclableObject* iteratorFn = JavascriptOperators::GetIteratorFunction(items, scriptContext, true /* optional */));
 
+        if (isBuiltinArrayCtor && !mapping)
+        {
+            if (JavascriptArray* fastResult = TryFastFromBuiltinSource(items, iteratorFn, scriptContext))
+            {
+                return fastResult;
+            }
+            // Reacquire itemsArr in case GetIteratorFunction ran a user getter that mutated items.
+            itemsArr = JavascriptArray::TryVarToNonES5Array(items);
+        }
+
         if (iteratorFn != nullptr)
         {
             if (constructor)
@@ -12844,6 +13028,328 @@ namespace Js
             return true;
         }
         return (0 == length);
+    }
+
+    /*
+    *   HasIndexedPropertiesOnPrototypeChain
+    *   -   Returns true if any prototype on obj's prototype chain might expose
+    *       indexed properties (or traps/external/cross-realm lookups).
+    */
+    bool JavascriptArray::HasIndexedPropertiesOnPrototypeChain(RecyclableObject* obj, ScriptContext* scriptContext)
+    {
+        RecyclableObject* proto = obj->GetPrototype();
+        DynamicObject* const objectPrototype = scriptContext->GetLibrary()->GetObjectPrototype();
+        while (!JavascriptOperators::IsNull(proto))
+        {
+            if (proto->GetScriptContext() != scriptContext ||
+                proto->IsExternal() ||
+                VarIs<JavascriptProxy>(proto))
+            {
+                return true;
+            }
+
+            if (JavascriptArray::IsNonES5Array(proto))
+            {
+                JavascriptArray* protoArr = JavascriptArray::FromAnyArray(proto);
+                if (protoArr->IsCrossSiteObject() ||
+                    protoArr->GetTypeId() == TypeIds_CopyOnAccessNativeIntArray ||
+                    protoArr->GetLength() != 0 ||
+                    protoArr->GetHead()->length != 0 ||
+                    protoArr->GetHead()->next != nullptr)
+                {
+                    return true;
+                }
+            }
+            else if (proto->GetTypeId() == TypeIds_Object &&
+                     (VirtualTableInfo<DynamicObject>::HasVirtualTable(proto) || proto == objectPrototype))
+            {
+                DynamicObject* dynObj = UnsafeVarTo<DynamicObject>(proto);
+                if (dynObj->HasObjectArray())
+                {
+                    return true;
+                }
+            }
+            else
+            {
+                return true;
+            }
+
+            proto = proto->GetPrototype();
+        }
+        return false;
+    }
+
+    /*
+    *   TryFastFromBuiltinSource
+    *   -   Bulk-copies a built-in JavascriptArray or TypedArray into a new dense
+    *       JavascriptArray when Array.from is invoked with the built-in Array
+    *       constructor (or non-constructor), no mapFn, and stock iteration.
+    */
+    JavascriptArray* JavascriptArray::TryFastFromBuiltinSource(RecyclableObject* items, RecyclableObject* iteratorFn, ScriptContext* scriptContext)
+    {
+        if (CONFIG_FLAG(ForceES5Array))
+        {
+            return nullptr;
+        }
+
+        JavascriptLibrary* library = scriptContext->GetLibrary();
+        const uint32 maxVarSegmentLen = min(
+            SparseArraySegmentBase::MaxLength,
+            static_cast<uint32>((UINT32_MAX - sizeof(SparseArraySegmentBase)) / sizeof(Var)));
+
+        // Re-check items after GetIteratorFunction in case [Symbol.iterator] getter mutated it.
+        JavascriptArray* itemsArr = JavascriptArray::TryVarToNonES5Array(items);
+        if (itemsArr != nullptr)
+        {
+#if ENABLE_COPYONACCESS_ARRAY
+            JavascriptLibrary::CheckAndConvertCopyOnAccessNativeIntArray<Var>(itemsArr);
+#endif
+            if (itemsArr->IsCrossSiteObject() || itemsArr->GetScriptContext() != scriptContext)
+            {
+                return nullptr;
+            }
+            if (iteratorFn != nullptr &&
+                (!JavascriptLibrary::IsDefaultArrayValuesFunction(iteratorFn, scriptContext) ||
+                 JavascriptLibrary::ArrayIteratorPrototypeHasUserDefinedNext(scriptContext)))
+            {
+                return nullptr;
+            }
+
+            const uint32 len = itemsArr->GetLength();
+            const bool isDense = (itemsArr->GetHead()->next == nullptr &&
+                itemsArr->GetHead()->left == 0 &&
+                itemsArr->GetHead()->length == len &&
+                itemsArr->HasNoMissingValues());
+
+            if (!isDense)
+            {
+                if (len > JavascriptArray::MaxInitialDenseLength ||
+                    HasIndexedPropertiesOnPrototypeChain(itemsArr, scriptContext))
+                {
+                    return nullptr;
+                }
+            }
+            else if (len > maxVarSegmentLen)
+            {
+                return nullptr;
+            }
+
+            if (len == 0)
+            {
+                return library->CreateArray(0);
+            }
+
+            JavascriptArray* result = nullptr;
+            ENTER_PINNED_SCOPE(JavascriptArray, pinnedItems);
+            pinnedItems = itemsArr;
+
+            if (isDense)
+            {
+                const TypeId srcType = pinnedItems->GetTypeId();
+                if (srcType == TypeIds_NativeIntArray && !PHASE_OFF1(NativeArrayPhase))
+                {
+                    JavascriptNativeIntArray* res = library->CreateNativeIntArrayLiteral(len);
+                    CopyArray(
+                        SparseArraySegment<int32>::From(res->GetHead())->elements,
+                        len,
+                        SparseArraySegment<int32>::From(pinnedItems->GetHead())->elements,
+                        len);
+                    result = res;
+                }
+                else if (srcType == TypeIds_NativeFloatArray && !PHASE_OFF1(NativeArrayPhase))
+                {
+                    JavascriptNativeFloatArray* res = library->CreateNativeFloatArrayLiteral(len);
+                    CopyArray(
+                        SparseArraySegment<double>::From(res->GetHead())->elements,
+                        len,
+                        SparseArraySegment<double>::From(pinnedItems->GetHead())->elements,
+                        len);
+                    result = res;
+                }
+                else if (srcType == TypeIds_Array)
+                {
+                    JavascriptArray* res = library->CreateArrayLiteral(len);
+                    CopyArray(
+                        SparseArraySegment<Var>::From(res->GetHead())->elements,
+                        len,
+                        SparseArraySegment<Var>::From(pinnedItems->GetHead())->elements,
+                        len);
+                    result = res;
+                }
+            }
+            else
+            {
+                ENTER_PINNED_SCOPE(JavascriptArray, pinnedRes);
+                pinnedRes = library->CreateArrayLiteral(len);
+                Field(Var)* dst = SparseArraySegment<Var>::From(pinnedRes->GetHead())->elements;
+                CopyValueToSegmentBuferNoCheck<Var>(dst, len, library->GetUndefined());
+
+                const TypeId srcType = pinnedItems->GetTypeId();
+                for (SparseArraySegmentBase* seg = pinnedItems->GetHead(); seg != nullptr && seg->left < len; seg = seg->next)
+                {
+                    const uint32 segEnd = static_cast<uint32>(min<uint64>(len, static_cast<uint64>(seg->left) + seg->length));
+                    const uint32 count = segEnd - seg->left;
+                    if (srcType == TypeIds_NativeIntArray)
+                    {
+                        const Field(int32)* src = SparseArraySegment<int32>::From(seg)->elements;
+                        for (uint32 j = 0; j < count; j++)
+                        {
+                            const int32 v = src[j];
+                            if (!SparseArraySegment<int32>::IsMissingItem(&v))
+                            {
+                                dst[seg->left + j] = JavascriptNumber::ToVar(v, scriptContext);
+                            }
+                        }
+                    }
+                    else if (srcType == TypeIds_NativeFloatArray)
+                    {
+                        const Field(double)* src = SparseArraySegment<double>::From(seg)->elements;
+                        for (uint32 j = 0; j < count; j++)
+                        {
+                            if (!SparseArraySegment<double>::IsMissingItem(&src[j]))
+                            {
+                                dst[seg->left + j] = JavascriptNumber::ToVarWithCheck(src[j], scriptContext);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        const Field(Var)* src = SparseArraySegment<Var>::From(seg)->elements;
+                        for (uint32 j = 0; j < count; j++)
+                        {
+                            const Var v = src[j];
+                            if (!SparseArraySegment<Var>::IsMissingItem(&src[j]))
+                            {
+                                dst[seg->left + j] = v;
+                            }
+                        }
+                    }
+                }
+                result = pinnedRes;
+                LEAVE_PINNED_SCOPE();
+            }
+
+            LEAVE_PINNED_SCOPE();
+            return result;
+        }
+
+        TypedArrayBase* itemsTa = JavascriptOperators::TryFromVar<TypedArrayBase>(items);
+        if (itemsTa != nullptr)
+        {
+            if (itemsTa->IsCrossSiteObject() ||
+                itemsTa->GetScriptContext() != scriptContext ||
+                iteratorFn == nullptr ||
+                iteratorFn->GetEntryPoint() != TypedArrayBase::EntryInfo::Values.GetOriginalEntryPoint() ||
+                JavascriptLibrary::ArrayIteratorPrototypeHasUserDefinedNext(scriptContext) ||
+                itemsTa->IsDetachedBuffer() ||
+                itemsTa->IsOutOfBounds())
+            {
+                return nullptr;
+            }
+
+            const uint32 len = itemsTa->GetLength();
+            if (len == 0)
+            {
+                return library->CreateArray(0);
+            }
+            if (len > maxVarSegmentLen)
+            {
+                return nullptr;
+            }
+
+            JavascriptArray* result = nullptr;
+            ENTER_PINNED_SCOPE(TypedArrayBase, pinnedTa);
+            pinnedTa = itemsTa;
+
+            const TypeId taType = pinnedTa->GetTypeId();
+            const byte* src = pinnedTa->GetByteBuffer();
+            if (!PHASE_OFF1(NativeArrayPhase) &&
+                (taType == TypeIds_Int8Array ||
+                 taType == TypeIds_Uint8Array ||
+                 taType == TypeIds_Uint8ClampedArray ||
+                 taType == TypeIds_Int16Array ||
+                 taType == TypeIds_Uint16Array))
+            {
+                JavascriptNativeIntArray* res = library->CreateNativeIntArrayLiteral(len);
+                Field(int32)* dst = SparseArraySegment<int32>::From(res->GetHead())->elements;
+                switch (taType)
+                {
+                case TypeIds_Int8Array:
+                    for (uint32 i = 0; i < len; i++) { dst[i] = reinterpret_cast<const int8*>(src)[i]; }
+                    break;
+                case TypeIds_Uint8Array:
+                case TypeIds_Uint8ClampedArray:
+                    for (uint32 i = 0; i < len; i++) { dst[i] = src[i]; }
+                    break;
+                case TypeIds_Int16Array:
+                    for (uint32 i = 0; i < len; i++) { dst[i] = reinterpret_cast<const int16*>(src)[i]; }
+                    break;
+                case TypeIds_Uint16Array:
+                    for (uint32 i = 0; i < len; i++) { dst[i] = reinterpret_cast<const uint16*>(src)[i]; }
+                    break;
+                default:
+                    Assert(false);
+                    break;
+                }
+                result = res;
+            }
+            else
+            {
+                ENTER_PINNED_SCOPE(JavascriptArray, pinnedRes);
+                pinnedRes = library->CreateArrayLiteral(len);
+                Field(Var)* dst = SparseArraySegment<Var>::From(pinnedRes->GetHead())->elements;
+                switch (taType)
+                {
+                case TypeIds_Int8Array:
+                    for (uint32 i = 0; i < len; i++) { dst[i] = JavascriptNumber::ToVar(static_cast<int32>(reinterpret_cast<const int8*>(src)[i]), scriptContext); }
+                    break;
+                case TypeIds_Uint8Array:
+                case TypeIds_Uint8ClampedArray:
+                    for (uint32 i = 0; i < len; i++) { dst[i] = JavascriptNumber::ToVar(static_cast<int32>(src[i]), scriptContext); }
+                    break;
+                case TypeIds_Int16Array:
+                    for (uint32 i = 0; i < len; i++) { dst[i] = JavascriptNumber::ToVar(static_cast<int32>(reinterpret_cast<const int16*>(src)[i]), scriptContext); }
+                    break;
+                case TypeIds_Uint16Array:
+                    for (uint32 i = 0; i < len; i++) { dst[i] = JavascriptNumber::ToVar(static_cast<int32>(reinterpret_cast<const uint16*>(src)[i]), scriptContext); }
+                    break;
+                case TypeIds_Int32Array:
+                    for (uint32 i = 0; i < len; i++) { dst[i] = JavascriptNumber::ToVar(reinterpret_cast<const int32*>(src)[i], scriptContext); }
+                    break;
+                case TypeIds_Uint32Array:
+                    for (uint32 i = 0; i < len; i++) { dst[i] = JavascriptNumber::ToVar(reinterpret_cast<const uint32*>(src)[i], scriptContext); }
+                    break;
+                case TypeIds_Float32Array:
+                    for (uint32 i = 0; i < len; i++) { dst[i] = JavascriptNumber::ToVarWithCheck(static_cast<double>(reinterpret_cast<const float*>(src)[i]), scriptContext); }
+                    break;
+                case TypeIds_Float64Array:
+                    for (uint32 i = 0; i < len; i++) { dst[i] = JavascriptNumber::ToVarWithCheck(reinterpret_cast<const double*>(src)[i], scriptContext); }
+                    break;
+                case TypeIds_Float16Array:
+                    for (uint32 i = 0; i < len; i++) { dst[i] = JavascriptNumber::ToVarWithCheck(Float16::ToDouble(reinterpret_cast<const uint16*>(src)[i]), scriptContext); }
+                    break;
+                case TypeIds_Int64Array:
+                    for (uint32 i = 0; i < len; i++) { dst[i] = JavascriptBigInt::CreateFromInt64(reinterpret_cast<const int64*>(src)[i], scriptContext); }
+                    break;
+                case TypeIds_Uint64Array:
+                    for (uint32 i = 0; i < len; i++) { dst[i] = JavascriptBigInt::CreateFromUInt64(reinterpret_cast<const uint64*>(src)[i], scriptContext); }
+                    break;
+                default:
+                    result = nullptr;
+                    break;
+                }
+                if (taType >= TypeIds_Int8Array && taType <= TypeIds_Uint64Array)
+                {
+                    result = pinnedRes;
+                }
+                LEAVE_PINNED_SCOPE();
+            }
+
+            LEAVE_PINNED_SCOPE();
+            return result;
+        }
+
+        return nullptr;
     }
 
     /*

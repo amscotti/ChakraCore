@@ -869,4 +869,38 @@
       <tags>exclude_disable_jit,exclude_lite</tags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>array_from_fastpath.js</files>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>array_from_fastpath.js</files>
+      <compile-flags>-JsBuiltIn-</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>array_from_fastpath.js</files>
+      <compile-flags>-CollectGarbage</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>holey_indexof_fastpath.js</files>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>holey_indexof_fastpath.js</files>
+      <compile-flags>-JsBuiltIn-</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>holey_indexof_fastpath.js</files>
+      <compile-flags>-JsBuiltIn- -CollectGarbage</compile-flags>
+    </default>
+  </test>
 </regress-exe>
