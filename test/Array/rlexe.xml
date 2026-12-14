@@ -854,6 +854,17 @@
   </test>
   <test>
     <default>
+      <files>array_iterator_native_spec.js</files>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>array_iterator_native_spec.js</files>
+      <compile-flags>-JsBuiltIn-</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
       <files>array_sort_random.js</files>
       <tags>exclude_disable_jit,exclude_lite</tags>
     </default>
