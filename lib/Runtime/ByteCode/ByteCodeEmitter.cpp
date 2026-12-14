@@ -2814,27 +2814,13 @@ void ByteCodeGenerator::EmitSuperCall(FuncInfo* funcInfo, ParseNodeSuperCall * p
     Js::RegSlot valueForThis = funcInfo->AcquireTmpRegister();
     Js::RegSlot tmpUndeclReg = funcInfo->AcquireTmpRegister();
 
-    Js::ByteCodeLabel useNewTargetForThisLabel = this->Writer()->DefineLabel();
-    Js::ByteCodeLabel makeCallLabel = this->Writer()->DefineLabel();
     Js::ByteCodeLabel useSuperCallResultLabel = this->Writer()->DefineLabel();
     Js::ByteCodeLabel doneLabel = this->Writer()->DefineLabel();
 
-    Js::RegSlot tmpReg = funcInfo->AcquireTmpRegister();
-    // Load GetSuperConstructor WITHOUT the IsConstructor check: per
-    // SuperCall (sec-super-keyword-runtime-semantics-evaluation) the
-    // ArgumentsListEvaluation runs before the "If IsConstructor(func) is
-    // false, throw a TypeError" step, and the call site's LdFuncObjProto
-    // (emitted after the argument list) performs that check. LdHomeObjProto
-    // is the plain non-throwing prototype load (returns undefined for
-    // null/undefined/non-object receivers).
-    this->Writer()->Reg2(Js::OpCode::LdHomeObjProto, tmpReg, pnodeSuperCall->pnodeTarget->location);
-    funcInfo->ReleaseTmpRegister(tmpReg);
-    this->Writer()->BrReg1(Js::OpCode::BrOnClassConstructor, useNewTargetForThisLabel, tmpReg);
-    this->Writer()->Reg2(Js::OpCode::NewScObjectNoCtorFull, thisForSuperCall, pnodeSuperCall->pnodeNewTarget->location);
-    this->Writer()->Br(Js::OpCode::Br, makeCallLabel);
-    this->Writer()->MarkLabel(useNewTargetForThisLabel);
-    this->Writer()->Reg2(Js::OpCode::Ld_A_ReuseLoc, thisForSuperCall, pnodeSuperCall->pnodeNewTarget->location);
-    this->Writer()->MarkLabel(makeCallLabel);
+    // SuperCall allocates thisForSuperCall inside EmitCall AFTER argument
+    // evaluation and the IsConstructor(GetSuperConstructor()) check
+    // (ES2025 13.3.7.1) so invalid super() targets never touch
+    // newTarget.prototype and argument side effects run first.
     EmitCall(pnodeSuperCall, this, funcInfo, fReturnValue, fEvaluateComponents, thisForSuperCall, pnodeSuperCall->pnodeNewTarget->location);
 
     // We have to use another temp for the this value before assigning to this register.
@@ -9053,8 +9039,19 @@ void EmitLoad(
 
         // get field id for "y"
         Js::PropertyId propertyId = lhs->AsParseNodeBin()->pnode2->AsParseNodeName()->PropertyIdFromNameNode();
-        uint cacheId = funcInfo->FindOrAddInlineCacheId(lhs->AsParseNodeBin()->pnode1->location, propertyId, false, false);
-        byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::LdFld, lhs->location, lhs->AsParseNodeBin()->pnode1->location, cacheId);
+        if (ByteCodeGenerator::IsSuper(lhs->AsParseNodeBin()->pnode1))
+        {
+            Emit(lhs->AsParseNodeSuperReference()->pnodeThis, byteCodeGenerator, funcInfo, false);
+            Js::RegSlot protoLocation = byteCodeGenerator->EmitLdObjProto(Js::OpCode::LdHomeObjProto, lhs->AsParseNodeBin()->pnode1->location, funcInfo);
+            funcInfo->ReleaseLoc(lhs->AsParseNodeSuperReference()->pnodeThis);
+            uint cacheId = funcInfo->FindOrAddInlineCacheId(protoLocation, propertyId, false, false);
+            byteCodeGenerator->Writer()->PatchablePropertyWithThisPtr(Js::OpCode::LdSuperFld, lhs->location, protoLocation, lhs->AsParseNodeSuperReference()->pnodeThis->location, cacheId);
+        }
+        else
+        {
+            uint cacheId = funcInfo->FindOrAddInlineCacheId(lhs->AsParseNodeBin()->pnode1->location, propertyId, false, false);
+            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::LdFld, lhs->location, lhs->AsParseNodeBin()->pnode1->location, cacheId);
+        }
         break;
     }
 
@@ -9456,6 +9453,27 @@ void EmitOneArg(
     }
 }
 
+void EmitSuperCallThisInit(
+    Js::RegSlot thisLocation,
+    Js::RegSlot superCtorLocation,
+    Js::RegSlot newTargetLocation,
+    ByteCodeGenerator *byteCodeGenerator)
+{
+    Js::ByteCodeLabel ctorOkLabel = byteCodeGenerator->Writer()->DefineLabel();
+    byteCodeGenerator->Writer()->BrReg1(Js::OpCode::BrOnConstructor_A, ctorOkLabel, superCtorLocation);
+    byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeTypeError, SCODE_CODE(JSERR_NotAConstructor));
+    byteCodeGenerator->Writer()->MarkLabel(ctorOkLabel);
+
+    Js::ByteCodeLabel useNewTargetForThisLabel = byteCodeGenerator->Writer()->DefineLabel();
+    Js::ByteCodeLabel makeCallLabel = byteCodeGenerator->Writer()->DefineLabel();
+    byteCodeGenerator->Writer()->BrReg1(Js::OpCode::BrOnClassConstructor, useNewTargetForThisLabel, superCtorLocation);
+    byteCodeGenerator->Writer()->Reg2(Js::OpCode::NewScObjectNoCtorFull, thisLocation, newTargetLocation);
+    byteCodeGenerator->Writer()->Br(Js::OpCode::Br, makeCallLabel);
+    byteCodeGenerator->Writer()->MarkLabel(useNewTargetForThisLabel);
+    byteCodeGenerator->Writer()->Reg2(Js::OpCode::Ld_A_ReuseLoc, thisLocation, newTargetLocation);
+    byteCodeGenerator->Writer()->MarkLabel(makeCallLabel);
+}
+
 size_t EmitArgsWithArgOutsAtEnd(
     ParseNode *pnode,
     BOOL fAssignRegs,
@@ -9465,25 +9483,38 @@ size_t EmitArgsWithArgOutsAtEnd(
     Js::RegSlot thisLocation,
     Js::ArgSlot argsCountForStartCall,
     bool emitProfiledArgouts,
-    Js::AuxArray<uint32> *spreadIndices = nullptr
+    Js::AuxArray<uint32> *spreadIndices = nullptr,
+    Js::RegSlot superCtorLocation = Js::Constants::NoRegister,
+    Js::RegSlot newTargetLocation = Js::Constants::NoRegister
 )
 {
-    AssertOrFailFast(pnode != nullptr);
+    AssertOrFailFast(pnode != nullptr || superCtorLocation != Js::Constants::NoRegister);
 
     Js::ArgSlot argIndex = 0;
     Js::ArgSlot spreadIndex = 0;
 
-    Js::RegSlot argTempLocation = funcInfo->AcquireTmpRegister();
-    Js::RegSlot firstArgTempLocation = argTempLocation;
+    Js::RegSlot argTempLocation = Js::Constants::NoRegister;
+    Js::RegSlot firstArgTempLocation = Js::Constants::NoRegister;
 
-    while (pnode->nop == knopList)
+    if (pnode != nullptr)
     {
-        EmitOneArg(pnode->AsParseNodeBin()->pnode1, fAssignRegs, byteCodeGenerator, funcInfo, callSiteId, argIndex, spreadIndex, argTempLocation, false /*emitProfiledArgout*/, spreadIndices);
-        pnode = pnode->AsParseNodeBin()->pnode2;
         argTempLocation = funcInfo->AcquireTmpRegister();
+        firstArgTempLocation = argTempLocation;
+
+        while (pnode->nop == knopList)
+        {
+            EmitOneArg(pnode->AsParseNodeBin()->pnode1, fAssignRegs, byteCodeGenerator, funcInfo, callSiteId, argIndex, spreadIndex, argTempLocation, false /*emitProfiledArgout*/, spreadIndices);
+            pnode = pnode->AsParseNodeBin()->pnode2;
+            argTempLocation = funcInfo->AcquireTmpRegister();
+        }
+
+        EmitOneArg(pnode, fAssignRegs, byteCodeGenerator, funcInfo, callSiteId, argIndex, spreadIndex, argTempLocation, false /*emitProfiledArgout*/, spreadIndices);
     }
 
-    EmitOneArg(pnode, fAssignRegs, byteCodeGenerator, funcInfo, callSiteId, argIndex, spreadIndex, argTempLocation, false /*emitProfiledArgout*/, spreadIndices);
+    if (superCtorLocation != Js::Constants::NoRegister)
+    {
+        EmitSuperCallThisInit(thisLocation, superCtorLocation, newTargetLocation, byteCodeGenerator);
+    }
 
     byteCodeGenerator->Writer()->StartCall(Js::OpCode::StartCall, argsCountForStartCall);
 
@@ -9640,7 +9671,8 @@ Js::ArgSlot EmitArgList(
     bool emitArgOutsAtEnd,
     bool emitProfiledArgouts,
     uint16 spreadArgCount = 0,
-    Js::AuxArray<uint32> **spreadIndices = nullptr)
+    Js::AuxArray<uint32> **spreadIndices = nullptr,
+    Js::RegSlot superCtorLocation = Js::Constants::NoRegister)
 {
     // This function emits the arguments for a call.
     // ArgOut's with uses immediately following defs.
@@ -9671,7 +9703,7 @@ Js::ArgSlot EmitArgList(
     size_t argIndex = 0;
     if (emitArgOutsAtEnd)
     {
-        argIndex = EmitArgsWithArgOutsAtEnd(pnode, fAssignRegs, byteCodeGenerator, funcInfo, callSiteId, thisLocation, argsCountForStartCall, emitProfiledArgouts, spreadIndices == nullptr ? nullptr : *spreadIndices);
+        argIndex = EmitArgsWithArgOutsAtEnd(pnode, fAssignRegs, byteCodeGenerator, funcInfo, callSiteId, thisLocation, argsCountForStartCall, emitProfiledArgouts, spreadIndices == nullptr ? nullptr : *spreadIndices, superCtorLocation, newTargetLocation);
     }
     else
     {
@@ -10278,7 +10310,8 @@ void EmitCallI(
     ByteCodeGenerator *byteCodeGenerator,
     FuncInfo *funcInfo,
     Js::ProfileId callSiteId,
-    Js::AuxArray<uint32> *spreadIndices = nullptr)
+    Js::AuxArray<uint32> *spreadIndices = nullptr,
+    Js::RegSlot superCtorLocation = Js::Constants::NoRegister)
 {
     // Emit a call where the target is in a register, because it's either a local name or an expression we've
     // already evaluated.
@@ -10340,7 +10373,9 @@ void EmitCallI(
     {
         if (isSuperCall)
         {
-            Js::RegSlot tmpReg = byteCodeGenerator->EmitLdObjProto(Js::OpCode::LdFuncObjProto, pnodeTarget->location, funcInfo);
+            Js::RegSlot tmpReg = superCtorLocation != Js::Constants::NoRegister
+                ? superCtorLocation
+                : byteCodeGenerator->EmitLdObjProto(Js::OpCode::LdFuncObjProto, pnodeTarget->location, funcInfo);
             byteCodeGenerator->Writer()->CallI(op, pnodeCall->location, tmpReg, actualArgSlotCount, callSiteId, callFlags);
         }
         else
@@ -10363,7 +10398,9 @@ void EmitCallI(
 
         if (isSuperCall)
         {
-            Js::RegSlot tmpReg = byteCodeGenerator->EmitLdObjProto(Js::OpCode::LdFuncObjProto, pnodeTarget->location, funcInfo);
+            Js::RegSlot tmpReg = superCtorLocation != Js::Constants::NoRegister
+                ? superCtorLocation
+                : byteCodeGenerator->EmitLdObjProto(Js::OpCode::LdFuncObjProto, pnodeTarget->location, funcInfo);
             byteCodeGenerator->Writer()->CallIExtended(op, pnodeCall->location, tmpReg, actualArgSlotCount, options, spreadIndices, spreadIndicesSize, callSiteId, callFlags);
         }
         else
@@ -10389,7 +10426,8 @@ void EmitCallInstrNoEvalComponents(
     ByteCodeGenerator *byteCodeGenerator,
     FuncInfo *funcInfo,
     Js::ProfileId callSiteId,
-    Js::AuxArray<uint32> *spreadIndices = nullptr)
+    Js::AuxArray<uint32> *spreadIndices = nullptr,
+    Js::RegSlot superCtorLocation = Js::Constants::NoRegister)
 {
     // Emit the call instruction. The call target is a reference at this point, and we evaluate
     // it as part of doing the actual call.
@@ -10444,7 +10482,7 @@ void EmitCallInstrNoEvalComponents(
     // FALL THROUGH
 
     default:
-        EmitCallI(pnodeCall, /*fEvaluateComponents*/ FALSE, fIsEval, fHasNewTarget, actualArgCount, byteCodeGenerator, funcInfo, callSiteId, spreadIndices);
+        EmitCallI(pnodeCall, /*fEvaluateComponents*/ FALSE, fIsEval, fHasNewTarget, actualArgCount, byteCodeGenerator, funcInfo, callSiteId, spreadIndices, superCtorLocation);
         break;
     }
 }
@@ -10459,7 +10497,8 @@ void EmitCallInstr(
     ByteCodeGenerator *byteCodeGenerator,
     FuncInfo *funcInfo,
     Js::ProfileId callSiteId,
-    Js::AuxArray<uint32> *spreadIndices = nullptr)
+    Js::AuxArray<uint32> *spreadIndices = nullptr,
+    Js::RegSlot superCtorLocation = Js::Constants::NoRegister)
 {
     // Emit a call instruction. The call target has been fully evaluated already, so we always
     // emit a CallI through the register that holds the target value.
@@ -10477,7 +10516,7 @@ void EmitCallInstr(
         funcInfo->ReleaseTmpRegister(callObjLocation);
     }
 
-    EmitCallI(pnodeCall, /*fEvaluateComponents*/ TRUE, fIsEval, fHasNewTarget, actualArgCount, byteCodeGenerator, funcInfo, callSiteId, spreadIndices);
+    EmitCallI(pnodeCall, /*fEvaluateComponents*/ TRUE, fIsEval, fHasNewTarget, actualArgCount, byteCodeGenerator, funcInfo, callSiteId, spreadIndices, superCtorLocation);
 }
 
 void EmitNew(ParseNode* pnode, ByteCodeGenerator* byteCodeGenerator, FuncInfo* funcInfo)
@@ -10672,6 +10711,15 @@ void EmitCall(
         releaseThisLocation = false;
     }
 
+    Js::RegSlot superCtorLocation = Js::Constants::NoRegister;
+    if (fIsSuperCall)
+    {
+        // ES2025 13.3.7.1 step 2: GetSuperConstructor runs before ArgumentListEvaluation,
+        // while IsConstructor and OrdinaryCreateFromConstructor(newTarget) run after it.
+        superCtorLocation = funcInfo->AcquireTmpRegister();
+        byteCodeGenerator->Writer()->Reg2(Js::OpCode::LdHomeObjProto, superCtorLocation, pnodeTarget->location);
+    }
+
     // Evaluate the arguments (nothing mode-specific here).
     // Start call, allocate out param space
     // We have to use the arguments count including the extra args to Start Call as we use it to allocated space for all the args
@@ -10687,17 +10735,22 @@ void EmitCall(
     bool emitProfiledArgouts = callSiteId != byteCodeGenerator->GetCurrentCallSiteId();
 
     // Emit argouts at end for generators so that we don't need to restore them when bailing in
-    bool emitArgOutsAtEnd = pnodeCall->hasDestructuring || (funcInfo->byteCodeFunction->IsCoroutine() && pnodeCall->pnodeArgs != nullptr);
+    bool emitArgOutsAtEnd = fIsSuperCall || pnodeCall->hasDestructuring || (funcInfo->byteCodeFunction->IsCoroutine() && pnodeCall->pnodeArgs != nullptr);
     Js::AuxArray<uint32> *spreadIndices;
-    EmitArgList(pnodeArgs, thisLocation, newTargetLocation, fIsEval, fEvaluateComponents, byteCodeGenerator, funcInfo, callSiteId, (Js::ArgSlot)argCount, emitArgOutsAtEnd, emitProfiledArgouts, spreadArgCount, &spreadIndices);
+    EmitArgList(pnodeArgs, thisLocation, newTargetLocation, fIsEval, fEvaluateComponents, byteCodeGenerator, funcInfo, callSiteId, (Js::ArgSlot)argCount, emitArgOutsAtEnd, emitProfiledArgouts, spreadArgCount, &spreadIndices, superCtorLocation);
 
     if (!fEvaluateComponents)
     {
-        EmitCallInstrNoEvalComponents(pnodeCall, fIsEval, fHasNewTarget, thisLocation, callObjLocation, argSlotCount, byteCodeGenerator, funcInfo, callSiteId, spreadIndices);
+        EmitCallInstrNoEvalComponents(pnodeCall, fIsEval, fHasNewTarget, thisLocation, callObjLocation, argSlotCount, byteCodeGenerator, funcInfo, callSiteId, spreadIndices, superCtorLocation);
     }
     else
     {
-        EmitCallInstr(pnodeCall, fIsEval, fHasNewTarget, releaseThisLocation ? thisLocation : Js::Constants::NoRegister, callObjLocation, argSlotCount, byteCodeGenerator, funcInfo, callSiteId, spreadIndices);
+        EmitCallInstr(pnodeCall, fIsEval, fHasNewTarget, releaseThisLocation ? thisLocation : Js::Constants::NoRegister, callObjLocation, argSlotCount, byteCodeGenerator, funcInfo, callSiteId, spreadIndices, superCtorLocation);
+    }
+
+    if (superCtorLocation != Js::Constants::NoRegister)
+    {
+        funcInfo->ReleaseTmpRegister(superCtorLocation);
     }
 
     // End call, pop param space
@@ -12814,7 +12867,21 @@ void EmitYield(
     auto* writer = byteCodeGenerator->Writer();
     Js::RegSlot yieldReg = funcInfo->yieldRegister;
 
-    EmitCreateYieldResult(yieldReg, inputReg, byteCodeGenerator, funcInfo);
+    if (funcInfo->IsAsyncGenerator())
+    {
+        // ES2025 15.5.5: yield expr in an async generator awaits the yielded
+        // value before AsyncGeneratorYield (so throwing thenables / rejected
+        // promises enter try/catch/finally inside the generator, while
+        // yield* does not re-await innerResult.value).
+        Js::RegSlot awaitedReg = funcInfo->AcquireTmpRegister();
+        EmitAwait(awaitedReg, inputReg, byteCodeGenerator, funcInfo);
+        EmitCreateYieldResult(yieldReg, awaitedReg, byteCodeGenerator, funcInfo);
+        funcInfo->ReleaseTmpRegister(awaitedReg);
+    }
+    else
+    {
+        EmitCreateYieldResult(yieldReg, inputReg, byteCodeGenerator, funcInfo);
+    }
 
     Js::ByteCodeLabel resumeNormal = writer->DefineLabel();
     Js::ByteCodeLabel resumeThrow = writer->DefineLabel();

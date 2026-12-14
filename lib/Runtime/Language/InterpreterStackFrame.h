@@ -933,7 +933,7 @@ namespace Js
         inline void* OP_LdArgCnt();
         template <bool letArgs> Var LdHeapArgumentsImpl(Var argsArray, ScriptContext* scriptContext);
         Var OP_LdHeapArguments(ScriptContext* scriptContext);
-        inline Var OP_LdLetHeapArguments(ScriptContext* scriptContext);
+        Var OP_LdLetHeapArguments(ScriptContext* scriptContext);
         inline Var OP_LdHeapArgsCached(ScriptContext* scriptContext);
         inline Var OP_LdLetHeapArgsCached(ScriptContext* scriptContext);
         inline Var OP_LdStackArgPtr();

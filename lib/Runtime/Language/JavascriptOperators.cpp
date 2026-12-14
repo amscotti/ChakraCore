@@ -2793,6 +2793,44 @@ CommonNumber:
         return FinishStoreOnTypedArrayPrototype(typedArray, receiver, typedArray != nullptr && typedArray->IsValidIntegerIndex(propertyId, scriptContext),
             propertyOperationFlags, scriptContext, result);
     }
+    // ES2025 10.1.9.2 OrdinarySetWithOwnDescriptor step 3.c-d for distinct receivers.
+    // Returns true if the store is resolved here (with *result set); false to fall through to receiver->SetProperty.
+    template <bool checkAllReceivers>
+    static bool TrySetDistinctReceiverWithOwnDescriptor(
+        RecyclableObject* receiverObject,
+        PropertyId propertyId,
+        Var newValue,
+        ScriptContext* requestContext,
+        PropertyOperationFlags propertyOperationFlags,
+        _Out_ BOOL* result)
+    {
+        const bool isModuleNamespace = VarIs<ModuleNamespace>(receiverObject);
+        if (!checkAllReceivers && !isModuleNamespace)
+        {
+            return false;
+        }
+        PropertyDescriptor existingDesc;
+        if (JavascriptOperators::GetOwnPropertyDescriptor(receiverObject, propertyId, requestContext, &existingDesc))
+        {
+            if (existingDesc.IsAccessorDescriptor() || (existingDesc.WritableSpecified() && !existingDesc.IsWritable()))
+            {
+                JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, requestContext);
+                *result = FALSE;
+                return true;
+            }
+            if (isModuleNamespace)
+            {
+                const bool throwOnError = (propertyOperationFlags & PropertyOperation_StrictMode) != 0;
+                PropertyDescriptor valueDesc;
+                valueDesc.SetValue(newValue);
+                *result = ModuleNamespace::DefineOwnPropertyDescriptor(
+                    VarTo<ModuleNamespace>(receiverObject), propertyId, valueDesc, throwOnError, requestContext);
+                return true;
+            }
+        }
+        return false;
+    }
+
     template<typename PropertyKeyType>
     BOOL JavascriptOperators::SetPropertyWPCache(Var receiver, RecyclableObject* object, PropertyKeyType propertyKey, Var newValue, ScriptContext* requestContext, PropertyOperationFlags propertyOperationFlags, _Inout_ PropertyValueInfo * info)
     {
@@ -2869,13 +2907,10 @@ CommonNumber:
             RecyclableObject* receiverObject = VarTo<RecyclableObject>(receiver);
             if (receiver != object && !VarIs<JavascriptProxy>(receiverObject))
             {
-                // If the receiver object has the property and it is an accessor or non-writable data property then return false
-                PropertyDescriptor existingDesc;
-                if (JavascriptOperators::GetOwnPropertyDescriptor(receiverObject, propertyKey, requestContext, &existingDesc) &&
-                    (existingDesc.IsAccessorDescriptor() || (existingDesc.WritableSpecified() && !existingDesc.IsWritable())))
+                BOOL distinctResult = FALSE;
+                if (TrySetDistinctReceiverWithOwnDescriptor<true>(receiverObject, propertyKey, newValue, requestContext, propertyOperationFlags, &distinctResult))
                 {
-                    JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, requestContext);
-                    return FALSE;
+                    return distinctResult;
                 }
             }
 
@@ -3175,6 +3210,21 @@ CommonNumber:
         {
             JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, requestContext);
             return FALSE;
+        }
+
+        RecyclableObject* receiverObject = VarTo<RecyclableObject>(receiver);
+        if (!unscopables && receiver != object && !isRoot && !VarIs<JavascriptProxy>(receiverObject))
+        {
+            // Probe Receiver.[[GetOwnProperty]](P) after checking the object's
+            // prototype chain so super-set with a prototype setter does not
+            // observe receiver TDZ, while ModuleNamespace receiver throws
+            // ReferenceError on TDZ and uses DefineOwnProperty SameValue checks
+            // (preserving 10.4.6.9 TypeError/false for direct ns.foo = v).
+            BOOL distinctResult = FALSE;
+            if (TrySetDistinctReceiverWithOwnDescriptor<false>(receiverObject, propertyId, newValue, requestContext, propertyOperationFlags, &distinctResult))
+            {
+                return distinctResult;
+            }
         }
 
 #ifdef ENABLE_MUTATION_BREAKPOINT
@@ -4373,7 +4423,22 @@ CommonNumber:
             return FALSE;
         }
 
-        return (VarTo<RecyclableObject>(receiver))->SetItem(index, value, propertyOperationFlags);
+        RecyclableObject* receiverObject = VarTo<RecyclableObject>(receiver);
+        if (!skipPrototypeCheck && receiver != object && !VarIs<JavascriptProxy>(receiverObject))
+        {
+            const PropertyRecord* record = nullptr;
+            GetPropertyIdForInt(index, scriptContext, &record);
+            if (record != nullptr)
+            {
+                BOOL distinctResult = FALSE;
+                if (TrySetDistinctReceiverWithOwnDescriptor<false>(receiverObject, record->GetPropertyId(), value, scriptContext, propertyOperationFlags, &distinctResult))
+                {
+                    return distinctResult;
+                }
+            }
+        }
+
+        return receiverObject->SetItem(index, value, propertyOperationFlags);
     }
 
     BOOL JavascriptOperators::DeleteItem(RecyclableObject* object, uint32 index, PropertyOperationFlags propertyOperationFlags)
@@ -8373,6 +8438,8 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
         return argumentsObject;
     }
 
+    static HeapArgumentsObject *CreateHeapArgumentsInternal(JavascriptFunction *funcCallee, uint32 actualsCount, uint32 formalsCount, Var frameObj, ScriptContext* scriptContext, bool nonSimpleParamList);
+
     Var JavascriptOperators::LoadHeapArguments(JavascriptFunction *funcCallee, uint32 actualsCount, Var *paramAddr, Var frameObj, Var vArray, ScriptContext* scriptContext, bool nonSimpleParamList)
     {
         JIT_HELPER_NOT_REENTRANT_HEADER(Op_LoadHeapArguments, reentrancylock, scriptContext->GetThreadContext());
@@ -8389,7 +8456,7 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
             Assert(formalsCount != 0 && propIds != nullptr);
         }
 
-        HeapArgumentsObject *argsObj = JavascriptOperators::CreateHeapArguments(funcCallee, actualsCount, formalsCount, frameObj, scriptContext);
+        HeapArgumentsObject *argsObj = CreateHeapArgumentsInternal(funcCallee, actualsCount, formalsCount, frameObj, scriptContext, nonSimpleParamList);
         return FillScopeObject(funcCallee, actualsCount, formalsCount, frameObj, paramAddr, propIds, argsObj, scriptContext, nonSimpleParamList, false);
         JIT_HELPER_END(Op_LoadHeapArguments);
     }
@@ -8401,7 +8468,7 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
         AssertMsg(actualsCount != (uint32)-1 && formalsCount != (uint32)-1,
                   "Loading the arguments object in the global function?");
 
-        HeapArgumentsObject *argsObj = JavascriptOperators::CreateHeapArguments(funcCallee, actualsCount, formalsCount, frameObj, scriptContext);
+        HeapArgumentsObject *argsObj = CreateHeapArgumentsInternal(funcCallee, actualsCount, formalsCount, frameObj, scriptContext, nonSimpleParamList);
 
         return FillScopeObject(funcCallee, actualsCount, formalsCount, frameObj, paramAddr, nullptr, argsObj, scriptContext, nonSimpleParamList, true);
         JIT_HELPER_END(Op_LoadHeapArgsCached);
@@ -8511,7 +8578,7 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
                 JavascriptOperators::SetItem(argsObj, argsObj, i, *tmpAddr, scriptContext, PropertyOperation_None, /* skipPrototypeCheck = */ TRUE);
             }
 
-            if (IsStrictModeForHeapArguments(funcCallee))
+            if (IsStrictModeForHeapArguments(funcCallee) || nonSimpleParamList)
             {
                 // If the formals are let decls, then we just overwrote the frame object slots with
                 // Undecl sentinels, and we can use the original arguments that were passed to the HeapArgumentsObject.
@@ -8521,10 +8588,11 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
         return argsObj;
     }
 
-    HeapArgumentsObject *JavascriptOperators::CreateHeapArguments(JavascriptFunction *funcCallee, uint32 actualsCount, uint32 formalsCount, Var frameObj, ScriptContext* scriptContext)
+    static HeapArgumentsObject *CreateHeapArgumentsInternal(JavascriptFunction *funcCallee, uint32 actualsCount, uint32 formalsCount, Var frameObj, ScriptContext* scriptContext, bool nonSimpleParamList)
     {
         JavascriptLibrary *library = scriptContext->GetLibrary();
-        HeapArgumentsObject *argsObj = library->CreateHeapArguments(frameObj, formalsCount, !!IsStrictModeForHeapArguments(funcCallee));
+        const bool isUnmapped = IsStrictModeForHeapArguments(funcCallee) || nonSimpleParamList;
+        HeapArgumentsObject *argsObj = library->CreateHeapArguments(frameObj, formalsCount, isUnmapped);
 
 #if DBG
         DynamicTypeHandler* typeHandler = argsObj->GetTypeHandler();
@@ -8537,11 +8605,10 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
 
         JavascriptOperators::SetProperty(argsObj, argsObj, PropertyIds::length, JavascriptNumber::ToVar(actualsCount, scriptContext), scriptContext);
         JavascriptOperators::SetProperty(argsObj, argsObj, PropertyIds::_symbolIterator, library->EnsureArrayPrototypeValuesFunction(), scriptContext);
-        if (IsStrictModeForHeapArguments(funcCallee))
+        if (isUnmapped)
         {
             JavascriptFunction* restrictedPropertyAccessor = library->GetThrowTypeErrorRestrictedPropertyAccessorFunction();
             argsObj->SetAccessors(PropertyIds::callee, restrictedPropertyAccessor, restrictedPropertyAccessor, PropertyOperation_NonFixedValue);
-
         }
         else
         {
@@ -8552,6 +8619,11 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
         AssertMsg(argsObj->GetTypeHandler() == typeHandler || scriptContext->IsScriptContextInDebugMode(), "type handler should not transition because we initialized it correctly");
 
         return argsObj;
+    }
+
+    HeapArgumentsObject *JavascriptOperators::CreateHeapArguments(JavascriptFunction *funcCallee, uint32 actualsCount, uint32 formalsCount, Var frameObj, ScriptContext* scriptContext)
+    {
+        return CreateHeapArgumentsInternal(funcCallee, actualsCount, formalsCount, frameObj, scriptContext, false);
     }
 
     Var JavascriptOperators::OP_NewScopeObject(ScriptContext* scriptContext)

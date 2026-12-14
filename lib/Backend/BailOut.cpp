@@ -644,7 +644,14 @@ Js::Var BailOutRecord::EnsureArguments(Js::InterpreterStackFrame * newInstance, 
     Assert(globalBailOutRecordTable->hasStackArgOpt);
     if (PHASE_OFF1(Js::StackArgFormalsOptPhase))
     {
-        newInstance->OP_LdHeapArguments(scriptContext);
+        if (globalBailOutRecordTable->hasNonSimpleParams)
+        {
+            newInstance->OP_LdLetHeapArguments(scriptContext);
+        }
+        else
+        {
+            newInstance->OP_LdHeapArguments(scriptContext);
+        }
     }
     else
     {

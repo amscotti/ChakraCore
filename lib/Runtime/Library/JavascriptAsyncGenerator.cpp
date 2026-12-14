@@ -299,18 +299,10 @@ void JavascriptAsyncGenerator::ResumeCoroutine(Var value, ResumeYieldKind resume
         return;
     }
 
-    if (IsCompleted())
-    {
-        // If the generator is completed, then resolve immediately. Return
-        // values are unwrapped explicitly by the code generated for the
-        // return statement.
-        ResolveNext(resultValue);
-    }
-    else
-    {
-        // Otherwise, await the yielded value
-        UnwrapValue(resultValue, PendingState::Yield);
-    }
+    // Regular `yield` values and `return` values are awaited in bytecode;
+    // `yield*` must yield innerResult.value directly without unwrapping
+    // promises or thenables (ES2025 15.5.5 / 27.6.3.8).
+    ResolveNext(resultValue);
 }
 
 void JavascriptAsyncGenerator::ResolveNext(Var value)
