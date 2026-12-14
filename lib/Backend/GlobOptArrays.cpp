@@ -64,6 +64,7 @@ bool GlobOpt::ArraySrcOpt::CheckOpCode()
 
         case Js::OpCode::LdElemI_A:
         case Js::OpCode::LdMethodElem:
+        case Js::OpCode::TypeofElem:
             if (!instr->GetSrc1()->IsIndirOpnd())
             {
                 return false;
@@ -72,8 +73,8 @@ bool GlobOpt::ArraySrcOpt::CheckOpCode()
             baseOwnerIndir = instr->GetSrc1()->AsIndirOpnd();
             baseOpnd = baseOwnerIndir->GetBaseOpnd();
 
-            // LdMethodElem is currently not profiled
-            isProfilableLdElem = instr->m_opcode != Js::OpCode::LdMethodElem;
+            // LdMethodElem and TypeofElem are currently not profiled
+            isProfilableLdElem = instr->m_opcode == Js::OpCode::LdElemI_A;
             needsBoundChecks = true;
             needsHeadSegmentLength = true;
             needsHeadSegment = true;

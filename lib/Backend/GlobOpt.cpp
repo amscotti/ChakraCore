@@ -2460,14 +2460,19 @@ GlobOpt::TryReplaceLdLen(IR::Instr *& instr)
 
         IR::RegOpnd* newopnd = IR::RegOpnd::New(originalPropertySym->m_stackSym, IRType::TyVar, instr->m_func);
         ValueInfo *const objectValueInfo = CurrentBlockData()->FindValue(originalPropertySym->m_stackSym)->GetValueInfo();
-        // things we'd emit a fast path for
-        if (
+        const ValueType profiledObjectType = opnd->GetValueType();
+        const bool isFastLdLenType =
             objectValueInfo->IsLikelyAnyArray() ||
             objectValueInfo->HasHadStringTag() ||
             objectValueInfo->IsLikelyString() ||
             newopnd->IsArgumentsObject() ||
-            (CurrentBlockData()->argObjSyms && CurrentBlockData()->IsArgumentsOpnd(newopnd))
-            )
+            (CurrentBlockData()->argObjSyms && CurrentBlockData()->IsArgumentsOpnd(newopnd)) ||
+            (objectValueInfo->CanMergeToSpecificObjectType() &&
+                (profiledObjectType.IsLikelyAnyArray() ||
+                 profiledObjectType.HasHadStringTag() ||
+                 profiledObjectType.IsLikelyString()));
+        // things we'd emit a fast path for
+        if (isFastLdLenType)
         {
             // We need to properly transfer over the information from the old operand, which is
             // a SymOpnd, to the new one, which is a RegOpnd. Unfortunately, the types mean the
@@ -5437,7 +5442,12 @@ GlobOpt::ValueNumberDst(IR::Instr **pInstr, Value *src1Val, Value *src2Val)
         if (!PHASE_OFF(Js::OptTagChecksPhase, this->func) &&
             (src1ValueInfo == nullptr || src1ValueInfo->IsUninitialized()))
         {
-            return this->NewGenericValue(ValueType::GetObject(ObjectType::Object).ToLikely().SetCanBeTaggedValue(false), dst);
+            const ValueType profiledThisType = dst->GetValueType();
+            const ValueType valueType =
+                (profiledThisType.IsLikelyObject() && profiledThisType.GetObjectType() != ObjectType::UninitializedObject)
+                    ? profiledThisType.ToLikely().SetCanBeTaggedValue(false)
+                    : ValueType::GetObject(ObjectType::Object).ToLikely().SetCanBeTaggedValue(false);
+            return this->NewGenericValue(valueType, dst);
         }
         break;
 
@@ -6523,8 +6533,8 @@ GlobOpt::TypeSpecialization(
             instr->m_opcode != Js::OpCode::Nop &&
             instr->m_opcode != Js::OpCode::Br &&    // We may have const fold a branch
 
-            // Cannot const-peep if the result of the operation is required for a bailout check
-            !(instr->HasBailOutInfo() && instr->GetBailOutKind() & IR::BailOutOnResultConditions))
+            // Cannot const-peep if the result or divisor check of the operation is required for a bailout check
+            !(instr->HasBailOutInfo() && instr->GetBailOutKind() & (IR::BailOutOnResultConditions | IR::BailOutOnDivSrcConditions)))
         {
             if (src1Val && src1Val->GetValueInfo()->HasIntConstantValue())
             {
@@ -9880,16 +9890,32 @@ GlobOpt::TypeSpecializeBinary(IR::Instr **pInstr, Value **pSrc1Val, Value **pSrc
                 }
                 else
                 {
+                    if (min2 == 0 && max2 == 0)
+                    {
+                        return false;
+                    }
+
+                    const bool allowDivIntTypeSpec =
+                        this->DoDivIntTypeSpec() &&
+                        (!this->func->HasProfileInfo() || !this->func->GetReadOnlyProfileInfo()->IsDivIntTypeSpecDisabled(this->func->IsLoopBody())) &&
+                        (instr->m_func == this->func || !instr->m_func->GetReadOnlyProfileInfo()->IsDivIntTypeSpecDisabled(false));
+
                     if (min2 <= 0 && max2 >= 0)
                     {
-                        // Consider: We could handle the zero case with a check and bailout...
-                        return false;
+                        if (!allowDivIntTypeSpec)
+                        {
+                            return false;
+                        }
+                        bailOutKind |= IR::BailOutOnDivByZero;
                     }
 
                     if (min1 == 0x80000000 && (min2 <= -1 && max2 >= -1))
                     {
-                        // Prevent integer overflow, as div by zero or MIN_INT / -1 will throw an exception
-                        return false;
+                        if (!allowDivIntTypeSpec || (min1 == max1 && min2 == max2 && instr->ShouldCheckForNegativeZero()))
+                        {
+                            return false;
+                        }
+                        bailOutKind |= IR::BailOutOnDivOfMinInt;
                     }
                     if (min1 < 0)
                     {

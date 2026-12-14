@@ -1108,7 +1108,7 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
             if (instr->HasBailOutInfo())
             {
                 const auto bailOutKind = instr->GetBailOutKind();
-                if (bailOutKind & IR::BailOutOnResultConditions ||
+                if (bailOutKind & (IR::BailOutOnResultConditions | IR::BailOutOnDivSrcConditions) ||
                     bailOutKind == IR::BailOutOnFailedHoistedLoopCountBasedBoundCheck)
                 {
                     const auto nonBailOutInstr = SplitBailOnResultCondition(instr);
@@ -1169,10 +1169,6 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
 
         case Js::OpCode::Typeof:
             m_lowererMD.LowerTypeof(instr);
-            break;
-
-        case Js::OpCode::TypeofElem:
-            this->LowerLdElemI(instr, IR::HelperOp_TypeofElem, false);
             break;
 
         case Js::OpCode::LdLen_A:
@@ -1641,7 +1637,23 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
 
         case Js::OpCode::LdElemI_A:
         case Js::OpCode::LdMethodElem:
+        case Js::OpCode::TypeofElem:
         {
+            auto getLdElemHelperMethod = [](Js::OpCode opcode) -> IR::JnHelperMethod
+            {
+                switch (opcode)
+                {
+                case Js::OpCode::LdElemI_A:
+                    return IR::HelperOp_GetElementI;
+                case Js::OpCode::LdMethodElem:
+                    return IR::HelperOp_GetMethodElement;
+                case Js::OpCode::TypeofElem:
+                    return IR::HelperOp_TypeofElem;
+                default:
+                    Assert(false);
+                    return IR::HelperOp_GetElementI;
+                }
+            };
             bool fastPath =
                 !noMathFastPath &&
                 (
@@ -1681,7 +1693,7 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
             {
                 this->LowerLdElemI(
                     instr,
-                    instr->m_opcode == Js::OpCode::LdElemI_A ? IR::HelperOp_GetElementI : IR::HelperOp_GetMethodElement,
+                    getLdElemHelperMethod(instr->m_opcode),
                     false);
             }
             else if (GenerateFastLdElemI(instr, &instrIsInHelperBlock))
@@ -1701,7 +1713,7 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
 #endif
                 this->LowerLdElemI(
                     instr,
-                    instr->m_opcode == Js::OpCode::LdElemI_A ? IR::HelperOp_GetElementI : IR::HelperOp_GetMethodElement,
+                    getLdElemHelperMethod(instr->m_opcode),
                     instrIsInHelperBlock);
             }
             break;
@@ -14455,7 +14467,7 @@ Lowerer::SplitBailOnResultCondition(IR::Instr *const instr) const
     Assert(instr);
     Assert(!instr->IsLowered());
     Assert(
-        instr->GetBailOutKind() & IR::BailOutOnResultConditions ||
+        instr->GetBailOutKind() & (IR::BailOutOnResultConditions | IR::BailOutOnDivSrcConditions) ||
         instr->GetBailOutKind() == IR::BailOutOnFailedHoistedLoopCountBasedBoundCheck);
 
     const auto nonBailOutInstr = IR::Instr::New(instr->m_opcode, instr->m_func);
@@ -14472,7 +14484,7 @@ Lowerer::LowerBailOnResultCondition(
 {
     Assert(instr);
     Assert(
-        instr->GetBailOutKind() & IR::BailOutOnResultConditions ||
+        instr->GetBailOutKind() & (IR::BailOutOnResultConditions | IR::BailOutOnDivSrcConditions) ||
         instr->GetBailOutKind() == IR::BailOutOnFailedHoistedLoopCountBasedBoundCheck);
     Assert(bailOutLabel);
     Assert(skipBailOutLabel);
@@ -14544,7 +14556,7 @@ Lowerer::LowerInstrWithBailOnResultCondition(
     Assert(instr);
     Assert(!instr->IsLowered());
     Assert(!instr->HasBailOutInfo());
-    Assert(bailOutKind & IR::BailOutOnResultConditions || bailOutKind == IR::BailOutOnFailedHoistedLoopCountBasedBoundCheck);
+    Assert(bailOutKind & (IR::BailOutOnResultConditions | IR::BailOutOnDivSrcConditions) || bailOutKind == IR::BailOutOnFailedHoistedLoopCountBasedBoundCheck);
     Assert(bailOutLabel);
     Assert(instr->m_next == bailOutLabel);
     Assert(skipBailOutLabel);
@@ -18783,6 +18795,7 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
     //  TEST dst, dst
     //  JNE $fallthrough
 
+    const bool isTypeof = ldElem->m_opcode == Js::OpCode::TypeofElem;
     if(ldElem->m_opcode == Js::OpCode::LdMethodElem && indirOpnd->GetBaseOpnd()->GetValueType().IsLikelyOptimizedTypedArray())
     {
         // Typed arrays don't return objects, so it's not worth generating a fast path for LdMethodElem. Calling the helper also
@@ -18792,18 +18805,40 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
 
     labelFallThru = ldElem->GetOrCreateContinueLabel();
     labelHelper = IR::LabelInstr::New(Js::OpCode::Label, this->m_func, true);
+    IR::LabelInstr * labelFastSuccess = isTypeof ? IR::LabelInstr::New(Js::OpCode::Label, this->m_func) : labelFallThru;
     // If we know for sure (based on flow graph) we're loading from the arguments object, then ignore the (path-based) profile info.
-    bool isNativeArrayLoad = !ldElem->DoStackArgsOpt() && indirOpnd->GetBaseOpnd()->GetValueType().IsLikelyNativeArray();
+    const ValueType initialBaseValueType(indirOpnd->GetBaseOpnd()->GetValueType());
+    bool isNativeArrayLoad = !isTypeof && !ldElem->DoStackArgsOpt() && initialBaseValueType.IsLikelyNativeArray();
+    bool isKnownNumberElem = false;
+    IR::Opnd * origTypeofDst = nullptr;
+    if (isTypeof)
+    {
+        origTypeofDst = ldElem->UnlinkDst();
+        IRType elemType = (!ldElem->DoStackArgsOpt() && initialBaseValueType.IsLikelyNativeArray())
+            ? (initialBaseValueType.HasIntElements() ? TyInt32 : TyFloat64)
+            : TyVar;
+        ldElem->SetDst(IR::RegOpnd::New(elemType, this->m_func));
+    }
+    auto restoreTypeofDst = [&]()
+    {
+        if (isTypeof)
+        {
+            IR::Opnd * elemDst = ldElem->UnlinkDst();
+            ldElem->SetDst(origTypeofDst);
+            return elemDst;
+        }
+        return (IR::Opnd *)nullptr;
+    };
     bool needMissingValueCheck = true;
     bool emittedFastPath = false;
     bool emitBailout = false;
 
     if (ldElem->DoStackArgsOpt())
     {
-        emittedFastPath = GenerateFastArgumentsLdElemI(ldElem, labelFallThru);
+        emittedFastPath = GenerateFastArgumentsLdElemI(ldElem, labelFastSuccess);
         emitBailout = true;
     }
-    else if (GenerateFastStringLdElem(ldElem, labelHelper, labelFallThru))
+    else if (GenerateFastStringLdElem(ldElem, labelHelper, labelFastSuccess))
     {
         emittedFastPath = true;
     }
@@ -18815,6 +18850,7 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
             if (ldElem->GetDst()->GetType() == TyVar)
             {
                 // Skip the fast path and just generate a helper call
+                restoreTypeofDst();
                 return true;
             }
 
@@ -18839,7 +18875,7 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
                 src1->AsIndirOpnd(),
                 labelHelper,
                 labelCantUseArray,
-                labelFallThru,
+                labelFastSuccess,
                 &isTypedArrayElement,
                 &isStringIndex,
                 &emitBailout,
@@ -18872,9 +18908,17 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
                 {
                     if (dst->IsVar())
                     {
-                        // returns undefined in case of indirOpnd overflow which is consistent with behavior of interpreter
-                        IR::Opnd * undefinedOpnd = this->LoadLibraryValueOpnd(ldElem, LibraryValue::ValueUndefined);
-                        InsertMove(dst, undefinedOpnd, ldElem);
+                        if (isTypeof)
+                        {
+                            restoreTypeofDst();
+                            this->LoadTypeDisplayString(origTypeofDst, Js::TypeIds_Undefined, ldElem);
+                        }
+                        else
+                        {
+                            // returns undefined in case of indirOpnd overflow which is consistent with behavior of interpreter
+                            IR::Opnd * undefinedOpnd = this->LoadLibraryValueOpnd(ldElem, LibraryValue::ValueUndefined);
+                            InsertMove(dst, undefinedOpnd, ldElem);
+                        }
 
                         ldElem->FreeSrc1();
                         ldElem->FreeDst();
@@ -18890,6 +18934,10 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
 
                 if (bailoutForOpndOverflow || (bailOutKind & (IR::BailOutConventionalNativeArrayAccessOnly | IR::BailOutOnArrayAccessHelperCall)))
                 {
+                    if (isTypeof)
+                    {
+                        dst = restoreTypeofDst();
+                    }
                     IR::Opnd * constOpnd = nullptr;
                     if (dst->IsFloat())
                     {
@@ -18924,6 +18972,7 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
                 }
 
                 // We must be dealing with some unconventional index value.  Don't emit fast path, but go directly to helper.
+                restoreTypeofDst();
                 emittedFastPath = false;
                 return true;
             }
@@ -18973,6 +19022,16 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
 
         if (isTypedArrayElement)
         {
+            if (isTypeof)
+            {
+                // All optimized TypedArray elements are numeric; bounds checks already jumped to labelHelper if OOB.
+                isKnownNumberElem = true;
+                needMissingValueCheck = false;
+                InsertBranch(Js::OpCode::Br, labelFastSuccess, ldElem);
+                emittedFastPath = true;
+            }
+            else
+            {
             // For typedArrays, convert the loaded element to the appropriate type
             IR::RegOpnd *reg;
             IR::AutoReuseOpnd autoReuseReg;
@@ -19113,7 +19172,7 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
             }
 
             //  JMP $fallthrough
-            InsertBranch(Js::OpCode::Br, labelFallThru, ldElem);
+            InsertBranch(Js::OpCode::Br, labelFastSuccess, ldElem);
 
             emittedFastPath = true;
 
@@ -19131,9 +19190,11 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
                 Output::Print(_u("\n"));
                 Output::Flush();
             }
+            }
         }
         else
         {
+            isKnownNumberElem = isTypeof && baseValueType.IsLikelyNativeArray();
             // MOV dst, indirOpnd
             InsertMove(dst, indirOpnd, ldElem);
             if (maskOpnd)
@@ -19160,10 +19221,11 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
             {
                 //  TEST dst, dst
                 //  JEQ $helper | JNE $fallthrough
+                const bool branchToHelperOnMissing = needObjectTest || isTypeof;
                 InsertMissingItemCompareBranch(
                     dst,
-                    needObjectTest ? Js::OpCode::BrEq_A : Js::OpCode::BrNeq_A,
-                    needObjectTest ? labelHelper : labelFallThru,
+                    branchToHelperOnMissing ? Js::OpCode::BrEq_A : Js::OpCode::BrNeq_A,
+                    branchToHelperOnMissing ? labelHelper : labelFastSuccess,
                     ldElem);
 
                 if (isNativeArrayLoad)
@@ -19189,20 +19251,41 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
             {
                 //  GenerateObjectTest(dst)
                 //  JIsObject $fallthrough
-                m_lowererMD.GenerateObjectTest(dst, ldElem, labelFallThru, true);
+                m_lowererMD.GenerateObjectTest(dst, ldElem, labelFastSuccess, true);
             }
-            else if(!needMissingValueCheck)
+            else if(!needMissingValueCheck || isTypeof)
             {
                 //  JMP $fallthrough
-                InsertBranch(Js::OpCode::Br, labelFallThru, ldElem);
+                InsertBranch(Js::OpCode::Br, labelFastSuccess, ldElem);
             }
 
             emittedFastPath = true;
         }
     }
+    // $fastSuccess (if TypeofElem): compute typeof loaded element and jump to $fallthru
     // $helper:
     //      bailout or caller generated helper call
     // $fallthru:
+
+    if (isTypeof)
+    {
+        IR::Opnd * elemDst = restoreTypeofDst();
+        if (emittedFastPath)
+        {
+            ldElem->InsertBefore(labelFastSuccess);
+            if (isKnownNumberElem)
+            {
+                this->LoadTypeDisplayString(origTypeofDst, Js::TypeIds_Number, ldElem);
+            }
+            else
+            {
+                IR::Instr * typeofInstr = IR::Instr::New(Js::OpCode::Typeof, origTypeofDst, elemDst, this->m_func);
+                ldElem->InsertBefore(typeofInstr);
+                this->m_lowererMD.LowerTypeof(typeofInstr);
+            }
+            InsertBranch(Js::OpCode::Br, labelFallThru, ldElem);
+        }
+    }
 
     if (!emittedFastPath)
     {
@@ -19302,6 +19385,23 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
     }
 
     return !emitBailout;
+}
+
+void
+Lowerer::LoadTypeDisplayString(IR::Opnd * dst, Js::TypeId typeId, IR::Instr * insertBeforeInstr)
+{
+    IR::RegOpnd * typeDisplayStringsArrayOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
+    InsertMove(
+        typeDisplayStringsArrayOpnd,
+        IR::AddrOpnd::New(
+            (BYTE *)this->m_func->GetScriptContextInfo()->GetLibraryAddr() + Js::JavascriptLibrary::GetTypeDisplayStringsOffset(),
+            IR::AddrOpndKindConstantAddress,
+            this->m_func),
+        insertBeforeInstr);
+    InsertMove(
+        dst,
+        IR::IndirOpnd::New(typeDisplayStringsArrayOpnd, typeId * sizeof(Js::Var), TyMachPtr, this->m_func),
+        insertBeforeInstr);
 }
 
 IR::Opnd *

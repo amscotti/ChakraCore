@@ -1689,4 +1689,16 @@
       <files>wave4_arm64_div_pow2.js</files>
     </default>
   </test>
+  <test>
+    <default>
+      <files>arm64_math_round_edgecases.js</files>
+      <compile-flags>-CollectGarbage</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>jit_ldthis_typeofelem_rem.js</files>
+      <compile-flags>-CollectGarbage</compile-flags>
+    </default>
+  </test>
 </regress-exe>

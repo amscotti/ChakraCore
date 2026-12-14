@@ -289,6 +289,7 @@ public:
             void                GenerateFastInlineBuiltInMathAbs(IR::Instr *callInstr);
             void                GenerateFastInlineBuiltInMathRound(IR::Instr *callInstr);
             void                GenerateFastInlineBuiltInMathFloorCeil(IR::Instr *callInstr);
+            void                FinishFastFloatToInt32Round(IR::Instr *instr, IR::Opnd *intOpnd64, IR::LabelInstr *bailoutLabel, IR::LabelInstr *doneLabel, bool sharedBailout);
             void                GenerateFastInlineBuiltInMathMinMax(IR::Instr *callInstr);
      static void                GenerateFastInlineMathFround(IR::Instr* instr);
             static RegNum       GetRegStackPointer() { return RegSP; }

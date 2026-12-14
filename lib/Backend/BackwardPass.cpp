@@ -1908,7 +1908,7 @@ BackwardPass::ProcessBailOutCopyProps(BailOutInfo * bailOutInfo, BVSparse<JitAre
 
             IR::Instr *const instr = bailOutInfo->bailOutInstr;
             StackSym *const dstSym = IR::RegOpnd::TryGetStackSym(instr->GetDst());
-            if(instr->GetBailOutKind() & IR::BailOutOnResultConditions &&
+            if(instr->GetBailOutKind() & (IR::BailOutOnResultConditions | IR::BailOutOnDivSrcConditions) &&
                 instr->GetByteCodeOffset() != Js::Constants::NoByteCodeOffset &&
                 bailOutInfo->bailOutOffset <= instr->GetByteCodeOffset() &&
                 dstSym &&
@@ -7960,7 +7960,7 @@ BackwardPass::ProcessDef(IR::Opnd * opnd)
         // may have side effects and so cannot be dead-store-removed. As one way of solving that problem, bailout
         // instructions resulting from aggressive or lossy int type spec are not dead-stored.
         const auto bailOutKind = instr->GetBailOutKind();
-        if(bailOutKind & IR::BailOutOnResultConditions)
+        if(bailOutKind & (IR::BailOutOnResultConditions | IR::BailOutOnDivSrcConditions))
         {
             return false;
         }
@@ -8680,7 +8680,7 @@ BackwardPass::ReverseCopyProp(IR::Instr *instr)
     if(instrPrev->HasBailOutInfo() && dstSym->IsInt32() && dstSym->IsTypeSpec())
     {
         StackSym *const prevDstSym = IR::RegOpnd::TryGetStackSym(instrPrev->GetDst());
-        if(instrPrev->GetBailOutKind() & IR::BailOutOnResultConditions &&
+        if(instrPrev->GetBailOutKind() & (IR::BailOutOnResultConditions | IR::BailOutOnDivSrcConditions) &&
             prevDstSym &&
             prevDstSym->IsInt32() &&
             prevDstSym->IsTypeSpec() &&

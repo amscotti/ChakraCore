@@ -1498,6 +1498,7 @@ GlobOpt::MayNeedBailOnImplicitCall(IR::Instr const * instr, Value const * src1Va
 
     case Js::OpCode::LdElemI_A:
     case Js::OpCode::LdMethodElem:
+    case Js::OpCode::TypeofElem:
     case Js::OpCode::InlineArrayPop:
         isLdElem = true;
         // fall-through

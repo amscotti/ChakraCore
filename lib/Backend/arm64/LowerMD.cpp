@@ -9170,17 +9170,61 @@ LowererMD::LowerInt4RemWithBailOut(
     Assert(instr);
     Assert(instr->m_opcode == Js::OpCode::Rem_I4);
     Assert(!instr->HasBailOutInfo());
-    Assert(bailOutKind & IR::BailOutOnResultConditions);
+    Assert(bailOutKind & (IR::BailOutOnResultConditions | IR::BailOutOnDivSrcConditions));
     Assert(bailOutLabel);
     Assert(instr->m_next == bailOutLabel);
     Assert(skipBailOutLabel);
 
     IR::Opnd *dst = instr->GetDst();
     IR::Opnd *src1 = instr->GetSrc1();
+    IR::Opnd *src2 = instr->GetSrc2();
 
     Assert(dst->IsInt32());
     Assert(src1->IsInt32());
-    Assert(instr->GetSrc2()->IsInt32());
+    Assert(src2->IsInt32());
+
+    if ((bailOutKind & IR::BailOutOnDivByZero) && src2->IsRegOpnd())
+    {
+        // JS x % 0 yields NaN, so bail out if divisor is 0.
+        IR::BranchInstr * cbzInstr = IR::BranchInstr::New(Js::OpCode::CBZ, bailOutLabel, instr->m_func);
+        cbzInstr->SetSrc1(src2);
+        instr->InsertBefore(cbzInstr);
+    }
+
+    // Fast path for non-negative dividend with positive power-of-2 divisor:
+    // avoids SDIV+MSUB latency and negative-zero checks (result is always >= 0).
+    if (src1->IsRegOpnd() &&
+        (src2->IsRegOpnd() || (src2->IsIntConstOpnd() && Math::IsPow2(src2->AsIntConstOpnd()->AsInt32()))))
+    {
+        IR::LabelInstr * slowRemLabel = IR::LabelInstr::New(Js::OpCode::Label, instr->m_func);
+        IR::BranchInstr * tbnzSrc1 = IR::BranchInstr::New(Js::OpCode::TBNZ, slowRemLabel, instr->m_func);
+        tbnzSrc1->SetSrc1(src1);
+        tbnzSrc1->SetSrc2(IR::IntConstOpnd::New(31, TyMachReg, instr->m_func));
+        instr->InsertBefore(tbnzSrc1);
+
+        IR::Opnd * maskOpnd = nullptr;
+        if (src2->IsRegOpnd())
+        {
+            IR::RegOpnd * maskReg = IR::RegOpnd::New(TyInt32, instr->m_func);
+            this->m_lowerer->InsertSub(false, maskReg, src2, IR::IntConstOpnd::New(1, TyInt32, instr->m_func, true), instr);
+
+            IR::BranchInstr * tbnzMask = IR::BranchInstr::New(Js::OpCode::TBNZ, slowRemLabel, instr->m_func);
+            tbnzMask->SetSrc1(maskReg);
+            tbnzMask->SetSrc2(IR::IntConstOpnd::New(31, TyMachReg, instr->m_func));
+            instr->InsertBefore(tbnzMask);
+
+            this->m_lowerer->InsertTestBranch(src2, maskReg, Js::OpCode::BrNeq_A, slowRemLabel, instr);
+            maskOpnd = maskReg;
+        }
+        else
+        {
+            maskOpnd = IR::IntConstOpnd::New(src2->AsIntConstOpnd()->AsInt32() - 1, TyInt32, instr->m_func);
+        }
+
+        this->m_lowerer->InsertAnd(dst, src1, maskOpnd, instr);
+        instr->InsertBefore(IR::BranchInstr::New(Js::OpCode::B, skipBailOutLabel, instr->m_func));
+        instr->InsertBefore(slowRemLabel);
+    }
 
     //Lower the instruction
     EmitInt4Instr(instr);
@@ -9219,6 +9263,10 @@ LowererMD::LowerInt4RemWithBailOut(
 
         branchInstr = IR::BranchInstr::New(Js::OpCode::BPL, skipBailOutLabel, instr->m_func);
         bailOutLabel->InsertBefore(branchInstr);
+    }
+    else
+    {
+        bailOutLabel->InsertBefore(IR::BranchInstr::New(Js::OpCode::B, skipBailOutLabel, instr->m_func));
     }
     // Fall through to bailOutLabel
 }
@@ -9772,6 +9820,37 @@ LowererMD::GenerateFastInlineMathFround(IR::Instr* instr)
 }
 
 void
+LowererMD::FinishFastFloatToInt32Round(
+    IR::Instr * instr,
+    IR::Opnd * intOpnd64,
+    IR::LabelInstr * bailoutLabel,
+    IR::LabelInstr * doneLabel,
+    bool sharedBailout)
+{
+    // Verify the 64-bit signed conversion result fits in int32 (also catches +/-Inf) without touching FPSR.
+    IR::Instr * cmpSxtwInstr = IR::Instr::New(Js::OpCode::CMP_SXTW, this->m_func);
+    cmpSxtwInstr->SetSrc1(intOpnd64);
+    cmpSxtwInstr->SetSrc2(intOpnd64);
+    instr->InsertBefore(cmpSxtwInstr);
+    instr->InsertBefore(IR::BranchInstr::New(Js::OpCode::BEQ, doneLabel, this->m_func));
+
+    IR::Opnd * dst = instr->UnlinkDst();
+    instr->InsertAfter(doneLabel);
+    if (!sharedBailout)
+    {
+        instr->InsertBefore(bailoutLabel);
+    }
+
+    // In case of a shared bailout, we should jump to the code that sets some data on the bailout record which is specific
+    // to this bailout. Pass the bailoutLabel to GenerateFunction so that it may use the label as the collectRuntimeStatsLabel.
+    this->m_lowerer->GenerateBailOut(instr, nullptr, nullptr, sharedBailout ? bailoutLabel : nullptr);
+
+    // MOV dst, intOpnd64(TyInt32)
+    IR::Instr * movInstr = IR::Instr::New(Js::OpCode::MOV, dst, intOpnd64->UseWithNewType(TyInt32, this->m_func), this->m_func);
+    doneLabel->InsertAfter(movInstr);
+}
+
+void
 LowererMD::GenerateFastInlineBuiltInMathRound(IR::Instr* instr)
 {
     Assert(instr->GetDst()->IsInt32());
@@ -9790,24 +9869,25 @@ LowererMD::GenerateFastInlineBuiltInMathRound(IR::Instr* instr)
     IR::RegOpnd* floatOpnd = IR::RegOpnd::New(TyFloat64, this->m_func);
     this->m_lowerer->InsertMove(floatOpnd, src, instr);
 
-    IR::LabelInstr * bailoutLabel = IR::LabelInstr::New(Js::OpCode::Label, this->m_func, true);;
+    IR::LabelInstr * bailoutLabel = IR::LabelInstr::New(Js::OpCode::Label, this->m_func, true);
     bool sharedBailout = (instr->GetBailOutInfo()->bailOutInstr != instr) ? true : false;
 
     // FMOV_GEN negZeroReg, floatOpnd (note this is done before the 0.5 add below)
     if (negZeroReg)
     {
-        instr->InsertBefore(IR::Instr::New(Js::OpCode::FMOV_GEN, negZeroReg, floatOpnd, instr->m_func));
+        instr->InsertBefore(IR::Instr::New(Js::OpCode::FMOV_GEN, negZeroReg, floatOpnd, this->m_func));
     }
 
-    IR::Opnd * intOpnd = IR::RegOpnd::New(TyInt32, this->m_func);
+    IR::Opnd * intOpnd64 = IR::RegOpnd::New(TyInt64, this->m_func);
     IR::LabelInstr * ltHalfLabel = IR::LabelInstr::New(Js::OpCode::Label, this->m_func);
     IR::LabelInstr * addHalfLabel = IR::LabelInstr::New(Js::OpCode::Label, this->m_func);
 
     // Handle [-0.5, 0.5) directly before adding 0.5 so inputs like 0.49999999999999994
     // (0.5 - 2^-54, where +0.5 rounds to 1.0 in IEEE-754 double) still yield 0.
-    // Checking 0.5 > floatOpnd leaves NaN in the add/FCVTM path so FPSR.IOC bails out.
+    // FCMP 0.5, floatOpnd leaves V=1 on NaN so BVS bails out without touching FPSR.
     IR::Opnd * pointFiveCmp = IR::MemRefOpnd::New(m_func->GetThreadContextInfo()->GetDoublePointFiveAddr(), IRType::TyFloat64, this->m_func, IR::AddrOpndKindDynamicDoubleRef);
     this->m_lowerer->InsertCompareBranch(pointFiveCmp, floatOpnd, Js::OpCode::BrGt_A, ltHalfLabel, instr);
+    instr->InsertBefore(IR::BranchInstr::New(Js::OpCode::BVS, bailoutLabel, this->m_func));
     Lowerer::InsertBranch(LowererMD::MDUncondBranchOpcode, addHalfLabel, instr);
 
     instr->InsertBefore(ltHalfLabel);
@@ -9820,73 +9900,17 @@ LowererMD::GenerateFastInlineBuiltInMathRound(IR::Instr* instr)
         tbnzInstr->SetSrc2(IR::IntConstOpnd::New(63, TyMachReg, this->m_func));
         instr->InsertBefore(tbnzInstr);
     }
-    Lowerer::InsertMove(intOpnd, IR::IntConstOpnd::New(0, TyInt32, this->m_func), instr);
+    Lowerer::InsertMove(intOpnd64, IR::IntConstOpnd::New(0, TyInt64, this->m_func), instr);
     Lowerer::InsertBranch(LowererMD::MDUncondBranchOpcode, doneLabel, instr);
 
     instr->InsertBefore(addHalfLabel);
 
-    // Add 0.5
+    // Add 0.5 and convert to 64-bit signed int (all inputs here are >= 0.5 or < -0.5, never 0 or NaN)
     IR::Opnd * pointFive = IR::MemRefOpnd::New(m_func->GetThreadContextInfo()->GetDoublePointFiveAddr(), IRType::TyFloat64, this->m_func, IR::AddrOpndKindDynamicDoubleRef);
     this->m_lowerer->InsertAdd(false, floatOpnd, floatOpnd, pointFive, instr);
+    instr->InsertBefore(IR::Instr::New(Js::OpCode::FCVTM, intOpnd64, floatOpnd, this->m_func));
 
-    // MSR FPSR, xzr
-    IR::Instr* setFPSRInstr = IR::Instr::New(Js::OpCode::MSR_FPSR, instr->m_func);
-    setFPSRInstr->SetSrc1(IR::RegOpnd::New(nullptr, RegZR, TyUint32, instr->m_func));
-    instr->InsertBefore(setFPSRInstr);
-
-    // FCVTM intOpnd, floatOpnd
-    instr->InsertBefore(IR::Instr::New(Js::OpCode::FCVTM, intOpnd, floatOpnd, instr->m_func));
-
-    // FCVTM would set FPSR.IOC (0th bit in FPSR) if the source cannot be represented within the destination register
-
-    // MRS exceptReg, FPSR
-    IR::Opnd * exceptReg = IR::RegOpnd::New(TyUint32, this->m_func);
-    instr->InsertBefore(IR::Instr::New(Js::OpCode::MRS_FPSR, exceptReg, instr->m_func));
-
-    IR::LabelInstr* checkOverflowLabel = IR::LabelInstr::New(Js::OpCode::Label, this->m_func);
-
-    // CBNZ intOpnd, done/checkOverflow
-    IR::BranchInstr * cbnzInstr = cbnzInstr = IR::BranchInstr::New(Js::OpCode::CBNZ, checkOverflowLabel, instr->m_func);
-    cbnzInstr->SetSrc1(intOpnd);
-    instr->InsertBefore(cbnzInstr);
-
-    if (negZeroReg)
-    {
-        // TBZ negZeroReg, 63. A non-negative intOpnd==0 still needs the
-        // FPSR.IOC check below: FCVTM(+NaN) yields 0 with IOC set, and
-        // jumping straight to done would wrongly return 0 for Math.round(NaN).
-        // Route through checkOverflowLabel so NaN falls into the bailout.
-        IR::BranchInstr * tbzInstr = IR::BranchInstr::New(Js::OpCode::TBZ, checkOverflowLabel, instr->m_func);
-        tbzInstr->SetSrc1(negZeroReg);
-        tbzInstr->SetSrc2(IR::IntConstOpnd::New(63, TyMachReg, instr->m_func));
-        instr->InsertBefore(tbzInstr);
-
-        Lowerer::InsertBranch(LowererMD::MDUncondBranchOpcode, bailoutLabel, instr);
-    }
-
-    
-    instr->InsertBefore(checkOverflowLabel);
-
-    // TBZ exceptReg, #0, done
-    IR::BranchInstr * tbzInstr = IR::BranchInstr::New(Js::OpCode::TBZ, doneLabel, instr->m_func);
-    tbzInstr->SetSrc1(exceptReg);
-    tbzInstr->SetSrc2(IR::IntConstOpnd::New(0, TyMachReg, instr->m_func));
-    instr->InsertBefore(tbzInstr);
-
-    IR::Opnd * dst = instr->UnlinkDst();
-    instr->InsertAfter(doneLabel);
-    if (!sharedBailout)
-    {
-        instr->InsertBefore(bailoutLabel);
-    }
-
-    // In case of a shared bailout, we should jump to the code that sets some data on the bailout record which is specific
-    // to this bailout. Pass the bailoutLabel to GenerateFunction so that it may use the label as the collectRuntimeStatsLabel.
-    this->m_lowerer->GenerateBailOut(instr, nullptr, nullptr, sharedBailout ? bailoutLabel : nullptr);
-
-    // MOV dst, intOpnd
-    IR::Instr* movInstr = IR::Instr::New(Js::OpCode::MOV, dst, intOpnd, this->m_func);
-    doneLabel->InsertAfter(movInstr);
+    this->FinishFastFloatToInt32Round(instr, intOpnd64, bailoutLabel, doneLabel, sharedBailout);
 }
 
 void
@@ -9908,74 +9932,46 @@ LowererMD::GenerateFastInlineBuiltInMathFloorCeil(IR::Instr* instr)
     IR::RegOpnd* floatOpnd = IR::RegOpnd::New(TyFloat64, this->m_func);
     this->m_lowerer->InsertMove(floatOpnd, src, instr);
 
-    IR::LabelInstr * bailoutLabel = IR::LabelInstr::New(Js::OpCode::Label, this->m_func, true);;
+    IR::LabelInstr * bailoutLabel = IR::LabelInstr::New(Js::OpCode::Label, this->m_func, true);
     bool sharedBailout = (instr->GetBailOutInfo()->bailOutInstr != instr) ? true : false;
 
     // FMOV_GEN negZeroReg, floatOpnd (captured before FCVTM/FCVTP)
     if (negZeroReg)
     {
-        instr->InsertBefore(IR::Instr::New(Js::OpCode::FMOV_GEN, negZeroReg, floatOpnd, instr->m_func));
+        instr->InsertBefore(IR::Instr::New(Js::OpCode::FMOV_GEN, negZeroReg, floatOpnd, this->m_func));
     }
 
-    // MSR FPSR, xzr
-    IR::Instr* setFPSRInstr = IR::Instr::New(Js::OpCode::MSR_FPSR, instr->m_func);
-    setFPSRInstr->SetSrc1(IR::RegOpnd::New(nullptr, RegZR, TyUint32, instr->m_func));
-    instr->InsertBefore(setFPSRInstr);
+    // FCVTM/FCVTP intOpnd64, floatOpnd
+    IR::Opnd * intOpnd64 = IR::RegOpnd::New(TyInt64, this->m_func);
+    instr->InsertBefore(IR::Instr::New((instr->m_opcode == Js::OpCode::InlineMathCeil) ? Js::OpCode::FCVTP : Js::OpCode::FCVTM, intOpnd64, floatOpnd, this->m_func));
 
-    // FCVTM/FCVTP intOpnd, floatOpnd
-    IR::Opnd * intOpnd = IR::RegOpnd::New(TyInt32, this->m_func);
-    instr->InsertBefore(IR::Instr::New((instr->m_opcode == Js::OpCode::InlineMathCeil) ? Js::OpCode::FCVTP : Js::OpCode::FCVTM, intOpnd, floatOpnd, instr->m_func));
+    IR::LabelInstr * checkRangeLabel = IR::LabelInstr::New(Js::OpCode::Label, this->m_func);
 
-    // FCVTM/FCVTP would set FPSR.IOC (0th bit in FPSR) if the source cannot be represented within the destination register
-
-    // MRS exceptReg, FPSR
-    IR::Opnd * exceptReg = IR::RegOpnd::New(TyUint32, this->m_func);
-    instr->InsertBefore(IR::Instr::New(Js::OpCode::MRS_FPSR, exceptReg, instr->m_func));
-
-    IR::LabelInstr* checkOverflowLabel = IR::LabelInstr::New(Js::OpCode::Label, this->m_func);
-
-    // CBNZ intOpnd, checkOverflowLabel
-    IR::BranchInstr * cbnzInstr = IR::BranchInstr::New(Js::OpCode::CBNZ, checkOverflowLabel, instr->m_func);
-    cbnzInstr->SetSrc1(intOpnd);
+    // Non-zero results cannot be NaN or -0, so go straight to the int32 range check
+    IR::BranchInstr * cbnzInstr = IR::BranchInstr::New(Js::OpCode::CBNZ, checkRangeLabel, this->m_func);
+    cbnzInstr->SetSrc1(intOpnd64);
     instr->InsertBefore(cbnzInstr);
 
     if (negZeroReg)
     {
-        // TBZ negZeroReg, #63, checkOverflowLabel. Any negative input yielding
-        // intOpnd == 0 (-0.0, or (-1.0, -0.0) under Math.ceil) must bail out
-        // to preserve -0; non-negative inputs yielding intOpnd == 0 still need
-        // the FPSR.IOC check below so +NaN falls into the bailout instead of
-        // wrongly returning 0.
-        IR::BranchInstr * tbzNegZeroInstr = IR::BranchInstr::New(Js::OpCode::TBZ, checkOverflowLabel, instr->m_func);
-        tbzNegZeroInstr->SetSrc1(negZeroReg);
-        tbzNegZeroInstr->SetSrc2(IR::IntConstOpnd::New(63, TyMachReg, instr->m_func));
-        instr->InsertBefore(tbzNegZeroInstr);
-
-        Lowerer::InsertBranch(LowererMD::MDUncondBranchOpcode, bailoutLabel, instr);
+        // Any negative input yielding 0 (-0.0, or (-1.0, -0.0) under Math.ceil) must bail out to preserve -0
+        IR::BranchInstr * tbnzNegZeroInstr = IR::BranchInstr::New(Js::OpCode::TBNZ, bailoutLabel, this->m_func);
+        tbnzNegZeroInstr->SetSrc1(negZeroReg);
+        tbnzNegZeroInstr->SetSrc2(IR::IntConstOpnd::New(63, TyMachReg, this->m_func));
+        instr->InsertBefore(tbnzNegZeroInstr);
     }
 
-    instr->InsertBefore(checkOverflowLabel);
+    // FCVTM/FCVTP maps NaN to 0; check unordered explicitly so NaN bails out without reading FPSR
+    IR::Instr * fcmpInstr = IR::Instr::New(Js::OpCode::FCMP, this->m_func);
+    fcmpInstr->SetSrc1(floatOpnd);
+    fcmpInstr->SetSrc2(floatOpnd);
+    instr->InsertBefore(fcmpInstr);
+    LegalizeMD::LegalizeInstr(fcmpInstr);
+    instr->InsertBefore(IR::BranchInstr::New(Js::OpCode::BVS, bailoutLabel, this->m_func));
+    Lowerer::InsertBranch(LowererMD::MDUncondBranchOpcode, doneLabel, instr);
 
-    // TBZ exceptReg, #0, done
-    IR::BranchInstr * tbzInstr = IR::BranchInstr::New(Js::OpCode::TBZ, doneLabel, instr->m_func);
-    tbzInstr->SetSrc1(exceptReg);
-    tbzInstr->SetSrc2(IR::IntConstOpnd::New(0, TyMachReg, instr->m_func));
-    instr->InsertBefore(tbzInstr);
-
-    IR::Opnd * dst = instr->UnlinkDst();
-    instr->InsertAfter(doneLabel);
-    if (!sharedBailout)
-    {
-        instr->InsertBefore(bailoutLabel);
-    }
-
-    // In case of a shared bailout, we should jump to the code that sets some data on the bailout record which is specific
-    // to this bailout. Pass the bailoutLabel to GenerateFunction so that it may use the label as the collectRuntimeStatsLabel.
-    this->m_lowerer->GenerateBailOut(instr, nullptr, nullptr, sharedBailout ? bailoutLabel : nullptr);
-
-    // MOV dst, intOpnd
-    IR::Instr* movInstr = IR::Instr::New(Js::OpCode::MOV, dst, intOpnd, this->m_func);
-    doneLabel->InsertAfter(movInstr);
+    instr->InsertBefore(checkRangeLabel);
+    this->FinishFastFloatToInt32Round(instr, intOpnd64, bailoutLabel, doneLabel, sharedBailout);
 }
 
 void

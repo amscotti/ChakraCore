@@ -151,9 +151,9 @@ using namespace Js;
             int nLeft    = TaggedInt::ToInt32(aLeft);
             int nRight   = TaggedInt::ToInt32(aRight);
 
-            // nLeft is positive and nRight is +2^i
+            // nLeft is non-negative and nRight is +2^i
             // Fast path for Power of 2 divisor
-            if (nLeft > 0 && ::Math::IsPow2(nRight))
+            if (nLeft >= 0 && ::Math::IsPow2(nRight))
             {
                 functionBody->GetDynamicProfileInfo()->RecordModulusOpType(functionBody, profileId, /*isModByPowerOf2*/ true);
                 return TaggedInt::ToVarUnchecked(nLeft & (nRight - 1));
