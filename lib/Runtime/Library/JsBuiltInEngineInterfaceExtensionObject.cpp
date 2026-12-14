@@ -45,6 +45,8 @@ namespace Js
     NoProfileFunctionInfo JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_ToIntegerFunction(FORCE_NO_WRITE_BARRIER_TAG(JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_ToIntegerFunction));
     NoProfileFunctionInfo JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_ArraySpeciesCreate(FORCE_NO_WRITE_BARRIER_TAG(JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_ArraySpeciesCreate));
     NoProfileFunctionInfo JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_ArrayCreateDataPropertyOrThrow(FORCE_NO_WRITE_BARRIER_TAG(JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_ArrayCreateDataPropertyOrThrow));
+    NoProfileFunctionInfo JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_ArrayIndexOf(FORCE_NO_WRITE_BARRIER_TAG(JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_ArrayIndexOf));
+    NoProfileFunctionInfo JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_ArrayIncludes(FORCE_NO_WRITE_BARRIER_TAG(JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_ArrayIncludes));
 
     void JsBuiltInEngineInterfaceExtensionObject::Initialize()
     {
@@ -187,7 +189,7 @@ namespace Js
 
     bool JsBuiltInEngineInterfaceExtensionObject::InitializeJsBuiltInNativeInterfaces(DynamicObject * builtInNativeInterfaces, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode)
     {
-        int initSlotCapacity = 5; // for register{ChakraLibrary}Function, POSITIVE_INFINITY, NEGATIVE_INFINITY, and GetIteratorPrototype
+        int initSlotCapacity = 7; // for register{ChakraLibrary}Function, POSITIVE_INFINITY, NEGATIVE_INFINITY, GetIteratorPrototype, indexOf, and includes
 
         typeHandler->Convert(builtInNativeInterfaces, mode, initSlotCapacity);
 
@@ -200,6 +202,8 @@ namespace Js
         library->AddFunctionToLibraryObject(builtInNativeInterfaces, Js::PropertyIds::registerChakraLibraryFunction, &JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_RegisterChakraLibraryFunction, 2);
         library->AddFunctionToLibraryObject(builtInNativeInterfaces, Js::PropertyIds::registerFunction, &JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_RegisterFunction, 2);
         library->AddFunctionToLibraryObject(builtInNativeInterfaces, Js::PropertyIds::GetIteratorPrototype, &JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_GetIteratorPrototype, 1);
+        library->AddFunctionToLibraryObject(builtInNativeInterfaces, Js::PropertyIds::indexOf, &JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_ArrayIndexOf, 4);
+        library->AddFunctionToLibraryObject(builtInNativeInterfaces, Js::PropertyIds::includes, &JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_ArrayIncludes, 4);
 
         builtInNativeInterfaces->SetHasNoEnumerableProperties(true);
         return true;
@@ -508,6 +512,78 @@ namespace Js
 
         JavascriptArray::CreateDataPropertyOrThrow(obj, bigIndex, item, scriptContext);
         return scriptContext->GetLibrary()->GetTrue();
+    }
+
+    template <bool includesAlgorithm>
+    static Var ArraySearchFastHelper(RecyclableObject *function, ScriptContext *scriptContext, Var objVar, Var searchElement, Var fromIndexVar, Var lenVar)
+    {
+        Var fallbackSentinel = includesAlgorithm ? scriptContext->GetLibrary()->GetUndefined() : TaggedInt::ToVarUnchecked(-2);
+
+        JavascriptArray *pArr = JavascriptArray::TryVarToNonES5Array(objVar);
+        if (pArr == nullptr || pArr->IsCrossSiteObject() || pArr->GetScriptContext() != scriptContext)
+        {
+            return fallbackSentinel;
+        }
+
+        double lenDouble = 0.0;
+        if (TaggedInt::Is(lenVar))
+        {
+            lenDouble = static_cast<double>(TaggedInt::ToInt32(lenVar));
+        }
+        else if (JavascriptNumber::Is_NoTaggedIntCheck(lenVar))
+        {
+            lenDouble = JavascriptNumber::GetValue(lenVar);
+        }
+        else
+        {
+            return fallbackSentinel;
+        }
+
+        if (lenDouble != static_cast<double>(pArr->GetLength()))
+        {
+            return fallbackSentinel;
+        }
+
+        const SparseArraySegmentBase *head = pArr->GetHead();
+        if (pArr->HasNoMissingValues() &&
+            head != nullptr &&
+            head->left == 0 &&
+            head->next == nullptr &&
+            head->length >= pArr->GetLength())
+        {
+            return fallbackSentinel;
+        }
+
+        if (
+#if ENABLE_COPYONACCESS_ARRAY
+            pArr->GetTypeId() == TypeIds_CopyOnAccessNativeIntArray ||
+#endif
+            JavascriptArray::HasIndexedPropertiesOnPrototypeChain(pArr, scriptContext))
+        {
+            return fallbackSentinel;
+        }
+
+        CallInfo forwardCallInfo(CallFlags_Value, 3);
+        Js::JavascriptMethod entryPoint = includesAlgorithm ? JavascriptArray::EntryIncludes : JavascriptArray::EntryIndexOf;
+        BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
+        {
+            return CALL_ENTRYPOINT(scriptContext->GetThreadContext(), entryPoint, function, forwardCallInfo, pArr, searchElement, fromIndexVar);
+        }
+        END_SAFE_REENTRANT_CALL
+    }
+
+    Var JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_ArrayIndexOf(RecyclableObject *function, CallInfo callInfo, ...)
+    {
+        EngineInterfaceObject_CommonFunctionProlog(function, callInfo);
+        AssertOrFailFast(args.Info.Count == 5);
+        return ArraySearchFastHelper<false>(function, scriptContext, args.Values[1], args.Values[2], args.Values[3], args.Values[4]);
+    }
+
+    Var JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_ArrayIncludes(RecyclableObject *function, CallInfo callInfo, ...)
+    {
+        EngineInterfaceObject_CommonFunctionProlog(function, callInfo);
+        AssertOrFailFast(args.Info.Count == 5);
+        return ArraySearchFastHelper<true>(function, scriptContext, args.Values[1], args.Values[2], args.Values[3], args.Values[4]);
     }
 }
 #endif // ENABLE_JS_BUILTINS

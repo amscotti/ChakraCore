@@ -903,4 +903,21 @@
       <compile-flags>-JsBuiltIn- -CollectGarbage</compile-flags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>jsbuiltin_indexof_includes.js</files>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>jsbuiltin_indexof_includes.js</files>
+      <compile-flags>-CollectGarbage</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>jsbuiltin_indexof_includes.js</files>
+      <compile-flags>-JsBuiltIn-</compile-flags>
+    </default>
+  </test>
 </regress-exe>

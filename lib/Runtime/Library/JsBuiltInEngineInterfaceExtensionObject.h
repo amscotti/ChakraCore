@@ -40,6 +40,8 @@ namespace Js
             static NoProfileFunctionInfo JsBuiltIn_Internal_ToIntegerFunction;
             static NoProfileFunctionInfo JsBuiltIn_Internal_ArraySpeciesCreate;
             static NoProfileFunctionInfo JsBuiltIn_Internal_ArrayCreateDataPropertyOrThrow;
+            static NoProfileFunctionInfo JsBuiltIn_Internal_ArrayIndexOf;
+            static NoProfileFunctionInfo JsBuiltIn_Internal_ArrayIncludes;
         };
 
     private:
@@ -65,6 +67,8 @@ namespace Js
         static Var EntryJsBuiltIn_Internal_ToIntegerFunction(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryJsBuiltIn_Internal_ArraySpeciesCreate(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryJsBuiltIn_Internal_ArrayCreateDataPropertyOrThrow(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryJsBuiltIn_Internal_ArrayIndexOf(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryJsBuiltIn_Internal_ArrayIncludes(RecyclableObject* function, CallInfo callInfo, ...);
     };
 }
 #endif // ENABLE_JS_BUILTINS
