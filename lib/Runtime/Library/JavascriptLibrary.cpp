@@ -6694,9 +6694,10 @@ namespace Js
         return JavascriptPromiseCapability::New(promise, resolve, reject, this->scriptContext);
     }
 
-    Js::JavascriptPromiseReaction* JavascriptLibrary::CreatePromiseReaction_TTD(RecyclableObject* handler, JavascriptPromiseCapability* capabilities)
+    Js::JavascriptPromiseReaction* JavascriptLibrary::CreatePromiseReaction_TTD(RecyclableObject* handler, JavascriptPromiseCapability* capabilities, Var targetPromise)
     {
-        return JavascriptPromiseReaction::New(capabilities, handler, this->scriptContext);
+        JavascriptPromise* target = (targetPromise != nullptr) ? VarTo<JavascriptPromise>(targetPromise) : nullptr;
+        return JavascriptPromiseReaction::New(capabilities, target, handler, nullptr, this->scriptContext, nullptr);
     }
 
     Js::RecyclableObject* JavascriptLibrary::CreatePromise_TTD(uint32 status, bool isHandled, Var result, SList<Js::JavascriptPromiseReaction*, HeapAllocator>& resolveReactions, SList<Js::JavascriptPromiseReaction*, HeapAllocator>& rejectReactions)

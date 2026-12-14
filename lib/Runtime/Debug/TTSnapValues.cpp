@@ -967,8 +967,8 @@ namespace TTD
             if(!inflator->IsPromiseInfoDefined<Js::JavascriptPromiseCapability>(capabilityInfo->CapabilityId))
             {
                 Js::Var promise = inflator->InflateTTDVar(capabilityInfo->PromiseVar);
-                Js::Var resolve = inflator->InflateTTDVar(capabilityInfo->ResolveVar);
-                Js::Var reject = inflator->InflateTTDVar(capabilityInfo->RejectVar);
+                Js::Var resolve = (capabilityInfo->ResolveVar != nullptr) ? inflator->InflateTTDVar(capabilityInfo->ResolveVar) : nullptr;
+                Js::Var reject = (capabilityInfo->RejectVar != nullptr) ? inflator->InflateTTDVar(capabilityInfo->RejectVar) : nullptr;
 
                 Js::JavascriptPromiseCapability* res = ctx->GetLibrary()->CreatePromiseCapability_TTD(promise, resolve, reject);
                 inflator->AddInflatedPromiseInfo<Js::JavascriptPromiseCapability>(capabilityInfo->CapabilityId, res);
@@ -1030,9 +1030,21 @@ namespace TTD
             if(!inflator->IsPromiseInfoDefined<Js::JavascriptPromiseReaction>(reactionInfo->PromiseReactionId))
             {
                 Js::RecyclableObject* handler = inflator->LookupObject(reactionInfo->HandlerObjId);
-                Js::JavascriptPromiseCapability* capabilities = InflatePromiseCapabilityInfo(&reactionInfo->Capabilities, ctx, inflator);
+                Js::JavascriptPromiseCapability* capabilities = nullptr;
+                Js::Var targetPromise = nullptr;
+                if (reactionInfo->Capabilities.ResolveVar == nullptr &&
+                    reactionInfo->Capabilities.RejectVar == nullptr &&
+                    reactionInfo->Capabilities.PromiseVar != nullptr &&
+                    reactionInfo->Capabilities.CapabilityId == TTD_CONVERT_VAR_TO_PTR_ID(reactionInfo->Capabilities.PromiseVar))
+                {
+                    targetPromise = inflator->InflateTTDVar(reactionInfo->Capabilities.PromiseVar);
+                }
+                else
+                {
+                    capabilities = InflatePromiseCapabilityInfo(&reactionInfo->Capabilities, ctx, inflator);
+                }
 
-                Js::JavascriptPromiseReaction* res = ctx->GetLibrary()->CreatePromiseReaction_TTD(handler, capabilities);
+                Js::JavascriptPromiseReaction* res = ctx->GetLibrary()->CreatePromiseReaction_TTD(handler, capabilities, targetPromise);
                 inflator->AddInflatedPromiseInfo<Js::JavascriptPromiseReaction>(reactionInfo->PromiseReactionId, res);
             }
 

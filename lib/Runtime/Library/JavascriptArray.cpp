@@ -4049,7 +4049,9 @@ using namespace Js;
                 // prototype chain can scan sparse segments directly without running user code.
                 if (!pArr->IsCrossSiteObject() &&
                     pArr->GetScriptContext() == scriptContext &&
+#if ENABLE_COPYONACCESS_ARRAY
                     pArr->GetTypeId() != TypeIds_CopyOnAccessNativeIntArray &&
+#endif
                     !HasIndexedPropertiesOnPrototypeChain(pArr, scriptContext))
                 {
                     JS_REENTRANT_UNLOCK(jsReentLock, return SegmentIndexOfHelper<includesAlgorithm>(pArr, search, fromIndex, len, scriptContext));
@@ -13052,7 +13054,9 @@ namespace Js
             {
                 JavascriptArray* protoArr = JavascriptArray::FromAnyArray(proto);
                 if (protoArr->IsCrossSiteObject() ||
+#if ENABLE_COPYONACCESS_ARRAY
                     protoArr->GetTypeId() == TypeIds_CopyOnAccessNativeIntArray ||
+#endif
                     protoArr->GetLength() != 0 ||
                     protoArr->GetHead()->length != 0 ||
                     protoArr->GetHead()->next != nullptr)

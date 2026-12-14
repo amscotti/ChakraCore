@@ -9966,8 +9966,8 @@
     },
     "arguments": {
       "#__proto__": "Object {...}",
+      "callee": "Error <large string>",
       "length": "number 1",
-      "callee": "function <large string>",
       "Symbol.iterator": "function <large string>",
       "[0]": "string 1"
     },
@@ -9998,15 +9998,15 @@
       "a": "number 1",
       "b": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       },
       "arguments": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       },
@@ -10038,16 +10038,16 @@
       "a": "number 1",
       "b": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       },
       "c": "undefined undefined",
       "arguments": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       }
@@ -10075,8 +10075,8 @@
       "a": "number 1",
       "b": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       },
@@ -10087,8 +10087,8 @@
       },
       "arguments": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       },
@@ -10118,8 +10118,8 @@
     },
     "arguments": {
       "#__proto__": "Object {...}",
+      "callee": "Error <large string>",
       "length": "number 1",
-      "callee": "function <large string>",
       "Symbol.iterator": "function <large string>",
       "[0]": "string 1"
     },
@@ -10151,8 +10151,8 @@
       "b": "number 11",
       "arguments": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       },
@@ -10185,8 +10185,8 @@
       "b": "undefined undefined",
       "arguments": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       }
@@ -10219,8 +10219,8 @@
       },
       "arguments": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       },
@@ -10250,8 +10250,8 @@
     },
     "arguments": {
       "#__proto__": "Object {...}",
+      "callee": "Error <large string>",
       "length": "number 1",
-      "callee": "function <large string>",
       "Symbol.iterator": "function <large string>",
       "[0]": "string 1"
     },
@@ -10282,8 +10282,8 @@
     "locals": {
       "c": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       },
@@ -10297,8 +10297,8 @@
       },
       "d": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       }
@@ -10327,8 +10327,8 @@
     },
     "arguments": {
       "#__proto__": "Object {...}",
+      "callee": "Error <large string>",
       "length": "number 1",
-      "callee": "function <large string>",
       "Symbol.iterator": "function <large string>",
       "[0]": "string 1"
     },
@@ -10359,8 +10359,8 @@
       "a": "number 1",
       "b": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       },
@@ -10372,8 +10372,8 @@
       },
       "c": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       }
@@ -10404,16 +10404,16 @@
       "a": "number 1",
       "b": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       },
       "c": "undefined undefined",
       "arguments": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       }
@@ -10427,8 +10427,8 @@
     "evaluate": {
       "arguments": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       }
@@ -10452,8 +10452,8 @@
       "a": "number 1",
       "b": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       },
@@ -10470,8 +10470,8 @@
       },
       "d": {
         "#__proto__": "Object {...}",
+        "callee": "Error <large string>",
         "length": "number 1",
-        "callee": "function <large string>",
         "Symbol.iterator": "function <large string>",
         "[0]": "string 1"
       }

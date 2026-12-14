@@ -2242,6 +2242,7 @@ namespace Js
             {
                 reaction->ExtractSnapPromiseReactionInto(spi->ResolveReactions + i, depOnList, alloc);
                 spi->RejectReactions[i] = spi->ResolveReactions[i];
+                spi->RejectReactions[i].PromiseReactionId = TTD_CONVERT_PROMISE_INFO_TO_PTR_ID(reaction) | 1;
                 RecyclableObject* rejHandler = reaction->GetRejectHandler();
                 if (rejHandler != nullptr)
                 {
@@ -2564,12 +2565,18 @@ namespace Js
 #if ENABLE_TTD
     void JavascriptPromiseCapability::MarkVisitPtrs(TTD::SnapshotExtractor* extractor)
     {
-        TTDAssert(this->promise != nullptr && this->resolve != nullptr && this->reject != nullptr, "Seems odd, I was not expecting this!!!");
+        TTDAssert(this->promise != nullptr && ((this->resolve != nullptr) == (this->reject != nullptr)), "Seems odd, I was not expecting this!!!");
 
         extractor->MarkVisitVar(this->promise);
 
-        extractor->MarkVisitVar(this->resolve);
-        extractor->MarkVisitVar(this->reject);
+        if (this->resolve != nullptr)
+        {
+            extractor->MarkVisitVar(this->resolve);
+        }
+        if (this->reject != nullptr)
+        {
+            extractor->MarkVisitVar(this->reject);
+        }
     }
 
     void JavascriptPromiseCapability::ExtractSnapPromiseCapabilityInto(TTD::NSSnapValues::SnapPromiseCapabilityInfo* snapPromiseCapability, JsUtil::List<TTD_PTR_ID, HeapAllocator>& depOnList, TTD::SlabAllocator& alloc)
@@ -2579,17 +2586,17 @@ namespace Js
         snapPromiseCapability->PromiseVar = this->promise;
         if(TTD::JsSupport::IsVarComplexKind(this->promise))
         {
-            depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(this->resolve));
+            depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(this->promise));
         }
 
         snapPromiseCapability->ResolveVar = this->resolve;
-        if(TTD::JsSupport::IsVarComplexKind(this->resolve))
+        if(this->resolve != nullptr && TTD::JsSupport::IsVarComplexKind(this->resolve))
         {
             depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(this->resolve));
         }
 
         snapPromiseCapability->RejectVar = this->reject;
-        if(TTD::JsSupport::IsVarComplexKind(this->reject))
+        if(this->reject != nullptr && TTD::JsSupport::IsVarComplexKind(this->reject))
         {
             depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(this->reject));
         }
