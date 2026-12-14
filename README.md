@@ -27,23 +27,23 @@ and copy operations. It also corrects observable ECMAScript behavior:
   additional edge cases. Text snapshot replay accepts older Symbol and Proxy
   records [with limitations](doc/performance-updates.md#runtime-behavior-after-c13).
 
-### macOS ARM64 results (2026-12-12, post-review verified 2026-12-13)
+### macOS ARM64 results (2026-12-14, Wave 1 on `modernize/baseline`)
 
-Compared with `modernize/baseline` at `989480b1a` on the same machine:
+Compared with `fcbfe1834` (and `modernize/baseline` at `989480b1a` for the earlier `performance-updates` wave) on the same machine:
 
 | Check | Result |
 |---|---|
-| Regression suites (2026-12-13) | 2,160 test, 2,212 debug-static and 977 FullJIT (`jit -Dwasm=true`) tests passed; `check-gcstress` and `check-nodeapi` (`162/162`) passed |
-| Release and sanitizer checks | Both `release-shared` and `release-jit -Dwasm=true` `check` passed (2026-12-13). ASan and UBSan each passed 35/35 test and 37/37 JIT + WebAssembly checks (2026-12-12). |
-| Test262 (`-nonative`) | Full default selection: 92,222 passed, 919 failed, 902 skipped (net +45, 2026-12-12). Targeted 6,381-scenario re-check across changed areas: 6,379/2, `0` lost, `+30` gained vs baseline (2026-12-13). |
-| WebAssembly P1 (2026-12-13) | 407/407 interpreter and 280/407 JIT, matching the expected coverage |
-| Benchmarks (2026-12-13) | Smoke `8/8 PASS`; `release-jit` 4-suite `64/64 PASS` (2026-12-12 five-iteration comparison had 1 outlier tie on a 101-iteration rerun). |
+| Regression suites (2026-12-14) | 2,169 `test`, 2,221 `debug-static` and 981 FullJIT (`jit -Dwasm=true` `--all-jit-suites`; 670 default pin) tests passed; `check-gcstress` and `check-nodeapi` (`162/162`) passed |
+| Release and sanitizer checks (2026-12-14) | `release-jit -Dwasm=true` `check` passed (`release-shared` passed on `2026-12-13`). ASan and UBSan each passed 35/35 `test` and 37/37 `jit -Dwasm=true` checks. |
+| Test262 (`-nonative` & JIT, 2026-12-14) | `-nonative` full corpus: 92,229 passed, 912 failed, 902 skipped (99.02% broad; 80,332/80,544 = 99.74% ES2025 edition, +2 `instanceof` gains & 0 non-`waitAsync` losses vs `fcbfe1834`). Full JIT: 92,221 passed, 920 failed (99.01% broad; 80,324/80,544 = 99.73% ES2025, 0 non-`waitAsync` diffs). `intl402`: 6,740/6,764 broad (99.65%), 2,548/2,552 ES2025 (99.84%). |
+| WebAssembly P1 (2026-12-14) | 407/407 interpreter and 280/407 JIT, matching the expected coverage |
+| Benchmarks (2026-12-14) | `check_perf_smoke` 8/8 PASS (single-binary & A/B vs `fcbfe1834`); `release-jit` A/B vs `fcbfe1834`: `ta.indexOf.str.arg` -100.0%, `err.instanceof.100k` -96.7%, `str.repeat.padStart` -93.2%, 137-op geomean `0.8552` (-14.5%), 0 checksum mismatches. |
 
 Five-pair interleaved microbenchmarks vs `modernize/baseline` (`989480b1a`, 2026-12-13) measured a `-30.7%` geometric mean across `172` ops and `-39.4%` across `18` number-formatting ops (e.g. `-44.3%` integer `join`, `-94.0%` `Int32Array.slice`, `-82.7%` `toFixed(2)`). The post-review array spread fix reduced `[...a]` (`arr.spread.copy`, 15 isolated pairs) from `+4.2%` to `-0.1%` (`89.48` -> `89.38` ms, `0.999x`).
 
-These measurements apply to the [integrated working tree](doc/performance-updates.md#integrated-results).
-They do not replace the [earlier ES2025 edition result](doc/q3-es2026-wave3.md)
-(80,195/80,544, 99.57%), which used a different test selection.
+These measurements reflect Wave 1 on `modernize/baseline` (superseding the
+[earlier ES2025 edition result](doc/q3-es2026-wave3.md) of 80,195/80,544 = 99.57%
+at `Q3`, and building on the [integrated working tree](doc/performance-updates.md#integrated-results)).
 **Native Linux x64 and Windows x64 verification are pending.** See the
 [verification matrix](doc/open-cards.md#368-integrated-results),
 [reproduction steps](doc/performance-updates.md#reproducing-the-checks),
@@ -114,8 +114,8 @@ All active platform builds use the Zig `0.17.0` front end pinned in [mise.toml](
 
 ```sh
 mise exec -- zig build                              # default (test) profile -> zig-out/
-mise exec -- zig build check                        # regression (2160/0) + bytecode + native + smoke + metadata + selftest
-mise exec -- zig build -Dprofile=debug-static check # static Debug archive + 8/8 native suites (2212/0)
+mise exec -- zig build check                        # regression (2169/0) + bytecode + native + smoke + metadata + selftest
+mise exec -- zig build -Dprofile=debug-static check # static Debug archive + 8/8 native suites (2221/0)
 mise exec -- zig build -Dprofile=release-shared check
 mise exec -- zig build -Dprofile=release-jit -Dwasm=true check
 mise exec -- zig build -Dprofile=release-shared check-package

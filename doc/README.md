@@ -1,6 +1,6 @@
 # ChakraCore Documentation
 
-For `modernize/performance-updates` (2026-12-12), start with the
+For `modernize/baseline` Wave 1 (`2026-12-14`: `2169/0` `test`, `2221/0` `debug-static`, `670/0` `check-fulljit` / `981/0` `--all-jit-suites`, `99.74%` ES2025 `80,332/80,544` & `99.02%` broad `92,229/93,141` `-nonative`, JIT `99.73%` / `99.01%`) and `modernize/performance-updates` (2026-12-12), start with the
 [integrated results](performance-updates.md#integrated-results),
 [verification matrix](open-cards.md#368-integrated-results) and
 [reproduction steps](performance-updates.md#reproducing-the-checks).

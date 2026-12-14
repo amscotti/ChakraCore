@@ -321,7 +321,9 @@ var tests = [
                     throw new Error('Hit prototype');
                 }
             });
-            assert.throws(()=>{undefined instanceof F}, Error, "undefined instanceof F", 'Hit prototype');
+            assert.areEqual(false, undefined instanceof F, "undefined instanceof F");
+            assert.areEqual(false, 42 instanceof F, "42 instanceof F");
+            assert.throws(()=>{({}) instanceof F}, Error, "({}) instanceof F", 'Hit prototype');
         }
     },
     {
