@@ -95,6 +95,14 @@ function typeofNativeFloat(a, idx) {
     return typeof a[idx];
 }
 
+function typeofNativeNegConst(a) {
+    return typeof a[-1];
+}
+
+function typeofNativeProp(a, k) {
+    return typeof a[k];
+}
+
 function typeofTyped(ta, idx) {
     return typeof ta[idx];
 }
@@ -112,11 +120,15 @@ function callStackArgs(idx) {
 
 var mixed = [1, "str", {}, null, undefined, true, function () {}];
 var nativeInt = [10, 20, 30, 40];
+nativeInt.foo = "hello";
+var nativeSym = Symbol("s");
+nativeInt[nativeSym] = true;
 var nativeFlt = [1.5, 2.5, NaN, -0];
+nativeFlt.foo = { x: 1 };
 var i32 = new Int32Array([1, 2, 3, 4]);
 var f64 = new Float64Array([1.5, NaN, -0, Infinity]);
 
-for (var w = 0; w < 600; w++) {
+for (var w = 0; w < 1000; w++) {
     var k = w & 7;
     var expectedVar = ["number", "string", "object", "object", "undefined", "boolean", "function", "undefined"][k];
     assertEqual(typeofElemVar(mixed, k), expectedVar, "mixed var typeof");
@@ -125,6 +137,12 @@ for (var w = 0; w < 600; w++) {
     assertEqual(typeofElemAliasIdx(mixed, 1), "string", "alias idx");
     assertEqual(typeofNativeInt(nativeInt, w & 3), "number", "nativeInt");
     assertEqual(typeofNativeFloat(nativeFlt, w & 3), "number", "nativeFloat");
+    assertEqual(typeofNativeNegConst(nativeInt), "undefined", "nativeInt const -1");
+    assertEqual(typeofNativeNegConst(nativeFlt), "undefined", "nativeFloat const -1");
+    assertEqual(typeofNativeProp(nativeInt, "foo"), "string", "nativeInt string prop");
+    assertEqual(typeofNativeProp(nativeFlt, "foo"), "object", "nativeFloat string prop");
+    assertEqual(typeofNativeProp(nativeInt, nativeSym), "boolean", "nativeInt symbol prop");
+    assertEqual(typeofNativeProp(nativeInt, "missingProp"), "undefined", "nativeInt missing prop");
     assertEqual(typeofTyped(i32, w & 3), "number", "i32 typed");
     assertEqual(typeofTyped(f64, w & 3), "number", "f64 typed");
     assertEqual(typeofStr("abcd", w & 7), (w & 7) < 4 ? "string" : "undefined", "string elem");

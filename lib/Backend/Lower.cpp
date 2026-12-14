@@ -18814,7 +18814,11 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
     if (isTypeof)
     {
         origTypeofDst = ldElem->UnlinkDst();
-        IRType elemType = (!ldElem->DoStackArgsOpt() && initialBaseValueType.IsLikelyNativeArray())
+        IR::RegOpnd * indexOpnd = indirOpnd->GetIndexOpnd();
+        const bool isStringOrSymbolIndex =
+            indexOpnd &&
+            (indexOpnd->GetValueType().IsLikelyString() || indexOpnd->GetValueType().IsLikelySymbol());
+        IRType elemType = (!isStringOrSymbolIndex && !ldElem->DoStackArgsOpt() && initialBaseValueType.IsLikelyNativeArray())
             ? (initialBaseValueType.HasIntElements() ? TyInt32 : TyFloat64)
             : TyVar;
         ldElem->SetDst(IR::RegOpnd::New(elemType, this->m_func));
@@ -18959,7 +18963,8 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
             }
             // The global optimizer should never type specialize a LdElem for which the index is not int or an integer constant
             // with a negative value. This would force an unconditional bail out on the main code path.
-            else if (dst->IsVar())
+            // For TypeofElem we pick a temporary elemDst type speculatively, so fall back cleanly to HelperOp_TypeofElem.
+            else if (dst->IsVar() || isTypeof)
             {
                 if (PHASE_TRACE(Js::TypedArrayTypeSpecPhase, this->m_func) && PHASE_TRACE(Js::LowererPhase, this->m_func))
                 {
@@ -19194,7 +19199,7 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
         }
         else
         {
-            isKnownNumberElem = isTypeof && baseValueType.IsLikelyNativeArray();
+            isKnownNumberElem = isTypeof && !isStringIndex && baseValueType.IsLikelyNativeArray();
             // MOV dst, indirOpnd
             InsertMove(dst, indirOpnd, ldElem);
             if (maskOpnd)
