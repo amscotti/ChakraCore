@@ -56,8 +56,10 @@ WScript.Echo("Code before <!-- LineTerminator --> is reachable"); <!-- WScript.E
 /* Multi
    Line
    Comment */ --> WScript.Echo("Code after */ --> is unreachable");
-assert.throws(function () { eval('/* */ --> WScript.Echo("Code after /* */ --> is parsed");'); }, SyntaxError, "MultiLineComment without a line terminator throws a syntax error",                         "Unexpected token '>' after '--'");
-assert.throws(function () { eval('/* */--> WScript.Echo("Code after /* */--> is parsed");'); },   SyntaxError, "MultiLineComment without a line terminator and whitespace sequence throws a syntax error", "Unexpected token '>' after '--'");
+assert.doesNotThrow(function () { eval('/* */ --> WScript.Echo("Code after /* */ --> on line 1 is unreachable");'); }, "ES2025 Annex B.1.3 allows HTMLCloseComment on line 1 after single-line delimited comments");
+assert.doesNotThrow(function () { eval('/* */--> WScript.Echo("Code after /* */--> on line 1 is unreachable");'); },   "ES2025 Annex B.1.3 allows HTMLCloseComment on line 1 without whitespace");
+assert.throws(function () { eval('1; /* */ --> WScript.Echo("Code after /* */ --> is parsed");'); }, SyntaxError, "MultiLineComment without a line terminator after a token throws a syntax error",                         "Unexpected token '>' after '--'");
+assert.throws(function () { eval('1; /* */--> WScript.Echo("Code after /* */--> is parsed");'); },   SyntaxError, "MultiLineComment without a line terminator and whitespace sequence after a token throws a syntax error", "Unexpected token '>' after '--'");
 {
     let x = 0;
     if (x/* */--> -1) {

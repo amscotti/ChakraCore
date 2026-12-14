@@ -2189,12 +2189,19 @@ var tests = [
 
         // Conditional declarations
         function test(x = eval("var a1 = 1; let b1 = 2; const c1 = 3;")) {
-            // none should be visible
+            // none should be visible when default value is not evaluated
             assert.throws(function () { a1 }, ReferenceError, "Ignoring the default value does not result in an eval declaration leaking", "'a1' is not defined");
             assert.throws(function () { b1 }, ReferenceError, "Let declarations do not leak out of eval to parameter scope",   "'b1' is not defined");
             assert.throws(function () { c1 }, ReferenceError, "Const declarations do not leak out of eval to parameter scope when x is ", "'c1' is not defined");
         }
-        test();
+        test(1);
+
+        function testEvaluated(x = eval("var a2 = 1; let b2 = 2; const c2 = 3;")) {
+            assert.areEqual(1, a2, "Sloppy eval var declaration in parameter scope is visible in body per ES2025");
+            assert.throws(function () { b2 }, ReferenceError, "Let declarations do not leak out of eval to parameter scope", "'b2' is not defined");
+            assert.throws(function () { c2 }, ReferenceError, "Const declarations do not leak out of eval to parameter scope", "'c2' is not defined");
+        }
+        testEvaluated();
 
         // Redefining locals
         function foo(a = eval("var x = 1; assert.areEqual(1, x, 'Variable declared inside eval is accessible within eval');")) {

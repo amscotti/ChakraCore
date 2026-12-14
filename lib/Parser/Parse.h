@@ -611,6 +611,7 @@ private:
     bool NextTokenConfirmsLetDecl(bool hadNewLine = false) const
     {
         return m_token.tk == tkID || m_token.tk == tkLBrack || m_token.tk == tkLCurly ||
+            m_token.tk == tkAWAIT || m_token.tk == tkYIELD ||
             (!hadNewLine && m_token.IsReservedWord() && m_token.tk != tkIN && m_token.tk != tkINSTANCEOF);
     }
     bool NextTokenConfirmsUsingDecl() const { return m_token.tk == tkID; }
@@ -1090,7 +1091,7 @@ private:
     template<bool buildAST> ParseNodePtr ParseImportCall();
 
     template<bool buildAST> ParseNodePtr ParseExportDeclaration(bool *needTerminator = nullptr, bool isLabelled = false);
-    template<bool buildAST> ParseNodePtr ParseDefaultExportClause();
+    template<bool buildAST> ParseNodePtr ParseDefaultExportClause(bool *needTerminator = nullptr);
 
     template<bool buildAST> void ParseNamedImportOrExportClause(ModuleImportOrExportEntryList* importOrExportEntryList, bool isExportClause);
     template<bool buildAST> IdentPtr ParseImportOrExportFromClause(bool throwIfNotFound, ModuleAttributeList** attributes = nullptr);

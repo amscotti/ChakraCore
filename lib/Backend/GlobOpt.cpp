@@ -3490,6 +3490,8 @@ GlobOpt::OptSrc(IR::Opnd *opnd, IR::Instr * *pInstr, Value **indirIndexValRef, I
         case Js::OpCode::BrOnNoLocalProperty:
         case Js::OpCode::BrOnHasProperty:
         case Js::OpCode::BrOnHasLocalProperty:
+        case Js::OpCode::BrOnHasRootProperty:
+        case Js::OpCode::BrOnNoRootProperty:
         case Js::OpCode::LdMethodFldPolyInlineMiss:
         case Js::OpCode::StSlotChkUndecl:
         case Js::OpCode::ScopedLdInst:
@@ -16693,6 +16695,7 @@ GlobOpt::OptPeep(IR::Instr *instr, Value *src1Val, Value *src2Val)
             }
             break;
         case Js::OpCode::DeadBrOnHasProperty:
+        case Js::OpCode::DeadBrOnHasRootProperty:
             src1 = instr->GetSrc1();
 
             if (((src1Val && src1Val->GetValueInfo()->IsPrimitive()) || (src1->IsRegOpnd() && CurrentBlockData()->IsTypeSpecialized(src1->AsRegOpnd()->m_sym))))

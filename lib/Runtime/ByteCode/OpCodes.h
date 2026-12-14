@@ -978,6 +978,12 @@ MACRO_EXTEND_WMS(       StepDisposableResource,     Reg2, OpSideEffect|OpHasImpl
 MACRO_EXTEND_WMS(       TakeDisposeAwaitValue,      Reg2, OpSideEffect)
 MACRO_EXTEND_WMS(       FinalizeDisposeResources,   Reg2, OpSideEffect|OpPostOpDbgBailOut)
 
+// Strict global assignment target check: probe RootObject (including global
+// let/const/class bindings). Appended last so no established opcode shifts.
+MACRO_EXTEND(           BrOnHasRootProperty, BrProperty, OpSideEffect|OpOpndHasImplicitCall|OpTempNumberSources|OpTempObjectSources)
+MACRO_EXTEND(           BrOnNoRootProperty,  BrProperty, OpSideEffect|OpOpndHasImplicitCall|OpTempNumberSources|OpTempObjectSources)
+MACRO_BACKEND_ONLY(     DeadBrOnHasRootProperty, Reg2,   OpSideEffect|OpOpndHasImplicitCall|OpTempNumberSources|OpTempObjectSources)
+
 #undef MACRO_WMS_PROFILED
 #undef MACRO_WMS_PROFILED2
 #undef MACRO_WMS_PROFILED_OP

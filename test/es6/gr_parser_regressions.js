@@ -98,8 +98,6 @@ var letValid = [
     'let\ninstanceof x;',
     'let instanceof x;',
     'if (0) let\nif (0) ;',
-    'function* g() { let\nyield 1; }',
-    'async function f() { let\nawait 1; }',
     'for (let in {}) ;',
     'for (let\nin {}) ;',
     // Controls that remain valid declarations:
@@ -124,7 +122,12 @@ var letInvalid = [
     '"use strict"; let\nif (0) ;',
     '"use strict"; let\nwhile (0) ;',
     'if (0) let\n[x] = 0;',
-    'if (0) let x = 1;'
+    'if (0) let x = 1;',
+    // ES2025: `yield`/`await` are lookahead-confirmed BindingIdentifiers for LexicalDeclaration.
+    'function* g() { let\nyield 1; }',
+    'function* g() { let\nyield; }',
+    'async function f() { let\nawait 1; }',
+    'async function f() { let\nawait; }'
 ];
 for (var m = 0; m < letInvalid.length; m++) {
     assertSyntaxError(letInvalid[m], "GR-FE7 invalid #" + m);

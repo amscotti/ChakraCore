@@ -531,6 +531,11 @@ Peeps::PeepBranch(IR::BranchInstr *branchInstr, bool *const peepedRef)
                         newOpcode = Js::OpCode::DeadBrOnHasProperty;
                         break;
 
+                    case Js::OpCode::BrOnHasRootProperty:
+                    case Js::OpCode::BrOnNoRootProperty:
+                        newOpcode = Js::OpCode::DeadBrOnHasRootProperty;
+                        break;
+
                     default:
                         Assert(UNREACHED);
                         newOpcode = Js::OpCode::Nop;

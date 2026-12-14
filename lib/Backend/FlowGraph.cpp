@@ -884,6 +884,8 @@ FlowGraph::RunPeeps()
         case Js::OpCode::BrOnNoProperty:
         case Js::OpCode::BrOnHasLocalProperty:
         case Js::OpCode::BrOnNoLocalProperty:
+        case Js::OpCode::BrOnHasRootProperty:
+        case Js::OpCode::BrOnNoRootProperty:
         case Js::OpCode::BrHasSideEffects:
         case Js::OpCode::BrNotHasSideEffects:
         case Js::OpCode::BrFncEqApply:

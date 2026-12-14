@@ -733,10 +733,15 @@ using namespace Js;
         // compiled body itself stays caller-agnostic -- dynamic scope-chain
         // loads plus entry checks -- so the eval map remains safe to use.)
         bool mayContainPrivateRef = wcschr(sourceString, _u('#')) != nullptr;
+        // Tagged template literals create per-ParseNode callsite objects
+        // (ES2025 13.2.8.4 GetTemplateObject); reusing a cached eval body
+        // across separate eval() calls would share callsite objects across
+        // distinct parses.
+        bool mayContainTemplate = wcschr(sourceString, _u('`')) != nullptr;
         bool useEvalMap = !VirtualTableInfo<PropertyString>::HasVirtualTable(argString) &&
             debugEvalScriptContext == nullptr &&
             !evalInClassFieldInitializer && !evalInDerivedFieldConstructor &&
-            !mayContainSuper; // Don't use the cache in case of debugEval or context-sensitive eval
+            !mayContainSuper && !mayContainTemplate; // Don't use the cache in case of debugEval or context-sensitive eval
 
         bool found = useEvalMap && scriptContext->IsInEvalMap(key, isIndirect, &pfuncScript);
         if (!found || (!isIndirect && pfuncScript->GetEnvironment() != &NullFrameDisplay))

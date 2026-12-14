@@ -3787,7 +3787,7 @@ IdentPtr Parser::ParseImportOrExportFromClause(bool throwIfNotFound, ModuleAttri
 }
 
 template<bool buildAST>
-ParseNodePtr Parser::ParseDefaultExportClause()
+ParseNodePtr Parser::ParseDefaultExportClause(bool *needTerminator)
 {
     Assert(m_token.tk == tkDEFAULT);
 
@@ -3926,6 +3926,10 @@ ParseNodePtr Parser::ParseDefaultExportClause()
     default:
     LDefault:
     {
+        if (needTerminator != nullptr)
+        {
+            *needTerminator = true;
+        }
         uint32 hintLength = defaultNameHintLength;
         uint32 hintOffset = 0;
         ParseNodePtr pnodeExpression = ParseExpr<buildAST>(koplNo, nullptr, TRUE, FALSE, defaultNameHint, &hintLength, &hintOffset);
@@ -4200,7 +4204,7 @@ ParseNodePtr Parser::ParseExportDeclaration(bool *needTerminator, bool isLabelle
 
     case tkDEFAULT:
     {
-        pnode = ParseDefaultExportClause<buildAST>();
+        pnode = ParseDefaultExportClause<buildAST>(needTerminator);
     }
     break;
 
@@ -15861,6 +15865,7 @@ ParseNodeProg * Parser::Parse(LPCUTF8 pszSrc, size_t offset, size_t length, char
 
     // Give the scanner the source and get the first token
     this->GetScanner()->SetText(pszSrc, offset, length, charOffset, isUtf8, grfscr, lineNumber);
+    this->GetScanner()->SetAllowFirstLineHtmlClose(!isModuleSource && !isDeferred && offset == 0);
     this->GetScanner()->Scan();
 
     // Make the main 'knopProg' node

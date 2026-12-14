@@ -74,6 +74,8 @@ EXDEF2_WMS(BRB,                     BrNotUndecl_A,              OP_BrNotUndecl_A
   DEF2    (BRS,                     BrNotHasSideEffects,        JavascriptOperators::OP_BrNotHasSideEffects)
 EXDEF2    (BRPROP,                  BrOnHasProperty,            OP_BrOnHasProperty)
 EXDEF2    (BRPROP,                  BrOnNoProperty,             OP_BrOnNoProperty)
+EXDEF2    (BRPROP,                  BrOnHasRootProperty,        OP_BrOnHasRootProperty)
+EXDEF2    (BRPROP,                  BrOnNoRootProperty,         OP_BrOnNoRootProperty)
   DEF2    (BRLOCALPROP,             BrOnHasLocalProperty,       OP_BrOnHasProperty)
 EXDEF2    (BRENVPROP,               BrOnHasEnvProperty,         OP_BrOnHasEnvProperty)
   DEF2    (BRENVPROP,               BrOnHasLocalEnvProperty,    OP_BrOnHasEnvProperty)

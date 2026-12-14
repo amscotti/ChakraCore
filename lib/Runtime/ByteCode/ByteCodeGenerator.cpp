@@ -1761,10 +1761,9 @@ FuncInfo * ByteCodeGenerator::StartBindFunction(const char16 *name, uint nameLen
 
         // Do not mark param scope as dynamic as it does not leak declarations,
         // unless the eval call is in the parameter list. In that case the
-        // eval's variable environment is outside the parameter scope and its
+        // eval's variable environment is the parameter environment and its
         // declarations must be visible to the body and to parameter closures.
-        if (pnodeFnc->IsLambda() &&
-            pnodeFnc->pnodeScopes != nullptr && pnodeFnc->pnodeScopes->GetCallsEval())
+        if (pnodeFnc->pnodeScopes != nullptr && pnodeFnc->pnodeScopes->GetCallsEval())
         {
             paramScope->SetIsDynamic(true);
         }
@@ -5464,8 +5463,10 @@ void AssignRegisters(ParseNode *pnode, ByteCodeGenerator *byteCodeGenerator)
             FuncInfo * topFunc = byteCodeGenerator->TopFuncInfo();
             topFunc->SetHasMaybeEscapedNestedFunc(DebugOnly(_u("Class")));
 
-            // We may need undefined for the 'this', e.g. calling a class expression
+            // We may need undefined for the 'this', e.g. calling a class expression,
+            // and null for strict global reference checks inside computed property names.
             byteCodeGenerator->AssignUndefinedConstRegister();
+            byteCodeGenerator->AssignNullConstRegister();
 
         break;
         }
@@ -5607,6 +5608,10 @@ void AssignRegisters(ParseNode *pnode, ByteCodeGenerator *byteCodeGenerator)
 
     case knopName:
         sym = pnode->AsParseNodeName()->sym;
+        if ((sym == nullptr || (sym->GetIsGlobal() && !sym->GetIsBlockVar())) && byteCodeGenerator->TopFuncInfo()->GetIsStrictMode())
+        {
+            byteCodeGenerator->AssignNullConstRegister();
+        }
         if (sym == nullptr)
         {
             Assert(pnode->AsParseNodeName()->pid->GetPropertyId() != Js::Constants::NoProperty);

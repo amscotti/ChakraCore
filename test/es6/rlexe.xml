@@ -1635,4 +1635,16 @@
     <files>gr_parser_regressions.js</files>
   </default>
 </test>
+<test>
+  <default>
+    <files>es2025-parser-scope-regressions.js</files>
+    <compile-flags>-args summary -endargs</compile-flags>
+  </default>
+</test>
+<test>
+  <default>
+    <files>es2025-parser-scope-regressions.js</files>
+    <compile-flags>-force:deferparse -args summary -endargs</compile-flags>
+  </default>
+</test>
 </regress-exe>

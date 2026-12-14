@@ -10008,6 +10008,18 @@ skipThunk:
             this->m_functionBody->GetReferencedPropertyId(propertyIdIndex), scriptContext);
     }
 
+    BOOL InterpreterStackFrame::OP_BrOnHasRootProperty(Var argInstance, uint propertyIdIndex, ScriptContext* scriptContext)
+    {
+        return JavascriptOperators::OP_HasRootProperty(argInstance,
+            this->m_functionBody->GetReferencedPropertyId(propertyIdIndex), scriptContext);
+    }
+
+    BOOL InterpreterStackFrame::OP_BrOnNoRootProperty(Var argInstance, uint propertyIdIndex, ScriptContext* scriptContext)
+    {
+        return !JavascriptOperators::OP_HasRootProperty(argInstance,
+            this->m_functionBody->GetReferencedPropertyId(propertyIdIndex), scriptContext);
+    }
+
     BOOL InterpreterStackFrame::OP_BrOnHasEnvProperty(Var envInstance, int32 slotIndex, uint propertyIdIndex, ScriptContext* scriptContext)
     {
         Var instance = OP_LdFrameDisplaySlot(envInstance, slotIndex);

@@ -3438,7 +3438,7 @@ void ByteCodeGenerator::EmitProgram(ParseNodeProg *pnodeProg)
 }
 
 void EmitDestructuredObject(ParseNode *lhs, Js::RegSlot rhsLocation, ByteCodeGenerator *byteCodeGenerator, FuncInfo *funcInfo);
-void EmitDestructuredValueOrInitializer(ParseNodePtr lhsElementNode, Js::RegSlot rhsLocation, ParseNodePtr initializer, bool isNonPatternAssignmentTarget, ByteCodeGenerator *byteCodeGenerator, FuncInfo *funcInfo, bool referenceEmitted = false);
+void EmitDestructuredValueOrInitializer(ParseNodePtr lhsElementNode, Js::RegSlot rhsLocation, ParseNodePtr initializer, bool isNonPatternAssignmentTarget, ByteCodeGenerator *byteCodeGenerator, FuncInfo *funcInfo, bool referenceEmitted = false, Js::RegSlot referenceBaseLocation = Js::Constants::NoRegister);
 
 void ByteCodeGenerator::PopulateFormalsScope(uint beginOffset, FuncInfo *funcInfo, ParseNodeFnc *pnodeFnc)
 {
@@ -7388,9 +7388,25 @@ void EmitReference(ParseNode *pnode, ByteCodeGenerator *byteCodeGenerator, FuncI
 // store time, because the RHS may delete or introduce the binding.
 Js::RegSlot EmitAssignmentReferenceBase(ParseNode *lhs, ByteCodeGenerator *byteCodeGenerator, FuncInfo *funcInfo)
 {
-    Assert(lhs->nop == knopName);
-    ParseNodeName *pnodeName = lhs->AsParseNodeName();
-    Symbol *sym = pnodeName->sym;
+    Assert(lhs->nop == knopName || lhs->nop == knopVarDecl);
+    Symbol *sym = nullptr;
+    IdentPtr pid = nullptr;
+    if (lhs->nop == knopVarDecl)
+    {
+        sym = lhs->AsParseNodeVar()->sym;
+        Assert(sym != nullptr);
+        pid = sym->GetPid();
+    }
+    else
+    {
+        ParseNodeName *pnodeName = lhs->AsParseNodeName();
+        if (pnodeName->IsSpecialName())
+        {
+            return Js::Constants::NoRegister;
+        }
+        sym = pnodeName->sym;
+        pid = pnodeName->pid;
+    }
 
     if (sym != nullptr && (sym->GetIsModuleExportStorage() || sym->GetIsFuncExpr()))
     {
@@ -7398,11 +7414,17 @@ Js::RegSlot EmitAssignmentReferenceBase(ParseNode *lhs, ByteCodeGenerator *byteC
         return Js::Constants::NoRegister;
     }
 
-    Js::PropertyId propertyId = sym ? sym->EnsurePosition(byteCodeGenerator) : pnodeName->pid->GetPropertyId();
+    Js::PropertyId propertyId = sym ? sym->EnsurePosition(byteCodeGenerator) : pid->GetPropertyId();
     Js::PropertyIdIndexType propertyIndex = funcInfo->FindOrAddReferencedPropertyId(propertyId);
 
     Scope *symScope = (sym == nullptr || sym->GetIsGlobal()) ? byteCodeGenerator->GetGlobalScope() : sym->GetScope();
     Assert(symScope);
+
+    bool isStrict = funcInfo->GetIsStrictMode() || byteCodeGenerator->forceStrictModeForClassComputedPropertyName;
+    bool checkStrictGlobal = isStrict &&
+        lhs->nop == knopName &&
+        (sym == nullptr || (sym->GetIsGlobal() && !sym->GetIsBlockVar())) &&
+        !(byteCodeGenerator->GetFlags() & (fscrEval | fscrImplicitThis));
 
     Js::PropertyId envIndex = -1;
     Scope *scope = nullptr;
@@ -7481,19 +7503,27 @@ Js::RegSlot EmitAssignmentReferenceBase(ParseNode *lhs, ByteCodeGenerator *byteC
         recList.Add(rec);
     }
 
-    if (recList.Empty())
+    if (recList.Empty() && !checkStrictGlobal)
     {
         return Js::Constants::NoRegister;
     }
 
     Js::RegSlot referenceBaseLocation = funcInfo->AcquireTmpRegister();
     // Undecl is a C++ sentinel that cannot be confused with a JS value; a JS
-    // null/undefined base would pass BrNotNull_A.
+    // null/undefined base would pass BrNotNull_A. Null marks an unresolvable
+    // strict global reference resolved before the RHS.
     byteCodeGenerator->Writer()->Reg1(Js::OpCode::InitUndecl, referenceBaseLocation);
+
+    Js::ByteCodeLabel doneLabel = byteCodeGenerator->Writer()->DefineLabel();
+    if (checkStrictGlobal)
+    {
+        Assert(funcInfo->nullConstantRegister != Js::Constants::NoRegister);
+        byteCodeGenerator->Writer()->BrProperty(Js::OpCode::BrOnHasRootProperty, doneLabel, ByteCodeGenerator::RootObjectRegister, propertyIndex);
+        byteCodeGenerator->Writer()->Reg2(Js::OpCode::Ld_A_ReuseLoc, referenceBaseLocation, funcInfo->nullConstantRegister);
+    }
 
     if (!recList.Empty())
     {
-        Js::ByteCodeLabel doneLabel = byteCodeGenerator->Writer()->DefineLabel();
         byteCodeGenerator->Writer()->Br(doneLabel);
 
         for (int i = 0;; i++)
@@ -7546,9 +7576,9 @@ Js::RegSlot EmitAssignmentReferenceBase(ParseNode *lhs, ByteCodeGenerator *byteC
             }
             byteCodeGenerator->Writer()->Br(doneLabel);
         }
-
-        byteCodeGenerator->Writer()->MarkLabel(doneLabel);
     }
+
+    byteCodeGenerator->Writer()->MarkLabel(doneLabel);
 
     return referenceBaseLocation;
 }
@@ -7669,7 +7699,7 @@ void EmitGetObjectProperty(
         /* registerCacheIdForCall */ false);
 }
 
-void EmitDestructuredElement(ParseNode *elem, Js::RegSlot sourceLocation, ByteCodeGenerator* byteCodeGenerator, FuncInfo *funcInfo, bool referenceEmitted = false)
+void EmitDestructuredElement(ParseNode *elem, Js::RegSlot sourceLocation, ByteCodeGenerator* byteCodeGenerator, FuncInfo *funcInfo, bool referenceEmitted = false, Js::RegSlot referenceBaseLocation = Js::Constants::NoRegister)
 {
     switch (elem->nop)
     {
@@ -7687,7 +7717,7 @@ void EmitDestructuredElement(ParseNode *elem, Js::RegSlot sourceLocation, ByteCo
         }
     }
 
-    EmitAssignment(nullptr, elem, sourceLocation, byteCodeGenerator, funcInfo);
+    EmitAssignment(nullptr, elem, sourceLocation, byteCodeGenerator, funcInfo, referenceBaseLocation);
     funcInfo->ReleaseReference(elem);
 }
 
@@ -8377,15 +8407,23 @@ void EmitDestructuredArray(
 // Evaluate the key of a computed object-destructuring name. Static names
 // need no evaluation. The key value stays live in its node location for the
 // subsequent property Get.
-static void EmitDestructuredObjectKey(ParseNodePtr nameNode,
+static Js::RegSlot EmitDestructuredObjectKey(ParseNodePtr nameNode,
     ByteCodeGenerator *byteCodeGenerator, FuncInfo *funcInfo)
 {
     Assert(nameNode != nullptr);
     if (nameNode->nop == knopComputedName)
     {
         ParseNodePtr pnode1 = nameNode->AsParseNodeUni()->pnode1;
+        // PropertyName : [ AssignmentExpression ] performs ToPropertyKey before
+        // KeyedDestructuringAssignmentEvaluation evaluates the target reference.
+        // Write into a dedicated temp so locals and constant registers are never mutated.
+        Js::RegSlot keyLoc = funcInfo->AcquireTmpRegister();
         Emit(pnode1, byteCodeGenerator, funcInfo, false/*isConstructorCall*/);
+        byteCodeGenerator->Writer()->Reg2(Js::OpCode::Conv_Prop, keyLoc, pnode1->location);
+        funcInfo->ReleaseLoc(pnode1);
+        return keyLoc;
     }
+    return Js::Constants::NoRegister;
 }
 
 // Load the property value for an object-destructuring member (LdElemI for
@@ -8400,22 +8438,22 @@ static void EmitDestructuredObjectGet(Js::RegSlot lhsLocation,
     bool hasRest,
     ParseNodePtr nameNode,
     ByteCodeGenerator *byteCodeGenerator, FuncInfo *funcInfo,
-    bool releaseKey = true)
+    bool releaseKey = true,
+    Js::RegSlot computedKeyLoc = Js::Constants::NoRegister)
 {
     Assert(nameNode != nullptr);
     if (nameNode->nop == knopComputedName)
     {
-        ParseNodePtr pnode1 = nameNode->AsParseNodeUni()->pnode1;
-
-        byteCodeGenerator->Writer()->Element(Js::OpCode::LdElemI_A, lhsLocation, objectLocation, pnode1->location);
+        Assert(computedKeyLoc != Js::Constants::NoRegister);
+        byteCodeGenerator->Writer()->Element(Js::OpCode::LdElemI_A, lhsLocation, objectLocation, computedKeyLoc);
         if (hasRest)
         {
-            byteCodeGenerator->Writer()->Slot(Js::OpCode::StPropIdArrFromVar, pnode1->location, computedPropIdArrLocation, *computedIndex);
+            byteCodeGenerator->Writer()->Slot(Js::OpCode::StPropIdArrFromVar, computedKeyLoc, computedPropIdArrLocation, *computedIndex);
             (*computedIndex)++;
         }
         if (releaseKey)
         {
-            funcInfo->ReleaseLoc(pnode1);
+            funcInfo->ReleaseTmpRegister(computedKeyLoc);
         }
     }
     else
@@ -8437,21 +8475,20 @@ void EmitNameInvoke(Js::RegSlot lhsLocation,
     ByteCodeGenerator* byteCodeGenerator,
     FuncInfo* funcInfo)
 {
-    EmitDestructuredObjectKey(nameNode, byteCodeGenerator, funcInfo);
+    Js::RegSlot computedKeyLoc = EmitDestructuredObjectKey(nameNode, byteCodeGenerator, funcInfo);
     EmitDestructuredObjectGet(lhsLocation, objectLocation, computedPropIdArrLocation,
-        computedIndex, hasRest, nameNode, byteCodeGenerator, funcInfo);
+        computedIndex, hasRest, nameNode, byteCodeGenerator, funcInfo, true, computedKeyLoc);
 }
 
-// A destructuring target of the form `base.prop`, `base[idx]` (or a private
-// reference) must be evaluated as a reference before the property value is
-// read: evaluating the base can throw (uninitialized `this` parameter of a
-// derived constructor, TDZ, getters on `with` scope objects) and the store
-// must reuse the same base value. Identifier targets evaluate to a binding
-// with no user-visible effect, so they keep the existing order.
+// A destructuring target of the form `base.prop`, `base[idx]`, or an
+// identifier/var binding must resolve its reference before the property value
+// is read: evaluating the base can throw (uninitialized `this` of a derived
+// constructor, TDZ), or invoke `with`-scope proxy `has` traps.
 static bool NeedsDestructuredReferenceHoist(ParseNodePtr targetNode)
 {
     return targetNode != nullptr &&
-        (targetNode->nop == knopDot || targetNode->nop == knopIndex);
+        (targetNode->nop == knopDot || targetNode->nop == knopIndex ||
+         targetNode->nop == knopName || targetNode->nop == knopVarDecl);
 }
 
 void EmitDestructuredValueOrInitializer(ParseNodePtr lhsElementNode,
@@ -8460,7 +8497,8 @@ void EmitDestructuredValueOrInitializer(ParseNodePtr lhsElementNode,
     bool isNonPatternAssignmentTarget,
     ByteCodeGenerator *byteCodeGenerator,
     FuncInfo *funcInfo,
-    bool referenceEmitted)
+    bool referenceEmitted,
+    Js::RegSlot referenceBaseLocation)
 {
     // If we have initializer we need to see if the destructured value is undefined or not - if it is undefined we need to assign initializer
 
@@ -8498,11 +8536,11 @@ void EmitDestructuredValueOrInitializer(ParseNodePtr lhsElementNode,
     }
     else if (isNonPatternAssignmentTarget)
     {
-        EmitAssignment(nullptr, lhsElementNode, rhsLocationTmp, byteCodeGenerator, funcInfo);
+        EmitAssignment(nullptr, lhsElementNode, rhsLocationTmp, byteCodeGenerator, funcInfo, referenceBaseLocation);
     }
     else
     {
-        EmitDestructuredElement(lhsElementNode, rhsLocationTmp, byteCodeGenerator, funcInfo, referenceEmitted);
+        EmitDestructuredElement(lhsElementNode, rhsLocationTmp, byteCodeGenerator, funcInfo, referenceEmitted, referenceBaseLocation);
     }
 
     if (initializer != nullptr)
@@ -8526,6 +8564,8 @@ void EmitDestructuredObjectMember(ParseNodePtr memberNode,
     ParseNodePtr lhsElementNode = nullptr;
     ParseNodePtr nameNode = nullptr;
     bool referenceEmitted = false;
+    Js::RegSlot computedKeyLoc = Js::Constants::NoRegister;
+    Js::RegSlot referenceBaseLocation = Js::Constants::NoRegister;
 
     if (memberNode->nop == knopObjectPatternMember)
     {
@@ -8556,17 +8596,21 @@ void EmitDestructuredObjectMember(ParseNodePtr memberNode,
 
     if (nameNode != nullptr && NeedsDestructuredReferenceHoist(lhsElementNode))
     {
-        // Evaluate the assignment target as a reference before reading the
-        // property value: evaluating the base can throw (uninitialized `this`
-        // of a derived constructor, TDZ, getters on `with` scope objects) and
-        // the store must reuse the same base value. Key, target and value
-        // then evaluate in order, matching the specified
-        // PropertyDestructuringAssignmentEvaluation.
-        EmitDestructuredObjectKey(nameNode, byteCodeGenerator, funcInfo);
-        EmitReference(lhsElementNode, byteCodeGenerator, funcInfo);
+        // Evaluate the key (including ToPropertyKey) and target reference before
+        // reading the property value, matching PropertyDestructuringAssignmentEvaluation
+        // and PropertyBindingInitialization.
+        computedKeyLoc = EmitDestructuredObjectKey(nameNode, byteCodeGenerator, funcInfo);
+        if (lhsElementNode->nop == knopName || lhsElementNode->nop == knopVarDecl)
+        {
+            referenceBaseLocation = EmitAssignmentReferenceBase(lhsElementNode, byteCodeGenerator, funcInfo);
+        }
+        else
+        {
+            EmitReference(lhsElementNode, byteCodeGenerator, funcInfo);
+        }
         EmitDestructuredObjectGet(nameLocation, rhsLocation, computedPropIdArrLocation,
             computedIndex, hasRest, nameNode, byteCodeGenerator, funcInfo,
-            false /*releaseKey: key loc predates the reference temps*/);
+            false /*releaseKey: key loc predates the reference temps*/, computedKeyLoc);
         referenceEmitted = true;
     }
     else if (nameNode != nullptr)
@@ -8575,14 +8619,18 @@ void EmitDestructuredObjectMember(ParseNodePtr memberNode,
             computedIndex, hasRest, nameNode, byteCodeGenerator, funcInfo);
     }
 
-    EmitDestructuredValueOrInitializer(lhsElementNode, nameLocation, init, false /*isNonPatternAssignmentTarget*/, byteCodeGenerator, funcInfo, referenceEmitted);
+    EmitDestructuredValueOrInitializer(lhsElementNode, nameLocation, init, false /*isNonPatternAssignmentTarget*/, byteCodeGenerator, funcInfo, referenceEmitted, referenceBaseLocation);
 
-    if (referenceEmitted && nameNode != nullptr && nameNode->nop == knopComputedName)
+    if (referenceBaseLocation != Js::Constants::NoRegister)
+    {
+        funcInfo->ReleaseTmpRegister(referenceBaseLocation);
+    }
+    if (computedKeyLoc != Js::Constants::NoRegister)
     {
         // The key location was acquired before the hoisted reference temps and
         // released here, after ReleaseReference inside
         // EmitDestructuredValueOrInitializer, to keep the temp stack LIFO.
-        funcInfo->ReleaseLoc(nameNode->AsParseNodeUni()->pnode1);
+        funcInfo->ReleaseTmpRegister(computedKeyLoc);
     }
 
     funcInfo->ReleaseTmpRegister(nameLocation);
@@ -8692,6 +8740,68 @@ void EmitDestructuredObject(ParseNode *lhs,
     byteCodeGenerator->EndStatement(lhs);
 }
 
+void EmitAssignmentWithReferenceBase(
+    Symbol *sym,
+    IdentPtr pid,
+    Js::RegSlot rhsLocation,
+    Js::RegSlot referenceBaseLocation,
+    ByteCodeGenerator *byteCodeGenerator,
+    FuncInfo *funcInfo)
+{
+    // PutValue uses the environment record captured when the reference
+    // was evaluated. Do not re-resolve it: the RHS may have deleted
+    // (with) or introduced (eval var) a binding in the meantime.
+    Js::PropertyId propertyId = sym ? sym->EnsurePosition(byteCodeGenerator) : pid->GetPropertyId();
+    Js::PropertyIdIndexType propertyIndex = funcInfo->FindOrAddReferencedPropertyId(propertyId);
+    bool isStrict = funcInfo->GetIsStrictMode() || byteCodeGenerator->forceStrictModeForClassComputedPropertyName;
+
+    bool evalReference =
+        (byteCodeGenerator->GetFlags() & (fscrEval | fscrImplicitThis)) != 0 &&
+        (sym == nullptr || sym->GetIsGlobal());
+
+    Js::ByteCodeLabel capturedLabel = byteCodeGenerator->Writer()->DefineLabel();
+    Js::ByteCodeLabel doneLabel = byteCodeGenerator->Writer()->DefineLabel();
+
+    // An undecl base means the reference resolved outside the
+    // eval-local dynamic scopes. In eval code the caller chain is still
+    // resolved by the existing scoped store; elsewhere the static
+    // binding is stored directly without revisiting dynamic scopes.
+    byteCodeGenerator->Writer()->BrReg1(Js::OpCode::BrNotUndecl_A, capturedLabel, referenceBaseLocation);
+    byteCodeGenerator->EmitPropStore(rhsLocation, sym, pid, funcInfo, false, false, false, false, !evalReference);
+    byteCodeGenerator->Writer()->Br(doneLabel);
+
+    byteCodeGenerator->Writer()->MarkLabel(capturedLabel);
+
+    if (isStrict)
+    {
+        Js::ByteCodeLabel notNullLabel = byteCodeGenerator->Writer()->DefineLabel();
+        byteCodeGenerator->Writer()->BrReg2(Js::OpCode::BrNeq_A, notNullLabel, referenceBaseLocation, funcInfo->nullConstantRegister);
+        byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_CantAssignTo));
+        byteCodeGenerator->Writer()->Br(doneLabel);
+        byteCodeGenerator->Writer()->MarkLabel(notNullLabel);
+    }
+
+    // SetMutableBinding always probes HasProperty, even with S = false.
+    // In strict mode a missing binding becomes a ReferenceError; in
+    // sloppy mode the fall-through Set recreates it on the captured
+    // object environment record.
+    Js::ByteCodeLabel presentLabel = byteCodeGenerator->Writer()->DefineLabel();
+    byteCodeGenerator->Writer()->BrProperty(Js::OpCode::BrOnHasProperty, presentLabel, referenceBaseLocation, propertyIndex);
+    if (isStrict)
+    {
+        byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_CantAssignTo));
+        byteCodeGenerator->Writer()->Br(doneLabel);
+    }
+    byteCodeGenerator->Writer()->MarkLabel(presentLabel);
+
+    uint cacheId = funcInfo->FindOrAddInlineCacheId(referenceBaseLocation, propertyId, false, true);
+    byteCodeGenerator->Writer()->PatchableProperty(
+        ByteCodeGenerator::GetStFldOpCode(funcInfo, false, false, false, false, byteCodeGenerator->forceStrictModeForClassComputedPropertyName),
+        rhsLocation, referenceBaseLocation, cacheId);
+
+    byteCodeGenerator->Writer()->MarkLabel(doneLabel);
+}
+
 void EmitAssignment(
     ParseNode *asgnNode,
     ParseNode *lhs,
@@ -8710,7 +8820,14 @@ void EmitAssignment(
     {
         Symbol *sym = lhs->AsParseNodeVar()->sym;
         Assert(sym != nullptr);
-        byteCodeGenerator->EmitPropStore(rhsLocation, sym, nullptr, funcInfo, lhs->nop == knopLetDecl, lhs->nop == knopConstDecl);
+        if (lhs->nop == knopVarDecl && referenceBaseLocation != Js::Constants::NoRegister)
+        {
+            EmitAssignmentWithReferenceBase(sym, sym->GetPid(), rhsLocation, referenceBaseLocation, byteCodeGenerator, funcInfo);
+        }
+        else
+        {
+            byteCodeGenerator->EmitPropStore(rhsLocation, sym, nullptr, funcInfo, lhs->nop == knopLetDecl, lhs->nop == knopConstDecl);
+        }
         break;
     }
 
@@ -8724,50 +8841,7 @@ void EmitAssignment(
         }
         else if (referenceBaseLocation != Js::Constants::NoRegister)
         {
-            // PutValue uses the environment record captured when the reference
-            // was evaluated. Do not re-resolve it: the RHS may have deleted
-            // (with) or introduced (eval var) a binding in the meantime.
-            Symbol *sym = pnodeNameLhs->sym;
-            Js::PropertyId propertyId = sym ? sym->EnsurePosition(byteCodeGenerator) : pnodeNameLhs->pid->GetPropertyId();
-            Js::PropertyIdIndexType propertyIndex = funcInfo->FindOrAddReferencedPropertyId(propertyId);
-            bool isStrict = funcInfo->GetIsStrictMode() || byteCodeGenerator->forceStrictModeForClassComputedPropertyName;
-
-            bool evalReference =
-                (byteCodeGenerator->GetFlags() & (fscrEval | fscrImplicitThis)) != 0 &&
-                (sym == nullptr || sym->GetIsGlobal());
-
-            Js::ByteCodeLabel capturedLabel = byteCodeGenerator->Writer()->DefineLabel();
-            Js::ByteCodeLabel doneLabel = byteCodeGenerator->Writer()->DefineLabel();
-
-            // An undecl base means the reference resolved outside the
-            // eval-local dynamic scopes. In eval code the caller chain is still
-            // resolved by the existing scoped store; elsewhere the static
-            // binding is stored directly without revisiting dynamic scopes.
-            byteCodeGenerator->Writer()->BrReg1(Js::OpCode::BrNotUndecl_A, capturedLabel, referenceBaseLocation);
-            byteCodeGenerator->EmitPropStore(rhsLocation, sym, pnodeNameLhs->pid, funcInfo, false, false, false, false, !evalReference);
-            byteCodeGenerator->Writer()->Br(doneLabel);
-
-            byteCodeGenerator->Writer()->MarkLabel(capturedLabel);
-
-            // SetMutableBinding always probes HasProperty, even with S = false.
-            // In strict mode a missing binding becomes a ReferenceError; in
-            // sloppy mode the fall-through Set recreates it on the captured
-            // object environment record.
-            Js::ByteCodeLabel presentLabel = byteCodeGenerator->Writer()->DefineLabel();
-            byteCodeGenerator->Writer()->BrProperty(Js::OpCode::BrOnHasProperty, presentLabel, referenceBaseLocation, propertyIndex);
-            if (isStrict)
-            {
-                byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_CantAssignTo));
-                byteCodeGenerator->Writer()->Br(doneLabel);
-            }
-            byteCodeGenerator->Writer()->MarkLabel(presentLabel);
-
-            uint cacheId = funcInfo->FindOrAddInlineCacheId(referenceBaseLocation, propertyId, false, true);
-            byteCodeGenerator->Writer()->PatchableProperty(
-                ByteCodeGenerator::GetStFldOpCode(funcInfo, false, false, false, false, byteCodeGenerator->forceStrictModeForClassComputedPropertyName),
-                rhsLocation, referenceBaseLocation, cacheId);
-
-            byteCodeGenerator->Writer()->MarkLabel(doneLabel);
+            EmitAssignmentWithReferenceBase(pnodeNameLhs->sym, pnodeNameLhs->pid, rhsLocation, referenceBaseLocation, byteCodeGenerator, funcInfo);
         }
         else
         {
@@ -8923,6 +8997,15 @@ void EmitLoad(
         byteCodeGenerator->Writer()->Br(doneLabel);
 
         byteCodeGenerator->Writer()->MarkLabel(capturedLabel);
+        if (funcInfo->GetIsStrictMode() || byteCodeGenerator->forceStrictModeForClassComputedPropertyName)
+        {
+            Js::ByteCodeLabel notNullLabel = byteCodeGenerator->Writer()->DefineLabel();
+            byteCodeGenerator->Writer()->BrReg2(Js::OpCode::BrNeq_A, notNullLabel, referenceBaseLocation, funcInfo->nullConstantRegister);
+            byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_CantAssignTo));
+            byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef_ReuseLoc, lhs->location);
+            byteCodeGenerator->Writer()->Br(doneLabel);
+            byteCodeGenerator->Writer()->MarkLabel(notNullLabel);
+        }
         Js::PropertyId propertyId = pnodeName->sym ? pnodeName->sym->EnsurePosition(byteCodeGenerator) : pnodeName->pid->GetPropertyId();
         Js::PropertyIdIndexType propertyIndex = funcInfo->FindOrAddReferencedPropertyId(propertyId);
         Js::ByteCodeLabel presentLabel = byteCodeGenerator->Writer()->DefineLabel();
@@ -11766,39 +11849,50 @@ void EmitForInOfLoopBody(ParseNodeForInOrForOf *loopNode,
     DisposalScopeState disposalState;
     BeginDisposalScope(disposalState, loopNode->pnodeBlock, byteCodeGenerator, funcInfo);
 
-    if (loopNode->pnodeLval->nop != knopVarDecl &&
-        loopNode->pnodeLval->nop != knopLetDecl &&
-        loopNode->pnodeLval->nop != knopConstDecl)
+    if (loopNode->pnodeLval->nop == knopCall)
     {
-        EmitReference(loopNode->pnodeLval, byteCodeGenerator, funcInfo);
+        // Annex B.3.9 web-compat CallExpression target: evaluate the call and throw ReferenceError.
+        Emit(loopNode->pnodeLval, byteCodeGenerator, funcInfo, false);
+        funcInfo->ReleaseLoc(loopNode->pnodeLval);
+        byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_CantAssignTo));
+        byteCodeGenerator->EndStatement(loopNode->pnodeLval);
     }
     else
     {
-        Symbol * sym = loopNode->pnodeLval->AsParseNodeVar()->sym;
-        sym->SetNeedDeclaration(false);
+        if (loopNode->pnodeLval->nop != knopVarDecl &&
+            loopNode->pnodeLval->nop != knopLetDecl &&
+            loopNode->pnodeLval->nop != knopConstDecl)
+        {
+            EmitReference(loopNode->pnodeLval, byteCodeGenerator, funcInfo);
+        }
+        else
+        {
+            Symbol * sym = loopNode->pnodeLval->AsParseNodeVar()->sym;
+            sym->SetNeedDeclaration(false);
+        }
+
+        if (loopNode->pnodeLval->nop == knopConstDecl &&
+            (loopNode->pnodeLval->AsParseNodeVar()->isUsing ||
+             loopNode->pnodeLval->AsParseNodeVar()->isAwaitUsing))
+        {
+            Js::RegSlot dispStackReg = byteCodeGenerator->GetCurrentDisposalStackReg();
+            Assert(dispStackReg != Js::Constants::NoRegister);
+            byteCodeGenerator->Writer()->Reg3(
+                loopNode->pnodeLval->AsParseNodeVar()->isAwaitUsing
+                    ? Js::OpCode::AddAsyncDisposableResource
+                    : Js::OpCode::AddSyncDisposableResource,
+                dispStackReg,
+                dispStackReg,
+                loopNode->itemLocation);
+        }
+
+        EmitAssignment(nullptr, loopNode->pnodeLval, loopNode->itemLocation, byteCodeGenerator, funcInfo);
+
+        // The StartStatement is already done in the caller of this function.
+        byteCodeGenerator->EndStatement(loopNode->pnodeLval);
+
+        funcInfo->ReleaseReference(loopNode->pnodeLval);
     }
-
-    if (loopNode->pnodeLval->nop == knopConstDecl &&
-        (loopNode->pnodeLval->AsParseNodeVar()->isUsing ||
-         loopNode->pnodeLval->AsParseNodeVar()->isAwaitUsing))
-    {
-        Js::RegSlot dispStackReg = byteCodeGenerator->GetCurrentDisposalStackReg();
-        Assert(dispStackReg != Js::Constants::NoRegister);
-        byteCodeGenerator->Writer()->Reg3(
-            loopNode->pnodeLval->AsParseNodeVar()->isAwaitUsing
-                ? Js::OpCode::AddAsyncDisposableResource
-                : Js::OpCode::AddSyncDisposableResource,
-            dispStackReg,
-            dispStackReg,
-            loopNode->itemLocation);
-    }
-
-    EmitAssignment(nullptr, loopNode->pnodeLval, loopNode->itemLocation, byteCodeGenerator, funcInfo);
-
-    // The StartStatement is already done in the caller of this function.
-    byteCodeGenerator->EndStatement(loopNode->pnodeLval);
-
-    funcInfo->ReleaseReference(loopNode->pnodeLval);
 
     Emit(loopNode->pnodeBody, byteCodeGenerator, funcInfo, fReturnValue);
     funcInfo->ReleaseLoc(loopNode->pnodeBody);
@@ -13513,6 +13607,27 @@ void TrackGlobalIntAssignments(ParseNodePtr pnode, ByteCodeGenerator * byteCodeG
     }
 }
 
+static void EmitInvalidCallAssignmentTarget(
+    ParseNode *exprNode,
+    ParseNode *callNode,
+    ByteCodeGenerator *byteCodeGenerator,
+    FuncInfo *funcInfo,
+    BOOL fReturnValue)
+{
+    // Annex B.3.9 web-compat CallExpression target: evaluate the call first, then
+    // throw ReferenceError before coercing the value or evaluating any RHS.
+    byteCodeGenerator->StartStatement(exprNode);
+    Emit(callNode, byteCodeGenerator, funcInfo, false);
+    funcInfo->ReleaseLoc(callNode);
+    byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeReferenceError, SCODE_CODE(JSERR_CantAssignTo));
+    if (exprNode->isUsed || fReturnValue)
+    {
+        funcInfo->AcquireLoc(exprNode);
+        byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef, exprNode->location);
+    }
+    byteCodeGenerator->EndStatement(exprNode);
+}
+
 void Emit(ParseNode* pnode, ByteCodeGenerator* byteCodeGenerator, FuncInfo* funcInfo, BOOL fReturnValue, bool isConstructorCall, bool isTopLevel)
 {
     if (pnode == nullptr)
@@ -13642,6 +13757,11 @@ void Emit(ParseNode* pnode, ByteCodeGenerator* byteCodeGenerator, FuncInfo* func
     // PTNODE(knopIncPost    , "post++"    ,Inc     ,Uni  ,fnopUni|fnopAsg)
     case knopIncPost:
     case knopDecPost:
+        if (pnode->AsParseNodeUni()->pnode1->nop == knopCall)
+        {
+            EmitInvalidCallAssignmentTarget(pnode, pnode->AsParseNodeUni()->pnode1, byteCodeGenerator, funcInfo, fReturnValue);
+            break;
+        }
         // FALL THROUGH to the faster pre-inc/dec case if the result of the expression is not needed.
         if (pnode->isUsed || fReturnValue)
         {
@@ -13723,9 +13843,14 @@ void Emit(ParseNode* pnode, ByteCodeGenerator* byteCodeGenerator, FuncInfo* func
     case knopIncPre:
     case knopDecPre:
     {
+        ParseNode* pnode1 = pnode->AsParseNodeUni()->pnode1;
+        if (pnode1->nop == knopCall)
+        {
+            EmitInvalidCallAssignmentTarget(pnode, pnode1, byteCodeGenerator, funcInfo, fReturnValue);
+            break;
+        }
         byteCodeGenerator->StartStatement(pnode);
         const Js::OpCode op = (pnode->nop == knopDecPre) ? Js::OpCode::Decr_A : Js::OpCode::Incr_A;
-        ParseNode* pnode1 = pnode->AsParseNodeUni()->pnode1;
 
         // Assign a register for the result only if the result is used or the LHS can't be assigned to
         // (i.e., is a constant).
@@ -14185,6 +14310,11 @@ void Emit(ParseNode* pnode, ByteCodeGenerator* byteCodeGenerator, FuncInfo* func
     {
         ParseNode *lhs = pnode->AsParseNodeBin()->pnode1;
         ParseNode *rhs = pnode->AsParseNodeBin()->pnode2;
+        if (lhs->nop == knopCall)
+        {
+            EmitInvalidCallAssignmentTarget(pnode, lhs, byteCodeGenerator, funcInfo, fReturnValue);
+            break;
+        }
         Js::RegSlot referenceBaseLocation = Js::Constants::NoRegister;
         byteCodeGenerator->StartStatement(pnode);
         if (pnode->isUsed || fReturnValue)
@@ -14401,10 +14531,15 @@ void Emit(ParseNode* pnode, ByteCodeGenerator* byteCodeGenerator, FuncInfo* func
     case knopAsgRsh:
     case knopAsgRs2:
     {
-        byteCodeGenerator->StartStatement(pnode);
-
         ParseNode *lhs = pnode->AsParseNodeBin()->pnode1;
         ParseNode *rhs = pnode->AsParseNodeBin()->pnode2;
+        if (lhs->nop == knopCall)
+        {
+            EmitInvalidCallAssignmentTarget(pnode, lhs, byteCodeGenerator, funcInfo, fReturnValue);
+            break;
+        }
+        byteCodeGenerator->StartStatement(pnode);
+
         Js::RegSlot referenceBaseLocation = Js::Constants::NoRegister;
         Js::RegSlot convertedKeyLocation = Js::Constants::NoRegister;
 
@@ -14537,11 +14672,17 @@ void Emit(ParseNode* pnode, ByteCodeGenerator* byteCodeGenerator, FuncInfo* func
         {
             Symbol *sym = pnode->AsParseNodeVar()->sym;
             Js::RegSlot rhsLocation;
+            Js::RegSlot referenceBaseLocation = Js::Constants::NoRegister;
 
             byteCodeGenerator->StartStatement(pnode);
 
             if (initNode != nullptr)
             {
+                if (pnode->nop == knopVarDecl)
+                {
+                    // ResolveBinding runs before evaluating the Initializer (ES2025 14.3.2.1).
+                    referenceBaseLocation = EmitAssignmentReferenceBase(pnode, byteCodeGenerator, funcInfo);
+                }
                 Emit(initNode, byteCodeGenerator, funcInfo, false);
                 rhsLocation = initNode->location;
 
@@ -14581,8 +14722,12 @@ void Emit(ParseNode* pnode, ByteCodeGenerator* byteCodeGenerator, FuncInfo* func
                 sym->SetNeedDeclaration(false);
             }
 
-            EmitAssignment(nullptr, pnode, rhsLocation, byteCodeGenerator, funcInfo);
+            EmitAssignment(nullptr, pnode, rhsLocation, byteCodeGenerator, funcInfo, referenceBaseLocation);
             funcInfo->ReleaseTmpRegister(rhsLocation);
+            if (referenceBaseLocation != Js::Constants::NoRegister)
+            {
+                funcInfo->ReleaseTmpRegister(referenceBaseLocation);
+            }
 
             byteCodeGenerator->EndStatement(pnode);
         }

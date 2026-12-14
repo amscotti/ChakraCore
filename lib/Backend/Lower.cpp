@@ -2313,6 +2313,11 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
             this->LowerBrProperty(instr, IR::HelperOp_HasProperty);
             break;
 
+        case Js::OpCode::BrOnHasRootProperty:
+        case Js::OpCode::BrOnNoRootProperty:
+            this->LowerBrProperty(instr, IR::HelperOp_HasRootProperty);
+            break;
+
         case Js::OpCode::BrOnException:
             Assert(!this->m_func->DoGlobOpt());
             instr->Remove();
@@ -2890,6 +2895,10 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
 
         case Js::OpCode::DeadBrOnHasProperty:
             this->LowerDeadBrOnHasProperty(instr);
+            break;
+
+        case Js::OpCode::DeadBrOnHasRootProperty:
+            this->LowerDeadBrOnHasProperty(instr, IR::HelperOp_HasRootProperty);
             break;
 
         case Js::OpCode::DeletedNonHelperBranch:
@@ -11209,7 +11218,7 @@ Lowerer::LowerBrFncApply(IR::Instr * instr, IR::JnHelperMethod helperMethod) {
 ///
 ///----------------------------------------------------------------------------
 IR::Instr *
-Lowerer::LowerDeadBrOnHasProperty(IR::Instr * instr)
+Lowerer::LowerDeadBrOnHasProperty(IR::Instr * instr, IR::JnHelperMethod helper)
 {
     // The branch was dead (target is the next instruction), but the
     // HasProperty probe must still run for its observable side effects
@@ -11230,7 +11239,7 @@ Lowerer::LowerDeadBrOnHasProperty(IR::Instr * instr)
     this->LoadPropertySymAsArgument(instr, opndSrc);
 
     opndDst = IR::RegOpnd::New(StackSym::New(TyMachReg, this->m_func), TyMachReg, this->m_func);
-    instrCall = IR::Instr::New(Js::OpCode::Call, opndDst, IR::HelperCallOpnd::New(IR::HelperOp_HasProperty, this->m_func), this->m_func);
+    instrCall = IR::Instr::New(Js::OpCode::Call, opndDst, IR::HelperCallOpnd::New(helper, this->m_func), this->m_func);
 
     instr->InsertBefore(instrCall);
     instrCall = m_lowererMD.LowerCall(instrCall, 0);
@@ -11269,10 +11278,12 @@ Lowerer::LowerBrProperty(IR::Instr * instr, IR::JnHelperMethod helper)
     {
     case Js::OpCode::BrOnHasProperty:
     case Js::OpCode::BrOnHasLocalProperty:
+    case Js::OpCode::BrOnHasRootProperty:
         instr->m_opcode = Js::OpCode::BrTrue_A;
         break;
     case Js::OpCode::BrOnNoProperty:
     case Js::OpCode::BrOnNoLocalProperty:
+    case Js::OpCode::BrOnNoRootProperty:
         instr->m_opcode = Js::OpCode::BrFalse_A;
         break;
     default:

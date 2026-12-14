@@ -1914,6 +1914,14 @@ BranchInstr::Invert()
         this->m_opcode = Js::OpCode::BrOnHasProperty;
         break;
 
+    case Js::OpCode::BrOnHasRootProperty:
+        this->m_opcode = Js::OpCode::BrOnNoRootProperty;
+        break;
+
+    case Js::OpCode::BrOnNoRootProperty:
+        this->m_opcode = Js::OpCode::BrOnHasRootProperty;
+        break;
+
     case Js::OpCode::BrTrue_I4:
         this->m_opcode = Js::OpCode::BrFalse_I4;
         break;

@@ -1942,6 +1942,14 @@ CommonNumber:
         JIT_HELPER_END(Op_HasProperty);
     }
 
+    BOOL JavascriptOperators::OP_HasRootProperty(Var instance, PropertyId propertyId, ScriptContext* scriptContext)
+    {
+        JIT_HELPER_REENTRANT_HEADER(Op_HasRootProperty);
+        BOOL result = HasRootProperty(VarTo<RecyclableObject>(instance), propertyId);
+        return result;
+        JIT_HELPER_END(Op_HasRootProperty);
+    }
+
     BOOL JavascriptOperators::OP_HasOwnProperty(Var instance, PropertyId propertyId, ScriptContext* scriptContext, _In_opt_ PropertyString * propString)
     {
         RecyclableObject* object = TaggedNumber::Is(instance) ?
