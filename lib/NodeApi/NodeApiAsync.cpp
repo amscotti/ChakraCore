@@ -657,6 +657,65 @@ void TsfnDrainTramp(void* arg) {
  * task order, so it shares the drain loop's abort/deliver logic by
  * reusing the queue check). Releases the JS func root on the env thread,
  * drops the owner ref, erases the handle map + owned set entry. */
+/* Shared TSFN finalization body (env thread, context current): aborts
+ * leftover items, releases func root, updates maps and decrements
+ * loop_ref_count BEFORE calling finalize_cb (N-P1-4), establishes an
+ * implicit napi_handle_scope when Alive (falling back to direct call in
+ * Closing so native cleanup always runs), and drops the owner ref. */
+void FinishTsfnFinalize(TsfnState* st, napi_env env,
+                        std::deque<TsfnItem*>& leftover,
+                        napi_threadsafe_function_call_js call_js_cb,
+                        void* context, napi_finalize finalize_cb,
+                        void* finalize_data, const char* throw_msg) {
+  AbortTsfnItems(st, leftover, call_js_cb, context);
+  ReleaseFuncRoot(st);
+  {
+    std::lock_guard<std::mutex> lk(g_tsfns_mutex);
+    g_tsfns.erase(reinterpret_cast<napi_threadsafe_function>(st));
+  }
+  AsyncStateImpl* ast = LookupState(env);
+  if (ast != nullptr) {
+    ast->tsfns.erase(st);
+    if (st->is_ref && ast->loop_ref_count > 0) {
+      ast->loop_ref_count--;
+      if (ast->loop_ref_count == 0) {
+        chakra_nodeapi_host_services svc{};
+        void* host_ctx = nullptr;
+        if (FetchServices(env, &svc, &host_ctx) && svc.unref_loop != nullptr) {
+          svc.unref_loop(host_ctx);
+        }
+      }
+    }
+  }
+  if (finalize_cb != nullptr) {
+    size_t entry_depth = NodeApiScopes_Depth(env);
+    napi_handle_scope implicit = nullptr;
+    napi_status openSt = NodeApiScopes_OpenImplicit(env, &implicit);
+    if (openSt == napi_ok && implicit != nullptr) {
+      try {
+        finalize_cb(env, finalize_data, context);
+      } catch (...) {
+        nodeapi::SetLastError(env, napi_generic_failure, throw_msg);
+      }
+      napi_status bal = NodeApiScopes_EnforceImplicitBalance(env, entry_depth);
+      if (bal != napi_ok) {
+        nodeapi::SetLastError(env, bal, "tsfn finalize: balance");
+        SetMismatchPending();
+      }
+      if (NodeApiScopes_IsOpen(env, implicit)) {
+        (void)napi_close_handle_scope(env, implicit);
+      }
+    } else {
+      try {
+        finalize_cb(env, finalize_data, context);
+      } catch (...) {
+        nodeapi::SetLastError(env, napi_generic_failure, throw_msg);
+      }
+    }
+  }
+  DropTsfnRef(st); /* owner ref */
+}
+
 void TsfnFinalizeTramp(void* arg) {
   /* A8-2: generation-checked claim (see ClaimTsfnTaskArg). A stale task
    * for an already-finalized state -- including address reuse by a new
@@ -701,44 +760,8 @@ void TsfnFinalizeTramp(void* arg) {
     }
   }
   if (claim) {
-    /* Drain any remaining queued items via call_js_cb(NULL, NULL, context, data)
-     * BEFORE running thread_finalize_cb (which may free context). */
-    AbortTsfnItems(st, leftover, call_js_cb, context);
-    ReleaseFuncRoot(st); /* env thread, before user finalize */
-    if (finalize_cb != nullptr) {
-      try {
-        finalize_cb(env, finalize_data, context);
-      } catch (...) {
-        nodeapi::SetLastError(env, napi_generic_failure,
-                              "tsfn finalize: user callback threw");
-      }
-    }
-    /* Erase handles (env-thread drain/finalize serialized with create;
-     * cross-thread lookups race via map mutex: post-finalize lookups
-     * miss and return generic_failure without dereference). */
-    {
-      std::lock_guard<std::mutex> lk(g_tsfns_mutex);
-      g_tsfns.erase(reinterpret_cast<napi_threadsafe_function>(st));
-    }
-    AsyncStateImpl* ast = LookupState(env);
-    if (ast != nullptr) {
-      ast->tsfns.erase(st);
-      if (ast->loop_ref_count > 0) {
-        /* Finalized while ref'd: balance the keep-alive. Called on the
-         * env thread without locks (count is env-thread only). */
-        if (st->is_ref) {
-          ast->loop_ref_count--;
-          if (ast->loop_ref_count == 0) {
-            chakra_nodeapi_host_services svc{};
-            void* host_ctx = nullptr;
-            if (FetchServices(env, &svc, &host_ctx) && svc.unref_loop != nullptr) {
-              svc.unref_loop(host_ctx);
-            }
-          }
-        }
-      }
-    }
-    DropTsfnRef(st); /* owner ref */
+    FinishTsfnFinalize(st, env, leftover, call_js_cb, context, finalize_cb,
+                       finalize_data, "tsfn finalize: user callback threw");
   }
   DropTsfnRef(st); /* task ref */
 }
@@ -798,37 +821,9 @@ void FinalizeTsfnSync(TsfnState* st, napi_env env, bool abort_queue) {
     st->cv.notify_all();
   }
   if (!claim) return;
-  /* Drain queued items via call_js_cb(NULL, NULL, context, data) outside
-   * st->mutex and before thread_finalize_cb(env, finalize_data, context). */
-  AbortTsfnItems(st, leftover, call_js_cb, context);
-  ReleaseFuncRoot(st);
-  if (finalize_cb != nullptr) {
-    try {
-      finalize_cb(env, finalize_data, context);
-    } catch (...) {
-      nodeapi::SetLastError(env, napi_generic_failure,
-                            "tsfn teardown finalize: user callback threw");
-    }
-  }
-  {
-    std::lock_guard<std::mutex> lk(g_tsfns_mutex);
-    g_tsfns.erase(reinterpret_cast<napi_threadsafe_function>(st));
-  }
-  AsyncStateImpl* ast = LookupState(env);
-  if (ast != nullptr) {
-    ast->tsfns.erase(st);
-    if (st->is_ref) {
-      if (ast->loop_ref_count > 0) ast->loop_ref_count--;
-      if (ast->loop_ref_count == 0) {
-        chakra_nodeapi_host_services svc{};
-        void* host_ctx = nullptr;
-        if (FetchServices(env, &svc, &host_ctx) && svc.unref_loop != nullptr) {
-          svc.unref_loop(host_ctx);
-        }
-      }
-    }
-  }
-  DropTsfnRef(st); /* owner ref */
+  FinishTsfnFinalize(st, env, leftover, call_js_cb, context, finalize_cb,
+                     finalize_data,
+                     "tsfn teardown finalize: user callback threw");
 }
 
 /* Env cleanup hook (destroy step 3, Closing). Runs on the env thread
@@ -1339,12 +1334,7 @@ napi_status NAPI_CDECL napi_get_uv_event_loop(node_api_basic_env env_raw,
   if (!guard.ok()) return guard.status();
   chakra_nodeapi_host_services svc{};
   void* host_ctx = nullptr;
-  if (!FetchServices(env, &svc, &host_ctx) || !HasSchedulingServices(svc)) {
-    nodeapi::SetLastError(env, napi_generic_failure,
-        "napi_get_uv_event_loop: no host scheduling services");
-    return napi_generic_failure;
-  }
-  if (svc.uv_loop == nullptr) {
+  if (!FetchServices(env, &svc, &host_ctx) || svc.uv_loop == nullptr) {
     nodeapi::SetLastError(env, napi_generic_failure,
         "napi_get_uv_event_loop: no uv loop injected");
     return napi_generic_failure;

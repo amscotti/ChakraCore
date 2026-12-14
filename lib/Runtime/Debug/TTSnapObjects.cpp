@@ -1828,6 +1828,14 @@ namespace TTD
             TTDAssert(abuff->GetByteLength() == buffInfo->Length, "Something is wrong with our sizes.");
 
             js_memcpy_s(abuff->GetBuffer(), abuff->GetByteLength(), buffInfo->Buff, buffInfo->Length);
+            if(buffInfo->IsDetached)
+            {
+                abuff->DetachAndRelease();
+            }
+            else if(buffInfo->IsImmutable)
+            {
+                abuff->SetImmutable();
+            }
 
             return abuff;
         }
@@ -1837,6 +1845,8 @@ namespace TTD
             SnapArrayBufferInfo* buffInfo = SnapObjectGetAddtlInfoAs<SnapArrayBufferInfo*, SnapObjectType::SnapArrayBufferObject>(snpObject);
 
             writer->WriteLengthValue(buffInfo->Length, NSTokens::Separator::CommaAndBigSpaceSeparator);
+            writer->WriteBool(NSTokens::Key::boolVal, buffInfo->IsImmutable, NSTokens::Separator::CommaSeparator);
+            writer->WriteBool(NSTokens::Key::boolVal, buffInfo->IsDetached, NSTokens::Separator::CommaSeparator);
 
             if(buffInfo->Length > 0)
             {
@@ -1854,6 +1864,8 @@ namespace TTD
             SnapArrayBufferInfo* buffInfo = alloc.SlabAllocateStruct<SnapArrayBufferInfo>();
 
             buffInfo->Length = reader->ReadLengthValue(true);
+            buffInfo->IsImmutable = reader->ReadBool(NSTokens::Key::boolVal, true);
+            buffInfo->IsDetached = reader->ReadBool(NSTokens::Key::boolVal, true);
 
             if(buffInfo->Length == 0)
             {
@@ -1881,6 +1893,8 @@ namespace TTD
             const SnapArrayBufferInfo* buffInfo2 = SnapObjectGetAddtlInfoAs<SnapArrayBufferInfo*, SnapObjectType::SnapArrayBufferObject>(sobj2);
 
             compareMap.DiagnosticAssert(buffInfo1->Length == buffInfo2->Length);
+            compareMap.DiagnosticAssert(buffInfo1->IsImmutable == buffInfo2->IsImmutable);
+            compareMap.DiagnosticAssert(buffInfo1->IsDetached == buffInfo2->IsDetached);
 
             //
             //Pending buffers cannot be accessed by the program until they are off the pending lists.

@@ -1654,6 +1654,8 @@ namespace Js
         TTD::NSSnapObjects::SnapArrayBufferInfo* sabi = alloc.SlabAllocateStruct<TTD::NSSnapObjects::SnapArrayBufferInfo>();
 
         sabi->Length = this->GetByteLength();
+        sabi->IsImmutable = this->IsImmutable();
+        sabi->IsDetached = this->IsDetached();
         if (sabi->Length == 0)
         {
             sabi->Buff = nullptr;
@@ -1992,6 +1994,8 @@ namespace Js
         TTD::NSSnapObjects::SnapArrayBufferInfo* sabi = alloc.SlabAllocateStruct<TTD::NSSnapObjects::SnapArrayBufferInfo>();
 
         sabi->Length = this->GetByteLength();
+        sabi->IsImmutable = this->IsImmutable();
+        sabi->IsDetached = this->IsDetached();
         if(sabi->Length == 0)
         {
             sabi->Buff = nullptr;

@@ -1160,4 +1160,28 @@
       <tags>exclude_dynapogo,exclude_snap,exclude_serialized</tags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>immutableArrayBuffer.js</files>
+      <compile-flags>-TTRecord=immutableArrayBufferTest -TTSnapInterval=0</compile-flags>
+      <baseline>immutableArrayBufferRecord.baseline</baseline>
+      <tags>exclude_dynapogo,exclude_snap,exclude_serialized</tags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>ttdSentinal.js</files>
+      <compile-flags>-TTReplay=immutableArrayBufferTest -TTDStartEvent=2</compile-flags>
+      <baseline>immutableArrayBufferReplay_1.baseline</baseline>
+      <tags>exclude_dynapogo,exclude_snap,exclude_serialized</tags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>ttdSentinal.js</files>
+      <compile-flags>-TTReplay=immutableArrayBufferTest -TTDStartEvent=3</compile-flags>
+      <baseline>immutableArrayBufferReplay_2.baseline</baseline>
+      <tags>exclude_dynapogo,exclude_snap,exclude_serialized</tags>
+    </default>
+  </test>
 </regress-exe>

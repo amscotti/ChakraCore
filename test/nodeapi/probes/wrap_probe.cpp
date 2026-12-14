@@ -444,7 +444,9 @@ PROBE_NOINLINE_OPTNONE void PhaseB_WrapSuppressTags(
   expect_status(napi_remove_wrap(env, reinterpret_cast<napi_value>(obj), &removed), napi_invalid_arg, "B: second remove invalid_arg");
   tagged = false;
   expect_status(napi_check_object_type_tag(env, reinterpret_cast<napi_value>(obj), &kTagA, &tagged), napi_ok, "B: check after remove ok");
-  expect(!tagged, "B: tag dies with wrap (check false after remove)");
+  expect(tagged, "B: tag preserved across remove_wrap");
+  expect_status(napi_type_tag_object(env, reinterpret_cast<napi_value>(obj), &kTagB),
+                napi_invalid_arg, "B: preserved tag rejects re-tag");
 
   /* Tag-only record on a plain object (vendored TypeTaggedInstance). */
   JsValueRef tagn = make_object_assert();
@@ -949,6 +951,126 @@ int main() {
     }
     expect(del_ok, "M: delete_reference(sibling_ref) in teardown finalizer safe (20x)");
     expect(rem_ok, "M: remove_wrap(sibling_obj) in teardown finalizer safe (20x)");
+  }
+
+  /* ---- Phase N: add_finalizer then napi_wrap + remove_wrap preserves both ---- */
+  {
+    std::fprintf(stdout, "-- case add-finalizer-then-wrap (N-P1-2) --\n");
+    napi_env env = chakra_nodeapi_create_env(rt, ctx, "wrapN", nullptr, nullptr);
+    expect(env != nullptr, "N: create env");
+    g_drain_order.clear();
+
+    auto setup_add_then_wrap = [&](napi_ref* fin_ref_out, napi_ref* wrap_ref_out)
+        PROBE_NOINLINE_OPTNONE {
+      JsValueRef obj = make_object_assert();
+      expect_status(
+          napi_add_finalizer(
+              env, reinterpret_cast<napi_value>(obj),
+              reinterpret_cast<void*>(static_cast<std::uintptr_t>(10)),
+              FinOrdered, nullptr, fin_ref_out),
+          napi_ok, "N: add_finalizer first");
+      void* tmp = nullptr;
+      expect_status(napi_unwrap(env, reinterpret_cast<napi_value>(obj), &tmp),
+                    napi_invalid_arg, "N: unwrap before wrap fails");
+      expect_status(
+          napi_wrap(
+              env, reinterpret_cast<napi_value>(obj),
+              reinterpret_cast<void*>(static_cast<std::uintptr_t>(20)),
+              FinOrdered, nullptr, wrap_ref_out),
+          napi_ok, "N: napi_wrap after add_finalizer succeeds");
+      expect_status(
+          napi_wrap(
+              env, reinterpret_cast<napi_value>(obj),
+              reinterpret_cast<void*>(static_cast<std::uintptr_t>(30)),
+              FinOrdered, nullptr, nullptr),
+          napi_invalid_arg, "N: second napi_wrap rejected");
+      expect_status(napi_unwrap(env, reinterpret_cast<napi_value>(obj), &tmp),
+                    napi_ok, "N: unwrap returns wrap data");
+      expect(tmp == reinterpret_cast<void*>(static_cast<std::uintptr_t>(20)),
+             "N: unwrap pointer matches wrap");
+      ClearDeadRef(obj, JS_INVALID_REFERENCE);
+    };
+
+    /* Subcase 1: both finalizers fire on GC */
+    napi_ref fin_ref1 = nullptr, wrap_ref1 = nullptr;
+    setup_add_then_wrap(&fin_ref1, &wrap_ref1);
+    ClearStack();
+    Collect10x(rt);
+    chakra_nodeapi_test_drain_finalizers(env);
+    expect(g_drain_order.size() == 2 &&
+               ((g_drain_order[0] == 20 && g_drain_order[1] == 10) ||
+                (g_drain_order[0] == 10 && g_drain_order[1] == 20)),
+           "N: both wrap and add_finalizer ran on GC");
+    expect_status(napi_delete_reference(env, fin_ref1), napi_ok, "N: delete fin_ref1");
+    expect_status(napi_delete_reference(env, wrap_ref1), napi_ok, "N: delete wrap_ref1");
+
+    /* Subcase 2: remove_wrap preserves add_finalizer, and deleting fin_ref suppresses it */
+    g_drain_order.clear();
+    auto setup_remove_preserves = [&]() PROBE_NOINLINE_OPTNONE {
+      JsValueRef obj = make_object_assert();
+      napi_ref fin_ref = nullptr;
+      expect_status(
+          napi_add_finalizer(
+              env, reinterpret_cast<napi_value>(obj),
+              reinterpret_cast<void*>(static_cast<std::uintptr_t>(41)),
+              FinOrdered, nullptr, &fin_ref),
+          napi_ok, "N2: add_finalizer");
+      expect_status(
+          napi_wrap(
+              env, reinterpret_cast<napi_value>(obj),
+              reinterpret_cast<void*>(static_cast<std::uintptr_t>(42)),
+              FinOrdered, nullptr, nullptr),
+          napi_ok, "N2: wrap");
+      void* rem = nullptr;
+      expect_status(napi_remove_wrap(env, reinterpret_cast<napi_value>(obj), &rem),
+                    napi_ok, "N2: remove_wrap");
+      expect(rem == reinterpret_cast<void*>(static_cast<std::uintptr_t>(42)),
+             "N2: remove_wrap returns wrap data");
+      void* tmp = nullptr;
+      expect_status(napi_unwrap(env, reinterpret_cast<napi_value>(obj), &tmp),
+                    napi_invalid_arg, "N2: unwrap after remove fails");
+      expect_status(napi_delete_reference(env, fin_ref), napi_ok,
+                    "N2: delete fin_ref cancels moved add_finalizer");
+      ClearDeadRef(obj, JS_INVALID_REFERENCE);
+    };
+    setup_remove_preserves();
+    ClearStack();
+    Collect10x(rt);
+    chakra_nodeapi_test_drain_finalizers(env);
+    expect(g_drain_order.empty(), "N2: cancelled moved add_finalizer did not run");
+
+    /* Subcase 3: remove_wrap preserves uncancelled add_finalizer */
+    g_drain_order.clear();
+    auto setup_remove_fires_fin = [&]() PROBE_NOINLINE_OPTNONE {
+      JsValueRef obj = make_object_assert();
+      expect_status(
+          napi_add_finalizer(
+              env, reinterpret_cast<napi_value>(obj),
+              reinterpret_cast<void*>(static_cast<std::uintptr_t>(51)),
+              FinOrdered, nullptr, nullptr),
+          napi_ok, "N3: add_finalizer");
+      expect_status(
+          napi_wrap(
+              env, reinterpret_cast<napi_value>(obj),
+              reinterpret_cast<void*>(static_cast<std::uintptr_t>(52)),
+              FinOrdered, nullptr, nullptr),
+          napi_ok, "N3: wrap");
+      void* rem = nullptr;
+      expect_status(napi_remove_wrap(env, reinterpret_cast<napi_value>(obj), &rem),
+                    napi_ok, "N3: remove_wrap");
+      expect(rem == reinterpret_cast<void*>(static_cast<std::uintptr_t>(52)),
+             "N3: remove_wrap returns wrap data");
+      ClearDeadRef(obj, JS_INVALID_REFERENCE);
+    };
+    setup_remove_fires_fin();
+    ClearStack();
+    Collect10x(rt);
+    chakra_nodeapi_test_drain_finalizers(env);
+    std::vector<int> want3{51};
+    expect(g_drain_order == want3, "N3: add_finalizer still fires after remove_wrap");
+
+    expect(chakra_nodeapi_test_wrap_live_count(env) == 0, "N: live 0 after drains");
+    chakra_nodeapi_destroy_env(env);
   }
 
   std::fprintf(stdout, "WRAP_PROBE: %s (%d/%d)\n",

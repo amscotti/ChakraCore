@@ -997,6 +997,12 @@ namespace TTD
             //The length of the array in bytes
             uint32 Length;
 
+            //Whether the ArrayBuffer is immutable ([[ArrayBufferIsImmutable]])
+            bool IsImmutable;
+
+            //Whether the ArrayBuffer is detached
+            bool IsDetached;
+
             //The byte array with the data
             byte* Buff;
         };

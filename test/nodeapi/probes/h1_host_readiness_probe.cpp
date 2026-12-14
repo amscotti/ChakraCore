@@ -34,8 +34,10 @@
 //      napi_delete_reference, and destroy_env.
 
 #include "chakra_nodeapi_host.h"
+#include "NodeApiAsync.h"
 #include "NodeApiBinary.h"
 #include "NodeApiEnv.h"
+#include "NodeApiScopes.h"
 #include "node_api.h"
 #include "ChakraCommon.h"
 #include "ChakraCore.h"
@@ -1480,6 +1482,256 @@ int main() {
     Check(JsAdjustExternalMemory(rt, 0, &afterDestroy) == JsNoError, "12c: read post-destroy external memory");
     Check(afterDestroy == baseExt,
           "12c: runtime external memory equals baseline (no double-subtraction!)");
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 13. H1 P1 hardening (N-P1-2, N-P1-3, N-P1-4)                       */
+  /* ------------------------------------------------------------------ */
+  {
+    /* 13a (N-P1-2): Type tags scoped per JsContextRef (shared across envs on
+     * same context, preserved across remove_wrap and destroy_env, isolated
+     * from a second JsContextRef). */
+    const napi_type_tag kP1Tag1{0x1122334455667788ull, 0x8877665544332211ull};
+    const napi_type_tag kP1Tag2{0xAABBCCDDEEFF0011ull, 0x1100FFEEDDCCBBAAull};
+    napi_env envA = chakra_nodeapi_create_env(rt, ctx, "p1-tagA", nullptr, nullptr);
+    napi_env envB = chakra_nodeapi_create_env(rt, ctx, "p1-tagB", nullptr, nullptr);
+    Check(envA != nullptr && envB != nullptr, "13a: create envA+envB");
+    napi_handle_scope scA = nullptr, scB = nullptr;
+    CheckStatus(napi_open_handle_scope(envA, &scA), napi_ok, "13a: open scA");
+    CheckStatus(napi_open_handle_scope(envB, &scB), napi_ok, "13a: open scB");
+    napi_value sharedObj = nullptr;
+    CheckStatus(napi_create_object(envA, &sharedObj), napi_ok, "13a: create obj");
+    CheckStatus(napi_type_tag_object(envA, sharedObj, &kP1Tag1), napi_ok,
+                "13a: envA tag obj");
+    bool hasTag = false;
+    CheckStatus(napi_check_object_type_tag(envB, sharedObj, &kP1Tag1, &hasTag),
+                napi_ok, "13a: envB checks tag ok");
+    Check(hasTag, "13a: envB observes envA type tag on same JsContextRef");
+    CheckStatus(napi_type_tag_object(envB, sharedObj, &kP1Tag2),
+                napi_invalid_arg, "13a: envB re-tag rejected");
+    int wrapData = 77;
+    CheckStatus(napi_wrap(envA, sharedObj, &wrapData, nullptr, nullptr, nullptr),
+                napi_ok, "13a: envA wrap");
+    void* removed = nullptr;
+    CheckStatus(napi_remove_wrap(envA, sharedObj, &removed), napi_ok,
+                "13a: envA remove_wrap");
+    hasTag = false;
+    CheckStatus(napi_check_object_type_tag(envB, sharedObj, &kP1Tag1, &hasTag),
+                napi_ok, "13a: check after remove_wrap");
+    Check(hasTag, "13a: type tag preserved after remove_wrap");
+
+    /* Keep sharedObj alive across destroy_env(envA) via global property */
+    JsValueRef glob = JS_INVALID_REFERENCE;
+    JsPropertyIdRef tagPid = JS_INVALID_REFERENCE;
+    Check(JsGetGlobalObject(&glob) == JsNoError &&
+              JsCreatePropertyId("__p1_shared_tag_obj", 19, &tagPid) == JsNoError &&
+              JsSetProperty(glob, tagPid, reinterpret_cast<JsValueRef>(sharedObj),
+                            false) == JsNoError,
+          "13a: pin sharedObj on global");
+    CheckStatus(napi_close_handle_scope(envA, scA), napi_ok, "13a: close scA");
+    chakra_nodeapi_destroy_env(envA);
+
+    napi_value pinnedObj = nullptr;
+    CheckStatus(napi_get_named_property(envB, reinterpret_cast<napi_value>(glob),
+                                        "__p1_shared_tag_obj", &pinnedObj),
+                napi_ok, "13a: fetch sharedObj in envB after envA destroy");
+    hasTag = false;
+    CheckStatus(napi_check_object_type_tag(envB, pinnedObj, &kP1Tag1, &hasTag),
+                napi_ok, "13a: envB check after envA destroy");
+    Check(hasTag, "13a: type tag survives envA destroy while envB lives");
+    CheckStatus(napi_close_handle_scope(envB, scB), napi_ok, "13a: close scB");
+    JsValueRef undef = JS_INVALID_REFERENCE;
+    (void)JsGetUndefinedValue(&undef);
+    (void)JsSetProperty(glob, tagPid, undef, false);
+    chakra_nodeapi_destroy_env(envB);
+
+    /* Separate JsContextRef is isolated from ctx's tags */
+    JsContextRef ctx2 = JS_INVALID_REFERENCE;
+    Check(JsCreateContext(rt, &ctx2) == JsNoError && ctx2 != JS_INVALID_REFERENCE,
+          "13a: create ctx2");
+    Check(JsSetCurrentContext(ctx2) == JsNoError, "13a: enter ctx2");
+    napi_env envC = chakra_nodeapi_create_env(rt, ctx2, "p1-tagC", nullptr, nullptr);
+    Check(envC != nullptr, "13a: create envC on ctx2");
+    napi_handle_scope scC = nullptr;
+    CheckStatus(napi_open_handle_scope(envC, &scC), napi_ok, "13a: open scC");
+    napi_value objC = nullptr;
+    CheckStatus(napi_create_object(envC, &objC), napi_ok, "13a: create objC");
+    CheckStatus(napi_type_tag_object(envC, objC, &kP1Tag1), napi_ok,
+                "13a: tag objC on ctx2");
+    hasTag = true;
+    CheckStatus(napi_check_object_type_tag(envC, objC, &kP1Tag2, &hasTag),
+                napi_ok, "13a: check mismatch on ctx2");
+    Check(!hasTag, "13a: mismatch false on ctx2");
+    CheckStatus(napi_close_handle_scope(envC, scC), napi_ok, "13a: close scC");
+    chakra_nodeapi_destroy_env(envC);
+    Check(JsSetCurrentContext(ctx) == JsNoError, "13a: restore ctx");
+
+    /* 13b (N-P1-3): napi_get_uv_event_loop succeeds with non-null uv_loop
+     * even when post_task == NULL && post_work == NULL. */
+    int dummyLoopStorage = 42;
+    auto* dummyLoop = reinterpret_cast<struct uv_loop_s*>(&dummyLoopStorage);
+    chakra_nodeapi_host_services uvOnlySvc{};
+    uvOnlySvc.struct_size = sizeof(uvOnlySvc);
+    uvOnlySvc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    uvOnlySvc.uv_loop = dummyLoop;
+    uvOnlySvc.post_task = nullptr;
+    uvOnlySvc.post_work = nullptr;
+    napi_env envUvOnly = chakra_nodeapi_create_env(rt, ctx, "p1-uv-only",
+                                                   &uvOnlySvc, nullptr);
+    Check(envUvOnly != nullptr, "13b: create envUvOnly");
+    struct uv_loop_s* gotLoop = nullptr;
+    CheckStatus(napi_get_uv_event_loop(envUvOnly, &gotLoop), napi_ok,
+                "13b: napi_get_uv_event_loop without post_task/post_work ok");
+    Check(gotLoop == dummyLoop, "13b: returned injected uv_loop");
+    chakra_nodeapi_destroy_env(envUvOnly);
+
+    /* 13c (N-P1-4): Implicit handle scope around TsfnFinalizeTramp,
+     * Wrap::RunFinalizer, and DrainExternalFinalizers; plus loop_ref_count
+     * decremented BEFORE TsfnFinalizeTramp calls finalize_cb. */
+    struct P14Host {
+      std::deque<std::pair<void (*)(void*), void*>> tasks;
+      int ref_calls = 0;
+      int unref_calls = 0;
+      size_t tsfn_loop_refs_in_fin = 999;
+      int tsfn_unref_calls_in_fin = -1;
+      size_t tsfn_depth_in_fin = 0;
+      size_t wrap_depth_in_fin = 0;
+      size_t ext_depth_in_fin = 0;
+      int tsfn_fin_calls = 0;
+      int wrap_fin_calls = 0;
+      int ext_fin_calls = 0;
+      bool tsfn_created_val_ok = false;
+      bool wrap_created_val_ok = false;
+      bool ext_created_val_ok = false;
+    } p14;
+
+    chakra_nodeapi_host_services p14Svc{};
+    p14Svc.struct_size = sizeof(p14Svc);
+    p14Svc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    p14Svc.uv_loop = dummyLoop;
+    p14Svc.post_task = [](void* hctx, void (*cb)(void*), void* arg) -> bool {
+      static_cast<P14Host*>(hctx)->tasks.emplace_back(cb, arg);
+      return true;
+    };
+    p14Svc.post_work = [](void*, void (*)(void*), void (*)(void*), void*) -> bool {
+      return true;
+    };
+    p14Svc.ref_loop = [](void* hctx) { static_cast<P14Host*>(hctx)->ref_calls++; };
+    p14Svc.unref_loop = [](void* hctx) { static_cast<P14Host*>(hctx)->unref_calls++; };
+
+    napi_env envP14 = chakra_nodeapi_create_env(rt, ctx, "p1-4", &p14Svc, &p14);
+    Check(envP14 != nullptr, "13c: create envP14");
+    size_t baseDepth = chakra_nodeapi_test_scope_depth(envP14);
+    size_t baseRoots = chakra_nodeapi_test_root_count(envP14);
+
+    /* TSFN implicit scope + loop_ref_count decremented before finalize_cb */
+    auto tsfn_fin = [](napi_env env, void* data, void* /*hint*/) {
+      auto* st = static_cast<P14Host*>(data);
+      st->tsfn_fin_calls++;
+      st->tsfn_loop_refs_in_fin = NodeApiAsync_LoopRefCount(env);
+      st->tsfn_unref_calls_in_fin = st->unref_calls;
+      st->tsfn_depth_in_fin = chakra_nodeapi_test_scope_depth(env);
+      napi_value s = nullptr;
+      st->tsfn_created_val_ok =
+          (napi_create_string_utf8(env, "tsfn-fin-val", NAPI_AUTO_LENGTH, &s) ==
+           napi_ok) &&
+          (s != nullptr);
+    };
+    napi_handle_scope sc14 = nullptr;
+    CheckStatus(napi_open_handle_scope(envP14, &sc14), napi_ok, "13c: open sc14");
+    napi_value resName = nullptr;
+    CheckStatus(napi_create_string_utf8(envP14, "p14-tsfn", NAPI_AUTO_LENGTH, &resName),
+                napi_ok, "13c: create tsfn name");
+    napi_threadsafe_function tsfn = nullptr;
+    CheckStatus(napi_create_threadsafe_function(
+                    envP14, nullptr, nullptr, resName, 0, 1, &p14, tsfn_fin,
+                    nullptr,
+                    [](napi_env, napi_value, void*, void*) {}, &tsfn),
+                napi_ok, "13c: create tsfn");
+    CheckStatus(napi_close_handle_scope(envP14, sc14), napi_ok, "13c: close sc14");
+    Check(NodeApiAsync_LoopRefCount(envP14) == 1 &&
+              p14.ref_calls == 1,
+          "13c: loop_ref_count == 1 before tsfn release");
+    CheckStatus(napi_release_threadsafe_function(tsfn, napi_tsfn_release),
+                napi_ok, "13c: release tsfn");
+    while (!p14.tasks.empty()) {
+      auto t = p14.tasks.front();
+      p14.tasks.pop_front();
+      t.first(t.second);
+    }
+    Check(p14.tsfn_fin_calls == 1, "13c: tsfn finalize_cb ran once");
+    Check(p14.tsfn_loop_refs_in_fin == 0 && p14.tsfn_unref_calls_in_fin == 1,
+          "13c: loop_ref_count decremented and unref_loop called BEFORE finalize_cb");
+    Check(p14.tsfn_depth_in_fin == baseDepth + 1 && p14.tsfn_created_val_ok,
+          "13c: tsfn finalize_cb ran inside implicit handle scope");
+    Check(chakra_nodeapi_test_root_count(envP14) == baseRoots &&
+              chakra_nodeapi_test_scope_depth(envP14) == baseDepth,
+          "13c: tsfn finalize implicit scope released created roots");
+
+    /* Wrap::RunFinalizer implicit scope */
+    auto wrap_fin = [](napi_env env, void* data, void*) {
+      auto* st = static_cast<P14Host*>(data);
+      st->wrap_fin_calls++;
+      st->wrap_depth_in_fin = chakra_nodeapi_test_scope_depth(env);
+      napi_value s = nullptr;
+      st->wrap_created_val_ok =
+          (napi_create_string_utf8(env, "wrap-fin-val", NAPI_AUTO_LENGTH, &s) ==
+           napi_ok) &&
+          (s != nullptr);
+    };
+    auto create_wrap_and_drop = [&]() H1_NOINLINE_OPTNONE {
+      napi_handle_scope sc = nullptr;
+      (void)napi_open_handle_scope(envP14, &sc);
+      napi_value o = nullptr;
+      (void)napi_create_object(envP14, &o);
+      (void)napi_wrap(envP14, o, &p14, wrap_fin, nullptr, nullptr);
+      (void)napi_close_handle_scope(envP14, sc);
+    };
+    create_wrap_and_drop();
+    ForceCollect(rt);
+    CheckStatus(chakra_nodeapi_drain_finalizers(envP14), napi_ok,
+                "13c: drain wrap finalizer");
+    Check(p14.wrap_fin_calls == 1 &&
+              p14.wrap_depth_in_fin == baseDepth + 1 &&
+              p14.wrap_created_val_ok,
+          "13c: wrap finalizer ran inside implicit handle scope");
+    Check(chakra_nodeapi_test_root_count(envP14) == baseRoots &&
+              chakra_nodeapi_test_scope_depth(envP14) == baseDepth,
+          "13c: wrap finalizer implicit scope released created roots");
+
+    /* DrainExternalFinalizers implicit scope (triggered by napi_detach_arraybuffer) */
+    auto ext_fin = [](napi_env env, void* data, void* hint) {
+      auto* st = static_cast<P14Host*>(hint);
+      st->ext_fin_calls++;
+      st->ext_depth_in_fin = chakra_nodeapi_test_scope_depth(env);
+      napi_value s = nullptr;
+      st->ext_created_val_ok =
+          (napi_create_string_utf8(env, "ext-fin-val", NAPI_AUTO_LENGTH, &s) ==
+           napi_ok) &&
+          (s != nullptr);
+      delete[] static_cast<char*>(data);
+    };
+    {
+      napi_handle_scope sc = nullptr;
+      CheckStatus(napi_open_handle_scope(envP14, &sc), napi_ok, "13c: open ext sc");
+      char* bytes = new char[16];
+      napi_value ab = nullptr;
+      CheckStatus(napi_create_external_arraybuffer(envP14, bytes, 16, ext_fin,
+                                                   &p14, &ab),
+                  napi_ok, "13c: create external AB");
+      CheckStatus(napi_detach_arraybuffer(envP14, ab), napi_ok,
+                  "13c: detach external AB triggers DrainExternalFinalizers");
+      CheckStatus(napi_close_handle_scope(envP14, sc), napi_ok, "13c: close ext sc");
+    }
+    Check(p14.ext_fin_calls == 1 &&
+              p14.ext_depth_in_fin == baseDepth + 2 && /* sc + implicit */
+              p14.ext_created_val_ok,
+          "13c: external AB finalizer ran inside implicit handle scope");
+    Check(chakra_nodeapi_test_root_count(envP14) == baseRoots &&
+              chakra_nodeapi_test_scope_depth(envP14) == baseDepth,
+          "13c: external AB finalizer implicit scope released created roots");
+
+    chakra_nodeapi_destroy_env(envP14);
   }
 
   std::fprintf(stdout, "H1_HOST_READINESS_PROBE: %s (%d/%d)\n",

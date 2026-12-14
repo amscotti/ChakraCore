@@ -374,6 +374,34 @@ void ExternalArrayBufferTrampoline(void* state) {
 // records queued under this env's generation are invoked exactly once. If
 // the env is not live, nothing is fetched (records for dead generations
 // are deleted at enqueue time and never accumulate; see EnqueueRecord).
+void InvokeExternalFinalizerWithScope(ExternalRecord* rec) {
+  if (!rec || !rec->finalize_cb) return;
+  napi_env env = rec->env;
+  size_t entry_depth = NodeApiScopes_Depth(env);
+  napi_handle_scope implicit = nullptr;
+  napi_status openSt = NodeApiScopes_OpenImplicit(env, &implicit);
+  if (openSt == napi_ok && implicit != nullptr) {
+    try {
+      rec->finalize_cb(env, rec->finalize_data, rec->finalize_hint);
+    } catch (...) {
+      nodeapi::SetLastError(env, napi_generic_failure,
+                            "external finalizer: user callback threw");
+    }
+    napi_status bal = NodeApiScopes_EnforceImplicitBalance(env, entry_depth);
+    if (bal != napi_ok) {
+      nodeapi::SetLastError(env, bal, "external finalizer: balance");
+    }
+    if (NodeApiScopes_IsOpen(env, implicit)) {
+      (void)napi_close_handle_scope(env, implicit);
+    }
+  } else {
+    try {
+      rec->finalize_cb(env, rec->finalize_data, rec->finalize_hint);
+    } catch (...) {
+    }
+  }
+}
+
 void DrainExternalFinalizers(napi_env env) {
   if (!env) return;
   uint64_t gen = 0;
@@ -389,15 +417,7 @@ void DrainExternalFinalizers(napi_env env) {
   }
   for (auto* rec : to_run) {
     ReleaseExtWeakRef(rec);
-    if (rec && rec->finalize_cb) {
-      // Env still live (generation matched above); context is entered by
-      // the caller's EntryGuard. Invoke user finalizer.
-      try {
-        rec->finalize_cb(rec->env, rec->finalize_data, rec->finalize_hint);
-      } catch (...) {
-        // No C++ exception may escape extern "C".
-      }
-    }
+    InvokeExternalFinalizerWithScope(rec);
     DeleteExtRecord(rec);
   }
 }
@@ -471,12 +491,7 @@ void NodeApiBinary_TeardownForEnv(napi_env env, uint64_t generation) {
       }
       (void)JsRelease(w, nullptr);
     }
-    if (rec->finalize_cb != nullptr) {
-      try {
-        rec->finalize_cb(rec->env, rec->finalize_data, rec->finalize_hint);
-      } catch (...) {
-      }
-    }
+    InvokeExternalFinalizerWithScope(rec);
     DeleteExtRecord(rec);
   }
 }

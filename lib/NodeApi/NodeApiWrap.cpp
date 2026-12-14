@@ -200,8 +200,6 @@ struct WrapRecord {
   bool has_wrap = false;      /* napi_wrap present (vs add_finalizer
                                  * only, which occupies the data slot but
                                  * is NOT unwrappable). */
-  bool has_tag = false;       /* tag slot occupied? (side-table only) */
-  napi_type_tag tag{};        /* by value */
   JsRef weak_handle = JS_INVALID_REFERENCE; /* R6-rooted while live */
   JsValueRef strong_fallback = JS_INVALID_REFERENCE; /* strong pin if
                                                        * weak creation was
@@ -256,6 +254,90 @@ struct WrapState {
 std::mutex g_wrap_mutex;
 std::unordered_map<nodeapi::NodeEnv*, WrapState*> g_wrap_states;
 
+/* Per-JsContextRef type-tag table (N-P1-2): type tags are scoped per
+ * JsContextRef rather than isolated per napi_env so sibling addons on
+ * the same context share tags, and napi_remove_wrap preserves tags.
+ *
+ * Ownership record (doc/memory-management.md section 3):
+ *   Resource: ContextTagTable + TagRecord (provider native heap new/delete),
+ *     holding weak_handle (JsCreateWeakReference + JsAddRef) or strong_fallback
+ *     (JsAddRef) in Chakra Recycler heap.
+ *   Owner/transfer: g_context_tags[ctx] is shared across live envs on `ctx`
+ *     via ref-counted leases in g_env_tag_leases; nodeapi_wrap_teardown
+ *     releases each env's lease under ContextGuard and tears down the table
+ *     when ref_count hits 0 (releasing all Recycler roots before disposal).
+ *   Borrow invalidation: GC collects tagged object -> TagBeforeCollectTrampoline
+ *     enqueues TagRecord -> DrainTagQueue / FindTag evicts and deletes it. */
+struct ContextTagTable;
+
+struct TagRecord {
+  std::atomic<int> state{kLive};
+  ContextTagTable* table = nullptr;
+  JsValueRef obj = JS_INVALID_REFERENCE;
+  napi_type_tag tag{};
+  JsRef weak_handle = JS_INVALID_REFERENCE;
+  JsValueRef strong_fallback = JS_INVALID_REFERENCE;
+  bool before_collect = false;
+};
+
+struct ContextTagTable {
+  JsContextRef context = JS_INVALID_REFERENCE;
+  size_t ref_count = 0;
+  std::mutex queue_mutex;
+  std::deque<TagRecord*> queue;
+  std::atomic<size_t> queued_count{0};
+  std::unordered_map<JsValueRef, TagRecord*> tags;
+};
+
+std::mutex g_tag_mutex;
+std::unordered_map<JsContextRef, ContextTagTable*> g_context_tags;
+std::unordered_map<nodeapi::NodeEnv*, ContextTagTable*> g_env_tag_leases;
+
+ContextTagTable* AcquireTagTable(nodeapi::NodeEnv* nenv, bool create) {
+  if (!nenv || nenv->context == JS_INVALID_REFERENCE) return nullptr;
+  std::lock_guard<std::mutex> lk(g_tag_mutex);
+  auto lit = g_env_tag_leases.find(nenv);
+  if (lit != g_env_tag_leases.end()) return lit->second;
+  auto cit = g_context_tags.find(nenv->context);
+  ContextTagTable* table = (cit != g_context_tags.end()) ? cit->second : nullptr;
+  if (!table) {
+    if (!create) return nullptr;
+    table = new (std::nothrow) ContextTagTable();
+    if (!table) return nullptr;
+    table->context = nenv->context;
+    try {
+      g_context_tags.emplace(nenv->context, table);
+    } catch (...) {
+      delete table;
+      return nullptr;
+    }
+  }
+  try {
+    g_env_tag_leases.emplace(nenv, table);
+  } catch (...) {
+    if (table->ref_count == 0) {
+      auto cit2 = g_context_tags.find(table->context);
+      if (cit2 != g_context_tags.end() && cit2->second == table) {
+        g_context_tags.erase(cit2);
+      }
+      delete table;
+    }
+    return nullptr;
+  }
+  table->ref_count++;
+  return table;
+}
+
+ContextTagTable* LookupTagTable(nodeapi::NodeEnv* nenv) {
+  if (!nenv) return nullptr;
+  std::lock_guard<std::mutex> lk(g_tag_mutex);
+  auto lit = g_env_tag_leases.find(nenv);
+  if (lit != g_env_tag_leases.end()) return lit->second;
+  if (nenv->context == JS_INVALID_REFERENCE) return nullptr;
+  auto cit = g_context_tags.find(nenv->context);
+  return (cit != g_context_tags.end()) ? cit->second : nullptr;
+}
+
 nodeapi::NodeEnv* ToNodeEnv(napi_env env_value) {
   if (!env_value) return nullptr;
   nodeapi::NodeEnv* env = nullptr;
@@ -267,6 +349,9 @@ nodeapi::NodeEnv* ToNodeEnv(napi_env env_value) {
 
 WrapState* LookupState(nodeapi::NodeEnv* env, bool create) {
   if (!env) return nullptr;
+  if (create) {
+    (void)AcquireTagTable(env, /*create=*/true);
+  }
   std::lock_guard<std::mutex> lk(g_wrap_mutex);
   auto it = g_wrap_states.find(env);
   if (it != g_wrap_states.end()) return it->second;
@@ -299,27 +384,32 @@ void ForgetState(nodeapi::NodeEnv* env) {
  * not throw and must not touch st once the record is not LIVE (late
  * trampoline for a destroyed record self-deletes without dereferencing
  * the freed state). */
-void GcEnqueue(WrapRecord* rec) {
-  if (!rec) return;
+/* Shared GC-safe atomic claim / late-handoff helper for WrapRecord and TagRecord.
+ * Returns true iff this trampoline transitioned kLive -> kQueued and owns pushing
+ * the record; false if already claimed/suppressed/done (handling 2-party delete
+ * handoff with env-thread cleanup). */
+template <typename Rec>
+bool TryClaimGcEnqueue(Rec* rec) {
+  if (!rec) return false;
   int expected = kLive;
-  if (!rec->state.compare_exchange_strong(expected, kQueued,
+  if (rec->state.compare_exchange_strong(expected, kQueued,
                                           std::memory_order_acq_rel,
                                           std::memory_order_acquire)) {
-    /* Already claimed / suppressed / done: late or duplicate delivery.
-     * 2-party atomic handoff: if env thread is mid-cleanup in kDone or
-     * kSuppressed, signal kDoneGcArrived so env thread deletes rec once
-     * it finishes reading rec. If env thread already published kLeakToGc
-     * (synchronized via memory_order_acquire), self-delete rec now. */
-    while (expected == kDone || expected == kSuppressed) {
-      if (rec->state.compare_exchange_weak(expected, kDoneGcArrived,
-                                           std::memory_order_acq_rel,
-                                           std::memory_order_acquire)) {
-        return;
-      }
-    }
-    if (expected == kLeakToGc) delete rec;
-    return;
+    return true;
   }
+  while (expected == kDone || expected == kSuppressed) {
+    if (rec->state.compare_exchange_weak(expected, kDoneGcArrived,
+                                         std::memory_order_acq_rel,
+                                         std::memory_order_acquire)) {
+      return false;
+    }
+  }
+  if (expected == kLeakToGc) delete rec;
+  return false;
+}
+
+void GcEnqueue(WrapRecord* rec) {
+  if (!TryClaimGcEnqueue(rec)) return;
   WrapState* st = rec->st;
   if (!st) return; /* should not happen; record stays queued-without-home */
   napi_env env_handle = nullptr;
@@ -344,6 +434,19 @@ void GcEnqueue(WrapRecord* rec) {
   }
 }
 
+void GcEnqueueTag(TagRecord* rec) {
+  if (!TryClaimGcEnqueue(rec)) return;
+  ContextTagTable* table = rec->table;
+  if (!table) return;
+  try {
+    std::lock_guard<std::mutex> lk(table->queue_mutex);
+    table->queue.push_back(rec);
+    table->queued_count.fetch_add(1, std::memory_order_relaxed);
+  } catch (...) {
+    std::fprintf(stderr, "nodeapi: tag queue OOM; tag record leaked\n");
+  }
+}
+
 /* External finalizer trampoline: data is the WrapRecord*. Mirrors
  * JsrtExternalObject::Finalize (which fires with the slot data and no
  * current context). */
@@ -357,6 +460,10 @@ void ExternalTrampoline(void* data) noexcept {
  * only needed at unregister time (env thread). */
 void ObjectBeforeCollectTrampoline(JsRef /*ref*/, void* state) noexcept {
   GcEnqueue(static_cast<WrapRecord*>(state));
+}
+
+void TagBeforeCollectTrampoline(JsRef /*ref*/, void* state) noexcept {
+  GcEnqueueTag(static_cast<TagRecord*>(state));
 }
 
 /* ------------------------------------------------------------------ */
@@ -408,6 +515,16 @@ bool get_type_ok(napi_env env, napi_value value, JsValueType* out_type) {
   return true;
 }
 
+/* Shared ABA-validated handle check: true iff `obj` is still live. */
+bool ValidateWeakOrStrong(JsValueRef obj, JsRef weak_handle,
+                          JsValueRef strong_fallback) {
+  if (strong_fallback != JS_INVALID_REFERENCE) return true;
+  if (weak_handle == JS_INVALID_REFERENCE) return true;
+  JsValueRef cur = JS_INVALID_REFERENCE;
+  JsErrorCode ec = JsGetWeakReferenceValue(weak_handle, &cur);
+  return (ec == JsNoError && cur == obj);
+}
+
 /* ABA-validated side-table lookup (R-WRAP-11). Returns the live record
  * for `obj`, or nullptr. Stale entries (weak deref != obj, i.e. the
  * recorded object was collected and its address may have been reused)
@@ -417,61 +534,54 @@ WrapRecord* FindWrap(WrapState* st, JsValueRef obj) {
   auto it = st->wraps.find(obj);
   if (it == st->wraps.end()) return nullptr;
   WrapRecord* rec = it->second;
-  if (rec->strong_fallback != JS_INVALID_REFERENCE) {
-    /* Strong fallback: the object is pinned, address reuse cannot
-     * have happened, so the entry is trustworthy. */
-    return rec;
-  }
-  if (rec->weak_handle == JS_INVALID_REFERENCE) return rec; /* no handle
-                                                              * (should not
-                                                              * happen) */
-  JsValueRef cur = JS_INVALID_REFERENCE;
-  JsErrorCode ec = JsGetWeakReferenceValue(rec->weak_handle, &cur);
-  if (ec != JsNoError || cur != obj) {
+  if (!ValidateWeakOrStrong(obj, rec->weak_handle, rec->strong_fallback)) {
     /* Stale (collected). Erase so address reuse by a new object does
-     * not alias this record; the collected record itself is either
-     * already queued (GC fired) or (env-thread creation not yet
-     * finished). Erasing here is env-thread map mutation, safe. */
-    WrapRecord* stale = it->second;
+     * not alias this record; the collected record itself is kept alive
+     * for DrainState to free. */
     st->wraps.erase(it);
-    /* If the stale record is still LIVE (GC has not yet claimed it,
-     * e.g. object collected but before-collect delivery pending), keep
-     * its memory owned by the queue path: it is only reachable via the
-     * trampoline's record pointer, not via the map, and will be freed
-     * at drain. Do not delete here. */
-    (void)stale;
     return nullptr;
   }
   return rec;
 }
 
-/* Release the record's weak handle / strong root (env thread). */
-void ReleaseHandle(WrapRecord* rec) {
-  if (!rec) return;
-  if (rec->strong_fallback != JS_INVALID_REFERENCE) {
-    (void)JsRelease(rec->strong_fallback, nullptr);
-    rec->strong_fallback = JS_INVALID_REFERENCE;
-  } else if (rec->weak_handle != JS_INVALID_REFERENCE) {
-    (void)JsRelease(rec->weak_handle, nullptr);
-    rec->weak_handle = JS_INVALID_REFERENCE;
+TagRecord* FindTag(ContextTagTable* table, JsValueRef obj) {
+  if (!table || obj == JS_INVALID_REFERENCE) return nullptr;
+  auto it = table->tags.find(obj);
+  if (it == table->tags.end()) return nullptr;
+  TagRecord* rec = it->second;
+  if (!ValidateWeakOrStrong(obj, rec->weak_handle, rec->strong_fallback)) {
+    table->tags.erase(it);
+    return nullptr;
+  }
+  return rec;
+}
+
+/* Release weak handle / strong root (env thread). */
+void ReleaseWeakOrStrongHandle(JsRef* weak_handle, JsValueRef* strong_fallback) {
+  if (*strong_fallback != JS_INVALID_REFERENCE) {
+    (void)JsRelease(*strong_fallback, nullptr);
+    *strong_fallback = JS_INVALID_REFERENCE;
+  } else if (*weak_handle != JS_INVALID_REFERENCE) {
+    (void)JsRelease(*weak_handle, nullptr);
+    *weak_handle = JS_INVALID_REFERENCE;
   }
 }
 
-/* Create the weak handle (or strong fallback) for a wrap record.
- * Returns napi_ok on success. On generic_failure the record has no
- * handle to release. */
-napi_status CreateHandle(napi_env env, JsValueRef obj, WrapRecord* rec) {
+void ReleaseHandle(WrapRecord* rec) {
+  if (!rec) return;
+  ReleaseWeakOrStrongHandle(&rec->weak_handle, &rec->strong_fallback);
+}
+
+napi_status CreateWeakOrStrongHandle(napi_env env, JsValueRef obj,
+                                     JsRef* weak_handle,
+                                     JsValueRef* strong_fallback) {
   JsWeakRef w = JS_INVALID_REFERENCE;
   JsErrorCode ec = JsCreateWeakReference(obj, &w);
   if (ec == JsNoWeakRefRequired) {
-    /* Immortal / non-collectable object: pin strongly. The finalizer
-     * then only fires via the destroy backstop (record never enqueued
-     * by GC). Correct and bounded (the pin is released at drain/
-     * remove/teardown). */
     ec = JsAddRef(obj, nullptr);
     if (ec != JsNoError) return map_js(env, ec, "JsAddRef (wrap pin)");
-    rec->strong_fallback = obj;
-    rec->weak_handle = JS_INVALID_REFERENCE;
+    *strong_fallback = obj;
+    *weak_handle = JS_INVALID_REFERENCE;
     return napi_ok;
   }
   if (ec != JsNoError) return map_js(env, ec, "JsCreateWeakReference");
@@ -480,34 +590,157 @@ napi_status CreateHandle(napi_env env, JsValueRef obj, WrapRecord* rec) {
     (void)JsRelease(w, nullptr);
     return map_js(env, ec, "JsAddRef weak handle");
   }
-  rec->weak_handle = w;
+  *weak_handle = w;
   return napi_ok;
 }
 
-/* Register the before-collect trampoline (env thread, context current). */
-napi_status RegisterBeforeCollect(napi_env env, JsValueRef obj,
-                                  WrapRecord* rec) {
-  if (rec->strong_fallback != JS_INVALID_REFERENCE) {
-    rec->before_collect = false;
-    return napi_ok; /* pinned: nothing to register */
+napi_status CreateHandle(napi_env env, JsValueRef obj, WrapRecord* rec) {
+  return CreateWeakOrStrongHandle(env, obj, &rec->weak_handle,
+                                  &rec->strong_fallback);
+}
+
+napi_status RegisterBeforeCollectSlot(napi_env env, JsValueRef obj, void* state,
+                                      JsObjectBeforeCollectCallback cb,
+                                      JsValueRef strong_fallback,
+                                      bool* before_collect) {
+  if (strong_fallback != JS_INVALID_REFERENCE) {
+    *before_collect = false;
+    return napi_ok;
   }
-  JsErrorCode ec = JsSetObjectBeforeCollectCallback(
-      obj, static_cast<void*>(rec),
-      reinterpret_cast<JsObjectBeforeCollectCallback>(
-          ObjectBeforeCollectTrampoline));
+  JsErrorCode ec = JsSetObjectBeforeCollectCallback(obj, state, cb);
   if (ec != JsNoError) {
     return map_js(env, ec, "JsSetObjectBeforeCollectCallback");
   }
-  rec->before_collect = true;
+  *before_collect = true;
   return napi_ok;
 }
 
-/* Clear only THIS record's before-collect registration (passing rec as
- * callbackState so Recycler::SetObjectBeforeCollectCallback removes only the
- * matching (obj, rec) entry and preserves sibling addons' and host callbacks
- * registered on the same JS object). */
+napi_status RegisterBeforeCollect(napi_env env, JsValueRef obj,
+                                  WrapRecord* rec) {
+  return RegisterBeforeCollectSlot(
+      env, obj, static_cast<void*>(rec),
+      reinterpret_cast<JsObjectBeforeCollectCallback>(
+          ObjectBeforeCollectTrampoline),
+      rec->strong_fallback, &rec->before_collect);
+}
+
+/* Clear only THIS record's before-collect registration (passing state as
+ * callbackState so Recycler removes only the matching (obj, state) entry). */
+JsErrorCode ClearBeforeCollectSlot(JsRef obj, void* state) {
+  return JsSetObjectBeforeCollectCallback(obj, state, nullptr);
+}
+
 JsErrorCode ClearBeforeCollect(JsRef obj, WrapRecord* rec) {
-  return JsSetObjectBeforeCollectCallback(obj, static_cast<void*>(rec), nullptr);
+  return ClearBeforeCollectSlot(obj, static_cast<void*>(rec));
+}
+
+/* Complete 2-party atomic cleanup for a suppressed/done record after
+ * ClearBeforeCollectSlot. Deletes `rec` when safe, or hands ownership to
+ * a late GC trampoline via kLeakToGc. */
+template <typename Rec>
+void FinishCleanupHandoff(Rec* rec, int expected_state, JsErrorCode cleared,
+                          bool before_collect) {
+  if (cleared == JsNoError || !before_collect) {
+    delete rec;
+    return;
+  }
+  int exp = expected_state;
+  if (!rec->state.compare_exchange_strong(exp, kLeakToGc,
+                                          std::memory_order_acq_rel,
+                                          std::memory_order_acquire)) {
+    if (exp == kDoneGcArrived) {
+      delete rec;
+    }
+  }
+}
+
+template <typename MapT, typename Rec>
+void EraseByRecordIdentity(MapT& m, Rec* rec) {
+  for (auto it = m.begin(); it != m.end(); ++it) {
+    if (it->second == rec) {
+      m.erase(it);
+      break;
+    }
+  }
+}
+
+void DrainTagQueue(ContextTagTable* table) {
+  if (!table) return;
+  for (;;) {
+    TagRecord* rec = nullptr;
+    {
+      std::lock_guard<std::mutex> lk(table->queue_mutex);
+      if (!table->queue.empty()) {
+        rec = table->queue.front();
+        table->queue.pop_front();
+        table->queued_count.fetch_sub(1, std::memory_order_relaxed);
+      }
+    }
+    if (!rec) break;
+    int expected = kQueued;
+    (void)rec->state.compare_exchange_strong(
+        expected, kDone, std::memory_order_acq_rel, std::memory_order_relaxed);
+    EraseByRecordIdentity(table->tags, rec);
+    ReleaseWeakOrStrongHandle(&rec->weak_handle, &rec->strong_fallback);
+    delete rec;
+  }
+}
+
+void MaybeDrainTags(ContextTagTable* table) {
+  if (!table) return;
+  if (table->queued_count.load(std::memory_order_relaxed) == 0) return;
+  DrainTagQueue(table);
+}
+
+void TeardownTagTable(ContextTagTable* table) {
+  if (!table) return;
+  DrainTagQueue(table);
+  while (!table->tags.empty()) {
+    auto it = table->tags.begin();
+    TagRecord* rec = it->second;
+    table->tags.erase(it);
+    if (!rec) continue;
+    int expected = kLive;
+    if (rec->state.compare_exchange_strong(expected, kDone,
+                                           std::memory_order_acq_rel,
+                                           std::memory_order_relaxed)) {
+      JsErrorCode cleared = JsNoError;
+      if (rec->before_collect && rec->obj != JS_INVALID_REFERENCE) {
+        cleared = ClearBeforeCollectSlot(rec->obj, static_cast<void*>(rec));
+      }
+      ReleaseWeakOrStrongHandle(&rec->weak_handle, &rec->strong_fallback);
+      FinishCleanupHandoff(rec, kDone, cleared, rec->before_collect);
+    } else {
+      DrainTagQueue(table);
+    }
+  }
+  DrainTagQueue(table);
+  delete table;
+}
+
+void ReleaseTagLease(nodeapi::NodeEnv* nenv) {
+  if (!nenv) return;
+  ContextTagTable* to_teardown = nullptr;
+  {
+    std::lock_guard<std::mutex> lk(g_tag_mutex);
+    auto lit = g_env_tag_leases.find(nenv);
+    if (lit == g_env_tag_leases.end()) return;
+    ContextTagTable* table = lit->second;
+    g_env_tag_leases.erase(lit);
+    if (table != nullptr) {
+      if (table->ref_count > 0) table->ref_count--;
+      if (table->ref_count == 0) {
+        auto cit = g_context_tags.find(table->context);
+        if (cit != g_context_tags.end() && cit->second == table) {
+          g_context_tags.erase(cit);
+        }
+        to_teardown = table;
+      }
+    }
+  }
+  if (to_teardown != nullptr) {
+    TeardownTagTable(to_teardown);
+  }
 }
 
 /* Remove a record's container entries (env thread). Leaves the record
@@ -541,17 +774,43 @@ void UnbindRef(WrapState* st, WrapRecord* rec) {
   rec->bound_ref = nullptr;
 }
 
+/* Run a user finalizer inside an implicit napi_handle_scope when the env is
+ * Alive (N-P1-4), and directly during Closing (OpenImplicit rejects Closing)
+ * so native cleanup always runs. */
+void InvokeFinalizerWithScope(napi_env env, node_api_basic_finalize fin,
+                              void* data, void* hint) {
+  if (fin == nullptr) return;
+  size_t entry_depth = NodeApiScopes_Depth(env);
+  napi_handle_scope implicit = nullptr;
+  napi_status openSt = NodeApiScopes_OpenImplicit(env, &implicit);
+  if (openSt == napi_ok && implicit != nullptr) {
+    try {
+      fin(env, data, hint);
+    } catch (...) {
+      nodeapi::SetLastError(env, napi_generic_failure,
+                            "wrap finalizer: user callback threw");
+    }
+    napi_status bal = NodeApiScopes_EnforceImplicitBalance(env, entry_depth);
+    if (bal != napi_ok) {
+      nodeapi::SetLastError(env, bal, "wrap finalizer: balance");
+    }
+    if (NodeApiScopes_IsOpen(env, implicit)) {
+      (void)napi_close_handle_scope(env, implicit);
+    }
+  } else {
+    try {
+      fin(env, data, hint);
+    } catch (...) {
+    }
+  }
+}
+
 /* Run one drained record's user finalizer (env thread, no lock held).
  * Captures fields first so a reentrant finalizer cannot mutate the
  * record out from under the call. */
 void RunFinalizer(napi_env env, WrapRecord* rec) {
   if (!rec) return;
-  node_api_basic_finalize fin = rec->finalize;
-  void* data = rec->user_data;
-  void* hint = rec->hint;
-  if (fin != nullptr) {
-    fin(env, data, hint);
-  }
+  InvokeFinalizerWithScope(env, rec->finalize, rec->user_data, rec->hint);
 }
 
 /* Pop one record from the queue (env thread). nullptr when empty. */
@@ -849,16 +1108,39 @@ napi_status NAPI_CDECL napi_wrap(napi_env env, napi_value js_object,
   }
   WrapRecord* existing = FindWrap(st, obj);
 
-  /* Upgrade path: wrap a tag-only record (data slot still free). */
+  /* Upgrade path: if `existing` has an add_finalizer payload (has_data_wrap
+   * && !has_wrap), promote that finalizer into a chained rider so the head
+   * record holds the napi_wrap slot (napi_unwrap / napi_remove_wrap). */
   WrapRecord* rec = nullptr;
+  WrapRecord* moved_rider = nullptr;
   bool fresh = false;
   if (existing) {
-    if (existing->has_data_wrap) {
+    if (existing->has_wrap) {
       nodeapi::SetLastError(env, napi_invalid_arg, "wrap: already wrapped");
       return napi_invalid_arg;
     }
     rec = existing;
-    /* Save for rollback if the optional ref fails. */
+    if (existing->has_data_wrap) {
+      moved_rider = new (std::nothrow) WrapRecord();
+      if (!moved_rider) {
+        nodeapi::SetLastError(env, napi_generic_failure, "wrap: OOM (rider)");
+        return napi_generic_failure;
+      }
+      moved_rider->env = nenv;
+      moved_rider->st = st;
+      moved_rider->user_data = existing->user_data;
+      moved_rider->finalize = existing->finalize;
+      moved_rider->hint = existing->hint;
+      moved_rider->has_data_wrap = true;
+      moved_rider->bound_ref = existing->bound_ref;
+      try {
+        existing->chained.insert(existing->chained.begin(), moved_rider);
+      } catch (...) {
+        delete moved_rider;
+        nodeapi::SetLastError(env, napi_generic_failure, "wrap: OOM (containers)");
+        return napi_generic_failure;
+      }
+    }
   } else {
     rec = new (std::nothrow) WrapRecord();
     if (!rec) {
@@ -875,6 +1157,13 @@ napi_status NAPI_CDECL napi_wrap(napi_env env, napi_value js_object,
   void* saved_hint = rec->hint;
   bool saved_has = rec->has_data_wrap;
   bool saved_has_wrap = rec->has_wrap;
+  napi_ref saved_bound_ref = rec->bound_ref;
+  if (moved_rider != nullptr) {
+    if (moved_rider->bound_ref != nullptr) {
+      st->by_ref[moved_rider->bound_ref] = moved_rider;
+    }
+    rec->bound_ref = nullptr;
+  }
   rec->user_data = native_object;
   rec->finalize = finalize_cb;
   rec->hint = finalize_hint;
@@ -902,12 +1191,21 @@ napi_status NAPI_CDECL napi_wrap(napi_env env, napi_value js_object,
     if (fresh) {
       RollbackWrap(st, obj, rec);
     } else {
-      /* Restore the tag-only / rider-carrier state. */
       rec->user_data = saved_data;
       rec->finalize = saved_fin;
       rec->hint = saved_hint;
       rec->has_data_wrap = saved_has;
       rec->has_wrap = saved_has_wrap;
+      rec->bound_ref = saved_bound_ref;
+      if (moved_rider != nullptr) {
+        if (saved_bound_ref != nullptr) {
+          st->by_ref[saved_bound_ref] = rec;
+        }
+        for (auto it = rec->chained.begin(); it != rec->chained.end(); ++it) {
+          if (*it == moved_rider) { rec->chained.erase(it); break; }
+        }
+        delete moved_rider;
+      }
     }
     return refs;
   }
@@ -990,7 +1288,6 @@ napi_status NAPI_CDECL napi_remove_wrap(napi_env env, napi_value js_object,
     rec->hint = nullptr;
     rec->has_data_wrap = false;
     rec->has_wrap = false;
-    rec->has_tag = false;
     if (result != nullptr) *result = data;
     nodeapi::ClearLastError(env);
     return napi_ok;
@@ -1007,23 +1304,7 @@ napi_status NAPI_CDECL napi_remove_wrap(napi_env env, napi_value js_object,
   ReleaseHandle(rec);
   if (result != nullptr) *result = data; /* result==NULL allowed */
   nodeapi::ClearLastError(env);
-  if (cleared == JsNoError || !rec->before_collect) {
-    /* Registration definitely cleared (or never registered): no late
-     * trampoline will dereference this record. */
-    delete rec;
-  } else {
-    /* Clear failed (invalid object state): the callback may still
-     * fire. Hand sole ownership to the late GC trampoline via kLeakToGc;
-     * if GC already arrived during kSuppressed (kDoneGcArrived), delete now. */
-    int sup_exp = kSuppressed;
-    if (!rec->state.compare_exchange_strong(sup_exp, kLeakToGc,
-                                            std::memory_order_acq_rel,
-                                            std::memory_order_acquire)) {
-      if (sup_exp == kDoneGcArrived) {
-        delete rec;
-      }
-    }
-  }
+  FinishCleanupHandoff(rec, kSuppressed, cleared, rec->before_collect);
   return napi_ok;
 }
 
@@ -1165,7 +1446,8 @@ napi_status NAPI_CDECL napi_type_tag_object(napi_env env, napi_value value,
   nodeapi::EntryGuard guard(env, /*allowClosing=*/false,
                             /*allowPending=*/false, /*needContext=*/true);
   if (!guard.ok()) return guard.status();
-  MaybeDrain(env, LookupState(ToNodeEnv(env), false));
+  nodeapi::NodeEnv* nenv = ToNodeEnv(env);
+  MaybeDrain(env, LookupState(nenv, false));
 
   JsValueRef obj = reinterpret_cast<JsValueRef>(value);
   JsValueType t = JsUndefined;
@@ -1178,44 +1460,41 @@ napi_status NAPI_CDECL napi_type_tag_object(napi_env env, napi_value value,
     return napi_object_expected;
   }
 
-  nodeapi::NodeEnv* nenv = ToNodeEnv(env);
-  WrapState* st = LookupState(nenv, true);
-  if (!st) {
-    nodeapi::SetLastError(env, napi_generic_failure, "type_tag_object: OOM (state)");
+  ContextTagTable* table = AcquireTagTable(nenv, /*create=*/true);
+  if (!table) {
+    nodeapi::SetLastError(env, napi_generic_failure, "type_tag_object: OOM (tag table)");
     return napi_generic_failure;
   }
-  WrapRecord* rec = FindWrap(st, obj);
-  if (rec) {
-    if (rec->has_tag) {
-      nodeapi::SetLastError(env, napi_invalid_arg, "type_tag_object: already tagged");
-      return napi_invalid_arg;
-    }
-    rec->tag = *type_tag; /* by value */
-    rec->has_tag = true;
-    nodeapi::ClearLastError(env);
-    return napi_ok;
+  MaybeDrainTags(table);
+  if (FindTag(table, obj) != nullptr) {
+    nodeapi::SetLastError(env, napi_invalid_arg, "type_tag_object: already tagged");
+    return napi_invalid_arg;
   }
-  /* Tag-only record (vendored TypeTaggedInstance tags a plain
-   * object): create, register for collection cleanup, store by
-   * value. No data slot, no finalizer (drain frees silently). */
-  rec = new (std::nothrow) WrapRecord();
+  TagRecord* rec = new (std::nothrow) TagRecord();
   if (!rec) {
     nodeapi::SetLastError(env, napi_generic_failure, "type_tag_object: OOM (record)");
     return napi_generic_failure;
   }
-  rec->env = nenv;
-  rec->st = st;
-  napi_status hs = CreateHandle(env, obj, rec);
-  if (hs != napi_ok) { delete rec; return hs; }
-  napi_status rs = RegisterBeforeCollect(env, obj, rec);
-  if (rs != napi_ok) { ReleaseHandle(rec); delete rec; return rs; }
+  rec->table = table;
+  rec->obj = obj;
   rec->tag = *type_tag;
-  rec->has_tag = true;
+  napi_status hs = CreateWeakOrStrongHandle(env, obj, &rec->weak_handle,
+                                            &rec->strong_fallback);
+  if (hs != napi_ok) { delete rec; return hs; }
+  napi_status rs = RegisterBeforeCollectSlot(
+      env, obj, static_cast<void*>(rec),
+      reinterpret_cast<JsObjectBeforeCollectCallback>(TagBeforeCollectTrampoline),
+      rec->strong_fallback, &rec->before_collect);
+  if (rs != napi_ok) {
+    ReleaseWeakOrStrongHandle(&rec->weak_handle, &rec->strong_fallback);
+    delete rec;
+    return rs;
+  }
   try {
-    st->wraps[obj] = rec;
+    table->tags[obj] = rec;
   } catch (...) {
-    (void)ClearBeforeCollect(obj, rec);
-    ReleaseHandle(rec);
+    (void)ClearBeforeCollectSlot(obj, static_cast<void*>(rec));
+    ReleaseWeakOrStrongHandle(&rec->weak_handle, &rec->strong_fallback);
     delete rec;
     nodeapi::SetLastError(env, napi_generic_failure, "type_tag_object: OOM (containers)");
     return napi_generic_failure;
@@ -1234,7 +1513,8 @@ napi_status NAPI_CDECL napi_check_object_type_tag(napi_env env, napi_value value
   nodeapi::EntryGuard guard(env, /*allowClosing=*/true,
                             /*allowPending=*/false, /*needContext=*/true);
   if (!guard.ok()) return guard.status();
-  MaybeDrain(env, LookupState(ToNodeEnv(env), false));
+  nodeapi::NodeEnv* nenv = ToNodeEnv(env);
+  MaybeDrain(env, LookupState(nenv, false));
 
   JsValueType t = JsUndefined;
   if (!get_type_ok(env, value, &t)) {
@@ -1257,9 +1537,12 @@ napi_status NAPI_CDECL napi_check_object_type_tag(napi_env env, napi_value value
     return napi_ok;
   }
   JsValueRef obj = reinterpret_cast<JsValueRef>(value);
-  WrapState* st = LookupState(ToNodeEnv(env), false);
-  WrapRecord* rec = st ? FindWrap(st, obj) : nullptr;
-  if (rec && rec->has_tag) {
+  ContextTagTable* table = (nenv && nenv->state == nodeapi::EnvState::Alive)
+                               ? AcquireTagTable(nenv, /*create=*/false)
+                               : LookupTagTable(nenv);
+  MaybeDrainTags(table);
+  TagRecord* rec = table ? FindTag(table, obj) : nullptr;
+  if (rec) {
     *result = (rec->tag.lower == type_tag->lower &&
                rec->tag.upper == type_tag->upper);
   } else {
@@ -1276,6 +1559,9 @@ napi_status NAPI_CDECL napi_check_object_type_tag(napi_env env, napi_value value
 void nodeapi_wrap_drain(napi_env env) {
   nodeapi::NodeEnv* nenv = ToNodeEnv(env);
   if (!nenv) return;
+  if (ContextTagTable* table = LookupTagTable(nenv)) {
+    DrainTagQueue(table);
+  }
   WrapState* st = LookupState(nenv, false);
   if (st) DrainState(env, st);
 }
@@ -1291,10 +1577,11 @@ bool nodeapi_wrap_has_queued(napi_env env) {
 void nodeapi_wrap_teardown(napi_env env) {
   nodeapi::NodeEnv* nenv = ToNodeEnv(env);
   if (!nenv) return;
-  WrapState* st = LookupState(nenv, false);
-  if (!st) return;
   nodeapi::ContextGuard guard(env); /* backstop needs the env context */
   (void)guard.entered();
+  ReleaseTagLease(nenv);
+  WrapState* st = LookupState(nenv, false);
+  if (!st) return;
 
   /* Step 2 + 6drain: already-enqueued finalizers run before the
    * backstop (structs 3-5 then run outside this helper: they are no
@@ -1357,9 +1644,7 @@ void nodeapi_wrap_teardown(napi_env env) {
       // detach BEFORE invoking finalize_cb (which frees the backing bytes).
       (void)JsDetachArrayBuffer(obj);
     }
-    if (fin != nullptr) {
-      fin(env, user_data, hint);
-    }
+    InvokeFinalizerWithScope(env, fin, user_data, hint);
     for (WrapRecord* rider : riders) {
       UnbindRef(st, rider);
       int rexp = kLive;
@@ -1400,9 +1685,7 @@ void nodeapi_wrap_teardown(napi_env env) {
         delete rec;
       }
     }
-    if (fin != nullptr) {
-      fin(env, user_data, hint);
-    }
+    InvokeFinalizerWithScope(env, fin, user_data, hint);
   };
 
   /* Drain live records directly from st->wraps / st->externals one entry
@@ -1487,7 +1770,7 @@ void nodeapi_wrap_cancel_by_ref(napi_env env, napi_ref ref) {
     target->hint = nullptr;
     target->has_data_wrap = false;
     target->has_wrap = false;
-    if (!target->has_tag && target->chained.empty()) {
+    if (target->chained.empty()) {
       int expected = kLive;
       if (target->state.compare_exchange_strong(
               expected, kSuppressed, std::memory_order_acq_rel,
@@ -1498,18 +1781,8 @@ void nodeapi_wrap_cancel_by_ref(napi_env env, napi_ref ref) {
         }
         RemoveContainers(st, target);
         ReleaseHandle(target);
-        if (cleared == JsNoError || !target->before_collect) {
-          delete target;
-        } else {
-          int sup_exp = kSuppressed;
-          if (!target->state.compare_exchange_strong(
-                  sup_exp, kLeakToGc, std::memory_order_acq_rel,
-                  std::memory_order_acquire)) {
-            if (sup_exp == kDoneGcArrived) {
-              delete target;
-            }
-          }
-        }
+        FinishCleanupHandoff(target, kSuppressed, cleared,
+                             target->before_collect);
         return;
       }
       /* GC raced to kQueued between load and CAS: fall through to suppress
