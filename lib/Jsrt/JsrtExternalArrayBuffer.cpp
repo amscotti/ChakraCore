@@ -4,7 +4,32 @@
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #include "JsrtPch.h"
+#include "jsrtHelper.h"
+#include "Base/ThreadContextTlsEntry.h"
 #include "JsrtExternalArrayBuffer.h"
+
+namespace
+{
+    void InvokeExternalArrayBufferFinalizeCallback(JsFinalizeCallback cb, void* state)
+    {
+        ThreadContext* currentThreadContext = ThreadContext::GetContextForCurrentThread();
+        JsrtContext* currentJsrtContext = JsrtContext::GetCurrent();
+        if (currentThreadContext != nullptr &&
+            (currentJsrtContext == nullptr || currentThreadContext == currentJsrtContext->GetScriptContext()->GetThreadContext()))
+        {
+            JsrtCallbackState scope(currentThreadContext);
+            cb(state);
+        }
+        else
+        {
+            cb(state);
+            if (currentThreadContext != nullptr && ThreadContext::GetContextForCurrentThread() != currentThreadContext)
+            {
+                ThreadContextTLSEntry::TrySetThreadContext(currentThreadContext);
+            }
+        }
+    }
+}
 
 namespace Js
 {
@@ -41,13 +66,16 @@ namespace Js
     //   Owner & transfer points (strict single-owner invariant):
     //     1. Attached or directly-detached (JsDetachArrayBuffer ->
     //        ArrayBuffer::Detach()): this JsrtExternalArrayBuffer owns
-    //        (finalizeCallback, callbackState) until Finalize(isShutdown) runs
-    //        on GC collection or JsDisposeRuntime. Finalize always clears the
-    //        slot before invoking the callback so it fires at most once.
+    //        (finalizeCallback, callbackState) until GC collection or
+    //        JsDisposeRuntime. Finalize(isShutdown) runs during sweep/shutdown
+    //        to release the RefCountedBuffer wrapper without invoking host code;
+    //        Dispose(isShutdown) runs outside sweep STW and clears the slot
+    //        before invoking finalizeCallback(callbackState) under
+    //        JsrtCallbackState so it fires at most once.
     //     2. Transfer / detach-with-state (CreateDetachedState): transfers
     //        (finalizeCallback, callbackState) into the returned
     //        JsrtExternalArrayBufferDetachedState and immediately clears the
-    //        source object's fields to nullptr so Finalize on the source
+    //        source object's fields to nullptr so Dispose on the source
     //        wrapper never double-invokes the finalizer. (If HeapNew throws
     //        OOM, ownership stays on the source wrapper.)
     //     3. Claimed vs discarded detached state:
@@ -57,20 +85,24 @@ namespace Js
     //        - DiscardState() invokes and clears any remaining finalizer
     //          (both for non-null buffer via DiscardStateBase and for a
     //          0-byte null-buffer external ArrayBuffer).
-    //   Thread/context: Finalize/DiscardState run under the Recycler/runtime
-    //     protocol; finalizeCallback must not reenter JS or touch unrelated
-    //     JsRT state without host coordination.
+    //   Thread/context: Finalize releases RefCountedBuffer during sweep/shutdown;
+    //     Dispose runs outside sweep STW on the runtime thread under
+    //     JsrtCallbackState (preserving active JsrtContext/ThreadContext if a
+    //     host callback reenters JsRT).
     void JsrtExternalArrayBuffer::Finalize(bool isShutdown)
     {
         ReleaseBufferContent();
+    }
 
+    void JsrtExternalArrayBuffer::Dispose(bool isShutdown)
+    {
         if (finalizeCallback != nullptr)
         {
             JsFinalizeCallback cb = finalizeCallback;
             void* state = callbackState;
             finalizeCallback = nullptr;
             callbackState = nullptr;
-            cb(state);
+            InvokeExternalArrayBufferFinalizeCallback(cb, state);
         }
     }
 
@@ -102,7 +134,7 @@ namespace Js
                 void* state = callbackState;
                 finalizeCallback = nullptr;
                 callbackState = nullptr;
-                cb(state);
+                InvokeExternalArrayBufferFinalizeCallback(cb, state);
             }
         });
 
@@ -115,7 +147,7 @@ namespace Js
             void* state = callbackState;
             finalizeCallback = nullptr;
             callbackState = nullptr;
-            cb(state);
+            InvokeExternalArrayBufferFinalizeCallback(cb, state);
         }
     }
 

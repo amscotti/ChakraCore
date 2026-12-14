@@ -10,6 +10,8 @@
 #include "../jsrt_h1b_apis_tests.h"
 #include "../jsrt_async_context_tests.h"
 #include "../jsrt_inspector_profiler_tests.h"
+#define JSRT_H1_FIXES_LIB_ONLY
+#include "../test-h1-jsrt-fixes.cpp"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string>
@@ -168,6 +170,10 @@ int main()
         return 1;
     }
     if (JsrtH1FixesTests::RunAll() != 0)
+    {
+        return 1;
+    }
+    if (JsrtH1S4HardeningTests::RunAll() != 0)
     {
         return 1;
     }

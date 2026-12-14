@@ -103,6 +103,7 @@ private:
         }
     };
     Field(SlotInfo) u;
+    FieldNoBarrier(JsFinalizeCallback) pendingFinalizeCallback = nullptr;
 
 #if ENABLE_TTD
 public:

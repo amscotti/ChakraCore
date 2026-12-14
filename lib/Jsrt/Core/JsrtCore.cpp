@@ -34,8 +34,18 @@ JsInitializeModuleRecord(
     Js::SourceTextModuleRecord* newModuleRecord = nullptr;
 
     JsErrorCode errorCode = ContextAPIWrapper_NoRecord<true>([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
+        Js::Var specifierVar = nullptr;
+        if (normalizedSpecifier != JS_INVALID_REFERENCE)
+        {
+            VALIDATE_INCOMING_REFERENCE(normalizedSpecifier, scriptContext);
+            if (!Js::VarIs<Js::JavascriptString>(normalizedSpecifier))
+            {
+                return JsErrorInvalidArgument;
+            }
+            specifierVar = normalizedSpecifier;
+        }
         newModuleRecord = Js::SourceTextModuleRecord::Create(scriptContext);
-        newModuleRecord->SetSpecifier(normalizedSpecifier);
+        newModuleRecord->SetSpecifier(specifierVar);
         return JsNoError;
     });
     if (errorCode == JsNoError)
@@ -215,8 +225,16 @@ JsSetModuleHostInfo(
             currentContext->GetHostScriptContext()->SetReportModuleCompletionCallback(reinterpret_cast<ReportModuleCompletionCallback>(hostInfo));
             break;
         case JsModuleHostInfo_Url:
-            moduleRecord->SetSpecifier(hostInfo);
+        {
+            JsValueRef urlRef = static_cast<JsValueRef>(hostInfo);
+            VALIDATE_INCOMING_REFERENCE(urlRef, scriptContext);
+            if (!Js::VarIs<Js::JavascriptString>(urlRef))
+            {
+                return JsErrorInvalidArgument;
+            }
+            moduleRecord->SetSpecifier(urlRef);
             break;
+        }
         default:
             return JsInvalidModuleHostInfoKind;
         };
@@ -288,21 +306,36 @@ CHAKRA_API JsGetModuleNamespace(_In_ JsModuleRecord requestModule, _Outptr_resul
 {
     PARAM_NOT_NULL(moduleNamespace);
     *moduleNamespace = nullptr;
-    if (!Js::SourceTextModuleRecord::Is(requestModule))
-    {
-        return JsErrorInvalidArgument;
-    }
-    Js::SourceTextModuleRecord* moduleRecord = Js::SourceTextModuleRecord::FromHost(requestModule);
-    if (!moduleRecord->WasEvaluated())
-    {
-        return JsErrorModuleNotEvaluated;
-    }
-    if (moduleRecord->GetErrorObject() != nullptr)
-    {
-        return JsErrorInvalidArgument;
-    }
-    *moduleNamespace = static_cast<JsValueRef>(moduleRecord->GetNamespace());
-    return JsNoError;
+    return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
+        if (!Js::SourceTextModuleRecord::Is(requestModule))
+        {
+            return JsErrorInvalidArgument;
+        }
+        Js::SourceTextModuleRecord* moduleRecord = Js::SourceTextModuleRecord::FromHost(requestModule);
+        if (moduleRecord->GetScriptContext() == nullptr)
+        {
+            return JsErrorInvalidArgument;
+        }
+        if (moduleRecord->GetScriptContext()->GetThreadContext() != scriptContext->GetThreadContext())
+        {
+            return JsErrorWrongRuntime;
+        }
+        if (!moduleRecord->WasEvaluated())
+        {
+            return JsErrorModuleNotEvaluated;
+        }
+        if (moduleRecord->GetErrorObject() != nullptr)
+        {
+            return JsErrorInvalidArgument;
+        }
+        Js::Var ns = static_cast<Js::Var>(moduleRecord->GetNamespace());
+        if (ns != nullptr && moduleRecord->GetScriptContext() != scriptContext)
+        {
+            ns = Js::CrossSite::MarshalVar(scriptContext, Js::VarTo<Js::RecyclableObject>(ns));
+        }
+        *moduleNamespace = static_cast<JsValueRef>(ns);
+        return JsNoError;
+    });
 }
 
 CHAKRA_API

@@ -4,6 +4,7 @@
 //-------------------------------------------------------------------------------------------------------
 #include "JsrtPch.h"
 #include "jsrtHelper.h"
+#include "Base/ThreadContextTlsEntry.h"
 #include "JsrtExternalObject.h"
 #include "Types/PathTypeHandler.h"
 
@@ -41,7 +42,8 @@ JsrtExternalType::JsrtExternalType(Js::ScriptContext* scriptContext, JsFinalizeC
 }
 
 JsrtExternalObject::JsrtExternalObject(JsrtExternalType * type, void *data, uint inlineSlotSize) :
-    Js::DynamicObject(type, true /* initSlots*/)
+    Js::DynamicObject(type, true /* initSlots*/),
+    pendingFinalizeCallback(nullptr)
 {
     if (inlineSlotSize != 0)
     {
@@ -60,7 +62,8 @@ JsrtExternalObject::JsrtExternalObject(JsrtExternalType * type, void *data, uint
 }
 
 JsrtExternalObject::JsrtExternalObject(JsrtExternalObject* instance, bool deepCopy) :
-    Js::DynamicObject(instance, deepCopy)
+    Js::DynamicObject(instance, deepCopy),
+    pendingFinalizeCallback(nullptr)
 {
     if (instance->GetInlineSlotSize() != 0)
     {
@@ -199,15 +202,37 @@ void JsrtExternalObject::Finalize(bool isShutdown)
 #else
     Assert(finalizeCallback != nullptr);
 #endif
-    if (nullptr != finalizeCallback)
-    {
-        JsrtCallbackState scope(nullptr);
-        finalizeCallback(this->GetSlotData());
-    }
+    // Snapshot callback while JsrtExternalType is still valid pre-sweep;
+    // Dispose() runs outside sweep STW after unmarked non-finalizable types
+    // may have been swept.
+    this->pendingFinalizeCallback = finalizeCallback;
 }
 
 void JsrtExternalObject::Dispose(bool isShutdown)
 {
+    if (this->pendingFinalizeCallback != nullptr)
+    {
+        JsFinalizeCallback finalizeCallback = this->pendingFinalizeCallback;
+        this->pendingFinalizeCallback = nullptr;
+        void* slotData = this->GetSlotData();
+
+        ThreadContext* currentThreadContext = ThreadContext::GetContextForCurrentThread();
+        JsrtContext* currentJsrtContext = JsrtContext::GetCurrent();
+        if (currentThreadContext != nullptr &&
+            (currentJsrtContext == nullptr || currentThreadContext == currentJsrtContext->GetScriptContext()->GetThreadContext()))
+        {
+            JsrtCallbackState scope(currentThreadContext);
+            finalizeCallback(slotData);
+        }
+        else
+        {
+            finalizeCallback(slotData);
+            if (currentThreadContext != nullptr && ThreadContext::GetContextForCurrentThread() != currentThreadContext)
+            {
+                ThreadContextTLSEntry::TrySetThreadContext(currentThreadContext);
+            }
+        }
+    }
 }
 
 void * JsrtExternalObject::GetSlotData() const

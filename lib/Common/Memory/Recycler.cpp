@@ -9025,7 +9025,22 @@ void Recycler::SetObjectBeforeCollectCallback(void* object,
 
     if (callback)
     {
-        this->objectBeforeCollectCallbackList->Push(ObjectBeforeCollectCallbackData(object, callbackWrapper, callback, callbackState, threadContext));
+        bool alreadyRegistered = false;
+        FOREACH_SLIST_ENTRY(ObjectBeforeCollectCallbackData, callbackData, this->objectBeforeCollectCallbackList)
+        {
+            if (callbackData.object == object &&
+                callbackData.callback == callback &&
+                callbackData.callbackState == callbackState)
+            {
+                alreadyRegistered = true;
+                break;
+            }
+        } NEXT_SLIST_ENTRY;
+
+        if (!alreadyRegistered)
+        {
+            this->objectBeforeCollectCallbackList->Push(ObjectBeforeCollectCallbackData(object, callbackWrapper, callback, callbackState, threadContext));
+        }
 
         if (this->IsInObjectBeforeCollectCallback()) // revive
         {
