@@ -2646,6 +2646,25 @@ namespace Js
         return scriptContext->GetLibrary()->GetUndefined();
     }
 
+    // Returns false when `search` cannot strictly equal any valid element of
+    // `typedArrayBase` (e.g., string/object/symbol/boxed-Number or BigInt vs
+    // Number mismatch). Internal CharArray/BoolArray views return true to keep
+    // the generic path.
+    static bool CanTypedArrayContainSearchValue(const TypedArrayBase* typedArrayBase, Var search)
+    {
+        const TypeId typeId = typedArrayBase->GetTypeId();
+        if (typeId >= TypeIds_Int8Array && typeId <= TypeIds_Float16Array)
+        {
+            const TypeId searchTypeId = JavascriptOperators::GetTypeId(search);
+            return TypeIds_FirstNumberType <= searchTypeId && searchTypeId <= TypeIds_LastNumberType;
+        }
+        if (typedArrayBase->IsBigIntElementType())
+        {
+            return VarIs<JavascriptBigInt>(search);
+        }
+        return true;
+    }
+
     Var TypedArrayBase::EntryIndexOf(RecyclableObject* function, CallInfo callInfo, ...)
     {
         PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
@@ -2662,6 +2681,11 @@ namespace Js
         Var search = nullptr;
         uint32 fromIndex;
         if (!JavascriptArray::GetParamForIndexOf(length, args, search, fromIndex, scriptContext))
+        {
+            return TaggedInt::ToVarUnchecked(-1);
+        }
+
+        if (!CanTypedArrayContainSearchValue(typedArrayBase, search))
         {
             return TaggedInt::ToVarUnchecked(-1);
         }
@@ -2686,6 +2710,19 @@ namespace Js
         uint32 fromIndex;
         if (!JavascriptArray::GetParamForIndexOf(length, args, search, fromIndex, scriptContext))
         {
+            return scriptContext->GetLibrary()->GetFalse();
+        }
+
+        if (!CanTypedArrayContainSearchValue(typedArrayBase, search))
+        {
+            // ES2025 23.2.3.14: unlike indexOf/lastIndexOf, includes skips HasProperty
+            // and calls Get(O, k) for k in [fromIndex, length), returning undefined when
+            // fromIndex coercion detached or shrunk the buffer below the captured length.
+            if (JavascriptOperators::IsUndefinedObject(search) &&
+                (typedArrayBase->IsDetachedBuffer() || length > typedArrayBase->GetLength()))
+            {
+                return scriptContext->GetLibrary()->GetTrue();
+            }
             return scriptContext->GetLibrary()->GetFalse();
         }
 
@@ -2792,6 +2829,11 @@ namespace Js
         Var search = nullptr;
         int64 fromIndex;
         if (!JavascriptArray::GetParamForLastIndexOf(length, args, search, fromIndex, scriptContext))
+        {
+            return TaggedInt::ToVarUnchecked(-1);
+        }
+
+        if (!CanTypedArrayContainSearchValue(typedArrayBase, search))
         {
             return TaggedInt::ToVarUnchecked(-1);
         }
