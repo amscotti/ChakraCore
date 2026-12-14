@@ -6,6 +6,9 @@
 
 #include "RuntimeLibraryPch.h"
 #include "Library/JSON.h"
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 namespace Js
 {
@@ -22,6 +25,7 @@ JSONStringifier::JSONStringifier(_In_ ScriptContext* scriptContext) :
     propertyList(nullptr),
     hasRawJSON(false)
 {
+    memset(this->stringLengthCache, 0, sizeof(this->stringLengthCache));
 }
 
 void
@@ -292,7 +296,7 @@ JSONStringifier::TryConvertPrimitiveObject(_In_ RecyclableObject* value)
 }
 
 Var
-JSONStringifier::ToJSON(_In_ JavascriptString* key, _In_ RecyclableObject* valueObject)
+JSONStringifier::ToJSON(_In_opt_ JavascriptString* key, uint32 keyIndex, _In_ RecyclableObject* valueObject)
 {
     Var toJSON = nullptr;
     PolymorphicInlineCache* cache = this->scriptContext->Cache()->toJSONCache;
@@ -352,6 +356,10 @@ JSONStringifier::ToJSON(_In_ JavascriptString* key, _In_ RecyclableObject* value
     }
     if (JavascriptConversion::IsCallable(toJSON))
     {
+        if (key == nullptr)
+        {
+            key = this->scriptContext->GetIntegerString(keyIndex);
+        }
         RecyclableObject* func = UnsafeVarTo<RecyclableObject>(toJSON);
         Var values[2];
         Arguments args(2, values);
@@ -384,26 +392,10 @@ JSONStringifier::ReadArrayLength(_In_ RecyclableObject* value)
     return static_cast<uint32>(len);
 }
 
-void
-JSONStringifier::ReadArrayElement(uint32 index, _In_ RecyclableObject* arr, _Out_ JSONProperty* prop, _In_ JSONObjectStack* objectStack)
-{
-    Var value = nullptr;
-    JavascriptArray* jsArray = JavascriptArray::TryVarToNonES5Array(arr);
-    if (jsArray && !jsArray->IsCrossSiteObject())
-    {
-        value = jsArray->DirectGetItem(index);
-    }
-    else
-    {
-        JavascriptOperators::GetItem(arr, index, &value, this->scriptContext);
-    }
-    JavascriptString* indexString = this->scriptContext->GetIntegerString(index);
-    this->ReadProperty(indexString, arr, prop, value, objectStack);
-}
-
 JSONArray*
 JSONStringifier::ReadArray(_In_ RecyclableObject* arr, _In_ JSONObjectStack* objectStack)
 {
+    PROBE_STACK(this->scriptContext, Constants::MinStackDefault);
     if (objectStack->Has(arr))
     {
         JavascriptError::ThrowTypeError(this->scriptContext, JSERR_JSONSerializeCircular);
@@ -436,13 +428,94 @@ JSONStringifier::ReadArray(_In_ RecyclableObject* arr, _In_ JSONObjectStack* obj
     JSONArray * jsonArray = RecyclerNewPlusZ(recycler, arraySize, JSONArray);
 
     jsonArray->length = arrayLength;
+    JavascriptArray* jsArray = JavascriptArray::TryVarToNonES5Array(arr);
+    bool canDirectGet = (jsArray != nullptr && !jsArray->IsCrossSiteObject());
+    const bool hasReplacer = this->HasReplacerFunction();
+
     for (uint32 i = 0; i < arrayLength; ++i)
     {
-        this->ReadArrayElement(i, arr, &jsonArray->arr[i], &stack);
+        Var value = nullptr;
+        if (canDirectGet)
+        {
+            value = jsArray->DirectGetItem(i);
+        }
+        else
+        {
+            JavascriptOperators::GetItem(arr, i, &value, this->scriptContext);
+        }
+
+        // Defer GetIntegerString(i) until ToJSON or replacer actually needs the string key;
+        // re-check array representation after any path that may reenter user code.
+        bool mayReenter = hasReplacer || !canDirectGet;
+        if (!hasReplacer)
+        {
+            if (TaggedInt::Is(value))
+            {
+                JSONProperty* prop = &jsonArray->arr[i];
+                prop->type = JSONContentType::Number;
+                prop->numericValue.value = value;
+                prop->numericValue.string = this->scriptContext->GetIntegerString(value);
+                this->totalStringLength = UInt32Math::Add(this->totalStringLength, prop->numericValue.string->GetLength());
+                continue;
+            }
+#if FLOATVAR
+            if (JavascriptNumber::Is_NoTaggedIntCheck(value))
+            {
+                this->SetNumericProperty(JavascriptNumber::GetValue(value), value, &jsonArray->arr[i]);
+                continue;
+            }
+#endif
+            RecyclableObject* valueObj = JavascriptOperators::TryFromVar<RecyclableObject>(value);
+            if (valueObj != nullptr)
+            {
+                TypeId typeId = JavascriptOperators::GetTypeId(valueObj);
+                if (typeId == TypeIds_String)
+                {
+                    JSONProperty* prop = &jsonArray->arr[i];
+                    prop->stringValue = UnsafeVarTo<JavascriptString>(valueObj);
+                    prop->type = JSONContentType::String;
+                    this->totalStringLength = UInt32Math::Add(this->totalStringLength, this->CalculateStringElementLengthCached(prop->stringValue));
+                    continue;
+                }
+                if (typeId == TypeIds_Undefined || typeId == TypeIds_Symbol)
+                {
+                    this->SetNullProperty(&jsonArray->arr[i]);
+                    continue;
+                }
+                if (typeId == TypeIds_Null)
+                {
+                    this->SetNullProperty(&jsonArray->arr[i]);
+                    continue;
+                }
+                if (typeId == TypeIds_Boolean)
+                {
+                    JSONProperty* prop = &jsonArray->arr[i];
+                    if (UnsafeVarTo<JavascriptBoolean>(valueObj)->GetValue() != FALSE)
+                    {
+                        prop->type = JSONContentType::True;
+                        this->totalStringLength = UInt32Math::Add(this->totalStringLength, Constants::TrueStringLength);
+                    }
+                    else
+                    {
+                        prop->type = JSONContentType::False;
+                        this->totalStringLength = UInt32Math::Add(this->totalStringLength, Constants::FalseStringLength);
+                    }
+                    continue;
+                }
+                mayReenter = true;
+            }
+        }
+
+        this->ReadPropertyCore(nullptr, i, arr, &jsonArray->arr[i], value, &stack);
         if (jsonArray->arr[i].type == JSONContentType::Undefined)
         {
             // We append null string in case of Undefined
             this->SetNullProperty(&jsonArray->arr[i]);
+        }
+        if (mayReenter)
+        {
+            jsArray = JavascriptArray::TryVarToNonES5Array(arr);
+            canDirectGet = (jsArray != nullptr && !jsArray->IsCrossSiteObject());
         }
     }
 
@@ -464,7 +537,7 @@ JSONStringifier::AppendObjectElement(
     if (prop->propertyValue.type != JSONContentType::Undefined)
     {
         // Increase length for the name of the property
-        this->totalStringLength = UInt32Math::Add(this->totalStringLength, CalculateStringElementLength(propertyName));
+        this->totalStringLength = UInt32Math::Add(this->totalStringLength, this->CalculateStringElementLengthCached(propertyName));
         // Increment length for concatenation of ":"
         UInt32Math::Inc(this->totalStringLength);
         if (this->gapLength != 0)
@@ -580,6 +653,7 @@ JSONStringifier::ReadProxy(_In_ JavascriptProxy* proxyObject, _In_ JSONObject* j
 JSONObject*
 JSONStringifier::ReadObject(_In_ RecyclableObject* obj, _In_ JSONObjectStack* objectStack)
 {
+    PROBE_STACK(this->scriptContext, Constants::MinStackDefault);
     if (objectStack->Has(obj))
     {
         JavascriptError::ThrowTypeError(this->scriptContext, JSERR_JSONSerializeCircular);
@@ -713,6 +787,24 @@ JSONStringifier::SetNumericProperty(double value, _In_ Var valueVar, _Out_ JSONP
     }
 }
 
+// Cache per-JSONStringifier escaped string lengths keyed by pointer identity.
+// Safe across GC because every cached JavascriptString* stays live in the
+// JSONProperty tree for the lifetime of this stack-allocated JSONStringifier
+// and Recycler is non-moving.
+charcount_t
+JSONStringifier::CalculateStringElementLengthCached(_In_ JavascriptString* str)
+{
+    const uint32 idx = static_cast<uint32>(reinterpret_cast<uintptr_t>(str) >> 5) & (StringLengthCacheSize - 1);
+    if (this->stringLengthCache[idx].str == str)
+    {
+        return this->stringLengthCache[idx].length;
+    }
+    const charcount_t len = CalculateStringElementLength(str);
+    this->stringLengthCache[idx].str = str;
+    this->stringLengthCache[idx].length = len;
+    return len;
+}
+
 // Strings may need to be escaped, so the length requires some calculation
 charcount_t
 JSONStringifier::CalculateStringElementLength(_In_ JavascriptString* str)
@@ -725,8 +817,70 @@ JSONStringifier::CalculateStringElementLength(_In_ JavascriptString* str)
     // All JSON strings are enclosed in double quotes, so add 2 to the length to account for them
     uint64 escapedStrLength = strLength + 2;
     const char16* bufferStart = str->GetString();
-    for (const char16* index = str->GetString(); index < bufferStart + strLength; ++index)
+    const char16* bufferEnd = bufferStart + strLength;
+    const char16* index = bufferStart;
+
+#if defined(__aarch64__)
+    const uint16x8_t vSpace = vdupq_n_u16(0x0020);
+    const uint16x8_t vQuote = vdupq_n_u16(0x0022);
+    const uint16x8_t vSlash = vdupq_n_u16(0x005C);
+    const uint16x8_t vSurrogateMask = vdupq_n_u16(0xF800);
+    const uint16x8_t vSurrogateTag = vdupq_n_u16(0xD800);
+
+    while (index < bufferEnd)
     {
+        if (index + 16 <= bufferEnd)
+        {
+            const uint16_t* p = reinterpret_cast<const uint16_t*>(index);
+            uint16x8_t v0 = vld1q_u16(p);
+            uint16x8_t v1 = vld1q_u16(p + 8);
+            uint16x8_t m0 = vorrq_u16(
+                vorrq_u16(vcltq_u16(v0, vSpace), vceqq_u16(v0, vQuote)),
+                vorrq_u16(vceqq_u16(v0, vSlash), vceqq_u16(vandq_u16(v0, vSurrogateMask), vSurrogateTag)));
+            uint16x8_t m1 = vorrq_u16(
+                vorrq_u16(vcltq_u16(v1, vSpace), vceqq_u16(v1, vQuote)),
+                vorrq_u16(vceqq_u16(v1, vSlash), vceqq_u16(vandq_u16(v1, vSurrogateMask), vSurrogateTag)));
+            if (vmaxvq_u16(vorrq_u16(m0, m1)) == 0)
+            {
+                index += 16;
+                continue;
+            }
+        }
+        if (index + 8 <= bufferEnd)
+        {
+            uint16x8_t v = vld1q_u16(reinterpret_cast<const uint16_t*>(index));
+            uint16x8_t m = vorrq_u16(
+                vorrq_u16(vcltq_u16(v, vSpace), vceqq_u16(v, vQuote)),
+                vorrq_u16(vceqq_u16(v, vSlash), vceqq_u16(vandq_u16(v, vSurrogateMask), vSurrogateTag)));
+            if (vmaxvq_u16(m) == 0)
+            {
+                index += 8;
+                continue;
+            }
+        }
+#else
+    auto hasZero16 = [](uint64 x) -> uint64
+    {
+        return (x - 0x0001000100010001ULL) & ~x & 0x8000800080008000ULL;
+    };
+    while (index < bufferEnd)
+    {
+        if (index + 4 <= bufferEnd)
+        {
+            uint64 w;
+            memcpy(&w, index, sizeof(w));
+            uint64 special =
+                hasZero16(w & 0xFFE0FFE0FFE0FFE0ULL) |
+                hasZero16(w ^ 0x0022002200220022ULL) |
+                hasZero16(w ^ 0x005C005C005C005CULL) |
+                hasZero16((w & 0xF800F800F800F800ULL) ^ 0xD800D800D800D800ULL);
+            if (special == 0)
+            {
+                index += 4;
+                continue;
+            }
+        }
+#endif
         char16 currentCharacter = *index;
 
         // Some characters may require an escape sequence. We can use the escapeMapCount table
@@ -743,7 +897,7 @@ JSONStringifier::CalculateStringElementLength(_In_ JavascriptString* str)
         }
         else if (utf8::IsHighSurrogateChar(currentCharacter))
         {
-            if (index + 1 < bufferStart + strLength && utf8::IsLowSurrogateChar(*(index + 1)))
+            if (index + 1 < bufferEnd && utf8::IsLowSurrogateChar(*(index + 1)))
             {
                 // Regular surrogate pairs are handled normally - skip the trailing-surrogate code unit.
                 index++;
@@ -754,6 +908,7 @@ JSONStringifier::CalculateStringElementLength(_In_ JavascriptString* str)
                 escapedStrLength += 5;
             }
         }
+        ++index;
     }
     if (escapedStrLength > UINT32_MAX)
     {
@@ -803,7 +958,7 @@ JSONStringifier::ReadData(_In_ RecyclableObject* valueObj, _Out_ JSONProperty* p
     case TypeIds_String:
         prop->stringValue = UnsafeVarTo<JavascriptString>(valueObj);
         prop->type = JSONContentType::String;
-        this->totalStringLength = UInt32Math::Add(this->totalStringLength, CalculateStringElementLength(prop->stringValue));
+        this->totalStringLength = UInt32Math::Add(this->totalStringLength, this->CalculateStringElementLengthCached(prop->stringValue));
         return;
 
     case TypeIds_BigInt:
@@ -884,19 +1039,85 @@ JSONStringifier::ReadProperty(
     _In_ Var value,
     _In_ JSONObjectStack* objectStack)
 {
-    PROBE_STACK(this->scriptContext, Constants::MinStackDefault);
+    this->ReadPropertyCore(key, 0, holder, prop, value, objectStack);
+}
+
+void
+JSONStringifier::ReadPropertyCore(
+    _In_opt_ JavascriptString* key,
+    uint32 keyIndex,
+    _In_opt_ RecyclableObject* holder,
+    _Out_ JSONProperty* prop,
+    _In_ Var value,
+    _In_ JSONObjectStack* objectStack)
+{
+    if (this->replacerFunction == nullptr)
+    {
+        if (TaggedInt::Is(value))
+        {
+            prop->type = JSONContentType::Number;
+            prop->numericValue.value = value;
+            prop->numericValue.string = this->scriptContext->GetIntegerString(value);
+            this->totalStringLength = UInt32Math::Add(this->totalStringLength, prop->numericValue.string->GetLength());
+            return;
+        }
+#if FLOATVAR
+        if (JavascriptNumber::Is_NoTaggedIntCheck(value))
+        {
+            this->SetNumericProperty(JavascriptNumber::GetValue(value), value, prop);
+            return;
+        }
+#endif
+    }
 
     // Save these to avoid having to recheck conditions unless value is modified by ToJSON or a replacer function
     RecyclableObject* valueObj = JavascriptOperators::TryFromVar<RecyclableObject>(value);
     bool isObject = false;
     if (valueObj)
     {
+        TypeId typeId = JavascriptOperators::GetTypeId(valueObj);
+        if (this->replacerFunction == nullptr)
+        {
+            if (typeId == TypeIds_String)
+            {
+                prop->stringValue = UnsafeVarTo<JavascriptString>(valueObj);
+                prop->type = JSONContentType::String;
+                this->totalStringLength = UInt32Math::Add(this->totalStringLength, this->CalculateStringElementLengthCached(prop->stringValue));
+                return;
+            }
+            if (typeId == TypeIds_Null)
+            {
+                this->SetNullProperty(prop);
+                return;
+            }
+            if (typeId == TypeIds_Undefined || typeId == TypeIds_Symbol)
+            {
+                prop->type = JSONContentType::Undefined;
+                return;
+            }
+            if (typeId == TypeIds_Boolean)
+            {
+                if (UnsafeVarTo<JavascriptBoolean>(valueObj)->GetValue() != FALSE)
+                {
+                    prop->type = JSONContentType::True;
+                    this->totalStringLength = UInt32Math::Add(this->totalStringLength, Constants::TrueStringLength);
+                }
+                else
+                {
+                    prop->type = JSONContentType::False;
+                    this->totalStringLength = UInt32Math::Add(this->totalStringLength, Constants::FalseStringLength);
+                }
+                return;
+            }
+        }
+
         isObject = JavascriptOperators::IsObject(valueObj) != FALSE;
         // SerializeJSONProperty consults toJSON for BigInt primitives as
         // well as objects (ES2020, step 2).
-        if (isObject || JavascriptOperators::GetTypeId(valueObj) == TypeIds_BigInt)
+        if (isObject || typeId == TypeIds_BigInt)
         {
-            Var toJSONValue = this->ToJSON(key, valueObj);
+            PROBE_STACK(this->scriptContext, Constants::MinStackDefault);
+            Var toJSONValue = this->ToJSON(key, keyIndex, valueObj);
             if (toJSONValue != nullptr)
             {
                 value = toJSONValue;
@@ -908,6 +1129,11 @@ JSONStringifier::ReadProperty(
     // If user provided a replacer function, we need to call it
     if (this->replacerFunction != nullptr)
     {
+        PROBE_STACK(this->scriptContext, Constants::MinStackDefault);
+        if (key == nullptr)
+        {
+            key = this->scriptContext->GetIntegerString(keyIndex);
+        }
         value = this->CallReplacerFunction(holder, key, value);
         RecheckValue(value, &valueObj, &isObject);
     }

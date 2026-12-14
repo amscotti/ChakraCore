@@ -1663,4 +1663,9 @@
     <files>proxy_typedarray_descriptors.js</files>
   </default>
 </test>
+<test>
+  <default>
+    <files>promise_fast_chain_spec.js</files>
+  </default>
+</test>
 </regress-exe>

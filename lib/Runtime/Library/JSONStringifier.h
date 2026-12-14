@@ -66,6 +66,13 @@ private:
 
     typedef SList<ObjectKeyElement, Recycler> ObjectKeyList;
 
+    struct StringLengthCacheEntry
+    {
+        const JavascriptString* str;
+        charcount_t length;
+    };
+    static const uint32 StringLengthCacheSize = 64;
+
     ScriptContext* scriptContext;
     RecyclableObject* replacerFunction;
     PropertyList* propertyList;
@@ -74,9 +81,10 @@ private:
     charcount_t gapLength;
     char16* gap;
     bool hasRawJSON;
+    StringLengthCacheEntry stringLengthCache[StringLengthCacheSize];
 
     Var TryConvertPrimitiveObject(_In_ RecyclableObject* value);
-    Var ToJSON(_In_ JavascriptString* key, _In_ RecyclableObject* valueObject);
+    Var ToJSON(_In_opt_ JavascriptString* key, uint32 keyIndex, _In_ RecyclableObject* valueObject);
     Var CallReplacerFunction(_In_opt_ RecyclableObject* holder, _In_ JavascriptString* key, _In_ Var value);
     _Ret_notnull_ Var ReadValue(_In_ JavascriptString* key, _In_opt_ const PropertyRecord* propertyRecord, _In_ RecyclableObject* holder);
     uint32 ReadArrayLength(_In_ RecyclableObject* value);
@@ -101,10 +109,12 @@ private:
         _In_ JSONObject* jsonObject,
         _In_ JSONObjectStack* objectStack);
 
-    void ReadArrayElement(
-        uint32 index,
-        _In_ RecyclableObject* arr,
+    void ReadPropertyCore(
+        _In_opt_ JavascriptString* key,
+        uint32 keyIndex,
+        _In_opt_ RecyclableObject* holder,
         _Out_ JSONProperty* prop,
+        _In_ Var value,
         _In_ JSONObjectStack* objectStack);
 
     void CalculateStringifiedLength(uint32 propertyCount, charcount_t stepbackLength);
@@ -112,6 +122,7 @@ private:
     JSONObject* ReadObject(_In_ RecyclableObject* obj, _In_ JSONObjectStack* objectStack);
     void SetNullProperty(_Out_ JSONProperty* prop);
     void SetNumericProperty(double value, _In_ Var valueVar, _Out_ JSONProperty* prop);
+    charcount_t CalculateStringElementLengthCached(_In_ JavascriptString* str);
     static charcount_t CalculateStringElementLength(_In_ JavascriptString* str);
     void ReadData(_In_ RecyclableObject* valueObj, _Out_ JSONProperty* prop);
     void ReadData(_In_ Var value, _Out_ JSONProperty* prop);

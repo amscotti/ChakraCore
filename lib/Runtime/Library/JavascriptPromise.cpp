@@ -116,6 +116,50 @@ namespace Js
         };
     }
 
+    namespace
+    {
+        static bool IsDefaultPromiseSpecies(JavascriptPromise* sourcePromise, JavascriptLibrary* library, ScriptContext* scriptContext)
+        {
+            if (sourcePromise->GetType() != library->GetPromiseType())
+            {
+                return false;
+            }
+
+            DynamicObject* promiseProto = library->GetPromisePrototype();
+            JavascriptFunction* defaultConstructor = library->GetPromiseConstructor();
+            if (!promiseProto->HasOwnProperty(PropertyIds::constructor))
+            {
+                return false;
+            }
+
+            Var getter = nullptr;
+            Var setter = nullptr;
+            if (promiseProto->GetAccessors(PropertyIds::constructor, &getter, &setter, scriptContext))
+            {
+                return false;
+            }
+
+            Var ctor = nullptr;
+            if (!promiseProto->GetProperty(promiseProto, PropertyIds::constructor, &ctor, nullptr, scriptContext) ||
+                ctor != defaultConstructor)
+            {
+                return false;
+            }
+
+            getter = nullptr;
+            setter = nullptr;
+            if (!defaultConstructor->GetAccessors(PropertyIds::_symbolSpecies, &getter, &setter, scriptContext) ||
+                getter == nullptr ||
+                !VarIs<JavascriptFunction>(getter) ||
+                VarTo<JavascriptFunction>(getter)->GetFunctionInfo() != &JavascriptPromise::EntryInfo::GetterSymbolSpecies)
+            {
+                return false;
+            }
+
+            return true;
+        }
+    }
+
     JavascriptPromise::JavascriptPromise(DynamicType * type)
         : DynamicObject(type),
         isHandled(false),
@@ -217,12 +261,10 @@ namespace Js
         Assert(resolve);
         Assert(reject);
 
-        Recycler* recycler = scriptContext->GetRecycler();
         JavascriptLibrary* library = scriptContext->GetLibrary();
 
         promise->SetStatus(PromiseStatusCode_Unresolved);
-
-        promise->reactions = RecyclerNew(recycler, JavascriptPromiseReactionList, recycler);
+        promise->reactions = nullptr;
 
         JavascriptPromiseResolveOrRejectFunctionAlreadyResolvedWrapper* alreadyResolvedRecord = RecyclerNewStructZ(scriptContext->GetRecycler(), JavascriptPromiseResolveOrRejectFunctionAlreadyResolvedWrapper);
         alreadyResolvedRecord->alreadyResolved = false;
@@ -253,7 +295,7 @@ namespace Js
         return TRUE;
     }
 
-    JavascriptPromiseReactionList* JavascriptPromise::GetReactions()
+    JavascriptPromiseReaction* JavascriptPromise::GetReactions()
     {
         return this->reactions;
     }
@@ -1431,12 +1473,16 @@ namespace Js
 
         Assert(resolution != nullptr);
 
-        // SList only supports "prepend" operation, so we need to reverse the list
-        // before triggering reactions
-        JavascriptPromiseReactionList* reactions = this->GetReactions();
-        if (reactions != nullptr)
+        // Reactions are prepended onto an intrusive singly-linked list; reverse in-place
+        // so they trigger in FIFO registration order without list-node allocations.
+        JavascriptPromiseReaction* reactions = this->reactions;
+        JavascriptPromiseReaction* reversed = nullptr;
+        while (reactions != nullptr)
         {
-            reactions->Reverse();
+            JavascriptPromiseReaction* next = reactions->GetNext();
+            reactions->SetNext(reversed);
+            reversed = reactions;
+            reactions = next;
         }
 
         bool wasUnresolved = (this->GetStatus() == PromiseStatusCode_Unresolved);
@@ -1452,7 +1498,7 @@ namespace Js
             promiseLibrary->CallNativeHostPromiseHook(JavascriptLibrary::PromiseHookResolve, this, nullptr);
         }
 
-        return TriggerPromiseReactions(reactions, isRejecting, resolution, scriptContext);
+        return TriggerPromiseReactions(reversed, isRejecting, resolution, scriptContext);
     }
 
     // Promise Capabilities Executor Function as described in ES 2015 Section 25.4.1.6.2
@@ -1506,6 +1552,7 @@ namespace Js
         JavascriptPromiseReaction* reaction = reactionTaskFunction->GetReaction();
         Var argument = reactionTaskFunction->GetArgument();
         JavascriptPromiseCapability* promiseCapability = reaction->GetCapabilities();
+        JavascriptPromise* targetPromise = reaction->GetTargetPromise();
         RecyclableObject* handler = reaction->GetHandler();
         Var handlerResult = nullptr;
         JavascriptExceptionObject* exception = nullptr;
@@ -1514,7 +1561,7 @@ namespace Js
             scriptContext,
             reaction->GetContinuationPreservedData());
 
-        Var capabilityPromise = promiseCapability->GetPromise();
+        Var capabilityPromise = (promiseCapability != nullptr) ? promiseCapability->GetPromise() : targetPromise;
         JavascriptLibrary* hookLibrary = library;
         if (capabilityPromise != nullptr && VarIs<JavascriptPromise>(capabilityPromise))
         {
@@ -1534,10 +1581,9 @@ namespace Js
                 // only necessary to determine if false if debugger is attached.  This way we'll
                 // correctly break on exceptions raised in promises that result in uhandled rejection
                 // notifications
-                Var promiseVar = promiseCapability->GetPromise();
-                if (VarIs<JavascriptPromise>(promiseVar))
+                if (capabilityPromise != nullptr && VarIs<JavascriptPromise>(capabilityPromise))
                 {
-                    JavascriptPromise* promise = VarTo<JavascriptPromise>(promiseVar);
+                    JavascriptPromise* promise = VarTo<JavascriptPromise>(capabilityPromise);
                     isPromiseRejectionHandled = !promise->WillRejectionBeUnhandled();
                 }
             }
@@ -1561,6 +1607,41 @@ namespace Js
             {
                 exception = err.GetAndClear();
             }
+        }
+
+        JavascriptPromise* directPromise = targetPromise;
+        if (directPromise == nullptr &&
+            promiseCapability != nullptr &&
+            promiseCapability->GetResolve() == nullptr &&
+            capabilityPromise != nullptr &&
+            VarIs<JavascriptPromise>(capabilityPromise))
+        {
+            directPromise = VarTo<JavascriptPromise>(capabilityPromise);
+        }
+
+        if (directPromise != nullptr)
+        {
+            ScriptContext* targetContext = directPromise->GetScriptContext();
+            if (exception != nullptr)
+            {
+                Var thrownObject = exception->GetThrownObject(scriptContext);
+                if (thrownObject == nullptr)
+                {
+                    thrownObject = undefinedVar;
+                }
+                if (targetContext != scriptContext)
+                {
+                    thrownObject = CrossSite::MarshalVar(targetContext, thrownObject);
+                }
+                return directPromise->ResolveHelper(thrownObject, true, targetContext);
+            }
+
+            Assert(handlerResult != nullptr);
+            if (targetContext != scriptContext)
+            {
+                handlerResult = CrossSite::MarshalVar(targetContext, handlerResult);
+            }
+            return directPromise->ResolveHelper(handlerResult, false, targetContext);
         }
 
         if (exception != nullptr)
@@ -1599,21 +1680,20 @@ namespace Js
             {
                 JavascriptPromise * curr = stack.Pop();
                 {
-                    JavascriptPromiseReactionList* reactions = curr->GetReactions();
-                    JavascriptPromiseReactionList::Iterator it = reactions->GetIterator();
-                    while (it.Next())
+                    JavascriptPromiseReaction* reaction = curr->GetReactions();
+                    while (reaction != nullptr)
                     {
-                        JavascriptPromiseReactionPair pair = it.Data();
-                        JavascriptPromiseReaction* reaction = pair.rejectReaction;
-                        Var promiseVar = reaction->GetCapabilities()->GetPromise();
+                        Var promiseVar = reaction->GetCapabilities() != nullptr
+                            ? reaction->GetCapabilities()->GetPromise()
+                            : reaction->GetTargetPromise();
 
-                        if (VarIs<JavascriptPromise>(promiseVar))
+                        if (promiseVar != nullptr && VarIs<JavascriptPromise>(promiseVar))
                         {
                             JavascriptPromise* p = VarTo<JavascriptPromise>(promiseVar);
                             if (!p->GetIsHandled())
                             {
-                                RecyclableObject* handler = reaction->GetHandler();
-                                if (VarIs<JavascriptFunction>(handler))
+                                RecyclableObject* handler = reaction->GetRejectHandler();
+                                if (handler != nullptr && VarIs<JavascriptFunction>(handler))
                                 {
                                     JavascriptFunction* func = VarTo<JavascriptFunction>(handler);
                                     FunctionInfo* functionInfo = func->GetFunctionInfo();
@@ -1642,6 +1722,7 @@ namespace Js
                                 visited.Add(p, 1);
                             }
                         }
+                        reaction = reaction->GetNext();
                     }
                 }
             }
@@ -1684,9 +1765,28 @@ namespace Js
 
     Var JavascriptPromise::CreateRejectedPromise(Var resolution, ScriptContext* scriptContext, Var promiseConstructor)
     {
+        JavascriptLibrary* library = scriptContext->GetLibrary();
+        JavascriptFunction* defaultConstructor = library->GetPromiseConstructor();
         if (promiseConstructor == nullptr)
         {
-            promiseConstructor = scriptContext->GetLibrary()->GetPromiseConstructor();
+            promiseConstructor = defaultConstructor;
+        }
+
+        if (promiseConstructor == defaultConstructor)
+        {
+            JavascriptPromise* promise = library->CreatePromise();
+            promise->SetStatus(PromiseStatusCode_Unresolved);
+            if (library->HasNativeHostPromiseHook())
+            {
+                Var parentPromise = library->ConsumePromiseHookParentForNewTarget(defaultConstructor);
+                if (parentPromise != nullptr && VarIs<RecyclableObject>(parentPromise))
+                {
+                    parentPromise = CrossSite::MarshalVar(scriptContext, parentPromise);
+                }
+                library->CallNativeHostPromiseHook(JavascriptLibrary::PromiseHookInit, promise, parentPromise);
+            }
+            promise->ResolveHelper(resolution, true, scriptContext);
+            return promise;
         }
 
         JavascriptPromiseCapability* promiseCapability = NewPromiseCapability(promiseConstructor, scriptContext);
@@ -1698,9 +1798,37 @@ namespace Js
 
     Var JavascriptPromise::CreateResolvedPromise(Var resolution, ScriptContext* scriptContext, Var promiseConstructor)
     {
+        JavascriptLibrary* library = scriptContext->GetLibrary();
+        JavascriptFunction* defaultConstructor = library->GetPromiseConstructor();
         if (promiseConstructor == nullptr)
         {
-            promiseConstructor = scriptContext->GetLibrary()->GetPromiseConstructor();
+            promiseConstructor = defaultConstructor;
+        }
+
+        if (promiseConstructor == defaultConstructor)
+        {
+            JavascriptPromise* promise = library->CreatePromise();
+            promise->SetStatus(PromiseStatusCode_Unresolved);
+            if (library->HasNativeHostPromiseHook())
+            {
+                Var parentPromise = library->ConsumePromiseHookParentForNewTarget(defaultConstructor);
+                if (parentPromise != nullptr && VarIs<RecyclableObject>(parentPromise))
+                {
+                    parentPromise = CrossSite::MarshalVar(scriptContext, parentPromise);
+                }
+                library->CallNativeHostPromiseHook(JavascriptLibrary::PromiseHookInit, promise, parentPromise);
+            }
+            if (!VarIs<RecyclableObject>(resolution))
+            {
+                Assert(resolution != nullptr);
+                promise->result = resolution;
+                promise->reactions = nullptr;
+                promise->SetStatus(PromiseStatusCode_HasResolution);
+                library->CallNativeHostPromiseHook(JavascriptLibrary::PromiseHookResolve, promise, nullptr);
+                return promise;
+            }
+            promise->ResolveHelper(resolution, false, scriptContext);
+            return promise;
         }
 
         JavascriptPromiseCapability* promiseCapability = NewPromiseCapability(promiseConstructor, scriptContext);
@@ -1719,7 +1847,20 @@ namespace Js
 
     Var JavascriptPromise::CreateThenPromise(JavascriptPromise* sourcePromise, RecyclableObject* fulfillmentHandler, RecyclableObject* rejectionHandler, ScriptContext* scriptContext)
     {
-        JavascriptFunction* defaultConstructor = scriptContext->GetLibrary()->GetPromiseConstructor();
+        JavascriptLibrary* library = scriptContext->GetLibrary();
+        if (IsDefaultPromiseSpecies(sourcePromise, library, scriptContext))
+        {
+            JavascriptPromise* resultPromise = library->CreatePromise();
+            resultPromise->SetStatus(PromiseStatusCode_Unresolved);
+            if (library->HasNativeHostPromiseHook())
+            {
+                library->CallNativeHostPromiseHook(JavascriptLibrary::PromiseHookInit, resultPromise, sourcePromise);
+            }
+            PerformPromiseThenCore(sourcePromise, nullptr, resultPromise, fulfillmentHandler, rejectionHandler, scriptContext);
+            return resultPromise;
+        }
+
+        JavascriptFunction* defaultConstructor = library->GetPromiseConstructor();
         RecyclableObject* constructor = JavascriptOperators::SpeciesConstructor(sourcePromise, defaultConstructor, scriptContext);
         AssertOrFailFast(JavascriptOperators::IsConstructor(constructor));
 
@@ -1743,6 +1884,17 @@ namespace Js
         RecyclableObject* rejectionHandler,
         ScriptContext* scriptContext)
     {
+        PerformPromiseThenCore(sourcePromise, capability, nullptr, fulfillmentHandler, rejectionHandler, scriptContext);
+    }
+
+    void JavascriptPromise::PerformPromiseThenCore(
+        JavascriptPromise* sourcePromise,
+        JavascriptPromiseCapability* capability,
+        JavascriptPromise* targetPromise,
+        RecyclableObject* fulfillmentHandler,
+        RecyclableObject* rejectionHandler,
+        ScriptContext* scriptContext)
+    {
         Var continuationPreservedData = scriptContext->GetContinuationPreservedEmbedderData();
 #ifdef ENABLE_SCRIPT_DEBUGGING
         const bool captureAsyncStack = scriptContext->GetThreadContext()->GetAsyncStackTraceDepth() > 0;
@@ -1752,24 +1904,21 @@ namespace Js
         {
         case PromiseStatusCode_Unresolved:
         {
-            auto* resolveReaction = JavascriptPromiseReaction::New(capability, fulfillmentHandler, scriptContext, continuationPreservedData);
-            auto* rejectReaction = JavascriptPromiseReaction::New(capability, rejectionHandler, scriptContext, continuationPreservedData);
+            auto* reaction = JavascriptPromiseReaction::New(capability, targetPromise, fulfillmentHandler, rejectionHandler, scriptContext, continuationPreservedData);
 #ifdef ENABLE_SCRIPT_DEBUGGING
             if (captureAsyncStack)
             {
-                DiagOnPromiseReactionRegistered(resolveReaction, rejectReaction, fulfillmentHandler, scriptContext);
+                DiagOnPromiseReactionRegistered(reaction, nullptr, fulfillmentHandler, scriptContext);
             }
 #endif
-            JavascriptPromiseReactionPair pair;
-            pair.resolveReaction = resolveReaction;
-            pair.rejectReaction = rejectReaction;
-            sourcePromise->reactions->Prepend(pair);
+            reaction->SetNext(sourcePromise->reactions);
+            sourcePromise->reactions = reaction;
             break;
         }
 
         case PromiseStatusCode_HasResolution:
         {
-            auto* resolveReaction = JavascriptPromiseReaction::New(capability, fulfillmentHandler, scriptContext, continuationPreservedData);
+            auto* resolveReaction = JavascriptPromiseReaction::New(capability, targetPromise, fulfillmentHandler, nullptr, scriptContext, continuationPreservedData);
 #ifdef ENABLE_SCRIPT_DEBUGGING
             if (captureAsyncStack)
             {
@@ -1785,7 +1934,7 @@ namespace Js
 
         case PromiseStatusCode_HasRejection:
         {
-            auto* rejectReaction = JavascriptPromiseReaction::New(capability, rejectionHandler, scriptContext, continuationPreservedData);
+            auto* rejectReaction = JavascriptPromiseReaction::New(capability, targetPromise, rejectionHandler, nullptr, scriptContext, continuationPreservedData);
 #ifdef ENABLE_SCRIPT_DEBUGGING
             if (captureAsyncStack)
             {
@@ -2044,12 +2193,9 @@ namespace Js
             extractor->MarkVisitVar(this->result);
         }
 
-        if(this->reactions != nullptr)
+        for(JavascriptPromiseReaction* reaction = this->reactions; reaction != nullptr; reaction = reaction->GetNext())
         {
-            this->reactions->Map([&](JavascriptPromiseReactionPair pair) {
-                pair.rejectReaction->MarkVisitPtrs(extractor);
-                pair.resolveReaction->MarkVisitPtrs(extractor);
-            });
+            reaction->MarkVisitPtrs(extractor);
         }
     }
 
@@ -2077,11 +2223,9 @@ namespace Js
 
         // get count of # of reactions
         spi->ResolveReactionCount = 0;
-        if (this->reactions != nullptr)
+        for (JavascriptPromiseReaction* reaction = this->reactions; reaction != nullptr; reaction = reaction->GetNext())
         {
-            this->reactions->Map([&spi](JavascriptPromiseReactionPair pair) {
-                spi->ResolveReactionCount++;
-            });
+            spi->ResolveReactionCount++;
         }
         spi->RejectReactionCount = spi->ResolveReactionCount;
 
@@ -2093,12 +2237,17 @@ namespace Js
             spi->ResolveReactions = alloc.SlabAllocateArray<TTD::NSSnapValues::SnapPromiseReactionInfo>(spi->ResolveReactionCount);
             spi->RejectReactions = alloc.SlabAllocateArray<TTD::NSSnapValues::SnapPromiseReactionInfo>(spi->RejectReactionCount);
 
-            JavascriptPromiseReactionList::Iterator it = this->reactions->GetIterator();
             uint32 i = 0;
-            while (it.Next())
+            for (JavascriptPromiseReaction* reaction = this->reactions; reaction != nullptr; reaction = reaction->GetNext())
             {
-                it.Data().resolveReaction->ExtractSnapPromiseReactionInto(spi->ResolveReactions + i, depOnList, alloc);
-                it.Data().rejectReaction->ExtractSnapPromiseReactionInto(spi->RejectReactions + i, depOnList, alloc);
+                reaction->ExtractSnapPromiseReactionInto(spi->ResolveReactions + i, depOnList, alloc);
+                spi->RejectReactions[i] = spi->ResolveReactions[i];
+                RecyclableObject* rejHandler = reaction->GetRejectHandler();
+                if (rejHandler != nullptr)
+                {
+                    spi->RejectReactions[i].HandlerObjId = TTD_CONVERT_VAR_TO_PTR_ID(rejHandler);
+                    depOnList.Add(spi->RejectReactions[i].HandlerObjId);
+                }
                 ++i;
             }
         }
@@ -2124,7 +2273,6 @@ namespace Js
 
     JavascriptPromise* JavascriptPromise::InitializePromise_TTD(ScriptContext* scriptContext, uint32 status, bool isHandled, Var result, SList<Js::JavascriptPromiseReaction*, HeapAllocator>& resolveReactions,SList<Js::JavascriptPromiseReaction*, HeapAllocator>& rejectReactions)
     {
-        Recycler* recycler = scriptContext->GetRecycler();
         JavascriptLibrary* library = scriptContext->GetLibrary();
 
         JavascriptPromise* promise = library->CreatePromise();
@@ -2135,24 +2283,38 @@ namespace Js
             promise->SetIsHandled();
         }
         promise->result = result;
+        promise->reactions = nullptr;
 
-        promise->reactions = RecyclerNew(recycler, JavascriptPromiseReactionList, recycler);
         SList<Js::JavascriptPromiseReaction*, HeapAllocator>::Iterator resolveIterator = resolveReactions.GetIterator();
         SList<Js::JavascriptPromiseReaction*, HeapAllocator>::Iterator rejectIterator = rejectReactions.GetIterator();
 
         bool hasResolve = resolveIterator.Next();
         bool hasReject = rejectIterator.Next();
+        JavascriptPromiseReaction* tail = nullptr;
         while (hasResolve && hasReject)
         {
-            JavascriptPromiseReactionPair pair;
-            pair.resolveReaction = resolveIterator.Data();
-            pair.rejectReaction = rejectIterator.Data();
-            promise->reactions->Prepend(pair);
+            JavascriptPromiseReaction* resolveReaction = resolveIterator.Data();
+            JavascriptPromiseReaction* rejectReaction = rejectIterator.Data();
+            JavascriptPromiseReaction* combined = JavascriptPromiseReaction::New(
+                resolveReaction->GetCapabilities(),
+                resolveReaction->GetTargetPromise(),
+                resolveReaction->GetHandler(),
+                rejectReaction->GetHandler(),
+                scriptContext,
+                resolveReaction->GetContinuationPreservedData());
+            if (tail == nullptr)
+            {
+                promise->reactions = combined;
+            }
+            else
+            {
+                tail->SetNext(combined);
+            }
+            tail = combined;
             hasResolve = resolveIterator.Next();
             hasReject = rejectIterator.Next();
         }
         AssertMsg(hasResolve == false && hasReject == false, "mismatched resolve/reject reaction counts");
-        promise->reactions->Reverse();
 
         return promise;
     }
@@ -2177,13 +2339,19 @@ namespace Js
 
     JavascriptPromiseCapability* JavascriptPromise::UnusedPromiseCapability(ScriptContext* scriptContext, JavascriptPromise* parentPromise)
     {
-        // OPTIMIZE: In async functions and async generators, await resolves the operand
-        // and then executes PerformPromiseThen, attaching handlers that resume the coroutine.
-        // The promise capability provided is unused. For these operations we should be able
-        // to eliminate the extra promise allocation.
         JavascriptLibrary* library = scriptContext->GetLibrary();
-        AutoPromiseHookParent autoParent(library, parentPromise, library->GetPromiseConstructor());
-        return NewPromiseCapability(library->GetPromiseConstructor(), scriptContext);
+        JavascriptPromise* promise = library->CreatePromise();
+        promise->SetStatus(PromiseStatusCode_Unresolved);
+        if (library->HasNativeHostPromiseHook())
+        {
+            Var parent = parentPromise;
+            if (parent != nullptr && VarIs<RecyclableObject>(parent))
+            {
+                parent = CrossSite::MarshalVar(scriptContext, parent);
+            }
+            library->CallNativeHostPromiseHook(JavascriptLibrary::PromiseHookInit, promise, parent);
+        }
+        return JavascriptPromiseCapability::New(promise, nullptr, nullptr, scriptContext);
     }
 
     // CreatePromiseCapabilityRecord as described in ES6.0 (draft 29) Section 25.4.1.6.1
@@ -2211,27 +2379,25 @@ namespace Js
     }
 
     // TriggerPromiseReactions as defined in ES 2015 Section 25.4.1.7
-    Var JavascriptPromise::TriggerPromiseReactions(JavascriptPromiseReactionList* reactions, bool isRejecting, Var resolution, ScriptContext* scriptContext)
+    Var JavascriptPromise::TriggerPromiseReactions(JavascriptPromiseReaction* reactions, bool isRejecting, Var resolution, ScriptContext* scriptContext)
     {
         JavascriptLibrary* library = scriptContext->GetLibrary();
 
-        if (reactions != nullptr)
+        while (reactions != nullptr)
         {
-            JavascriptPromiseReactionList::Iterator it = reactions->GetIterator();
-            while (it.Next())
+            JavascriptPromiseReaction* next = reactions->GetNext();
+            reactions->SetNext(nullptr);
+            if (isRejecting)
             {
-                JavascriptPromiseReaction* reaction;
-                if (isRejecting)
-                {
-                    reaction = it.Data().rejectReaction;
-                }
-                else
-                {
-                    reaction = it.Data().resolveReaction;
-                }
-
-                EnqueuePromiseReactionTask(reaction, resolution, scriptContext);
+                reactions->SwitchToRejectHandler();
             }
+            else
+            {
+                reactions->ClearRejectHandler();
+            }
+
+            EnqueuePromiseReactionTask(reactions, resolution, scriptContext);
+            reactions = next;
         }
 
         return library->GetUndefined();
@@ -2432,7 +2598,12 @@ namespace Js
 
     JavascriptPromiseReaction* JavascriptPromiseReaction::New(JavascriptPromiseCapability* capabilities, RecyclableObject* handler, ScriptContext* scriptContext, Var continuationPreservedData)
     {
-        return RecyclerNew(scriptContext->GetRecycler(), JavascriptPromiseReaction, capabilities, handler, continuationPreservedData);
+        return RecyclerNew(scriptContext->GetRecycler(), JavascriptPromiseReaction, capabilities, nullptr, handler, nullptr, continuationPreservedData);
+    }
+
+    JavascriptPromiseReaction* JavascriptPromiseReaction::New(JavascriptPromiseCapability* capabilities, JavascriptPromise* targetPromise, RecyclableObject* handler, RecyclableObject* rejectHandler, ScriptContext* scriptContext, Var continuationPreservedData)
+    {
+        return RecyclerNew(scriptContext->GetRecycler(), JavascriptPromiseReaction, capabilities, targetPromise, handler, rejectHandler, continuationPreservedData);
     }
 
     JavascriptPromiseCapability* JavascriptPromiseReaction::GetCapabilities()
@@ -2453,28 +2624,53 @@ namespace Js
 #if ENABLE_TTD
     void JavascriptPromiseReaction::MarkVisitPtrs(TTD::SnapshotExtractor* extractor)
     {
-        TTDAssert(this->handler != nullptr && this->capabilities != nullptr, "Seems odd, I was not expecting this!!!");
+        TTDAssert(this->handler != nullptr && (this->capabilities != nullptr || this->targetPromise != nullptr), "Seems odd, I was not expecting this!!!");
 
         extractor->MarkVisitVar(this->handler);
+        if (this->rejectHandler != nullptr)
+        {
+            extractor->MarkVisitVar(this->rejectHandler);
+        }
 
         if (this->continuationPreservedData != nullptr)
         {
             extractor->MarkVisitVar(this->continuationPreservedData);
         }
 
-        this->capabilities->MarkVisitPtrs(extractor);
+        if (this->capabilities != nullptr)
+        {
+            this->capabilities->MarkVisitPtrs(extractor);
+        }
+        if (this->targetPromise != nullptr)
+        {
+            extractor->MarkVisitVar(this->targetPromise);
+        }
     }
 
     void JavascriptPromiseReaction::ExtractSnapPromiseReactionInto(TTD::NSSnapValues::SnapPromiseReactionInfo* snapPromiseReaction, JsUtil::List<TTD_PTR_ID, HeapAllocator>& depOnList, TTD::SlabAllocator& alloc)
     {
-        TTDAssert(this->handler != nullptr && this->capabilities != nullptr, "Seems odd, I was not expecting this!!!");
+        TTDAssert(this->handler != nullptr && (this->capabilities != nullptr || this->targetPromise != nullptr), "Seems odd, I was not expecting this!!!");
 
         snapPromiseReaction->PromiseReactionId = TTD_CONVERT_PROMISE_INFO_TO_PTR_ID(this);
 
         snapPromiseReaction->HandlerObjId = TTD_CONVERT_VAR_TO_PTR_ID(this->handler);
         depOnList.Add(snapPromiseReaction->HandlerObjId);
 
-        this->capabilities->ExtractSnapPromiseCapabilityInto(&snapPromiseReaction->Capabilities, depOnList, alloc);
+        if (this->capabilities != nullptr)
+        {
+            this->capabilities->ExtractSnapPromiseCapabilityInto(&snapPromiseReaction->Capabilities, depOnList, alloc);
+        }
+        else
+        {
+            snapPromiseReaction->Capabilities.CapabilityId = TTD_CONVERT_PROMISE_INFO_TO_PTR_ID(this->targetPromise);
+            snapPromiseReaction->Capabilities.PromiseVar = this->targetPromise;
+            if (TTD::JsSupport::IsVarComplexKind(this->targetPromise))
+            {
+                depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(this->targetPromise));
+            }
+            snapPromiseReaction->Capabilities.ResolveVar = nullptr;
+            snapPromiseReaction->Capabilities.RejectVar = nullptr;
+        }
     }
 #endif
 

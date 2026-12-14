@@ -262,7 +262,7 @@ namespace Js
 
     template <> bool VarIsImpl<JavascriptPromiseAllSettledResolveOrRejectElementFunction>(RecyclableObject* obj);
 
-    class JavascriptPromiseCapability : FinalizableObject
+    class JavascriptPromiseCapability
     {
     private:
         JavascriptPromiseCapability(Var promise, Var resolve, Var reject)
@@ -279,21 +279,6 @@ namespace Js
 
         void SetResolve(Var resolve);
         void SetReject(Var reject);
-
-    public:
-        // Finalizable support
-        virtual void Finalize(bool isShutdown)
-        {
-        }
-
-        virtual void Dispose(bool isShutdown)
-        {
-        }
-
-        virtual void Mark(Recycler *recycler) override
-        {
-            AssertMsg(false, "Mark called on object that isnt TrackableObject");
-        }
 
     private:
         Field(Var) promise;
@@ -327,11 +312,42 @@ namespace Js
      *   to nullptr on settlement; once the reaction task finishes and the host releases
      *   the task handle, no engine root retains continuationPreservedData.
      */
-    class JavascriptPromiseReaction : FinalizableObject
+    /*
+     * Ownership record (doc/memory-management.md section 3) for
+     * JavascriptPromiseReaction::{targetPromise, capabilities, rejectHandler, next, continuationPreservedData}:
+     * - Resource / creation: Recycler-allocated JavascriptPromiseReaction
+     *   created in JavascriptPromise::PerformPromiseThen (covering Promise.then,
+     *   async/await, async generators/for-await, Array.fromAsync, AsyncDisposableStack,
+     *   and top-level await).
+     * - Domain / allocator: ScriptContext Recycler GC heap (non-leaf scanned,
+     *   write-barriered via Field(...)).
+     * - Owner / transfer / aliases: Pending reactions form an intrusive singly-linked
+     *   list rooted at JavascriptPromise::reactions via Field(JavascriptPromiseReaction*) next;
+     *   settled reactions are transferred one-by-one into JavascriptPromiseReactionTaskFunction
+     *   after clearing next to nullptr so completed tasks do not retain sibling reactions.
+     *   Stock %Promise% chains store targetPromise directly and leave capabilities == nullptr;
+     *   custom/subclass/unused-capability paths store capabilities and leave targetPromise == nullptr.
+     * - Invalidation / cleanup: ResolveHelper takes and clears promise->reactions to nullptr
+     *   on settlement, reverses the intrusive list, and enqueues reaction tasks (selecting
+     *   handler vs rejectHandler and clearing rejectHandler); once each reaction task completes
+     *   and the host releases the task handle, no engine root retains the reaction, targetPromise,
+     *   handlers, or continuationPreservedData.
+     */
+    class JavascriptPromiseReaction
     {
     private:
-        JavascriptPromiseReaction(JavascriptPromiseCapability* capabilities, RecyclableObject* handler, Var continuationPreservedData)
-            : capabilities(capabilities), handler(handler), continuationPreservedData(continuationPreservedData)
+        JavascriptPromiseReaction(
+            JavascriptPromiseCapability* capabilities,
+            JavascriptPromise* targetPromise,
+            RecyclableObject* handler,
+            RecyclableObject* rejectHandler,
+            Var continuationPreservedData)
+            : capabilities(capabilities)
+            , targetPromise(targetPromise)
+            , handler(handler)
+            , rejectHandler(rejectHandler)
+            , next(nullptr)
+            , continuationPreservedData(continuationPreservedData)
 #ifdef ENABLE_SCRIPT_DEBUGGING
             , asyncStackTrace(nullptr)
 #endif
@@ -339,33 +355,28 @@ namespace Js
 
     public:
         static JavascriptPromiseReaction* New(JavascriptPromiseCapability* capabilities, RecyclableObject* handler, ScriptContext* scriptContext, Var continuationPreservedData = nullptr);
+        static JavascriptPromiseReaction* New(JavascriptPromiseCapability* capabilities, JavascriptPromise* targetPromise, RecyclableObject* handler, RecyclableObject* rejectHandler, ScriptContext* scriptContext, Var continuationPreservedData = nullptr);
 
         JavascriptPromiseCapability* GetCapabilities();
+        JavascriptPromise* GetTargetPromise() const { return this->targetPromise; }
         RecyclableObject* GetHandler();
+        RecyclableObject* GetRejectHandler() const { return this->rejectHandler != nullptr ? this->rejectHandler : this->handler; }
+        JavascriptPromiseReaction* GetNext() const { return this->next; }
+        void SetNext(JavascriptPromiseReaction* nextReaction) { this->next = nextReaction; }
+        void SwitchToRejectHandler() { this->handler = this->rejectHandler; this->rejectHandler = nullptr; }
+        void ClearRejectHandler() { this->rejectHandler = nullptr; }
         Var GetContinuationPreservedData() const;
 #ifdef ENABLE_SCRIPT_DEBUGGING
         DiagAsyncStackTraceNode* GetAsyncStackTrace() const { return this->asyncStackTrace; }
         void SetAsyncStackTrace(DiagAsyncStackTraceNode* trace) { this->asyncStackTrace = trace; }
 #endif
 
-    public:
-        // Finalizable support
-        virtual void Finalize(bool isShutdown)
-        {
-        }
-
-        virtual void Dispose(bool isShutdown)
-        {
-        }
-
-        virtual void Mark(Recycler *recycler) override
-        {
-            AssertMsg(false, "Mark called on object that isnt TrackableObject");
-        }
-
     private:
         Field(JavascriptPromiseCapability*) capabilities;
+        Field(JavascriptPromise*) targetPromise;
         Field(RecyclableObject*) handler;
+        Field(RecyclableObject*) rejectHandler;
+        Field(JavascriptPromiseReaction*) next;
         Field(Var) continuationPreservedData;
 #ifdef ENABLE_SCRIPT_DEBUGGING
         Field(DiagAsyncStackTraceNode*) asyncStackTrace;
@@ -380,14 +391,6 @@ namespace Js
         void ExtractSnapPromiseReactionInto(TTD::NSSnapValues::SnapPromiseReactionInfo* snapPromiseReaction, JsUtil::List<TTD_PTR_ID, HeapAllocator>& depOnList, TTD::SlabAllocator& alloc);
 #endif
     };
-
-    struct JavascriptPromiseReactionPair
-    {
-        JavascriptPromiseReaction* resolveReaction;
-        JavascriptPromiseReaction* rejectReaction;
-    };
-
-    typedef SList<Js::JavascriptPromiseReactionPair, Recycler> JavascriptPromiseReactionList;
 
     struct JavascriptPromiseAllKeyedState;
     class JavascriptPromiseAllKeyedElementFunction;
@@ -480,16 +483,24 @@ namespace Js
             RecyclableObject* rejectionHandler,
             ScriptContext* scriptContext);
 
+        static void PerformPromiseThenCore(
+            JavascriptPromise* sourcePromise,
+            JavascriptPromiseCapability* capability,
+            JavascriptPromise* targetPromise,
+            RecyclableObject* fulfillmentHandler,
+            RecyclableObject* rejectionHandler,
+            ScriptContext* scriptContext);
+
         virtual BOOL GetDiagValueString(StringBuilder<ArenaAllocator>* stringBuilder, ScriptContext* requestContext) override;
         virtual BOOL GetDiagTypeString(StringBuilder<ArenaAllocator>* stringBuilder, ScriptContext* requestContext) override;
 
-        JavascriptPromiseReactionList* GetReactions();
+        JavascriptPromiseReaction* GetReactions();
 
 
         static JavascriptPromiseCapability* NewPromiseCapability(Var constructor, ScriptContext* scriptContext);
         static JavascriptPromiseCapability* UnusedPromiseCapability(ScriptContext* scriptContext, JavascriptPromise* parentPromise = nullptr);
         static JavascriptPromiseCapability* CreatePromiseCapabilityRecord(RecyclableObject* constructor, ScriptContext* scriptContext);
-        static Var TriggerPromiseReactions(JavascriptPromiseReactionList* reactions, bool isReject, Var resolution, ScriptContext* scriptContext);
+        static Var TriggerPromiseReactions(JavascriptPromiseReaction* reactions, bool isReject, Var resolution, ScriptContext* scriptContext);
         static void EnqueuePromiseReactionTask(JavascriptPromiseReaction* reaction, Var resolution, ScriptContext* scriptContext);
 
         static void InitializePromise(JavascriptPromise* promise, JavascriptPromiseResolveOrRejectFunction** resolve, JavascriptPromiseResolveOrRejectFunction** reject, ScriptContext* scriptContext, Var parentPromise = nullptr);
@@ -523,7 +534,7 @@ namespace Js
 
     protected:
         Field(Var) result;
-        Field(JavascriptPromiseReactionList*) reactions;
+        Field(JavascriptPromiseReaction*) reactions;
 
         // we could pack status & isHandled into a single byte, but the compiler is aligning this on address-size
         // boundaries, so we don't save anything.  Leaving these separate fields for clarity
