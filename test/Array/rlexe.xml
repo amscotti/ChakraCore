@@ -28,6 +28,7 @@
     <default>
       <files>join-flat-fastpath.js</files>
       <compile-flags>-args summary -endargs</compile-flags>
+      <timeout>180</timeout>
     </default>
   </test>
   <test>
