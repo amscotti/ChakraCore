@@ -538,4 +538,9 @@
       <compile-flags>-args summary -endargs</compile-flags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>stackwalk-deep-cache.js</files>
+    </default>
+  </test>
 </regress-exe>

@@ -29285,13 +29285,17 @@ Lowerer::LowerLdAsmJsEnv(IR::Instr * instr)
 {
     Assert(m_func->GetJITFunctionBody()->IsAsmJsMode());
 #if defined(ENABLE_WASM) && defined(_M_ARM64)
-    if (instr->GetSrc1() != nullptr)
+    if (instr->GetSrc2() != nullptr)
     {
+        Assert(m_func->GetJITFunctionBody()->IsWasmFunction());
+        Assert(instr->GetSrc2()->IsIntConstOpnd());
         IR::Instr * instrPrev = instr->m_prev;
-        if (instr->GetSrc2() == nullptr)
+        const int32 bufBytes = instr->GetSrc2()->AsIntConstOpnd()->AsInt32();
+        if (bufBytes == 0)
         {
             // Multi-value callee return buffer passed in internal slot 1 (x1 / [fp + 24]).
             instr->FreeSrc1();
+            instr->FreeSrc2();
             IR::SymOpnd * paramOpnd = IR::SymOpnd::New(m_lowererMD.GetImplicitParamSlotSym(1), TyMachPtr, m_func);
             instr->SetSrc1(paramOpnd);
             LowererMD::ChangeToAssign(instr);
@@ -29300,8 +29304,7 @@ Lowerer::LowerLdAsmJsEnv(IR::Instr * instr)
         else
         {
             // Caller stack-allocated multi-value return buffer; src2 holds byte size.
-            Assert(instr->GetSrc2()->IsIntConstOpnd());
-            const int32 maxBufBytes = ::Math::Align<int32>(instr->GetSrc2()->AsIntConstOpnd()->AsInt32(), 16);
+            const int32 maxBufBytes = ::Math::Align<int32>(bufBytes, 16);
             instr->FreeSrc1();
             instr->FreeSrc2();
             StackSym * bufSym = StackSym::New(TyMisc, m_func);

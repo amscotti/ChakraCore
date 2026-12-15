@@ -237,4 +237,51 @@ for (var z = 0; z < 300; z++) {
     assertEqual(remVar(z, 0), NaN, "repeated div by 0");
 }
 
+// --- 4. Inlined asm.js module-global access (LdAsmJsEnv) & unprofiled Rem_A ---
+(function testInlinedAsmJsEnvAndUnprofiledRem() {
+    var mod = (function (stdlib, foreign, heap) {
+        "use asm";
+        var g = 17;
+        function leaf(x) {
+            x = x | 0;
+            g = (g + 1) | 0;
+            return ((x % 7) + g) | 0;
+        }
+        function driver(n) {
+            n = n | 0;
+            var i = 0;
+            var acc = 0;
+            for (i = 0; (i | 0) < (n | 0); i = (i + 1) | 0) {
+                acc = (acc + (leaf(i) | 0)) | 0;
+            }
+            return acc | 0;
+        }
+        return { driver: driver };
+    })(this, {}, new ArrayBuffer(0x10000));
+
+    var sum = 0;
+    for (var k = 0; k < 200; k++) {
+        sum = (sum + mod.driver(200)) | 0;
+    }
+    assertEqual(sum !== 0, true, "asm.js inlined LdAsmJsEnv sum");
+
+    function coldRem(a, b) {
+        return a % b;
+    }
+    function hotCaller(n, takeBranch) {
+        var s = 0;
+        for (var i = 0; i < n; i++) {
+            s += i;
+            if (takeBranch) {
+                s += coldRem(i, (i & 3) + 1);
+            }
+        }
+        return s;
+    }
+    for (var w = 0; w < 500; w++) {
+        hotCaller(50, false);
+    }
+    assertEqual(hotCaller(20, true), 215, "inlined cold Rem_A");
+})();
+
 print("PASS");

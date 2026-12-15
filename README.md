@@ -27,25 +27,25 @@ and copy operations. It also corrects observable ECMAScript behavior:
   additional edge cases. Text snapshot replay accepts older Symbol and Proxy
   records [with limitations](doc/performance-updates.md#runtime-behavior-after-c13).
 
-### macOS ARM64 results (2026-12-14, Wave 1 on `modernize/baseline`)
+### macOS ARM64 results (2026-12-14, Waves 1-4 on `modernize/baseline`)
 
-Compared with `fcbfe1834` (and `modernize/baseline` at `989480b1a` for the earlier `performance-updates` wave) on the same machine:
+Compared with `fcbfe1834` (`modernize/baseline` pre-Wave 1) and Wave 3b (`8ea5aee09`, with Wave 1 building on `989480b1a`) on the same machine:
 
 | Check | Result |
 |---|---|
-| Regression suites (2026-12-14) | 2,169 `test`, 2,221 `debug-static` and 981 FullJIT (`jit -Dwasm=true` `--all-jit-suites`; 670 default pin) tests passed; `check-gcstress` and `check-nodeapi` (`162/162`) passed |
-| Release and sanitizer checks (2026-12-14) | `release-jit -Dwasm=true` `check` passed (`release-shared` passed on `2026-12-13`). ASan and UBSan each passed 35/35 `test` and 37/37 `jit -Dwasm=true` checks. |
-| Test262 (`-nonative` & JIT, 2026-12-14) | `-nonative` full corpus: 92,229 passed, 912 failed, 902 skipped (99.02% broad; 80,332/80,544 = 99.74% ES2025 edition, +2 `instanceof` gains & 0 non-`waitAsync` losses vs `fcbfe1834`). Full JIT: 92,221 passed, 920 failed (99.01% broad; 80,324/80,544 = 99.73% ES2025, 0 non-`waitAsync` diffs). `intl402`: 6,740/6,764 broad (99.65%), 2,548/2,552 ES2025 (99.84%). |
-| WebAssembly P1 (2026-12-14) | 407/407 interpreter and 280/407 JIT, matching the expected coverage |
-| Benchmarks (2026-12-14) | `check_perf_smoke` 8/8 PASS (single-binary & A/B vs `fcbfe1834`); `release-jit` A/B vs `fcbfe1834`: `ta.indexOf.str.arg` -100.0%, `err.instanceof.100k` -96.7%, `str.repeat.padStart` -93.2%, 137-op geomean `0.8552` (-14.5%), 0 checksum mismatches. |
+| Regression suites (2026-12-14) | 2,202 `test`, 2,254 `debug-static` and 1,007 FullJIT (`jit -Dwasm=true` `--all-jit-suites`; 694 default pin) tests passed; `check-gcstress` and `check-nodeapi` (`162/162`) passed |
+| Release and sanitizer checks (2026-12-14) | `release-shared` and `release-jit -Dwasm=true` `check` passed (`check_perf_smoke` 8/8). ASan and UBSan each passed 35/35 `test` and 37/37 `jit -Dwasm=true` checks (plus 3/3 native C++ suites linked against sanitized `libChakraCore.dylib`). |
+| Test262 (`-nonative` & JIT, 2026-12-14) | `-nonative` full corpus: 92,326 passed, 815 failed, 902 skipped (99.12% broad; 80,377/80,544 = 99.79% ES2025 edition, 0 non-`waitAsync` regressions vs Wave 3b). Full JIT: 92,332 passed, 809 failed (99.13% broad; 80,383/80,544 = 99.80% ES2025, 0 non-`waitAsync` diffs vs `-nonative`). `intl402`: 6,740/6,764 broad (99.65%), 2,548/2,552 ES2025 (99.84%). |
+| WebAssembly P1 (2026-12-14) | 407/407 interpreter and 280/407 JIT (including `jit-debug` with 0 assertions, resolving `IR.cpp:1472 IsValidBailOutKindAndBits`), plus Wave 4 `W7-JIT` IRBuilder multi-value return capture & ARM64 JIT tier-up |
+| Benchmarks (2026-12-14) | `check_perf_smoke` 8/8 PASS and `tools/bench/run.py --tier jit` 64/64 applicable suites PASS on `release-jit`. Wave 3b `release-jit` A/B vs `8a8314719` (190 ops): `0.7490` geomean (`-25.1%`, 0 checksum mismatches); Wave 3b cross-engine vs Node `v26.5.0`: SunSpider 150.0 ms (`0.783x` Node), Kraken 950.0 ms (`0.479x` Node), Octane 634,823 (`0.486x` Node), JetStream 3,431.7 (`0.419x` Node), Micro `1.800x` Node (`46/190 <= Node`, `89/190 <= 1.5x Node`). |
 
 Five-pair interleaved microbenchmarks vs `modernize/baseline` (`989480b1a`, 2026-12-13) measured a `-30.7%` geometric mean across `172` ops and `-39.4%` across `18` number-formatting ops (e.g. `-44.3%` integer `join`, `-94.0%` `Int32Array.slice`, `-82.7%` `toFixed(2)`). The post-review array spread fix reduced `[...a]` (`arr.spread.copy`, 15 isolated pairs) from `+4.2%` to `-0.1%` (`89.48` -> `89.38` ms, `0.999x`).
 
-These measurements reflect Wave 1 on `modernize/baseline` (superseding the
+These measurements reflect Waves 1-4 integration on `modernize/baseline` (superseding the
 [earlier ES2025 edition result](doc/q3-es2026-wave3.md) of 80,195/80,544 = 99.57%
 at `Q3`, and building on the [integrated working tree](doc/performance-updates.md#integrated-results)).
 **Native Linux x64 and Windows x64 verification are pending.** See the
-[verification matrix](doc/open-cards.md#368-integrated-results),
+[verification matrix](doc/open-cards.md#37-waves-1-4-final-integration--macos-arm64-certification-2026-12-14),
 [reproduction steps](doc/performance-updates.md#reproducing-the-checks),
 [Linux runbook](doc/linux-handoff.md) and [Windows runbook](doc/windows-handoff.md).
 
@@ -106,7 +106,7 @@ All active platform builds use the Zig `0.17.0` front end pinned in [mise.toml](
 
 | Platform | Target / Toolchain | Default Install | Verification & Handoff |
 |---|---|---|---|
-| **macOS ARM64** | `aarch64-macos.26.0`, Xcode 26.5 SDK, Homebrew `icu4c` | `zig-out/` (`out/<profile>/`) | [Performance branch results](#macos-arm64-results-2026-12-12); CI [.github/workflows/zig-macos.yml](.github/workflows/zig-macos.yml) |
+| **macOS ARM64** | `aarch64-macos.26.0`, Xcode 26.5 SDK, Homebrew `icu4c` | `zig-out/` (`out/<profile>/`) | [Waves 1-4 results](#macos-arm64-results-2026-12-14-waves-1-4-on-modernizebaseline); CI [.github/workflows/zig-macos.yml](.github/workflows/zig-macos.yml) |
 | **Linux x64** | `x86_64-linux-gnu` (Ubuntu 24.04: `glibc 2.39`, `ICU 74`, `clang` for sanitizers) | `zig-out/` (`out/<profile>/`) | Native verification pending; [Linux runbook](doc/linux-handoff.md) §0A; CI [.github/workflows/zig-linux.yml](.github/workflows/zig-linux.yml) |
 | **Windows x64** | `x86_64-windows-msvc`, VS 2022 Build Tools + Win10/11 SDK (`ml64.exe` only; no `midl.exe`/`mc.exe`), `vcpkg` `icu:x64-windows` | `zig-out\` (`out\<profile>\`) | `B6` bring-up + `VS_VERSION_INFO`/`debug-static` fixes landed, awaiting native certification; runbook [doc/windows-handoff.md](doc/windows-handoff.md); CI [.github/workflows/zig-windows.yml](.github/workflows/zig-windows.yml) |
 
@@ -114,8 +114,8 @@ All active platform builds use the Zig `0.17.0` front end pinned in [mise.toml](
 
 ```sh
 mise exec -- zig build                              # default (test) profile -> zig-out/
-mise exec -- zig build check                        # regression (2169/0) + bytecode + native + smoke + metadata + selftest
-mise exec -- zig build -Dprofile=debug-static check # static Debug archive + 8/8 native suites (2221/0)
+mise exec -- zig build check                        # regression (2202/0) + bytecode + native + smoke + metadata + selftest
+mise exec -- zig build -Dprofile=debug-static check # static Debug archive + 8/8 native suites (2254/0)
 mise exec -- zig build -Dprofile=release-shared check
 mise exec -- zig build -Dprofile=release-jit -Dwasm=true check
 mise exec -- zig build -Dprofile=release-shared check-package

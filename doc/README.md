@@ -1,6 +1,7 @@
 # ChakraCore Documentation
 
-For `modernize/baseline` Wave 1 (`2026-12-14`: `2169/0` `test`, `2221/0` `debug-static`, `670/0` `check-fulljit` / `981/0` `--all-jit-suites`, `99.74%` ES2025 `80,332/80,544` & `99.02%` broad `92,229/93,141` `-nonative`, JIT `99.73%` / `99.01%`) and `modernize/performance-updates` (2026-12-12), start with the
+For `modernize/baseline` Waves 1-4 (`2026-12-14`: `2202/0` `test`, `2254/0` `debug-static`, `694/0` `check-fulljit` / `1007/0` `--all-jit-suites`, `407/407` interp & `280/407` JIT WASM P1 with `0` `jit-debug` assertions, `99.80%` ES2025 `80,383/80,544` & `99.13%` broad `92,332/93,141` JIT / `99.79%` `80,377/80,544` & `99.12%` `92,326/93,141` `-nonative`, `intl402` `99.65%` `6,740/6,764` broad & `99.84%` `2,548/2,552` ES2025, `64/64` `release-jit` suites, Wave 3b cross-engine vs Node `v26.5.0`: SunSpider `150.0` ms `0.783x` / Kraken `950.0` ms `0.479x` / Octane `634,823` `0.486x` / JetStream `3,431.7` `0.419x`) and `modernize/performance-updates` (2026-12-12), start with the
+[Waves 1-4 certification](open-cards.md#37-waves-1-4-final-integration--macos-arm64-certification-2026-12-14),
 [integrated results](performance-updates.md#integrated-results),
 [verification matrix](open-cards.md#368-integrated-results) and
 [reproduction steps](performance-updates.md#reproducing-the-checks).

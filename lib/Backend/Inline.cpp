@@ -5313,13 +5313,16 @@ Inline::MapFormals(Func *inlinee,
                 break;
             }
         case Js::OpCode::LdAsmJsEnv:
-            if (instr->m_func == inlinee)
+            if (instr->GetSrc2() == nullptr)
             {
-                instr->SetSrc1(funcObjOpnd);
-            }
-            else
-            {
-                Assert(instr->GetSrc1() != nullptr);
+                if (instr->m_func == inlinee)
+                {
+                    instr->SetSrc1(funcObjOpnd);
+                }
+                else
+                {
+                    Assert(instr->GetSrc1() != nullptr);
+                }
             }
             break;
         case Js::OpCode::LdEnv:

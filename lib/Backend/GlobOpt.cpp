@@ -9898,7 +9898,7 @@ GlobOpt::TypeSpecializeBinary(IR::Instr **pInstr, Value **pSrc1Val, Value **pSrc
                     const bool allowDivIntTypeSpec =
                         this->DoDivIntTypeSpec() &&
                         (!this->func->HasProfileInfo() || !this->func->GetReadOnlyProfileInfo()->IsDivIntTypeSpecDisabled(this->func->IsLoopBody())) &&
-                        (instr->m_func == this->func || !instr->m_func->GetReadOnlyProfileInfo()->IsDivIntTypeSpecDisabled(false));
+                        (instr->m_func == this->func || !instr->m_func->HasProfileInfo() || !instr->m_func->GetReadOnlyProfileInfo()->IsDivIntTypeSpecDisabled(false));
 
                     if (min2 <= 0 && max2 >= 0)
                     {

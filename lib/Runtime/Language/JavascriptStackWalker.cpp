@@ -701,7 +701,6 @@ namespace Js
         this->isJavascriptFrame = false;
         this->isNativeLibraryFrame = false;
         this->isNativeFrame = false;
-        this->isNativeFrame = false;
 
         if (entryExitRecord->frameIdOfScriptExitFunction != NULL)
         {

@@ -403,7 +403,7 @@ let instance = null;
 const imports = {
   env: {
     gcHook(ext) {
-      if ((++gcCounter % 25) === 0) {
+      if ((++gcCounter % 25) === 0 && typeof CollectGarbage === "function") {
         CollectGarbage();
       }
       return ext;
@@ -420,7 +420,7 @@ const imports = {
                 step++;
                 if (step === 1) return { value: arg + 10, done: false };
                 if (step === 2) {
-                  CollectGarbage();
+                  if (typeof CollectGarbage === "function") CollectGarbage();
                   return { value: BigInt(arg) + 1000n, done: false };
                 }
                 if (step === 3) {
@@ -428,7 +428,7 @@ const imports = {
                   return { value: 2.5, done: false };
                 }
                 if (step === 4) {
-                  CollectGarbage();
+                  if (typeof CollectGarbage === "function") CollectGarbage();
                   return { value: 6.75, done: false };
                 }
                 if (step === 5) return { value: fn, done: false };
@@ -545,5 +545,5 @@ const [okI, okL] = exp.divZeroDirect(5);
 assertEq(okI, 20, "post-trap divZeroDirect.0");
 assertEq(okL, 77n, "post-trap divZeroDirect.1");
 
-CollectGarbage();
+if (typeof CollectGarbage === "function") CollectGarbage();
 print("PASS");

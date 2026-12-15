@@ -1019,16 +1019,23 @@ IRBuilderAsmJs::BuildConstantLoads()
     if (!IsLoopBody() && m_isWasmMultiValue)
     {
         // Multi-value callee receives caller's uint64* retBuf in internal slot 1 (x1 / [fp + 24]).
+        // Pass src2 = 0 so LowerLdAsmJsEnv distinguishes multi-value retBuf ops (src2 != nullptr)
+        // from normal and inlined AsmJs LdAsmJsEnv (src2 == nullptr).
         m_multiRetBufSym = StackSym::New(TyMachPtr, m_func);
         IR::RegOpnd * multiRetBufDst = IR::RegOpnd::New(m_multiRetBufSym, TyMachPtr, m_func);
         IR::RegOpnd * envSrc = BuildSrcOpnd(AsmJsRegSlots::ModuleMemReg, TyVar);
-        IR::Instr * ldMultiRetBuf = IR::Instr::New(Js::OpCode::LdAsmJsEnv, multiRetBufDst, envSrc, m_func);
+        IR::Instr * ldMultiRetBuf = IR::Instr::New(
+            Js::OpCode::LdAsmJsEnv,
+            multiRetBufDst,
+            envSrc,
+            IR::IntConstOpnd::New(0, TyInt32, m_func),
+            m_func);
         AddInstr(ldMultiRetBuf, Js::Constants::NoByteCodeOffset);
     }
     if (m_callsMultiValue)
     {
         // Caller stack-allocates a single 16B-strided multi-value return buffer sized
-        // to the largest call site (LowerLdAsmJsEnv handles src1 != nullptr && src2 != nullptr).
+        // to the largest call site (LowerLdAsmJsEnv handles src2 > 0).
         m_callerMultiRetBufSym = StackSym::New(TyMachPtr, m_func);
         IR::RegOpnd * callerRetBufDst = IR::RegOpnd::New(m_callerMultiRetBufSym, TyMachPtr, m_func);
         IR::RegOpnd * envSrc1 = BuildSrcOpnd(AsmJsRegSlots::ModuleMemReg, TyVar);
