@@ -72,13 +72,11 @@
         },
         "a20": {
           "#__proto__": "Object {...}",
-          "message": "string Hello World!",
-          "stack": "string <large string>"
+          "message": "string Hello World!"
         },
         "a21": {
           "#__proto__": "Object {...}",
-          "message": "string Hello World!",
-          "stack": "string <large string>"
+          "message": "string Hello World!"
         },
         "a22": {
           "#__proto__": "String \"\"",

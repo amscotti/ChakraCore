@@ -100,8 +100,7 @@
       "t": {
         "#__proto__": "Object {...}",
         "message": "string <large string>",
-        "number": "number -2146823279",
-        "stack": "string <large string>"
+        "number": "number -2146823279"
       },
       "a": "number 10",
       "s": {

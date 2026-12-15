@@ -58,8 +58,7 @@
     },
     "locals": {
       "e": {
-        "#__proto__": "Object {...}",
-        "stack": "string <large string>"
+        "#__proto__": "Object {...}"
       },
       "z": "number 2"
     },

@@ -80,8 +80,7 @@
       "ex1": {
         "#__proto__": "Object {...}",
         "message": "string <large string>",
-        "number": "number -2146823279",
-        "stack": "string <large string>"
+        "number": "number -2146823279"
       }
     },
     "scopes0": {
@@ -167,8 +166,7 @@
       "ex2": {
         "#__proto__": "Object {...}",
         "message": "string <large string>",
-        "number": "number -2146823279",
-        "stack": "string <large string>"
+        "number": "number -2146823279"
       },
       "Symbol.toStringTag": "string global",
       "obj": "undefined undefined",

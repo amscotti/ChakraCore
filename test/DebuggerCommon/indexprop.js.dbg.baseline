@@ -104,7 +104,6 @@
         "[4]": {
           "#__proto__": "Object {...}",
           "message": "string ErrorObj",
-          "stack": "string <large string>",
           "[105]": "string 105"
         },
         "[5]": {

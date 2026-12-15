@@ -159,8 +159,7 @@
       "e": {
         "#__proto__": "Object {...}",
         "message": "string <large string>",
-        "number": "number -2146823279",
-        "stack": "string <large string>"
+        "number": "number -2146823279"
       },
       "j1": {
         "#__proto__": "function <large string>",
@@ -274,8 +273,7 @@
       "ex": {
         "#__proto__": "Object {...}",
         "message": "string <large string>",
-        "number": "number -2146823279",
-        "stack": "string <large string>"
+        "number": "number -2146823279"
       }
     },
     "scopes0": {
@@ -334,8 +332,7 @@
       "ex": {
         "#__proto__": "Object {...}",
         "message": "string <large string>",
-        "number": "number -2146823279",
-        "stack": "string <large string>"
+        "number": "number -2146823279"
       },
       "in1": "number 10"
     },
@@ -395,8 +392,7 @@
       "ex": {
         "#__proto__": "Object {...}",
         "message": "string <large string>",
-        "number": "number -2146823279",
-        "stack": "string <large string>"
+        "number": "number -2146823279"
       },
       "in1": "number 10"
     },
@@ -456,8 +452,7 @@
       "ex": {
         "#__proto__": "Object {...}",
         "message": "string <large string>",
-        "number": "number -2146823279",
-        "stack": "string <large string>"
+        "number": "number -2146823279"
       }
     },
     "globals": {
@@ -513,8 +508,7 @@
       "ex": {
         "#__proto__": "Object {...}",
         "message": "string <large string>",
-        "number": "number -2146823279",
-        "stack": "string <large string>"
+        "number": "number -2146823279"
       }
     },
     "globals": {
@@ -570,8 +564,7 @@
       "ex": {
         "#__proto__": "Object {...}",
         "message": "string <large string>",
-        "number": "number -2146823279",
-        "stack": "string <large string>"
+        "number": "number -2146823279"
       }
     },
     "globals": {
@@ -627,8 +620,7 @@
       "ex": {
         "#__proto__": "Object {...}",
         "message": "string <large string>",
-        "number": "number -2146823279",
-        "stack": "string <large string>"
+        "number": "number -2146823279"
       },
       "m1": "number 10"
     },
@@ -679,8 +671,7 @@
       "ex": {
         "#__proto__": "Object {...}",
         "message": "string <large string>",
-        "number": "number -2146823279",
-        "stack": "string <large string>"
+        "number": "number -2146823279"
       },
       "Symbol.toStringTag": "string global",
       "top": {
@@ -781,8 +772,7 @@
       "ex": {
         "#__proto__": "Object {...}",
         "message": "string <large string>",
-        "number": "number -2146823279",
-        "stack": "string <large string>"
+        "number": "number -2146823279"
       }
     }
   },
@@ -791,8 +781,7 @@
       "ex": {
         "#__proto__": "Object {...}",
         "message": "string <large string>",
-        "number": "number -2146823279",
-        "stack": "string <large string>"
+        "number": "number -2146823279"
       }
     }
   },
