@@ -20,7 +20,47 @@ namespace Js
 #endif
     class DelayedFreeArrayBuffer;
     class JavascriptFinalizationRegistry;
+    class AtomicsAsyncWaiter;
 }
+
+// Allocation domain: native C++ heap (HeapNew, untraced by Recycler).
+// Ownership: intrusive refCount shared by ThreadContext (1 ref until disposal/teardown),
+//            each cross-agent AtomicsAsyncWaiterRegistration registered under direct-wakeup
+//            mode (1 ref per token, released on token deletion), and transient in-flight
+//            foreign-thread notify batches (AddRef under WaiterList::csForAccess, released
+//            after releasing cs).
+// Lock order: NEVER hold WaiterList::csForAccess while acquiring CrossAgentWakeupHandle::cs.
+struct CrossAgentWakeupHandle
+{
+    typedef void (CALLBACK *WakeupCallback)(void* callbackState);
+
+    CriticalSection cs;
+    WakeupCallback callback;
+    void* callbackState;
+    bool disposed;
+    std::atomic<long> refCount;
+
+    CrossAgentWakeupHandle()
+        : callback(nullptr), callbackState(nullptr), disposed(false), refCount(1)
+    {
+    }
+
+    void AddRef()
+    {
+        long prev = refCount.fetch_add(1, std::memory_order_relaxed);
+        AssertOrFailFast(prev > 0);
+    }
+
+    void Release()
+    {
+        long prev = refCount.fetch_sub(1, std::memory_order_acq_rel);
+        AssertOrFailFast(prev > 0);
+        if (prev == 1)
+        {
+            HeapDelete(this);
+        }
+    }
+};
 
 typedef BVSparse<ArenaAllocator> ActiveFunctionSet;
 
@@ -267,6 +307,7 @@ public:
 #define DEFINE_FLAG(threadFlag, globalFlag) \
     public: \
         inline bool threadFlag() const { return m_##globalFlag##; } \
+        inline void Set##threadFlag(bool value) { m_##globalFlag## = value; } \
     \
     private: \
         bool m_##globalFlag##;
@@ -673,6 +714,12 @@ private:
     // (LIFO for re-entrant wasm->JS->wasm); zero disables the check.
     uintptr_t wasmStackReserveFloor;
     StackProber * stackProber;
+    size_t stackTopForCurrentProber;
+    size_t maxStackSize;
+    size_t effectiveScriptStackLimit;
+    uint32 errorStackTraceLimit;
+    bool hasCustomErrorStackTraceLimit;
+    uint64 regexBacktrackLimit;
     bool isThreadBound;
     bool hasThrownPendingException;
     bool * hasBailedOutBitPtr;
@@ -776,6 +823,12 @@ private:
     // only leaf weak handles; a registry remains collectible while registered.
     typedef JsUtil::List<RecyclerWeakReference<Js::JavascriptFinalizationRegistry>*, Recycler> FinalizationRegistryList;
     RecyclerRootPtr<FinalizationRegistryList> finalizationRegistries;
+
+    // Cross-agent Atomics.waitAsync direct-wakeup state (J-P1-5).
+    typedef JsUtil::List<Js::AtomicsAsyncWaiter*, Recycler> CrossAgentWaiterList;
+    RecyclerRootPtr<CrossAgentWaiterList> crossAgentWaiters;
+    CrossAgentWakeupHandle* crossAgentWakeupHandle;
+    std::atomic<bool> hasCrossAgentWakeupCallback;
 
     uint temporaryArenaAllocatorCount;
     uint temporaryGuestArenaAllocatorCount;
@@ -911,7 +964,7 @@ private:
     // entering and leaving a loop.
     uint8 loopDepth;
 
-    const ThreadConfiguration configuration;
+    ThreadConfiguration configuration;
 
 public:
     static ThreadContext * globalListFirst;
@@ -1186,6 +1239,20 @@ public:
     static void Add(ThreadContext *threadContext);
 
     ThreadConfiguration const * GetConfig() const { return &configuration; }
+    void SetIsErrorStackTraceEnabled(bool enabled) { configuration.SetIsErrorStackTraceEnabled(enabled); }
+    uint32 GetErrorStackTraceLimit() const { return errorStackTraceLimit; }
+    bool HasCustomErrorStackTraceLimit() const { return hasCustomErrorStackTraceLimit; }
+    void SetErrorStackTraceLimit(uint32 limit)
+    {
+        errorStackTraceLimit = limit;
+        hasCustomErrorStackTraceLimit = true;
+    }
+    uint64 GetRegexBacktrackLimit() const { return regexBacktrackLimit; }
+    void SetRegexBacktrackLimit(uint64 limit) { regexBacktrackLimit = limit; }
+    size_t GetMaxStackSize() const { return maxStackSize; }
+    void SetMaxStackSize(size_t maxStackSize);
+    static size_t QueryCurrentThreadStackTop();
+    size_t ComputeEffectiveScriptStackLimit(StackProber const * prober, size_t stackTop) const;
 
 public:
 #ifdef NTBUILD
@@ -1206,6 +1273,16 @@ public:
     // boundary schedules cleanup jobs for registries with cleared targets.
     void RegisterFinalizationRegistry(Js::JavascriptFinalizationRegistry* registry);
     void ScheduleFinalizationRegistryCleanupJobs();
+
+    // Cross-agent Atomics.waitAsync direct-wakeup API (J-P1-5).
+    bool HasCrossAgentWakeupCallback() const { return hasCrossAgentWakeupCallback.load(std::memory_order_acquire); }
+    CrossAgentWakeupHandle* RetainCrossAgentWakeupHandle();
+    void SetCrossAgentWakeupCallback(CrossAgentWakeupHandle::WakeupCallback callback, void* callbackState);
+    void RegisterCrossAgentWaiter(Js::AtomicsAsyncWaiter* waiter);
+    void UnregisterCrossAgentWaiter(Js::AtomicsAsyncWaiter* waiter);
+    void ProcessCrossAgentWakeups();
+    void ClearCrossAgentWaiters();
+    void ShutdownCrossAgentWakeup();
 
     Recycler* EnsureRecycler();
 

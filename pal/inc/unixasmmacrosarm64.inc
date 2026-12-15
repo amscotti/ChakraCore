@@ -21,13 +21,21 @@
         LEAF_END \Name, \Section
 .endm
 
+.macro ASM_GLOBAL Name
+#if defined(__APPLE__)
+        .private_extern \Name
+#else
+        .global \Name
+#endif
+.endm
+
 .macro PATCH_LABEL Name
-        .global C_FUNC(\Name)
+        ASM_GLOBAL C_FUNC(\Name)
 C_FUNC(\Name):
 .endm
 
 .macro LEAF_ENTRY Name, Section
-        .global C_FUNC(\Name)
+        ASM_GLOBAL C_FUNC(\Name)
 #if defined(__APPLE__)
         .text
         .p2align        2
@@ -47,7 +55,7 @@ C_FUNC(\Name):
 
 .macro LEAF_END_MARKED Name, Section
 C_FUNC(\Name\()_End):
-        .global C_FUNC(\Name\()_End)
+        ASM_GLOBAL C_FUNC(\Name\()_End)
         LEAF_END \Name, \Section
         // make sure this symbol gets its own address
         nop

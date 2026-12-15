@@ -488,6 +488,36 @@ JsParseModuleSource(
     _Outptr_result_maybenull_ JsValueRef* exceptionValueRef);
 
 /// <summary>
+///     Parses the source code of a module with host line and column offsets.
+/// </summary>
+/// <remarks>
+///     Behaves identically to <c>JsParseModuleSource</c>, shifting reported line numbers
+///     by <c>lineOffset</c> and first-line column numbers by <c>columnOffset</c> on both
+///     compile-error metadata and runtime Error stack traces.
+/// </remarks>
+/// <param name="requestModule">The ModuleRecord being parsed.</param>
+/// <param name="sourceContext">A cookie identifying the script that can be used by debuggable script contexts.</param>
+/// <param name="script">The source script to be parsed, but not executed in this code.</param>
+/// <param name="scriptLength">The length of sourceText in bytes. As the input might contain a embedded null.</param>
+/// <param name="sourceFlag">The type of the source code passed in. It could be utf16 or utf8 at this time.</param>
+/// <param name="lineOffset">0-based line offset in the host document.</param>
+/// <param name="columnOffset">0-based column offset on the first line in the host document.</param>
+/// <param name="exceptionValueRef">The error object if there is parse error.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsParseModuleSourceWithOffsets(
+    _In_ JsModuleRecord requestModule,
+    _In_ JsSourceContext sourceContext,
+    _In_ BYTE* script,
+    _In_ unsigned int scriptLength,
+    _In_ JsParseModuleSourceFlags sourceFlag,
+    _In_ unsigned int lineOffset,
+    _In_ unsigned int columnOffset,
+    _Outptr_result_maybenull_ JsValueRef* exceptionValueRef);
+
+/// <summary>
 ///     Execute module code.
 /// </summary>
 /// <remarks>
@@ -770,6 +800,66 @@ CHAKRA_API
         _In_ JsSourceContext sourceContext,
         _In_ JsValueRef sourceUrl,
         _In_ JsParseScriptAttributes parseAttributes,
+        _Out_ JsValueRef *result);
+
+/// <summary>
+///     Parses a script with host line and column offsets and returns a function representing the script.
+/// </summary>
+/// <remarks>
+///     Behaves identically to <c>JsParse</c>, shifting reported line numbers by <c>lineOffset</c>
+///     and first-line column numbers by <c>columnOffset</c> on both compile-error metadata
+///     and runtime Error stack traces. Requires an active script context.
+/// </remarks>
+/// <param name="script">The script to parse.</param>
+/// <param name="sourceContext">
+///     A cookie identifying the script that can be used by debuggable script contexts.
+/// </param>
+/// <param name="sourceUrl">The location the script came from.</param>
+/// <param name="parseAttributes">Attribute mask for parsing the script</param>
+/// <param name="lineOffset">0-based line offset in the host document.</param>
+/// <param name="columnOffset">0-based column offset on the first line in the host document.</param>
+/// <param name="result">The result of the compiled script.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+    JsParseWithOffsets(
+        _In_ JsValueRef script,
+        _In_ JsSourceContext sourceContext,
+        _In_ JsValueRef sourceUrl,
+        _In_ JsParseScriptAttributes parseAttributes,
+        _In_ unsigned int lineOffset,
+        _In_ unsigned int columnOffset,
+        _Out_ JsValueRef *result);
+
+/// <summary>
+///     Executes a script with host line and column offsets.
+/// </summary>
+/// <remarks>
+///     Behaves identically to <c>JsRun</c>, shifting reported line numbers by <c>lineOffset</c>
+///     and first-line column numbers by <c>columnOffset</c> on both compile-error metadata
+///     and runtime Error stack traces. Requires an active script context.
+/// </remarks>
+/// <param name="script">The script to run.</param>
+/// <param name="sourceContext">
+///     A cookie identifying the script that can be used by debuggable script contexts.
+/// </param>
+/// <param name="sourceUrl">The location the script came from.</param>
+/// <param name="parseAttributes">Attribute mask for parsing the script</param>
+/// <param name="lineOffset">0-based line offset in the host document.</param>
+/// <param name="columnOffset">0-based column offset on the first line in the host document.</param>
+/// <param name="result">The result of the script, if any. This parameter can be null.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+    JsRunWithOffsets(
+        _In_ JsValueRef script,
+        _In_ JsSourceContext sourceContext,
+        _In_ JsValueRef sourceUrl,
+        _In_ JsParseScriptAttributes parseAttributes,
+        _In_ unsigned int lineOffset,
+        _In_ unsigned int columnOffset,
         _Out_ JsValueRef *result);
 
 /// <summary>
@@ -2455,6 +2545,112 @@ JsObjectSeal(
 /// </returns>
 CHAKRA_API
 JsResetTimeZoneCache(void);
+
+/// <summary>
+///     Runtime configuration options configurable via <c>JsSetRuntimeOption</c> and <c>JsGetRuntimeOption</c>.
+/// </summary>
+typedef enum _JsRuntimeOption
+{
+    /// <summary>
+    ///     Enable (1) or disable (0) Error stack trace capture.
+    /// </summary>
+    JsRuntimeOptionErrorStackTraceEnabled = 0,
+    /// <summary>
+    ///     Maximum number of stack frames captured on Error instances (0..UINT32_MAX).
+    /// </summary>
+    JsRuntimeOptionErrorStackTraceLimit = 1,
+    /// <summary>
+    ///     Maximum RegExp backtracking step budget (0 = engine default).
+    /// </summary>
+    JsRuntimeOptionRegexBacktrackLimit = 2,
+    /// <summary>
+    ///     Runtime memory limit in bytes (forwards to <c>JsSetRuntimeMemoryLimit</c>/<c>JsGetRuntimeMemoryLimit</c>).
+    /// </summary>
+    JsRuntimeOptionMemoryLimit = 3,
+    /// <summary>
+    ///     Maximum script stack size in bytes (0 = engine/OS thread default; otherwise >= 64 KiB and <= 1 GiB).
+    /// </summary>
+    JsRuntimeOptionMaxStackSize = 4,
+} JsRuntimeOption;
+
+/// <summary>
+///     Sets a runtime configuration option.
+/// </summary>
+/// <param name="runtime">The runtime handle to configure.</param>
+/// <param name="option">The option identifier from <c>JsRuntimeOption</c>.</param>
+/// <param name="value">The new option value.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsSetRuntimeOption(
+    _In_ JsRuntimeHandle runtime,
+    _In_ JsRuntimeOption option,
+    _In_ uint64_t value);
+
+/// <summary>
+///     Retrieves the current value of a runtime configuration option.
+/// </summary>
+/// <param name="runtime">The runtime handle to query.</param>
+/// <param name="option">The option identifier from <c>JsRuntimeOption</c>.</param>
+/// <param name="value">Receives the current option value.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsGetRuntimeOption(
+    _In_ JsRuntimeHandle runtime,
+    _In_ JsRuntimeOption option,
+    _Out_ uint64_t* value);
+
+/// <summary>
+///     Host callback invoked on a foreign notifying thread when a cross-agent
+///     <c>Atomics.waitAsync</c> waiter belonging to the registered runtime is woken.
+/// </summary>
+/// <remarks>
+///     Invoked from the notifying agent's thread without holding any waiter-list lock.
+///     The callback must not call into JS or JsRT directly on the foreign thread; it should
+///     post a thread-safe wakeup notification to the registrant runtime's event loop, which
+///     then calls <c>JsProcessCrossAgentWakeups</c> on the registrant's thread.
+/// </remarks>
+/// <param name="callbackState">Host-supplied state pointer passed to <c>JsSetCrossAgentWakeupCallback</c>.</param>
+typedef void (CHAKRA_CALLBACK *JsCrossAgentWakeupCallback)(
+    _In_opt_ void* callbackState);
+
+/// <summary>
+///     Registers or clears a direct cross-agent <c>Atomics.waitAsync</c> wakeup hook on a runtime.
+/// </summary>
+/// <remarks>
+///     When a non-null callback is registered, cross-runtime <c>Atomics.waitAsync</c> waiters
+///     on this runtime do not start the 2 ms host-timer polling loop (one-shot finite timeout
+///     tasks are still scheduled if a timer continuation callback is present). Clearing the
+///     callback with <c>(nullptr, nullptr)</c> synchronizes with any in-flight foreign callback
+///     so <c>callbackState</c> can be freed safely upon return.
+/// </remarks>
+/// <param name="runtime">The runtime handle whose wakeup hook is configured.</param>
+/// <param name="wakeupCallback">Wakeup callback, or <c>nullptr</c> to clear.</param>
+/// <param name="callbackState">Optional host context passed to <c>wakeupCallback</c>.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsSetCrossAgentWakeupCallback(
+    _In_ JsRuntimeHandle runtime,
+    _In_opt_ JsCrossAgentWakeupCallback wakeupCallback,
+    _In_opt_ void* callbackState);
+
+/// <summary>
+///     Drains woken cross-agent <c>Atomics.waitAsync</c> waiters on the active script context's
+///     runtime in FIFO notify-pass order.
+/// </summary>
+/// <remarks>
+///     Requires an active script context on the registrant's thread.
+/// </remarks>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsProcessCrossAgentWakeups(void);
 
 #ifdef _WIN32
 #include "ChakraCoreWindows.h"

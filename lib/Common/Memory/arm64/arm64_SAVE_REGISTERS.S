@@ -15,7 +15,7 @@
 //       arm64_SAVE_REGISTERS(registers);
 //
 .p2align 2
-.globl C_FUNC(arm64_SAVE_REGISTERS)
+ASM_GLOBAL C_FUNC(arm64_SAVE_REGISTERS)
 C_FUNC(arm64_SAVE_REGISTERS):
     ; Can't use sp with stp so mov to a volatile register
     ; and then store onto passed in array

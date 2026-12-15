@@ -95,6 +95,12 @@ ThreadContext::ThreadContext(AllocationPolicyManager * allocationPolicyManager, 
     stackLimitForCurrentThread(0),
     wasmStackReserveFloor(0),
     stackProber(nullptr),
+    stackTopForCurrentProber(0),
+    maxStackSize(0),
+    effectiveScriptStackLimit(0),
+    errorStackTraceLimit(10),
+    hasCustomErrorStackTraceLimit(false),
+    regexBacktrackLimit(0),
     isThreadBound(false),
     hasThrownPendingException(false),
     hasBailedOutBitPtr(nullptr),
@@ -115,6 +121,8 @@ ThreadContext::ThreadContext(AllocationPolicyManager * allocationPolicyManager, 
     recycler(nullptr),
     hasCollectionCallBack(false),
     callDispose(true),
+    crossAgentWakeupHandle(nullptr),
+    hasCrossAgentWakeupCallback(false),
 #if ENABLE_NATIVE_CODEGEN
     jobProcessor(nullptr),
 #endif
@@ -303,12 +311,77 @@ void ThreadContext::InitAvailableCommit()
     }
 }
 
+size_t ThreadContext::QueryCurrentThreadStackTop()
+{
+#if defined(_M_IX86) && defined(_MSC_VER)
+    return static_cast<size_t>(__readfsdword(0x4));
+#elif defined(_M_AMD64) && defined(_MSC_VER)
+    return static_cast<size_t>(__readgsqword(0x8));
+#elif defined(_M_ARM)
+    ULONG lowLimit = 0, highLimit = 0;
+    ::GetCurrentThreadStackLimits(&lowLimit, &highLimit);
+    return static_cast<size_t>(highLimit);
+#elif defined(_M_ARM64)
+    ULONG64 lowLimit = 0, highLimit = 0;
+    ::GetCurrentThreadStackLimits(&lowLimit, &highLimit);
+    return static_cast<size_t>(highLimit);
+#elif !defined(_MSC_VER)
+    ULONG_PTR lowLimit = 0, highLimit = 0;
+    ::GetCurrentThreadStackLimits(&lowLimit, &highLimit);
+    return static_cast<size_t>(highLimit);
+#else
+    return 0;
+#endif
+}
+
+size_t ThreadContext::ComputeEffectiveScriptStackLimit(StackProber const * prober, size_t stackTop) const
+{
+    if (prober == nullptr)
+    {
+        return 0;
+    }
+    size_t proberLimit = prober->GetScriptStackLimit();
+    if (this->maxStackSize == 0 || stackTop <= this->maxStackSize)
+    {
+        return proberLimit;
+    }
+    size_t requestedLimit = stackTop - this->maxStackSize;
+    return (requestedLimit > proberLimit) ? requestedLimit : proberLimit;
+}
+
+void ThreadContext::SetMaxStackSize(size_t maxStackSize)
+{
+    this->maxStackSize = maxStackSize;
+    if (this->stackProber != nullptr)
+    {
+        size_t effectiveLimit = ComputeEffectiveScriptStackLimit(this->stackProber, this->stackTopForCurrentProber);
+        this->effectiveScriptStackLimit = effectiveLimit;
+
+        size_t expected = this->stackLimitForCurrentThread.load(std::memory_order_acquire);
+        while (expected != Js::Constants::StackLimitForScriptInterrupt)
+        {
+            if (this->stackLimitForCurrentThread.compare_exchange_weak(
+                    expected,
+                    effectiveLimit,
+                    std::memory_order_acq_rel,
+                    std::memory_order_acquire))
+            {
+                break;
+            }
+        }
+    }
+}
+
 void ThreadContext::SetStackProber(StackProber * stackProber)
 {
     this->stackProber = stackProber;
 
     if (stackProber != NULL)
     {
+        this->stackTopForCurrentProber = QueryCurrentThreadStackTop();
+        size_t effectiveLimit = ComputeEffectiveScriptStackLimit(stackProber, this->stackTopForCurrentProber);
+        this->effectiveScriptStackLimit = effectiveLimit;
+
         size_t expected = this->stackLimitForCurrentThread.load(std::memory_order_acquire);
         if (expected != Js::Constants::StackLimitForScriptInterrupt)
         {
@@ -316,16 +389,21 @@ void ThreadContext::SetStackProber(StackProber * stackProber)
             // StackLimitForScriptInterrupt is never overwritten by rebinding.
             this->stackLimitForCurrentThread.compare_exchange_strong(
                 expected,
-                stackProber->GetScriptStackLimit(),
+                effectiveLimit,
                 std::memory_order_acq_rel,
                 std::memory_order_acquire);
         }
+    }
+    else
+    {
+        this->stackTopForCurrentProber = 0;
+        this->effectiveScriptStackLimit = 0;
     }
 }
 
 size_t ThreadContext::GetScriptStackLimit() const
 {
-    return stackProber->GetScriptStackLimit();
+    return (this->stackProber != nullptr) ? this->effectiveScriptStackLimit : 0;
 }
 
 HANDLE
@@ -536,6 +614,7 @@ ThreadContext::~ThreadContext()
             finalizationRegistries->ClearAndZero();
             finalizationRegistries.Unroot(recycler);
         }
+        ShutdownCrossAgentWakeup();
 
         // Unpin the memory for leak report so we don't report this as a leak.
         recyclableData.Unroot(recycler);
@@ -652,6 +731,7 @@ void ThreadContext::CloseForJSRT()
 {
     // This is used for JSRT APIs only.
     Assert(this->jsrtRuntime);
+    ShutdownCrossAgentWakeup();
 #ifdef ENABLE_SCRIPT_DEBUGGING
     this->StopAndDestroyCpuProfiler();
 #endif
@@ -1738,7 +1818,7 @@ ThreadContext::IsOnStack(void const *ptr)
     size_t limit = this->stackLimitForCurrentThread.load(std::memory_order_acquire);
     Assert(limit == Js::Constants::StackLimitForScriptInterrupt
         || !this->GetStackProber()
-        || limit == this->GetStackProber()->GetScriptStackLimit());
+        || limit == this->GetScriptStackLimit());
     return limit;
 }
 void
@@ -4788,6 +4868,149 @@ void ThreadContext::UnregisterActiveSyncWait(void* context)
     this->activeSyncWaitContext = nullptr;
 }
 
+CrossAgentWakeupHandle* ThreadContext::RetainCrossAgentWakeupHandle()
+{
+    if (!this->hasCrossAgentWakeupCallback.load(std::memory_order_acquire) || this->crossAgentWakeupHandle == nullptr)
+    {
+        return nullptr;
+    }
+    this->crossAgentWakeupHandle->AddRef();
+    return this->crossAgentWakeupHandle;
+}
+
+void ThreadContext::SetCrossAgentWakeupCallback(CrossAgentWakeupHandle::WakeupCallback callback, void* callbackState)
+{
+    if (callback != nullptr)
+    {
+        if (this->crossAgentWakeupHandle == nullptr)
+        {
+            this->crossAgentWakeupHandle = HeapNew(CrossAgentWakeupHandle);
+        }
+        {
+            AutoCriticalSection lock(&this->crossAgentWakeupHandle->cs);
+            this->crossAgentWakeupHandle->callback = callback;
+            this->crossAgentWakeupHandle->callbackState = callbackState;
+            this->crossAgentWakeupHandle->disposed = false;
+        }
+        this->hasCrossAgentWakeupCallback.store(true, std::memory_order_release);
+    }
+    else
+    {
+        this->hasCrossAgentWakeupCallback.store(false, std::memory_order_release);
+        if (this->crossAgentWakeupHandle != nullptr)
+        {
+            AutoCriticalSection lock(&this->crossAgentWakeupHandle->cs);
+            this->crossAgentWakeupHandle->callback = nullptr;
+            this->crossAgentWakeupHandle->callbackState = nullptr;
+        }
+    }
+}
+
+void ThreadContext::RegisterCrossAgentWaiter(Js::AtomicsAsyncWaiter* waiter)
+{
+    if (waiter == nullptr || this->recycler == nullptr)
+    {
+        return;
+    }
+    if (!this->crossAgentWaiters)
+    {
+        this->crossAgentWaiters.Root(
+            RecyclerNew(this->recycler, CrossAgentWaiterList, this->recycler),
+            this->recycler);
+    }
+    if (!this->crossAgentWaiters->Contains(waiter))
+    {
+        this->crossAgentWaiters->Add(waiter);
+    }
+}
+
+void ThreadContext::UnregisterCrossAgentWaiter(Js::AtomicsAsyncWaiter* waiter)
+{
+    if (waiter == nullptr || !this->crossAgentWaiters)
+    {
+        return;
+    }
+    for (int i = this->crossAgentWaiters->Count() - 1; i >= 0; i--)
+    {
+        if (this->crossAgentWaiters->Item(i) == waiter)
+        {
+            this->crossAgentWaiters->RemoveAt(i);
+        }
+    }
+}
+
+void ThreadContext::ProcessCrossAgentWakeups()
+{
+    if (!this->crossAgentWaiters)
+    {
+        return;
+    }
+
+    while (this->crossAgentWaiters && this->crossAgentWaiters->Count() > 0)
+    {
+        bool madeProgress = false;
+        for (int i = 0; this->crossAgentWaiters && i < this->crossAgentWaiters->Count();)
+        {
+            Js::AtomicsAsyncWaiter* waiter = this->crossAgentWaiters->Item(i);
+            if (waiter == nullptr || waiter->IsSettled() || !waiter->HasRegistration())
+            {
+                if (waiter != nullptr)
+                {
+                    waiter->SetOnCrossAgentWaiterList(false);
+                }
+                this->crossAgentWaiters->RemoveAt(i);
+                continue;
+            }
+
+            if (waiter->IsWakeRequested())
+            {
+                Js::AtomicsAsyncWaiter* claimed = nullptr;
+                if (waiter->TryClaimWakeInPassOrder(&claimed))
+                {
+                    Assert(claimed != nullptr);
+                    claimed->ResolveOkAfterClaim();
+                    madeProgress = true;
+                    break;
+                }
+                continue;
+            }
+
+            i++;
+        }
+
+        if (!madeProgress)
+        {
+            break;
+        }
+    }
+}
+
+void ThreadContext::ClearCrossAgentWaiters()
+{
+    if (this->crossAgentWaiters && this->recycler != nullptr)
+    {
+        this->crossAgentWaiters->ClearAndZero();
+        this->crossAgentWaiters.Unroot(this->recycler);
+    }
+}
+
+void ThreadContext::ShutdownCrossAgentWakeup()
+{
+    this->hasCrossAgentWakeupCallback.store(false, std::memory_order_release);
+    if (this->crossAgentWakeupHandle != nullptr)
+    {
+        {
+            AutoCriticalSection lock(&this->crossAgentWakeupHandle->cs);
+            this->crossAgentWakeupHandle->disposed = true;
+            this->crossAgentWakeupHandle->callback = nullptr;
+            this->crossAgentWakeupHandle->callbackState = nullptr;
+        }
+        this->crossAgentWakeupHandle->Release();
+        this->crossAgentWakeupHandle = nullptr;
+    }
+    ClearCrossAgentWaiters();
+}
+
 void ThreadContext::DisableExecution()
 {
     Assert(TestThreadContextFlag(ThreadContextFlagCanDisableExecution));
@@ -4812,7 +5035,7 @@ void ThreadContext::EnableExecution()
 {
     Assert(this->GetStackProber());
     // Restore the normal stack limit.
-    this->SetStackLimitForCurrentThread(this->GetStackProber()->GetScriptStackLimit());
+    this->SetStackLimitForCurrentThread(this->GetScriptStackLimit());
 
     // It's possible that the host disabled execution after the script threw an exception
     // of it's own, so we shouldn't clear that. Only exceptions for script termination

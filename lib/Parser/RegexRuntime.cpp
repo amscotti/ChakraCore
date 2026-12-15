@@ -135,7 +135,7 @@ namespace UnifiedRegex
     }
 #endif
 
-    inline void Matcher::QueryContinue(uint &qcTicks)
+    inline void Matcher::QueryContinue(uint64 &qcTicks)
     {
         // See definition of TimePerQc for description of regex QC heuristics
 
@@ -143,7 +143,17 @@ namespace UnifiedRegex
         Assert(!(TicksPerQcTimeCheck & (TicksPerQcTimeCheck - 1))); // must be a power of 2
         Assert(TicksPerQcTimeCheck < TicksPerQc);
 
-        if ((++qcTicks & (TicksPerQcTimeCheck - 1)) != 0)
+        ++qcTicks;
+        const uint64 backtrackLimit = pattern->GetScriptContext()->GetThreadContext()->GetRegexBacktrackLimit();
+        if (backtrackLimit > 0 && qcTicks > backtrackLimit)
+        {
+            Js::JavascriptError::ThrowRangeError(
+                pattern->GetScriptContext(),
+                JSERR_ArgumentOutOfRange,
+                _u("RegExp backtrack limit exceeded"));
+        }
+
+        if ((qcTicks & (TicksPerQcTimeCheck - 1)) != 0)
         {
             return;
         }
@@ -158,7 +168,7 @@ namespace UnifiedRegex
         , const uint8 *&instPointer
         , ContStack &contStack
         , AssertionStack &assertionStack
-        , uint &qcTicks
+        , uint64 &qcTicks
         , HardFailMode mode)
     {
         switch (mode)
@@ -6073,7 +6083,7 @@ namespace UnifiedRegex
     const Cont::ContTag maxContTag = contTags[(sizeof(contTags) / sizeof(Cont::ContTag)) - 1];
 #endif
 
-    void Matcher::DoQueryContinue(const uint qcTicks)
+    void Matcher::DoQueryContinue(const uint64 qcTicks)
     {
         // See definition of TimePerQc for description of regex QC heuristics
         if (PHASE_OFF1(Js::RegexQcPhase))
@@ -6163,7 +6173,7 @@ namespace UnifiedRegex
         Output::Flush();
     }
 
-    bool Matcher::Fail(const Char* const input, CharCount &inputOffset, const uint8 *&instPointer, ContStack &contStack, AssertionStack &assertionStack, uint &qcTicks)
+    bool Matcher::Fail(const Char* const input, CharCount &inputOffset, const uint8 *&instPointer, ContStack &contStack, AssertionStack &assertionStack, uint64 &qcTicks)
     {
         if (!contStack.IsEmpty())
         {
@@ -6178,7 +6188,7 @@ namespace UnifiedRegex
         return true; // STOP EXECUTION
     }
 
-    inline bool Matcher::RunContStack(const Char* const input, CharCount &inputOffset, const uint8 *&instPointer, ContStack &contStack, AssertionStack &assertionStack, uint &qcTicks)
+    inline bool Matcher::RunContStack(const Char* const input, CharCount &inputOffset, const uint8 *&instPointer, ContStack &contStack, AssertionStack &assertionStack, uint64 &qcTicks)
     {
         while (true)
         {
@@ -6222,7 +6232,7 @@ namespace UnifiedRegex
     const Inst::InstTag maxInstTag = instTags[(sizeof(instTags) / sizeof(Inst::InstTag)) - 1];
 #endif
 
-    inline void Matcher::Run(const Char* const input, const CharCount inputLength, CharCount &matchStart, CharCount &nextSyncInputOffset, ContStack &contStack, AssertionStack &assertionStack, uint &qcTicks, bool firstIteration, Label entryLabel)
+    inline void Matcher::Run(const Char* const input, const CharCount inputLength, CharCount &matchStart, CharCount &nextSyncInputOffset, ContStack &contStack, AssertionStack &assertionStack, uint64 &qcTicks, bool firstIteration, Label entryLabel)
     {
         CharCount inputOffset = matchStart;
         const uint8 *instPointer = program->rep.insts.insts + entryLabel;
@@ -6271,7 +6281,7 @@ namespace UnifiedRegex
     }
 #endif
 
-    inline bool Matcher::MatchHere(const Char* const input, const CharCount inputLength, CharCount &matchStart, CharCount &nextSyncInputOffset, ContStack &contStack, AssertionStack &assertionStack, uint &qcTicks, bool firstIteration)
+    inline bool Matcher::MatchHere(const Char* const input, const CharCount inputLength, CharCount &matchStart, CharCount &nextSyncInputOffset, ContStack &contStack, AssertionStack &assertionStack, uint64 &qcTicks, bool firstIteration)
     {
         // Reset the continuation and assertion stacks ready for fresh run
         // NOTE: We used to do this after the Run, but it's safer to do it here in case unusual control flow exits
@@ -6744,7 +6754,7 @@ namespace UnifiedRegex
         case Program::ProgramTag::InstructionsTag:
             {
                 previousQcTime = 0;
-                uint qcTicks = 0;
+                uint64 qcTicks = 0;
 
                 // This is the next offset in the input from where we will try to sync. For sync instructions that back up, this
                 // is used to avoid trying to sync when we have not yet reached the offset in the input we last synced to before

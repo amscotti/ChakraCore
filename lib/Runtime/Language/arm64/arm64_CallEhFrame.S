@@ -44,8 +44,8 @@
 
 #include "unixasmmacros.inc"
 
-.global C_FUNC(arm64_CallEhFrame)
-.global C_FUNC(arm64_CallCatch)
+ASM_GLOBAL C_FUNC(arm64_CallEhFrame)
+ASM_GLOBAL C_FUNC(arm64_CallCatch)
 
 .macro STANDARD_PROLOG
 

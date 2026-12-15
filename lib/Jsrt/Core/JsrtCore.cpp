@@ -68,6 +68,28 @@ JsParseModuleSource(
     _In_ JsParseModuleSourceFlags sourceFlag,
     _Outptr_result_maybenull_ JsValueRef* exceptionValueRef)
 {
+    return JsParseModuleSourceWithOffsets(
+        requestModule,
+        sourceContext,
+        sourceText,
+        sourceLength,
+        sourceFlag,
+        0,
+        0,
+        exceptionValueRef);
+}
+
+CHAKRA_API
+JsParseModuleSourceWithOffsets(
+    _In_ JsModuleRecord requestModule,
+    _In_ JsSourceContext sourceContext,
+    _In_ byte* sourceText,
+    _In_ unsigned int sourceLength,
+    _In_ JsParseModuleSourceFlags sourceFlag,
+    _In_ unsigned int lineOffset,
+    _In_ unsigned int columnOffset,
+    _Outptr_result_maybenull_ JsValueRef* exceptionValueRef)
+{
     PARAM_NOT_NULL(requestModule);
     PARAM_NOT_NULL(exceptionValueRef);
     if (sourceFlag > JsParseModuleSourceFlags_DataIsUTF8)
@@ -103,8 +125,8 @@ JsParseModuleSource(
         }
         SRCINFO si = {
             /* sourceContextInfo   */ sourceContextInfo,
-            /* dlnHost             */ 0,
-            /* ulColumnHost        */ 0,
+            /* dlnHost             */ lineOffset,
+            /* ulColumnHost        */ columnOffset,
             /* lnMinHost           */ 0,
             /* ichMinHost          */ 0,
             /* ichLimHost          */ static_cast<ULONG>(sourceLength),
@@ -115,6 +137,38 @@ JsParseModuleSource(
         hr = moduleRecord->ParseSource(sourceText, sourceLength, &si, exceptionValueRef, sourceFlag == JsParseModuleSourceFlags_DataIsUTF8 ? true : false);
         if (FAILED(hr))
         {
+            if ((lineOffset != 0 || columnOffset != 0) &&
+                *exceptionValueRef != JS_INVALID_REFERENCE &&
+                Js::VarIs<Js::JavascriptError>(*exceptionValueRef))
+            {
+                Js::RecyclableObject* errObj = Js::VarTo<Js::RecyclableObject>(*exceptionValueRef);
+                Js::Var lineVar = nullptr;
+                Js::Var colVar = nullptr;
+                if (Js::JavascriptOperators::GetOwnProperty(errObj, Js::PropertyIds::line, &lineVar, scriptContext, nullptr) &&
+                    Js::JavascriptOperators::GetOwnProperty(errObj, Js::PropertyIds::column, &colVar, scriptContext, nullptr) &&
+                    Js::TaggedNumber::Is(lineVar) &&
+                    Js::TaggedNumber::Is(colVar))
+                {
+                    double baseLine = Js::JavascriptConversion::ToNumber(lineVar, scriptContext);
+                    double baseCol = Js::JavascriptConversion::ToNumber(colVar, scriptContext);
+                    if (baseLine == 0.0 && columnOffset > 0)
+                    {
+                        Js::JavascriptOperators::OP_SetProperty(
+                            errObj,
+                            Js::PropertyIds::column,
+                            Js::JavascriptNumber::New(baseCol + static_cast<double>(columnOffset), scriptContext),
+                            scriptContext);
+                    }
+                    if (lineOffset > 0)
+                    {
+                        Js::JavascriptOperators::OP_SetProperty(
+                            errObj,
+                            Js::PropertyIds::line,
+                            Js::JavascriptNumber::New(baseLine + static_cast<double>(lineOffset), scriptContext),
+                            scriptContext);
+                    }
+                }
+            }
             return JsErrorScriptCompile;
         }
         return JsNoError;

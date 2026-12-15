@@ -41,6 +41,7 @@ import check_metadata_linux
 import check_metadata_windows
 import check_native
 import check_nodeapi
+import check_chakracore_exports
 import check_regression
 import check_regression_linux
 import check_regression_windows
@@ -2950,6 +2951,39 @@ class WorkflowHardeningTests(unittest.TestCase):
         self.assertIn("probes=20/20", zig_linux_yml)
         rlexedirs = (repo / "test" / "rlexedirs.xml").read_text(encoding="utf-8")
         self.assertIn("<files>wasm.simd</files>\n    <tags>require_wasm,exclude_serialized,require_backend</tags>", rlexedirs)
+
+    def test_check_chakracore_exports_self_test_and_hygiene(self):
+        self.assertEqual(check_chakracore_exports.self_test(), 0)
+        rc = subprocess.run(
+            [sys.executable, str(HERE / "check_chakracore_exports.py"), "--self-test"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(rc.returncode, 0, rc.stderr + rc.stdout)
+
+        base = [("T", s) for s in check_chakracore_exports.REQUIRED_JSRT_EXPORTS]
+        base.extend(("T", "_JsExtra%03d" % i) for i in range(check_chakracore_exports.MIN_JSRT_EXPORTS))
+        base.extend([("T", "_DllMain"), ("T", "__Znwm"), ("D", "___dso_handle")])
+        info, failures = check_chakracore_exports.validate_entries(base)
+        self.assertEqual(failures, [])
+        self.assertEqual(info["leaked"], [])
+        self.assertEqual(info["lifecycle"], {"_DllMain"})
+
+        for leaked in (
+            ("T", "_PAL_Initialize"),
+            ("T", "_RtlCaptureContext"),
+            ("T", "__ZN2Js13ScriptContext31ProfileModeDeferredParsingThunkEPNS_16RecyclableObjectENS_8CallInfoEz"),
+            ("T", "_zig_u8a_encode"),
+        ):
+            _, fail_list = check_chakracore_exports.validate_entries(base + [leaked])
+            self.assertTrue(any(leaked[1] in msg for msg in fail_list), fail_list)
+
+        with tempfile.TemporaryDirectory(prefix="tbt-cc-exports-") as tmp:
+            bad = Path(tmp) / "bad.dylib"
+            bad.write_bytes(b"not-a-macho\n")
+            rc2 = check_chakracore_exports.main([
+                "check_chakracore_exports.py", "--dylib", str(bad),
+            ])
+            self.assertEqual(rc2, 1)
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@
 #include "TestHooksRt.h"
 #endif
 
-CHAKRA_API RunScriptWithParserStateCore(
+static JsErrorCode RunScriptWithParserStateCore(
     _In_ DWORD dwBgParseCookie,
     _In_ JsValueRef script,
     _In_ JsSourceContext sourceContext,
@@ -152,6 +152,19 @@ JsErrorCode CreateContextCore(_In_ JsRuntimeHandle runtimeHandle, _In_ TTDRecord
 #endif
 
     JsrtContext * context = JsrtContext::New(runtime);
+    if (threadContext->HasCustomErrorStackTraceLimit())
+    {
+        Js::ScriptContext * sc = context->GetScriptContext();
+        Js::JavascriptFunction * errorCtor = sc->GetLibrary()->GetErrorConstructor();
+        if (errorCtor != nullptr)
+        {
+            Js::JavascriptOperators::OP_SetProperty(
+                errorCtor,
+                Js::PropertyIds::stackTraceLimit,
+                Js::JavascriptNumber::ToVar(threadContext->GetErrorStackTraceLimit(), sc),
+                sc);
+        }
+    }
 
 #if ENABLE_TTD
     if(inRecordMode | inReplayMode)
@@ -558,6 +571,7 @@ CHAKRA_API JsDisposeRuntime(_In_ JsRuntimeHandle runtimeHandle)
         // Close any open Contexts.
         // We need to do this before recycler shutdown, because ScriptEngine->Close won't work then.
         runtime->CloseContexts();
+        threadContext->ClearCrossAgentWaiters();
 
 #ifdef ENABLE_SCRIPT_DEBUGGING
         runtime->DeleteJsrtDebugManager();
@@ -3710,7 +3724,8 @@ CHAKRA_API JsSetTimerContinuationCancelCallback(_In_opt_ JsTimerContinuationCanc
 JsErrorCode RunScriptCore(JsValueRef scriptSource, const byte *script, size_t cb,
     LoadScriptFlag loadScriptFlag, JsSourceContext sourceContext,
     const WCHAR *sourceUrl, bool parseOnly, JsParseScriptAttributes parseAttributes,
-    bool isSourceModule, JsValueRef *result)
+    bool isSourceModule, JsValueRef *result,
+    unsigned int lineOffset = 0, unsigned int columnOffset = 0)
 {
     Js::JavascriptFunction *scriptFunction;
     CompileScriptException se;
@@ -3731,8 +3746,8 @@ JsErrorCode RunScriptCore(JsValueRef scriptSource, const byte *script, size_t cb
 
         SRCINFO si = {
             /* sourceContextInfo   */ sourceContextInfo,
-            /* dlnHost             */ 0,
-            /* ulColumnHost        */ 0,
+            /* dlnHost             */ lineOffset,
+            /* ulColumnHost        */ columnOffset,
             /* lnMinHost           */ 0,
             /* ichMinHost          */ 0,
             /* ichLimHost          */ static_cast<ULONG>(cb / chsize), // OK to truncate since this is used to limit sourceText in debugDocument/compilation errors.
@@ -3804,6 +3819,28 @@ JsErrorCode RunScriptCore(JsValueRef scriptSource, const byte *script, size_t cb
             END_JS_RUNTIME_CALL(scriptContext);
         }
 #endif
+
+        if (scriptFunction == nullptr && se.hasLineNumberInfo)
+        {
+            if (se.line == 0 && columnOffset > 0)
+            {
+                int64 shiftedMin = static_cast<int64>(se.ichMin) + static_cast<int64>(columnOffset);
+                int64 shiftedLim = static_cast<int64>(se.ichLim) + static_cast<int64>(columnOffset);
+                if (shiftedMin <= INT32_MAX && shiftedLim <= INT32_MAX)
+                {
+                    se.ichMin = static_cast<int32>(shiftedMin);
+                    se.ichLim = static_cast<int32>(shiftedLim);
+                }
+            }
+            if (lineOffset > 0)
+            {
+                int64 shiftedLine = static_cast<int64>(se.line) + static_cast<int64>(lineOffset);
+                if (shiftedLine <= INT32_MAX)
+                {
+                    se.line = static_cast<int32>(shiftedLine);
+                }
+            }
+        }
 
         JsrtContext * context = JsrtContext::GetCurrent();
         context->OnScriptLoad(scriptFunction, utf8SourceInfo, &se);
@@ -5118,6 +5155,8 @@ _ALWAYSINLINE JsErrorCode CompileRun(
     JsSourceContext sourceContext,
     JsValueRef sourceUrl,
     JsParseScriptAttributes parseAttributes,
+    unsigned int lineOffset,
+    unsigned int columnOffset,
     _Out_ JsValueRef *result,
     bool parseOnly)
 {
@@ -5180,7 +5219,8 @@ _ALWAYSINLINE JsErrorCode CompileRun(
     }
 
     return RunScriptCore(scriptVal, script, cb, scriptFlag,
-        sourceContext, url, parseOnly, parseAttributes, false, result);
+        sourceContext, url, parseOnly, parseAttributes, false, result,
+        lineOffset, columnOffset);
 }
 
 CHAKRA_API JsParse(
@@ -5191,7 +5231,7 @@ CHAKRA_API JsParse(
     _Out_ JsValueRef *result)
 {
     return CompileRun(scriptVal, sourceContext, sourceUrl, parseAttributes,
-        result, true);
+        0, 0, result, true);
 }
 
 CHAKRA_API JsRun(
@@ -5202,7 +5242,33 @@ CHAKRA_API JsRun(
     _Out_ JsValueRef *result)
 {
     return CompileRun(scriptVal, sourceContext, sourceUrl, parseAttributes,
-        result, false);
+        0, 0, result, false);
+}
+
+CHAKRA_API JsParseWithOffsets(
+    _In_ JsValueRef scriptVal,
+    _In_ JsSourceContext sourceContext,
+    _In_ JsValueRef sourceUrl,
+    _In_ JsParseScriptAttributes parseAttributes,
+    _In_ unsigned int lineOffset,
+    _In_ unsigned int columnOffset,
+    _Out_ JsValueRef *result)
+{
+    return CompileRun(scriptVal, sourceContext, sourceUrl, parseAttributes,
+        lineOffset, columnOffset, result, true);
+}
+
+CHAKRA_API JsRunWithOffsets(
+    _In_ JsValueRef scriptVal,
+    _In_ JsSourceContext sourceContext,
+    _In_ JsValueRef sourceUrl,
+    _In_ JsParseScriptAttributes parseAttributes,
+    _In_ unsigned int lineOffset,
+    _In_ unsigned int columnOffset,
+    _Out_ JsValueRef *result)
+{
+    return CompileRun(scriptVal, sourceContext, sourceUrl, parseAttributes,
+        lineOffset, columnOffset, result, false);
 }
 
 CHAKRA_API JsCreatePropertyId(
@@ -5544,7 +5610,7 @@ static bool CHAKRA_CALLBACK DummyScriptLoadSourceCallbackForRunScriptWithParserS
     return true;
 }
 
-CHAKRA_API RunScriptWithParserStateCore(
+static JsErrorCode RunScriptWithParserStateCore(
     _In_ DWORD dwBgParseCookie,
     _In_ JsValueRef script,
     _In_ JsSourceContext sourceContext,
@@ -5715,5 +5781,151 @@ JsExecuteBackgroundParse_Experimental(
     {
         return JsErrorFatal;
     }
+}
+
+CHAKRA_API JsSetRuntimeOption(
+    _In_ JsRuntimeHandle runtime,
+    _In_ JsRuntimeOption option,
+    _In_ uint64_t value)
+{
+    VALIDATE_INCOMING_RUNTIME_HANDLE(runtime);
+
+    ThreadContext * threadContext = JsrtRuntime::FromHandle(runtime)->GetThreadContext();
+
+    switch (option)
+    {
+    case JsRuntimeOptionErrorStackTraceEnabled:
+        if (value > 1)
+        {
+            return JsErrorInvalidArgument;
+        }
+        threadContext->SetIsErrorStackTraceEnabled(value != 0);
+        return JsNoError;
+
+    case JsRuntimeOptionErrorStackTraceLimit:
+    {
+        if (value > UINT32_MAX)
+        {
+            return JsErrorInvalidArgument;
+        }
+        const uint32 limit = static_cast<uint32>(value);
+        threadContext->SetErrorStackTraceLimit(limit);
+        if (threadContext->GetScriptContextList() != nullptr)
+        {
+            ThreadContextScope scope(threadContext);
+            if (!scope.IsValid())
+            {
+                return JsErrorWrongThread;
+            }
+            for (Js::ScriptContext * sc = threadContext->GetScriptContextList(); sc != nullptr; sc = sc->next)
+            {
+                if (!sc->IsClosed() && sc->GetLibrary() != nullptr)
+                {
+                    Js::JavascriptFunction * errorCtor = sc->GetLibrary()->GetErrorConstructor();
+                    if (errorCtor != nullptr)
+                    {
+                        Js::JavascriptOperators::OP_SetProperty(
+                            errorCtor,
+                            Js::PropertyIds::stackTraceLimit,
+                            Js::JavascriptNumber::ToVar(limit, sc),
+                            sc);
+                    }
+                }
+            }
+        }
+        return JsNoError;
+    }
+
+    case JsRuntimeOptionRegexBacktrackLimit:
+        threadContext->SetRegexBacktrackLimit(value);
+        return JsNoError;
+
+    case JsRuntimeOptionMemoryLimit:
+        if (value > static_cast<uint64_t>(SIZE_MAX))
+        {
+            return JsErrorInvalidArgument;
+        }
+        return JsSetRuntimeMemoryLimit(runtime, static_cast<size_t>(value));
+
+    case JsRuntimeOptionMaxStackSize:
+    {
+        static const uint64_t kMinStackSize = 64ULL * 1024ULL;
+        static const uint64_t kMaxStackSize = 1024ULL * 1024ULL * 1024ULL;
+        if (value != 0 && (value < kMinStackSize || value > kMaxStackSize || value > static_cast<uint64_t>(SIZE_MAX)))
+        {
+            return JsErrorInvalidArgument;
+        }
+        threadContext->SetMaxStackSize(static_cast<size_t>(value));
+        return JsNoError;
+    }
+
+    default:
+        return JsErrorInvalidArgument;
+    }
+}
+
+CHAKRA_API JsGetRuntimeOption(
+    _In_ JsRuntimeHandle runtime,
+    _In_ JsRuntimeOption option,
+    _Out_ uint64_t* value)
+{
+    VALIDATE_INCOMING_RUNTIME_HANDLE(runtime);
+    PARAM_NOT_NULL(value);
+    *value = 0;
+
+    ThreadContext * threadContext = JsrtRuntime::FromHandle(runtime)->GetThreadContext();
+
+    switch (option)
+    {
+    case JsRuntimeOptionErrorStackTraceEnabled:
+        *value = threadContext->GetConfig()->IsErrorStackTraceEnabled() ? 1 : 0;
+        return JsNoError;
+
+    case JsRuntimeOptionErrorStackTraceLimit:
+        *value = static_cast<uint64_t>(threadContext->GetErrorStackTraceLimit());
+        return JsNoError;
+
+    case JsRuntimeOptionRegexBacktrackLimit:
+        *value = threadContext->GetRegexBacktrackLimit();
+        return JsNoError;
+
+    case JsRuntimeOptionMemoryLimit:
+    {
+        size_t limit = 0;
+        JsErrorCode err = JsGetRuntimeMemoryLimit(runtime, &limit);
+        if (err == JsNoError)
+        {
+            *value = static_cast<uint64_t>(limit);
+        }
+        return err;
+    }
+
+    case JsRuntimeOptionMaxStackSize:
+        *value = static_cast<uint64_t>(threadContext->GetMaxStackSize());
+        return JsNoError;
+
+    default:
+        return JsErrorInvalidArgument;
+    }
+}
+
+CHAKRA_API JsSetCrossAgentWakeupCallback(
+    _In_ JsRuntimeHandle runtime,
+    _In_opt_ JsCrossAgentWakeupCallback wakeupCallback,
+    _In_opt_ void* callbackState)
+{
+    VALIDATE_INCOMING_RUNTIME_HANDLE(runtime);
+
+    ThreadContext * threadContext = JsrtRuntime::FromHandle(runtime)->GetThreadContext();
+    threadContext->SetCrossAgentWakeupCallback(wakeupCallback, callbackState);
+    return JsNoError;
+}
+
+CHAKRA_API JsProcessCrossAgentWakeups(void)
+{
+    return ContextAPIWrapper_NoRecord<true>([&](Js::ScriptContext * scriptContext) -> JsErrorCode {
+        scriptContext->GetThreadContext()->ProcessCrossAgentWakeups();
+        return JsNoError;
+    });
 }
 #endif

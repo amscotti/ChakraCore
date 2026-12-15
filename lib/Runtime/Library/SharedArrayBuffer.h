@@ -35,8 +35,8 @@ namespace Js
     public:
         AtomicsAsyncWaiter(JavascriptSharedArrayBuffer* buffer, JavascriptPromiseCapability* capability, ScriptContext* scriptContext)
             : buffer(buffer), capability(capability), scriptContext(scriptContext),
-              nextWrapperWaiter(nullptr), settled(false), registration(nullptr),
-              timeoutTask(nullptr), monitorTask(nullptr)
+              nextWrapperWaiter(nullptr), settled(false), onCrossAgentWaiterList(false),
+              registration(nullptr), timeoutTask(nullptr), monitorTask(nullptr)
         {
         }
 
@@ -118,6 +118,8 @@ namespace Js
         // ask the host to drop and unroot pending timer entries immediately.
         void SetTimeoutTask(AtomicsWaitAsyncTimeoutTaskFunction* task) { timeoutTask = task; }
         void SetMonitorTask(AtomicsWaitAsyncMonitorTaskFunction* task) { monitorTask = task; }
+        void SetOnCrossAgentWaiterList(bool onList) { onCrossAgentWaiterList = onList; }
+        bool IsOnCrossAgentWaiterList() const { return onCrossAgentWaiterList; }
         void CancelDelayedTasks();
 
         // Shared settle tail: resolve the capability with the given outcome
@@ -138,6 +140,7 @@ namespace Js
         Field(AtomicsAsyncWaiter*) nextWrapperWaiter;
         ScriptContext* scriptContext;
         bool settled;
+        bool onCrossAgentWaiterList;
         Field(AtomicsWaitAsyncTimeoutTaskFunction*) timeoutTask;
         Field(AtomicsWaitAsyncMonitorTaskFunction*) monitorTask;
 
@@ -179,6 +182,8 @@ namespace Js
         // token, and never frees the token.
         bool monitored;
         volatile long wakeRequested;
+        // Optional retained direct-wakeup handle for J-P1-5 (released on token deletion).
+        CrossAgentWakeupHandle* wakeupHandle;
 
         // FIFO resolution order (S6e conformance repair). A foreign notify
         // pass latches up to `count` foreign tokens in waiter-list (FIFO)
@@ -508,6 +513,7 @@ namespace Js
             registration->linked = false;
             registration->monitored = monitored;
             registration->wakeRequested = 0;
+            registration->wakeupHandle = nullptr;
             registration->passPrev = nullptr;
             registration->passNext = nullptr;
             asyncRegistrations = registration;
@@ -552,6 +558,11 @@ namespace Js
                     else
                     {
                         previousRegistration->nextWrapper = registration->nextWrapper;
+                    }
+                    if (registration->wakeupHandle != nullptr)
+                    {
+                        registration->wakeupHandle->Release();
+                        registration->wakeupHandle = nullptr;
                     }
                     HeapDelete(registration);
                     return;
@@ -685,6 +696,28 @@ namespace Js
         AtomicsAsyncWaiterRegistration* asyncRegistration; // non-owning; owner is JavascriptSharedArrayBuffer
     };
 
+    typedef JsUtil::List<CrossAgentWakeupHandle*, HeapAllocator> CrossAgentWakeupHandleList;
+
+    // Collects unique CrossAgentWakeupHandle references under WaiterList::csForAccess
+    // so Atomics.notify can release the waiter-list CS BEFORE invoking host wakeup callbacks.
+    struct ForeignWakeupBatch
+    {
+        static const size_t InlineCapacity = 16;
+        CrossAgentWakeupHandle* inlineHandles[InlineCapacity];
+        size_t inlineCount;
+        CrossAgentWakeupHandleList* overflowHandles;
+
+        ForeignWakeupBatch() : inlineCount(0), overflowHandles(nullptr) {}
+        ~ForeignWakeupBatch() { ReleaseAll(); }
+
+        ForeignWakeupBatch(const ForeignWakeupBatch&) = delete;
+        ForeignWakeupBatch& operator=(const ForeignWakeupBatch&) = delete;
+
+        void Add(CrossAgentWakeupHandle* handle);
+        void InvokeAndRelease();
+        void ReleaseAll();
+    };
+
     typedef JsUtil::List<AgentOfBuffer, HeapAllocator> Waiters;
     class WaiterList
     {
@@ -709,7 +742,7 @@ namespace Js
         // left registered and uncounted (S6b behavior for hosts without the
         // timer callback / cross-runtime opt-in). Same-thread cross-realm
         // waiters are woken.
-        uint32 RemoveAndWakeWaiters(int32 count, void* threadContext, AtomicsAsyncWaiterRegistration** asyncAwoken = nullptr);
+        uint32 RemoveAndWakeWaiters(int32 count, void* threadContext, AtomicsAsyncWaiterRegistration** asyncAwoken = nullptr, ForeignWakeupBatch* foreignWakeups = nullptr);
         void AddAsyncWaiter(AtomicsAsyncWaiterRegistration* registration);
         void RemoveAsyncWaiter(AtomicsAsyncWaiterRegistration* registration);
 

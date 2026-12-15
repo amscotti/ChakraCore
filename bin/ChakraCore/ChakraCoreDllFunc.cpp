@@ -107,6 +107,9 @@ static void DetachProcess()
 }
 
 /****************************** Public Functions *****************************/
+#ifndef _WIN32
+__attribute__ ((visibility ("default")))
+#endif
 EXTERN_C BOOL WINAPI DllMain(HINSTANCE hmod, DWORD dwReason, PVOID pvReserved)
 {
     switch (dwReason)

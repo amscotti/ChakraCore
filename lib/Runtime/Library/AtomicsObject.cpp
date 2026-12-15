@@ -453,14 +453,53 @@ namespace Js
         // timer callback must exist and the content must be cross-runtime.
         // Under TTD (no host timer queue) cross-agent waits keep the S6b
         // pending-until-same-thread-notify behavior.
-        const bool scheduleMonitor =
+        const bool isCrossRuntime =
             sharedArrayBuffer->GetSharedContents() != nullptr &&
-            sharedArrayBuffer->GetSharedContents()->IsCrossRuntime() &&
-            library->HasNativeHostTimerContinuationCallback()
+            sharedArrayBuffer->GetSharedContents()->IsCrossRuntime()
 #if ENABLE_TTD
             && !scriptContext->ShouldPerformRecordOrReplayAction()
 #endif
             ;
+        const bool hasWakeupHook = scriptContext->GetThreadContext()->HasCrossAgentWakeupCallback();
+        const bool useDirectWakeup = isCrossRuntime && hasWakeupHook;
+        const bool scheduleMonitor =
+            isCrossRuntime &&
+            !hasWakeupHook &&
+            library->HasNativeHostTimerContinuationCallback();
+
+        struct AutoWakeupHandleGuard
+        {
+            CrossAgentWakeupHandle* handle;
+            ThreadContext* threadContext;
+            AtomicsAsyncWaiter* registeredWaiter;
+            AutoWakeupHandleGuard() : handle(nullptr), threadContext(nullptr), registeredWaiter(nullptr) {}
+            ~AutoWakeupHandleGuard()
+            {
+                if (registeredWaiter != nullptr && threadContext != nullptr)
+                {
+                    registeredWaiter->SetOnCrossAgentWaiterList(false);
+                    threadContext->UnregisterCrossAgentWaiter(registeredWaiter);
+                    registeredWaiter = nullptr;
+                }
+                if (handle != nullptr)
+                {
+                    handle->Release();
+                    handle = nullptr;
+                }
+            }
+        } directWakeupGuard;
+
+        if (useDirectWakeup)
+        {
+            directWakeupGuard.handle = scriptContext->GetThreadContext()->RetainCrossAgentWakeupHandle();
+            if (directWakeupGuard.handle != nullptr)
+            {
+                directWakeupGuard.threadContext = scriptContext->GetThreadContext();
+                directWakeupGuard.threadContext->RegisterCrossAgentWaiter(waiter);
+                waiter->SetOnCrossAgentWaiterList(true);
+                directWakeupGuard.registeredWaiter = waiter;
+            }
+        }
 
         bool notEqual = false;
         bool immediateTimeout = false;
@@ -490,18 +529,25 @@ namespace Js
                     // Register while holding the waiter-list lock so a concurrent notify
                     // cannot miss the waiter. The record is rooted by rootBuffer; the
                     // native token identifies it to notify and to the finalizer.
-                    // `monitored` starts false and is published (again under this
-                    // lock) only after the monitor task was successfully created and
-                    // enqueued below: until then a foreign notify skips the waiter
-                    // entirely -- the S6b fallback -- so an OOM'ed monitor can never
-                    // leave a counted-but-unresolvable wake behind.
+                    // In polling mode `monitored` starts false and is published only
+                    // after the monitor task is created and enqueued below. Under direct
+                    // wakeup mode (`J-P1-5`), the waiter is already on the runtime's
+                    // wakeup list with a retained wakeup handle, so `monitored` is
+                    // published immediately without starting the 2 ms polling loop.
+                    const bool directMonitored = (directWakeupGuard.handle != nullptr);
                     registration = rootBuffer->AddAsyncWaiter(
-                        waiter, scriptContext, scriptContext->GetThreadContext(), false /*monitored*/);
+                        waiter, scriptContext, scriptContext->GetThreadContext(), directMonitored);
+                    if (directMonitored)
+                    {
+                        registration->wakeupHandle = directWakeupGuard.handle;
+                        directWakeupGuard.handle = nullptr;
+                        directWakeupGuard.registeredWaiter = nullptr;
+                    }
                     waiterList->AddAsyncWaiter(registration);
-                    if (scheduleTimeout || scheduleMonitor)
+                    if (scheduleTimeout || scheduleMonitor || directMonitored)
                     {
                         // Cache the native links while still under the lock so the
-                        // timeout/monitor task can claim this registration later.
+                        // timeout/monitor/wakeup paths can claim this registration later.
                         waiter->SetRegistration(registration);
                     }
                 }
@@ -611,11 +657,15 @@ namespace Js
 
         uint32 removed = 0;
         AtomicsAsyncWaiterRegistration* asyncAwoken = nullptr;
+        ForeignWakeupBatch foreignWakeups;
         void* threadContext = scriptContext->GetThreadContext();
         {
             AutoCriticalSection autoCS(waiterList->GetCriticalSectionForAccess());
-            removed = waiterList->RemoveAndWakeWaiters(count, threadContext, &asyncAwoken);
+            removed = waiterList->RemoveAndWakeWaiters(count, threadContext, &asyncAwoken, &foreignWakeups);
         }
+
+        // Invoke foreign wakeup callbacks strictly AFTER releasing WaiterList::csForAccess.
+        foreignWakeups.InvokeAndRelease();
 
         // RemoveAndWakeWaiters prepends to the handoff list. Reverse it so
         // promises resolve in waiter-list (FIFO) order.

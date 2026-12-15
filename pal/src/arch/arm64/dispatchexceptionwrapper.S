@@ -16,7 +16,7 @@
 #include "unixasmmacros.inc"
 
 // Offset of the return address from the PAL_DispatchException in the PAL_DispatchExceptionWrapper
-.globl C_FUNC(PAL_DispatchExceptionReturnOffset)
+ASM_GLOBAL C_FUNC(PAL_DispatchExceptionReturnOffset)
 C_FUNC(PAL_DispatchExceptionReturnOffset):
     .int LOCAL_LABEL(PAL_DispatchExceptionReturn) - C_FUNC(PAL_DispatchExceptionWrapper)
 

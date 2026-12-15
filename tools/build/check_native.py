@@ -81,6 +81,7 @@ SHARED_EXTRA_SUITES = (
     "test-h1b-jsrt-apis",
     "test-async-context",
     "test-inspector-profiler",
+    "test-h1-ergonomics",
 )
 SHARED_SUITES = ("test-shared-basic",) + SHARED_EXTRA_SUITES
 # The 8 static suites (test/native-tests/test-static-*), each required

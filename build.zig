@@ -701,6 +701,9 @@ fn appendTuFlags(ctx: *const Ctx, run: *std.Build.Step.Run, g: *const tables.Gro
             } else if (g.pic == .pic) {
                 run.addArg("-fPIC");
             }
+            if (g != &tables.ch_group and g != &tables.gcstress_group) {
+                run.addArg("-fvisibility=hidden");
+            }
             if (ctx.sanitize != .none) {
                 // Host Apple clang with -isysroot handles SDK C++ stdlib and
                 // system framework resolution directly; -mcpu uses hyphen.
@@ -776,6 +779,9 @@ fn appendTuFlags(ctx: *const Ctx, run: *std.Build.Step.Run, g: *const tables.Gro
                 for ([_][]const u8{ "-fstack-protector", "-fno-builtin", "-fPIC" }) |f| run.addArg(f);
             } else if (g.pic == .pic) {
                 run.addArg("-fPIC");
+            }
+            if (lang == .c and g != &tables.ch_group and g != &tables.gcstress_group) {
+                run.addArg("-fvisibility=hidden");
             }
             if (ctx.sanitize != .none) {
                 run.addArg("-mcpu=apple-m1");
@@ -1838,6 +1844,7 @@ pub fn build(b: *std.Build) void {
         "tools/build/check_native.py",
         "tools/build/check_smoke.py",
         "tools/build/check_metadata.py",
+        "tools/build/check_chakracore_exports.py",
         "tools/build/check_regression_linux.py",
         "tools/build/check_smoke_linux.py",
         "tools/build/check_metadata_linux.py",
@@ -2054,8 +2061,16 @@ pub fn build(b: *std.Build) void {
         rel_metadata.addArg(sname);
         rel_metadata.step.dependOn(cp_step);
         rel_metadata.stdio = .inherit;
+        const rel_exports = b.addSystemCommand(&.{python});
+        rel_exports.addFileArg(b.path("tools/build/check_chakracore_exports.py"));
+        rel_exports.addArg("--dylib");
+        rel_exports.addArg(b.fmt("{s}/lib/libChakraCore.dylib", .{rel_prefix_str}));
+        rel_exports.addFileInput(dylib.?.bin);
+        rel_exports.step.dependOn(cp_step);
+        rel_exports.stdio = .inherit;
         const rel_metadata_top = b.step("check-metadata", b.fmt("Assert {s} artifact metadata: minos, 8MiB stacks (direct otool), headers, exports (not part of the default build)", .{sname}));
         rel_metadata_top.dependOn(&rel_metadata.step);
+        rel_metadata_top.dependOn(&rel_exports.step);
 
         const rel_feature_suites = b.addSystemCommand(&.{python});
         rel_feature_suites.addFileArg(b.path("tools/build/check_feature_suites.py"));
@@ -2077,6 +2092,7 @@ pub fn build(b: *std.Build) void {
         rel_check_top.dependOn(&rel_native.step);
         rel_check_top.dependOn(&rel_feature_suites.step);
         rel_check_top.dependOn(&rel_metadata.step);
+        rel_check_top.dependOn(&rel_exports.step);
         rel_check_top.dependOn(selftest_top);
 
         if (profile == .release_jit) {
@@ -2298,6 +2314,18 @@ pub fn build(b: *std.Build) void {
         jit_metadata.stdio = .inherit;
         const jit_metadata_top = b.step("check-metadata", b.fmt("Assert {s} artifact metadata: minos, {s}, headers, {s} (not part of the default build)", .{ sname, if (is_static) "stacksize 0" else "8MiB stacks", if (is_static) "no dylib, archive, self-containment" else "exports" }));
         jit_metadata_top.dependOn(&jit_metadata.step);
+        var jit_exports_step: ?*std.Build.Step = null;
+        if (!is_static) {
+            const jit_exports = b.addSystemCommand(&.{python});
+            jit_exports.addFileArg(b.path("tools/build/check_chakracore_exports.py"));
+            jit_exports.addArg("--dylib");
+            jit_exports.addArg(b.fmt("{s}/lib/libChakraCore.dylib", .{jit_prefix_str}));
+            jit_exports.addFileInput(dylib.?.bin);
+            jit_exports.step.dependOn(cp_step);
+            jit_exports.stdio = .inherit;
+            jit_metadata_top.dependOn(&jit_exports.step);
+            jit_exports_step = &jit_exports.step;
+        }
 
         const jit_feature_suites = b.addSystemCommand(&.{python});
         jit_feature_suites.addFileArg(b.path("tools/build/check_feature_suites.py"));
@@ -2328,6 +2356,7 @@ pub fn build(b: *std.Build) void {
         jit_check_top.dependOn(&jit_native.step);
         jit_check_top.dependOn(&jit_feature_suites.step);
         jit_check_top.dependOn(&jit_metadata.step);
+        if (jit_exports_step) |jes| jit_check_top.dependOn(jes);
         // Scope jit-debug's aggregate `check` to the green gates until Wave 3
         // resolves pre-existing ARM64/Wasm Debug _ASSERTE failures; standalone
         // `check-fulljit` / `check-wasm` / `check-wasm-jit` stay available.
@@ -2450,8 +2479,22 @@ pub fn build(b: *std.Build) void {
     }
     metadata.step.dependOn(default_install_step);
     metadata.stdio = .inherit;
+    const exports_check = b.addSystemCommand(&.{python});
+    exports_check.addFileArg(b.path("tools/build/check_chakracore_exports.py"));
+    exports_check.addArg("--dylib");
+    if (side_name) |sname| {
+        exports_check.addArg(b.fmt("out/{s}/lib/libChakraCore.dylib", .{sname}));
+        exports_check.addFileInput(dylib.?.bin);
+    } else {
+        exports_check.addFileArg(.{ .relative = .{ .base = .install_prefix, .sub_path = "lib/libChakraCore.dylib" } });
+    }
+    exports_check.step.dependOn(default_install_step);
+    exports_check.stdio = .inherit;
+    const exports_top = b.step("check-exports", "Verify libChakraCore.dylib symbol export hygiene (not part of the default build)");
+    exports_top.dependOn(&exports_check.step);
     const metadata_top = b.step("check-metadata", "Assert artifact metadata: minos, stacks, headers, exports (not part of the default build)");
     metadata_top.dependOn(&metadata.step);
+    metadata_top.dependOn(&exports_check.step);
 
     // (6) Standalone feature suites (Temporal, ZigCodec).
     const feature_suites = b.addSystemCommand(&.{python});
@@ -2469,6 +2512,7 @@ pub fn build(b: *std.Build) void {
     check_top.dependOn(&smoke.step);
     check_top.dependOn(&feature_suites.step);
     check_top.dependOn(&metadata.step);
+    check_top.dependOn(&exports_check.step);
     check_top.dependOn(selftest_top);
 
     const test_prefix_str = if (side_name) |sname| b.fmt("out/{s}", .{sname}) else "zig-out";

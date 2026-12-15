@@ -48,15 +48,17 @@ namespace Js
         // cross-runtime notifies were possible), so their tokens say
         // monitored == false and a foreign notify would skip and not count
         // them -- a permanently deaf waiter. The contents becoming
-        // cross-runtime changes that: schedule monitors for every pending
-        // unmonitored record, exactly like EntryWaitAsync does at
-        // registration. Runs on the extracting thread; on the first
-        // extraction only the extracting runtime owns wrappers over these
-        // contents, so this is the registrant's thread and touching the GC
-        // records here is safe.
+        // cross-runtime changes that: schedule monitors (or register direct
+        // wakeup hooks) for every pending unmonitored record, exactly like
+        // EntryWaitAsync does at registration. Runs on the extracting thread;
+        // on the first extraction only the extracting runtime owns wrappers
+        // over these contents, so this is the registrant's thread and touching
+        // the GC records here is safe.
         ScriptContext* scriptContext = GetScriptContext();
         JavascriptLibrary* library = scriptContext->GetLibrary();
-        if (!library->HasNativeHostTimerContinuationCallback())
+        ThreadContext* threadContext = scriptContext->GetThreadContext();
+        const bool hasDirectWakeup = threadContext->HasCrossAgentWakeupCallback();
+        if (!hasDirectWakeup && !library->HasNativeHostTimerContinuationCallback())
         {
             // No scheduling mechanism: keep the S6b contract (foreign
             // notifies skip and do not count these waiters).
@@ -75,32 +77,73 @@ namespace Js
             AtomicsAsyncWaiter* record = registration->record;
             if (!registration->monitored && !record->IsSettled())
             {
-                // Create and enqueue the task BEFORE publishing monitored
-                // (same discipline as EntryWaitAsync): on task-creation OOM
-                // the exception propagates and this waiter -- and the ones
-                // after it -- keep the S6b skip-and-uncount contract instead
-                // of a counted wake nobody can resolve. This thread is the
-                // only drainer of its host queue, so the task cannot run
-                // before publication completes.
-                AtomicsWaitAsyncMonitorTaskFunction* task =
-                    library->CreateAtomicsWaitAsyncMonitorTaskFunction(record);
-                library->EnqueueDelayedTask(task, AtomicsAsyncWaiter::MonitorPollIntervalMs);
-                record->SetMonitorTask(task);
-
-                WaiterList* waiterList = registration->waiterList;
-                if (waiterList != nullptr)
+                if (hasDirectWakeup)
                 {
-                    AutoCriticalSection autoCS(waiterList->GetCriticalSectionForAccess());
-                    if (!registration->monitored && !record->IsSettled())
+                    CrossAgentWakeupHandle* handle = threadContext->RetainCrossAgentWakeupHandle();
+                    if (handle != nullptr)
                     {
-                        if (!record->HasRegistration())
+                        struct AutoHandleRelease
                         {
-                            // Pre-share registrations never cached their
-                            // token links (only finite-timeout ones did);
-                            // the monitor task's claim needs them.
-                            record->SetRegistration(registration);
+                            CrossAgentWakeupHandle* h;
+                            ~AutoHandleRelease() { if (h != nullptr) h->Release(); }
+                        } guard{ handle };
+
+                        threadContext->RegisterCrossAgentWaiter(record);
+                        record->SetOnCrossAgentWaiterList(true);
+
+                        bool published = false;
+                        WaiterList* waiterList = registration->waiterList;
+                        if (waiterList != nullptr)
+                        {
+                            AutoCriticalSection autoCS(waiterList->GetCriticalSectionForAccess());
+                            if (!registration->monitored && !record->IsSettled())
+                            {
+                                if (!record->HasRegistration())
+                                {
+                                    record->SetRegistration(registration);
+                                }
+                                registration->wakeupHandle = guard.h;
+                                guard.h = nullptr;
+                                registration->monitored = true;
+                                published = true;
+                            }
                         }
-                        registration->monitored = true;
+                        if (!published)
+                        {
+                            record->SetOnCrossAgentWaiterList(false);
+                            threadContext->UnregisterCrossAgentWaiter(record);
+                        }
+                    }
+                }
+                else
+                {
+                    // Create and enqueue the task BEFORE publishing monitored
+                    // (same discipline as EntryWaitAsync): on task-creation OOM
+                    // the exception propagates and this waiter -- and the ones
+                    // after it -- keep the S6b skip-and-uncount contract instead
+                    // of a counted wake nobody can resolve. This thread is the
+                    // only drainer of its host queue, so the task cannot run
+                    // before publication completes.
+                    AtomicsWaitAsyncMonitorTaskFunction* task =
+                        library->CreateAtomicsWaitAsyncMonitorTaskFunction(record);
+                    library->EnqueueDelayedTask(task, AtomicsAsyncWaiter::MonitorPollIntervalMs);
+                    record->SetMonitorTask(task);
+
+                    WaiterList* waiterList = registration->waiterList;
+                    if (waiterList != nullptr)
+                    {
+                        AutoCriticalSection autoCS(waiterList->GetCriticalSectionForAccess());
+                        if (!registration->monitored && !record->IsSettled())
+                        {
+                            if (!record->HasRegistration())
+                            {
+                                // Pre-share registrations never cached their
+                                // token links (only finite-timeout ones did);
+                                // the monitor task's claim needs them.
+                                record->SetRegistration(registration);
+                            }
+                            registration->monitored = true;
+                        }
                     }
                 }
                 // A waiter that settled between the fast check and the lock
@@ -827,6 +870,11 @@ namespace Js
                 // is a no-op there.
                 registration->SpliceFromPassChain();
             }
+            if (registration->wakeupHandle != nullptr)
+            {
+                registration->wakeupHandle->Release();
+                registration->wakeupHandle = nullptr;
+            }
             HeapDelete(registration);
             registration = next;
         }
@@ -1380,7 +1428,116 @@ namespace Js
 #endif
     }
 
-    uint32 WaiterList::RemoveAndWakeWaiters(int32 count, void* threadContext, AtomicsAsyncWaiterRegistration** asyncAwoken)
+    void ForeignWakeupBatch::Add(CrossAgentWakeupHandle* handle)
+    {
+        if (handle == nullptr)
+        {
+            return;
+        }
+        for (size_t i = 0; i < inlineCount; i++)
+        {
+            if (inlineHandles[i] == handle)
+            {
+                return;
+            }
+        }
+        if (overflowHandles != nullptr)
+        {
+            for (int i = 0; i < overflowHandles->Count(); i++)
+            {
+                if (overflowHandles->Item(i) == handle)
+                {
+                    return;
+                }
+            }
+        }
+        if (inlineCount < InlineCapacity)
+        {
+            handle->AddRef();
+            inlineHandles[inlineCount++] = handle;
+            return;
+        }
+        if (overflowHandles == nullptr)
+        {
+            overflowHandles = HeapNewNoThrow(CrossAgentWakeupHandleList, &HeapAllocator::Instance);
+            if (overflowHandles == nullptr)
+            {
+                return;
+            }
+        }
+        handle->AddRef();
+        overflowHandles->Add(handle);
+    }
+
+    void ForeignWakeupBatch::InvokeAndRelease()
+    {
+        for (size_t i = 0; i < inlineCount; i++)
+        {
+            CrossAgentWakeupHandle* handle = inlineHandles[i];
+            inlineHandles[i] = nullptr;
+            if (handle != nullptr)
+            {
+                {
+                    AutoCriticalSection lock(&handle->cs);
+                    if (!handle->disposed && handle->callback != nullptr)
+                    {
+                        handle->callback(handle->callbackState);
+                    }
+                }
+                handle->Release();
+            }
+        }
+        inlineCount = 0;
+
+        if (overflowHandles != nullptr)
+        {
+            for (int i = 0; i < overflowHandles->Count(); i++)
+            {
+                CrossAgentWakeupHandle* handle = overflowHandles->Item(i);
+                if (handle != nullptr)
+                {
+                    {
+                        AutoCriticalSection lock(&handle->cs);
+                        if (!handle->disposed && handle->callback != nullptr)
+                        {
+                            handle->callback(handle->callbackState);
+                        }
+                    }
+                    handle->Release();
+                }
+            }
+            HeapDelete(overflowHandles);
+            overflowHandles = nullptr;
+        }
+    }
+
+    void ForeignWakeupBatch::ReleaseAll()
+    {
+        for (size_t i = 0; i < inlineCount; i++)
+        {
+            if (inlineHandles[i] != nullptr)
+            {
+                inlineHandles[i]->Release();
+                inlineHandles[i] = nullptr;
+            }
+        }
+        inlineCount = 0;
+
+        if (overflowHandles != nullptr)
+        {
+            for (int i = 0; i < overflowHandles->Count(); i++)
+            {
+                if (overflowHandles->Item(i) != nullptr)
+                {
+                    overflowHandles->Item(i)->Release();
+                }
+            }
+            HeapDelete(overflowHandles);
+            overflowHandles = nullptr;
+        }
+    }
+
+    uint32 WaiterList::RemoveAndWakeWaiters(int32 count, void* threadContext, AtomicsAsyncWaiterRegistration** asyncAwoken, ForeignWakeupBatch* foreignWakeups)
     {
         Assert(m_waiters != nullptr);
         Assert(count >= 0);
@@ -1456,6 +1613,13 @@ namespace Js
                     prevLatched->passNext = registration;
                 }
                 prevLatched = registration;
+                if (foreignWakeups != nullptr && registration->wakeupHandle != nullptr)
+                {
+                    // Retain the handle BEFORE clearing linked under this CS so
+                    // registration cannot be freed until our ref is acquired; the
+                    // callback runs strictly AFTER WaiterList::csForAccess is released.
+                    foreignWakeups->Add(registration->wakeupHandle);
+                }
                 InterlockedExchangeAdd(&registration->wakeRequested, 1L);
                 m_waiters->RemoveAt(i);
                 registration->linked = false;
@@ -1562,6 +1726,12 @@ namespace Js
         }
         settled = true;
 
+        if (onCrossAgentWaiterList)
+        {
+            onCrossAgentWaiterList = false;
+            scriptContext->GetThreadContext()->UnregisterCrossAgentWaiter(this);
+        }
+
         if (buffer != nullptr)
         {
             buffer->RemoveAsyncWaiter(this);
@@ -1643,6 +1813,11 @@ namespace Js
         // Claim (settle + unlink) already happened under the waiter-list lock
         // in TryClaimForTimeout; resolution runs strictly outside it.
         Assert(settled);
+        if (onCrossAgentWaiterList)
+        {
+            onCrossAgentWaiterList = false;
+            scriptContext->GetThreadContext()->UnregisterCrossAgentWaiter(this);
+        }
         timeoutTask = nullptr;
         CancelDelayedTasks();
         ResolveWith(_u("timed-out"));
@@ -1826,8 +2001,16 @@ namespace Js
         // Claim (settle + unlink) already happened under the waiter-list lock
         // in TryClaimForWake; resolution runs strictly outside it.
         Assert(settled);
+        if (onCrossAgentWaiterList)
+        {
+            onCrossAgentWaiterList = false;
+            scriptContext->GetThreadContext()->UnregisterCrossAgentWaiter(this);
+        }
         CancelDelayedTasks();
-        ResolveWith(_u("ok"));
+        if (!scriptContext->IsClosed())
+        {
+            ResolveWith(_u("ok"));
+        }
     }
 
     Var AtomicsAsyncWaiter::EntryMonitorTask(RecyclableObject* function, CallInfo callInfo, ...)
