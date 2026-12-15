@@ -60,6 +60,9 @@ namespace Js
             static FunctionInfo NewWebAssemblyLinkErrorInstance;
             static FunctionInfo ToString;
             static FunctionInfo IsError;
+            static FunctionInfo CaptureStackTrace;
+            static FunctionInfo StackGetter;
+            static FunctionInfo StackSetter;
         };
 
         static Var NewErrorInstance(RecyclableObject* function, CallInfo callInfo, ...);
@@ -75,6 +78,9 @@ namespace Js
 
         static Var EntryToString(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryIsError(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryCaptureStackTrace(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryStackGetter(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryStackSetter(RecyclableObject* function, CallInfo callInfo, ...);
 
         static void __declspec(noreturn) MapAndThrowError(ScriptContext* scriptContext, HRESULT hr);
         static void __declspec(noreturn) MapAndThrowError(ScriptContext* scriptContext, HRESULT hr, ErrorTypeEnum errorType, EXCEPINFO *ei);

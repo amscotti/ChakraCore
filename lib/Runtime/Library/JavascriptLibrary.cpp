@@ -2830,7 +2830,7 @@ namespace Js
 
     bool JavascriptLibrary::InitializeErrorConstructor(DynamicObject* constructor, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode)
     {
-        typeHandler->Convert(constructor, mode, 5);
+        typeHandler->Convert(constructor, mode, 6);
 
         ScriptContext* scriptContext = constructor->GetScriptContext();
         JavascriptLibrary* library = constructor->GetLibrary();
@@ -2839,6 +2839,7 @@ namespace Js
         library->AddMember(constructor, PropertyIds::length, TaggedInt::ToVarUnchecked(1), PropertyConfigurable);
         library->AddMember(constructor, PropertyIds::name, scriptContext->GetPropertyString(PropertyIds::Error), PropertyConfigurable);
         library->AddFunctionToLibraryObjectWithPropertyName(constructor, _u("isError"), &JavascriptError::EntryInfo::IsError, 1);
+        library->AddFunctionToLibraryObjectWithPropertyName(constructor, _u("captureStackTrace"), &JavascriptError::EntryInfo::CaptureStackTrace, 2);
 
         if (scriptContext->GetConfig()->IsErrorStackTraceEnabled())
         {
@@ -2850,9 +2851,37 @@ namespace Js
         return true;
     }
 
+    JavascriptFunction* JavascriptLibrary::EnsureCaptureStackTraceGetterFunction()
+    {
+        if (captureStackTraceGetterFunction == nullptr)
+        {
+            captureStackTraceGetterFunction = DefaultCreateFunction(
+                &JavascriptExceptionOperators::EntryInfo::CaptureStackTraceGetter,
+                0,
+                nullptr,
+                nullptr,
+                GetEmptyString());
+        }
+        return captureStackTraceGetterFunction;
+    }
+
+    JavascriptFunction* JavascriptLibrary::EnsureCaptureStackTraceSetterFunction()
+    {
+        if (captureStackTraceSetterFunction == nullptr)
+        {
+            captureStackTraceSetterFunction = DefaultCreateFunction(
+                &JavascriptExceptionOperators::EntryInfo::CaptureStackTraceSetter,
+                1,
+                nullptr,
+                nullptr,
+                GetEmptyString());
+        }
+        return captureStackTraceSetterFunction;
+    }
+
     bool JavascriptLibrary::InitializeErrorPrototype(DynamicObject* prototype, DeferredTypeHandlerBase* typeHandler, DeferredInitializeMode mode)
     {
-        typeHandler->Convert(prototype, mode, 4);
+        typeHandler->Convert(prototype, mode, 5);
 
         JavascriptLibrary* library = prototype->GetLibrary();
 
@@ -2864,6 +2893,7 @@ namespace Js
         library->AddMember(prototype, PropertyIds::name, library->CreateStringFromCppLiteral(_u("Error")), prototypeNameMessageAttributes);
         library->AddMember(prototype, PropertyIds::message, library->GetEmptyString(), prototypeNameMessageAttributes);
         library->AddFunctionToLibraryObject(prototype, PropertyIds::toString, &JavascriptError::EntryInfo::ToString, 0);
+        library->AddAccessorsToLibraryObject(prototype, PropertyIds::stack, &JavascriptError::EntryInfo::StackGetter, &JavascriptError::EntryInfo::StackSetter);
 
         prototype->SetHasNoEnumerableProperties(hasNoEnumerableProperties);
 

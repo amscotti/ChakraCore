@@ -3,7 +3,7 @@ Error.prototype
   Properties = 
     name	  isOwn = true	 value = Error
     message	  isOwn = true	 value = 
-    stack	  isOwn = false	 value = undefined
+    stack	  isOwn = true	 value = undefined
     number	  isOwn = false	 value = undefined
 RangeError.prototype
   ToString = RangeError
@@ -29,7 +29,7 @@ new Error()
   Properties = 
     name	  isOwn = false	 value = Error
     message	  isOwn = false	 value = 
-    stack	  isOwn = true	 value = Error
+    stack	  isOwn = false	 value = Error
 	at Global code (errorProps.js:55:1)
     number	  isOwn = false	 value = undefined
 
@@ -38,7 +38,7 @@ new Error(undefined)
   Properties = 
     name	  isOwn = false	 value = Error
     message	  isOwn = false	 value = 
-    stack	  isOwn = true	 value = Error
+    stack	  isOwn = false	 value = Error
 	at Global code (errorProps.js:59:1)
     number	  isOwn = false	 value = undefined
 
@@ -47,7 +47,7 @@ new Error(null)
   Properties = 
     name	  isOwn = false	 value = Error
     message	  isOwn = true	 value = null
-    stack	  isOwn = true	 value = Error: null
+    stack	  isOwn = false	 value = Error: null
 	at Global code (errorProps.js:63:1)
     number	  isOwn = false	 value = undefined
 
@@ -56,7 +56,7 @@ new Error("Hello")
   Properties = 
     name	  isOwn = false	 value = Error
     message	  isOwn = true	 value = Hello
-    stack	  isOwn = true	 value = Error: Hello
+    stack	  isOwn = false	 value = Error: Hello
 	at Global code (errorProps.js:67:1)
     number	  isOwn = false	 value = undefined
 
@@ -65,7 +65,7 @@ new Error(100, "With a number")
   Properties = 
     name	  isOwn = false	 value = Error
     message	  isOwn = true	 value = 100
-    stack	  isOwn = true	 value = Error: 100
+    stack	  isOwn = false	 value = Error: 100
 	at Global code (errorProps.js:71:1)
     number	  isOwn = false	 value = undefined
 
@@ -74,7 +74,7 @@ new Error("Hello"); name=undefined
   Properties = 
     name	  isOwn = true	 value = undefined
     message	  isOwn = true	 value = Hello
-    stack	  isOwn = true	 value = Error: Hello
+    stack	  isOwn = false	 value = Error: Hello
 	at Global code (errorProps.js:75:1)
     number	  isOwn = false	 value = undefined
     name	  isOwn = true	 value = undefined
@@ -84,7 +84,7 @@ new ReferenceError("I'm a reference error")
   Properties = 
     name	  isOwn = false	 value = ReferenceError
     message	  isOwn = true	 value = I'm a reference error
-    stack	  isOwn = true	 value = ReferenceError: I'm a reference error
+    stack	  isOwn = false	 value = ReferenceError: I'm a reference error
 	at Global code (errorProps.js:80:1)
     number	  isOwn = false	 value = undefined
 ReferenceError: 'RegExpError' is not defined
@@ -94,7 +94,7 @@ new TypeError()
   Properties = 
     name	  isOwn = false	 value = TypeError
     message	  isOwn = false	 value = 
-    stack	  isOwn = true	 value = TypeError
+    stack	  isOwn = false	 value = TypeError
 	at Global code (errorProps.js:90:1)
     number	  isOwn = false	 value = undefined
 
@@ -103,7 +103,7 @@ new TypeError(undefined)
   Properties = 
     name	  isOwn = false	 value = TypeError
     message	  isOwn = false	 value = 
-    stack	  isOwn = true	 value = TypeError
+    stack	  isOwn = false	 value = TypeError
 	at Global code (errorProps.js:94:1)
     number	  isOwn = false	 value = undefined
 
@@ -112,7 +112,7 @@ new TypeError(null)
   Properties = 
     name	  isOwn = false	 value = TypeError
     message	  isOwn = true	 value = null
-    stack	  isOwn = true	 value = TypeError: null
+    stack	  isOwn = false	 value = TypeError: null
 	at Global code (errorProps.js:98:1)
     number	  isOwn = false	 value = undefined
 
@@ -121,7 +121,7 @@ new TypeError("With a undef name")
   Properties = 
     name	  isOwn = true	 value = undefined
     message	  isOwn = true	 value = With a undef name
-    stack	  isOwn = true	 value = Error: With a undef name
+    stack	  isOwn = false	 value = Error: With a undef name
 	at Global code (errorProps.js:103:1)
     number	  isOwn = false	 value = undefined
     name	  isOwn = true	 value = undefined
@@ -131,6 +131,6 @@ Runtime TypeError()
   Properties = 
     name	  isOwn = false	 value = ReferenceError
     message	  isOwn = true	 value = 'boo' is not defined
-    stack	  isOwn = true	 value = ReferenceError: 'boo' is not defined
+    stack	  isOwn = false	 value = ReferenceError: 'boo' is not defined
 	at Global code (errorProps.js:111:5)
     number	  isOwn = true	 value = -2146823279

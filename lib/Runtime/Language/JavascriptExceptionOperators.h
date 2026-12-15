@@ -109,20 +109,27 @@ namespace Js
         static void __declspec(noreturn) ThrowOutOfMemory(ScriptContext* scriptContext);
         static void __declspec(noreturn) ThrowStackOverflow(ScriptContext* scriptContext, PVOID returnAddress);
 
-        static uint64 GetStackTraceLimit(Var thrownObject, ScriptContext* scriptContext);
+        static uint64 GetStackTraceLimit(Var thrownObject, ScriptContext* scriptContext, bool checkIsError = true);
         static Var ThrowTypeErrorRestrictedPropertyAccessor(RecyclableObject* function, CallInfo callInfo, ...);
         static Var StackTraceAccessor(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var CaptureStackTraceGetter(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var CaptureStackTraceSetter(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var FormatStackTrace(RecyclableObject* obj, ScriptContext* scriptContext);
         static void WalkStackForExceptionContext(ScriptContext& scriptContext, JavascriptExceptionContext& exceptionContext, Var thrownObject, uint64 stackCrawlLimit, PVOID returnAddress, bool isThrownException = true, bool resetSatck = false);
+        static void WalkStackForCaptureStackTrace(ScriptContext& scriptContext, JavascriptExceptionContext& exceptionContext, uint64 stackCrawlLimit, RecyclableObject* constructorOpt);
 #if ENABLE_NATIVE_CODEGEN
         static void WalkStackForCleaningUpInlineeInfo(ScriptContext *scriptContext, PVOID returnAddress, PVOID tryCatchFrameAddr);
 #endif
         static void AddStackTraceToObject(Var obj, JavascriptExceptionContext::StackTrace* stackTrace, ScriptContext& scriptContext, bool isThrownException = true, bool resetSatck = false);
         static uint64 StackCrawlLimitOnThrow(Var thrownObject, ScriptContext& scriptContext);
+        static bool IsErrorInstance(Var thrownObject);
 
         class EntryInfo
         {
         public:
             static FunctionInfo StackTraceAccessor;
+            static FunctionInfo CaptureStackTraceGetter;
+            static FunctionInfo CaptureStackTraceSetter;
 
             // For strict mode
             static FunctionInfo ThrowTypeErrorRestrictedPropertyAccessor;
@@ -138,7 +145,7 @@ namespace Js
         static JavascriptExceptionContext::StackTrace* TrimStackTraceForThrownObject(JavascriptExceptionContext::StackTrace* stackTraceOriginal, Var thrownObject, ScriptContext& scriptContext);
         static void AppendExternalFrameToStackTrace(CompoundString* bs, LPCWSTR functionName, LPCWSTR fileName, ULONG lineNumber, LONG characterPosition);
         static void AppendLibraryFrameToStackTrace(CompoundString* bs, LPCWSTR functionName);
-        static bool IsErrorInstance(Var thrownObject);
+        static void AppendFramesToStackTrace(CompoundString* stringBuilder, JavascriptExceptionContext::StackTrace* stackTrace, ScriptContext* scriptContext);
 
         static bool CrawlStackForWER(Js::ScriptContext& scriptContext);
         static void DispatchExceptionToDebugger(Js::JavascriptExceptionObject * exceptionObject, ScriptContext* scriptContext);

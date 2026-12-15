@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #include "RuntimeLanguagePch.h"
@@ -13,6 +14,13 @@ extern "C" PVOID __guard_check_icall_fptr;
 
 namespace Js
 {
+    FunctionInfo JavascriptExceptionOperators::EntryInfo::CaptureStackTraceGetter(
+        FORCE_NO_WRITE_BARRIER_TAG(JavascriptExceptionOperators::CaptureStackTraceGetter),
+        (FunctionInfo::Attributes)(FunctionInfo::ErrorOnNew | FunctionInfo::DoNotProfile));
+    FunctionInfo JavascriptExceptionOperators::EntryInfo::CaptureStackTraceSetter(
+        FORCE_NO_WRITE_BARRIER_TAG(JavascriptExceptionOperators::CaptureStackTraceSetter),
+        (FunctionInfo::Attributes)(FunctionInfo::ErrorOnNew | FunctionInfo::DoNotProfile));
+
     void JavascriptExceptionOperators::AutoCatchHandlerExists::FetchNonUserCodeStatus(ScriptContext * scriptContext)
     {
         Assert(scriptContext);
@@ -1189,6 +1197,70 @@ namespace Js
         return caller;
     }
 
+    void JavascriptExceptionOperators::WalkStackForCaptureStackTrace(
+        ScriptContext& scriptContext,
+        JavascriptExceptionContext& exceptionContext,
+        uint64 stackCrawlLimit,
+        RecyclableObject* constructorOpt)
+    {
+        JavascriptStackWalker walker(&scriptContext, true, /*returnAddress*/ nullptr);
+        JavascriptFunction* jsFunc = nullptr;
+
+        bool hasCaller = GetCaller(walker, jsFunc) != FALSE;
+        if (hasCaller && jsFunc->IsLibraryCode() && !walker.GetNonLibraryCodeCaller(&jsFunc))
+        {
+            hasCaller = false;
+        }
+
+        JavascriptExceptionContext::StackTrace* stackTrace = nullptr;
+        HRESULT hr;
+        BEGIN_TRANSLATE_EXCEPTION_AND_ERROROBJECT_TO_HRESULT_NESTED
+        {
+            stackTrace = RecyclerNew(scriptContext.GetRecycler(), JavascriptExceptionContext::StackTrace, scriptContext.GetRecycler());
+
+            if (hasCaller)
+            {
+                // If constructorOpt is provided and callable, skip frames up to and including
+                // the topmost matching constructorOpt frame. If not found on the stack, 0 frames
+                // are recorded (matching V8).
+                bool foundConstructorOpt = (constructorOpt == nullptr);
+                if (!foundConstructorOpt)
+                {
+                    do
+                    {
+                        if (jsFunc == constructorOpt)
+                        {
+                            foundConstructorOpt = true;
+                            break;
+                        }
+                    } while (walker.GetDisplayCaller(&jsFunc));
+
+                    if (foundConstructorOpt && !walker.GetDisplayCaller(&jsFunc))
+                    {
+                        jsFunc = nullptr;
+                    }
+                }
+
+                if (foundConstructorOpt && jsFunc != nullptr && stackCrawlLimit > 0)
+                {
+                    const bool crawlStackForWER = CrawlStackForWER(scriptContext);
+                    uint64 i = 1;
+                    do
+                    {
+                        JavascriptExceptionContext::StackFrame stackFrame(jsFunc, walker, crawlStackForWER);
+                        stackTrace->Add(stackFrame);
+                    } while (walker.GetDisplayCaller(&jsFunc) && i++ < stackCrawlLimit);
+                }
+            }
+        }
+        END_TRANSLATE_EXCEPTION_AND_ERROROBJECT_TO_HRESULT_INSCRIPT(hr);
+
+        if (stackTrace != nullptr)
+        {
+            exceptionContext.SetStackTrace(stackTrace);
+        }
+    }
+
     // We might be trying to raise a stack overflow exception from the interpreter before
     // we've executed code in the current script stack frame. In that case the current byte
     // code offset is 0. In such cases walk to the caller's caller.
@@ -1440,35 +1512,13 @@ namespace Js
     }
 
     //
-    // Check if thrownObject is instanceof Error (but not an Error prototype).
+    // Check if thrownObject is an Error instance with [[ErrorData]] (not an Error prototype or Proxy).
     //
     bool JavascriptExceptionOperators::IsErrorInstance(Var thrownObject)
     {
-        if (thrownObject && VarIs<JavascriptError>(thrownObject))
-        {
-            return !VarTo<JavascriptError>(thrownObject)->IsPrototype();
-        }
-
-        if (thrownObject && VarIs<RecyclableObject>(thrownObject))
-        {
-            RecyclableObject* obj = VarTo<RecyclableObject>(thrownObject);
-
-            while (true)
-            {
-                obj = JavascriptOperators::GetPrototype(obj);
-                if (JavascriptOperators::GetTypeId(obj) == TypeIds_Null)
-                {
-                    break;
-                }
-
-                if (VarIs<JavascriptError>(obj))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return thrownObject != nullptr &&
+            VarIs<JavascriptError>(thrownObject) &&
+            !UnsafeVarTo<JavascriptError>(thrownObject)->IsPrototype();
     }
 
     void JavascriptExceptionOperators::AddStackTraceToObject(Var targetObject, JavascriptExceptionContext::StackTrace* stackTrace, ScriptContext& scriptContext, bool isThrownException, bool resetStack)
@@ -1496,9 +1546,25 @@ namespace Js
         Assert(!isThrownException || IsErrorInstance(targetObject));
 
         RecyclableObject* obj = VarTo<RecyclableObject>(targetObject);
-        if (!resetStack && obj->HasProperty(PropertyIds::stack))
+
+        if (IsErrorInstance(targetObject))
         {
-            return; // we don't want to overwrite an existing "stack" property
+            if (!resetStack && JavascriptOperators::HasOwnProperty(obj, PropertyIds::stack, &scriptContext, nullptr))
+            {
+                return; // we don't want to overwrite an existing own "stack" property
+            }
+
+            // TC39 Error.prototype.stack: store [[ErrorData]] via internal properties only
+            // (no own "stack" property). PropertyOperation_Force ensures internal stack
+            // storage succeeds even after Object.preventExtensions(err).
+            obj->SetInternalProperty(InternalPropertyIds::StackTrace, stackTrace, PropertyOperationFlags::PropertyOperation_Force, NULL);
+            obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, NULL, PropertyOperationFlags::PropertyOperation_Force, NULL);
+            return;
+        }
+
+        if (!resetStack && JavascriptOperators::HasOwnProperty(obj, PropertyIds::stack, &scriptContext, nullptr))
+        {
+            return; // we don't want to overwrite an existing own "stack" property
         }
 
         JavascriptFunction* accessor = scriptContext.GetLibrary()->GetStackTraceAccessorFunction();
@@ -1512,8 +1578,8 @@ namespace Js
         {
             if (JavascriptOperators::DefineOwnPropertyDescriptor(obj, PropertyIds::stack, stackPropertyDescriptor, false, &scriptContext))
             {
-                obj->SetInternalProperty(InternalPropertyIds::StackTrace, stackTrace, PropertyOperationFlags::PropertyOperation_None, NULL);
-                obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, NULL, PropertyOperationFlags::PropertyOperation_None, NULL);
+                obj->SetInternalProperty(InternalPropertyIds::StackTrace, stackTrace, PropertyOperationFlags::PropertyOperation_Force, NULL);
+                obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, NULL, PropertyOperationFlags::PropertyOperation_Force, NULL);
             }
         }
         END_TRANSLATE_EXCEPTION_AND_ERROROBJECT_TO_HRESULT_INSCRIPT(hr)
@@ -1545,6 +1611,162 @@ namespace Js
         JavascriptError::ThrowTypeError(function->GetScriptContext(), JSERR_AccessRestrictedProperty);
     }
 
+    void JavascriptExceptionOperators::AppendFramesToStackTrace(CompoundString* stringBuilder, JavascriptExceptionContext::StackTrace* stackTrace, ScriptContext* scriptContext)
+    {
+        for (int i = 0; i < stackTrace->Count(); i++)
+        {
+            Js::JavascriptExceptionContext::StackFrame& currentFrame = stackTrace->Item(i);
+
+            // Defend in depth. Discard cross domain frames if somehow they crept in.
+            if (currentFrame.IsScriptFunction())
+            {
+                ScriptContext* funcScriptContext = currentFrame.GetFunctionBody()->GetScriptContext();
+                AnalysisAssert(funcScriptContext);
+                if (scriptContext != funcScriptContext && FAILED(scriptContext->GetHostScriptContext()->CheckCrossDomainScriptContext(funcScriptContext)))
+                {
+                    continue; // Ignore this frame
+                }
+            }
+
+            FunctionBody* functionBody = currentFrame.GetFunctionBody();
+            const bool isLibraryCode = !functionBody || functionBody->GetUtf8SourceInfo()->GetIsLibraryCode();
+            if (isLibraryCode)
+            {
+                AppendLibraryFrameToStackTrace(stringBuilder, currentFrame.GetFunctionName());
+            }
+            else
+            {
+                LPCWSTR pUrl = NULL;
+                ULONG lineNumber = 0;
+                LONG characterPosition = 0;
+
+                functionBody->GetLineCharOffset(currentFrame.GetByteCodeOffset(), &lineNumber, &characterPosition);
+                pUrl = functionBody->GetSourceName();
+                LPCWSTR functionName = nullptr;
+                if (CONFIG_FLAG(ExtendedErrorStackForTestHost))
+                {
+                    BEGIN_LEAVE_SCRIPT_INTERNAL(scriptContext)
+                    {
+                        if (currentFrame.GetFunctionNameWithArguments(&functionName) != S_OK)
+                        {
+                            functionName = functionBody->GetExternalDisplayName();
+                        }
+                    }
+                    END_LEAVE_SCRIPT_INTERNAL(scriptContext)
+                }
+                else
+                {
+                    functionName = functionBody->GetExternalDisplayName();
+                }
+                AppendExternalFrameToStackTrace(stringBuilder, functionName, pUrl ? pUrl : _u(""), lineNumber + 1, characterPosition + 1);
+            }
+        }
+    }
+
+    Var JavascriptExceptionOperators::FormatStackTrace(RecyclableObject* obj, ScriptContext* scriptContext)
+    {
+        Assert(obj != nullptr);
+        Assert(scriptContext != nullptr);
+
+        Var cache = nullptr;
+        if (obj->GetInternalProperty(obj, InternalPropertyIds::StackTraceCache, (Var*)&cache, NULL, scriptContext) && cache != nullptr)
+        {
+            return cache;
+        }
+
+        Js::JavascriptExceptionContext::StackTrace* stackTrace = nullptr;
+        if (!obj->GetInternalProperty(obj, InternalPropertyIds::StackTrace, (Js::Var*)&stackTrace, NULL, scriptContext) ||
+            stackTrace == nullptr)
+        {
+            JavascriptString* fallbackMessage = JavascriptConversion::ToString(obj, scriptContext);
+            obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, fallbackMessage, PropertyOperationFlags::PropertyOperation_Force, NULL);
+            return fallbackMessage;
+        }
+
+        // Invoke ToString outside the OOM-swallowing block so user getters/toString exceptions propagate.
+        // Re-acquire StackTrace afterward in case user code mutated stack data (e.g. Error.captureStackTrace).
+        JavascriptString* stringMessage = JavascriptConversion::ToString(obj, scriptContext);
+
+        if (!obj->GetInternalProperty(obj, InternalPropertyIds::StackTrace, (Js::Var*)&stackTrace, NULL, scriptContext) ||
+            stackTrace == nullptr)
+        {
+            obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, stringMessage, PropertyOperationFlags::PropertyOperation_Force, NULL);
+            return stringMessage;
+        }
+
+        HRESULT hr;
+        BEGIN_TRANSLATE_EXCEPTION_AND_ERROROBJECT_TO_HRESULT_NESTED
+        {
+            CompoundString *const stringBuilder = CompoundString::NewWithCharCapacity(40, scriptContext->GetLibrary());
+            stringBuilder->AppendChars(stringMessage);
+            AppendFramesToStackTrace(stringBuilder, stackTrace, scriptContext);
+
+            // Try to create the string object even if we did OOM, but if can't, just return what we've got. We catch and ignore OOM so it doesn't propagate up.
+            // With all the stack trace functionality, we do best effort to produce the stack trace in the case of OOM, but don't want it to trigger an OOM. Idea is if do take
+            // an OOM, have some chance of producing a stack trace to see where it happened.
+            stringMessage = stringBuilder;
+        }
+        END_TRANSLATE_EXCEPTION_AND_ERROROBJECT_TO_HRESULT_INSCRIPT(hr);
+
+        obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, stringMessage, PropertyOperationFlags::PropertyOperation_Force, NULL);
+        return stringMessage;
+    }
+
+    Var JavascriptExceptionOperators::CaptureStackTraceGetter(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        AssertMsg(args.Info.Count > 0, "Should always have implicit 'this'");
+        Assert(!(callInfo.Flags & CallFlags_New));
+
+        ScriptContext* scriptContext = function->GetScriptContext();
+        if (args[0] == nullptr || !JavascriptOperators::IsObject(args[0]) ||
+            !scriptContext->GetConfig()->IsErrorStackTraceEnabled())
+        {
+            return scriptContext->GetLibrary()->GetUndefined();
+        }
+
+        RecyclableObject* obj = VarTo<RecyclableObject>(args[0]);
+        Var cache = nullptr;
+        if (obj->GetInternalProperty(obj, InternalPropertyIds::StackTraceCache, (Var*)&cache, NULL, scriptContext) && cache != nullptr)
+        {
+            return cache;
+        }
+
+        Js::JavascriptExceptionContext::StackTrace* stackTrace = nullptr;
+        if (!obj->GetInternalProperty(obj, InternalPropertyIds::StackTrace, (Js::Var*)&stackTrace, NULL, scriptContext) ||
+            stackTrace == nullptr)
+        {
+            return scriptContext->GetLibrary()->GetUndefined();
+        }
+
+        return FormatStackTrace(obj, scriptContext);
+    }
+
+    Var JavascriptExceptionOperators::CaptureStackTraceSetter(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        AssertMsg(args.Info.Count > 0, "Should always have implicit 'this'");
+        Assert(!(callInfo.Flags & CallFlags_New));
+
+        ScriptContext* scriptContext = function->GetScriptContext();
+        if (args[0] == nullptr || !JavascriptOperators::IsObject(args[0]))
+        {
+            return scriptContext->GetLibrary()->GetUndefined();
+        }
+
+        RecyclableObject* obj = VarTo<RecyclableObject>(args[0]);
+        Var val = args.Info.Count > 1 ? args[1] : scriptContext->GetLibrary()->GetUndefined();
+        obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, val, PropertyOperationFlags::PropertyOperation_Force, NULL);
+        if (VarIs<JavascriptError>(obj))
+        {
+            UnsafeVarTo<JavascriptError>(obj)->SetStackPropertyRedefined(true);
+        }
+
+        return scriptContext->GetLibrary()->GetUndefined();
+    }
+
     Var JavascriptExceptionOperators::StackTraceAccessor(RecyclableObject* function, CallInfo callInfo, ...)
     {
         ARGUMENTS(args, callInfo);
@@ -1567,7 +1789,7 @@ namespace Js
         // Set the internal StackTraceCache property accordingly.
         if (args.Info.Count > 1)
         {
-            obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, args[1], PropertyOperationFlags::PropertyOperation_None, NULL);
+            obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, args[1], PropertyOperationFlags::PropertyOperation_Force, NULL);
             if (VarIs<JavascriptError>(obj))
             {
                 ((JavascriptError *)obj)->SetStackPropertyRedefined(true);
@@ -1583,6 +1805,11 @@ namespace Js
             return cache;
         }
 
+        if (IsErrorInstance(obj))
+        {
+            return FormatStackTrace(obj, scriptContext);
+        }
+
         JavascriptString* stringMessage = scriptContext->GetLibrary()->GetEmptyString();
         HRESULT hr;
         BEGIN_TRANSLATE_EXCEPTION_AND_ERROROBJECT_TO_HRESULT_NESTED
@@ -1591,86 +1818,34 @@ namespace Js
             if (!obj->GetInternalProperty(obj,InternalPropertyIds::StackTrace, (Js::Var*) &stackTrace, NULL, scriptContext) ||
                 stackTrace == nullptr)
             {
-                obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, stringMessage, PropertyOperationFlags::PropertyOperation_None, NULL);
+                obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, stringMessage, PropertyOperationFlags::PropertyOperation_Force, NULL);
                 return stringMessage;
-            }
-
-            if (IsErrorInstance(obj))
-            {
-                stringMessage = JavascriptConversion::ToString(obj, scriptContext);
             }
 
             CompoundString *const stringBuilder = CompoundString::NewWithCharCapacity(40, scriptContext->GetLibrary());
             stringBuilder->AppendChars(stringMessage);
+            AppendFramesToStackTrace(stringBuilder, stackTrace, scriptContext);
 
-            for (int i = 0; i < stackTrace->Count(); i++)
-            {
-                Js::JavascriptExceptionContext::StackFrame& currentFrame = stackTrace->Item(i);
-
-                // Defend in depth. Discard cross domain frames if somehow they creped in.
-                if (currentFrame.IsScriptFunction())
-                {
-                    ScriptContext* funcScriptContext = currentFrame.GetFunctionBody()->GetScriptContext();
-                    AnalysisAssert(funcScriptContext);
-                    if (scriptContext != funcScriptContext && FAILED(scriptContext->GetHostScriptContext()->CheckCrossDomainScriptContext(funcScriptContext)))
-                    {
-                        continue; // Ignore this frame
-                    }
-                }
-
-                FunctionBody* functionBody = currentFrame.GetFunctionBody();
-                const bool isLibraryCode = !functionBody || functionBody->GetUtf8SourceInfo()->GetIsLibraryCode();
-                if (isLibraryCode)
-                {
-                    AppendLibraryFrameToStackTrace(stringBuilder, currentFrame.GetFunctionName());
-                }
-                else
-                {
-                    LPCWSTR pUrl = NULL;
-                    ULONG lineNumber = 0;
-                    LONG characterPosition = 0;
-
-                    functionBody->GetLineCharOffset(currentFrame.GetByteCodeOffset(), &lineNumber, &characterPosition);
-                    pUrl = functionBody->GetSourceName();
-                    LPCWSTR functionName = nullptr;
-                    if (CONFIG_FLAG(ExtendedErrorStackForTestHost))
-                    {
-                        BEGIN_LEAVE_SCRIPT_INTERNAL(scriptContext)
-                        {
-                            if (currentFrame.GetFunctionNameWithArguments(&functionName) != S_OK)
-                            {
-                                functionName = functionBody->GetExternalDisplayName();
-                            }
-                        }
-                        END_LEAVE_SCRIPT_INTERNAL(scriptContext)
-                    }
-                    else
-                    {
-                        functionName = functionBody->GetExternalDisplayName();
-                    }
-                    AppendExternalFrameToStackTrace(stringBuilder, functionName, pUrl ? pUrl : _u(""), lineNumber + 1, characterPosition + 1);
-                }
-            }
-
-            // Try to create the string object even if we did OOM, but if can't, just return what we've got. We catch and ignore OOM so it doesn't propagate up.
-            // With all the stack trace functionality, we do best effort to produce the stack trace in the case of OOM, but don't want it to trigger an OOM. Idea is if do take
-            // an OOM, have some chance of producing a stack trace to see where it happened.
             stringMessage = stringBuilder;
         }
         END_TRANSLATE_EXCEPTION_AND_ERROROBJECT_TO_HRESULT_INSCRIPT(hr);
 
-        obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, stringMessage, PropertyOperationFlags::PropertyOperation_None, NULL);
+        obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, stringMessage, PropertyOperationFlags::PropertyOperation_Force, NULL);
         return stringMessage;
     }
 
-    uint64 JavascriptExceptionOperators::GetStackTraceLimit(Var thrownObject, ScriptContext* scriptContext)
+    uint64 JavascriptExceptionOperators::GetStackTraceLimit(Var thrownObject, ScriptContext* scriptContext, bool checkIsError)
     {
         uint64 limit = 0;
 
         if (scriptContext->GetConfig()->IsErrorStackTraceEnabled()
-            && IsErrorInstance(thrownObject))
+            && (!checkIsError || IsErrorInstance(thrownObject)))
         {
-            HRESULT hr = JavascriptError::GetRuntimeError(VarTo<RecyclableObject>(thrownObject), NULL);
+            HRESULT hr = S_OK;
+            if (checkIsError)
+            {
+                hr = JavascriptError::GetRuntimeError(VarTo<RecyclableObject>(thrownObject), NULL);
+            }
             JavascriptFunction* error = scriptContext->GetLibrary()->GetErrorConstructor();
 
             // If we are throwing StackOverflow and Error.stackTraceLimit is a custom getter, we can't make the getter

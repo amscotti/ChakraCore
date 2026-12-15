@@ -14,6 +14,16 @@
 
 namespace Js
 {
+    FunctionInfo JavascriptError::EntryInfo::CaptureStackTrace(
+        FORCE_NO_WRITE_BARRIER_TAG(JavascriptError::EntryCaptureStackTrace),
+        (FunctionInfo::Attributes)(FunctionInfo::ErrorOnNew | FunctionInfo::DoNotProfile));
+    FunctionInfo JavascriptError::EntryInfo::StackGetter(
+        FORCE_NO_WRITE_BARRIER_TAG(JavascriptError::EntryStackGetter),
+        (FunctionInfo::Attributes)(FunctionInfo::ErrorOnNew | FunctionInfo::DoNotProfile));
+    FunctionInfo JavascriptError::EntryInfo::StackSetter(
+        FORCE_NO_WRITE_BARRIER_TAG(JavascriptError::EntryStackSetter),
+        (FunctionInfo::Attributes)(FunctionInfo::ErrorOnNew | FunctionInfo::DoNotProfile));
+
     DWORD JavascriptError::GetAdjustedResourceStringHr(DWORD hr, bool isFormatString)
     {
         AssertMsg(FACILITY_CONTROL == HRESULT_FACILITY(hr) || FACILITY_JSCRIPT == HRESULT_FACILITY(hr), "Chakra hr are either FACILITY_CONTROL (for private HRs) or FACILITY_JSCRIPT (for public HRs)");
@@ -329,6 +339,215 @@ namespace Js
         Var arg = args[1];
         bool isError = arg != nullptr && VarIs<JavascriptError>(arg) && !UnsafeVarTo<JavascriptError>(arg)->IsPrototype();
         return JavascriptBoolean::ToVar(isError, scriptContext);
+    }
+
+    Var JavascriptError::EntryStackGetter(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        Assert(!(callInfo.Flags & CallFlags_New));
+        AssertMsg(args.Info.Count > 0, "Should always have implicit 'this'");
+
+        if (args[0] == nullptr || !JavascriptOperators::IsObject(args[0]))
+        {
+            JavascriptError::ThrowTypeError(scriptContext, JSERR_This_NeedObject, _u("get Error.prototype.stack"));
+        }
+
+        if (!JavascriptExceptionOperators::IsErrorInstance(args[0]))
+        {
+            return scriptContext->GetLibrary()->GetUndefined();
+        }
+
+        if (!scriptContext->GetConfig()->IsErrorStackTraceEnabled())
+        {
+            return scriptContext->GetLibrary()->GetUndefined();
+        }
+
+        return JavascriptExceptionOperators::FormatStackTrace(VarTo<RecyclableObject>(args[0]), scriptContext);
+    }
+
+    Var JavascriptError::EntryStackSetter(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        Assert(!(callInfo.Flags & CallFlags_New));
+        AssertMsg(args.Info.Count > 0, "Should always have implicit 'this'");
+
+        if (args[0] == nullptr || !JavascriptOperators::IsObject(args[0]))
+        {
+            JavascriptError::ThrowTypeError(scriptContext, JSERR_This_NeedObject, _u("set Error.prototype.stack"));
+        }
+
+        Var v = args.Info.Count > 1 ? args[1] : scriptContext->GetLibrary()->GetUndefined();
+        if (!VarIs<JavascriptString>(v))
+        {
+            JavascriptError::ThrowTypeError(scriptContext, JSERR_NeedString, _u("stack"));
+        }
+
+        RecyclableObject* thisObj = VarTo<RecyclableObject>(args[0]);
+        DynamicObject* errorPrototype = scriptContext->GetLibrary()->GetErrorPrototype();
+        if (JavascriptConversion::SameValue(thisObj, errorPrototype))
+        {
+            JavascriptError::ThrowTypeError(scriptContext, JSERR_CantAssignToReadOnly);
+        }
+
+        PropertyDescriptor existingDesc;
+        if (!JavascriptOperators::GetOwnPropertyDescriptor(thisObj, PropertyIds::stack, scriptContext, &existingDesc))
+        {
+            PropertyDescriptor newDesc;
+            newDesc.SetValue(v);
+            newDesc.SetWritable(true);
+            newDesc.SetEnumerable(true);
+            newDesc.SetConfigurable(true);
+            if (!JavascriptObject::DefineOwnPropertyHelper(thisObj, PropertyIds::stack, newDesc, scriptContext, /* throwOnError = */ true))
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotExtensible, _u("stack"));
+            }
+        }
+        else
+        {
+            if (!JavascriptOperators::SetProperty(thisObj, thisObj, PropertyIds::stack, v, scriptContext, PropertyOperation_StrictMode))
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_CantAssignToReadOnly);
+            }
+        }
+
+        return scriptContext->GetLibrary()->GetUndefined();
+    }
+
+    Var JavascriptError::EntryCaptureStackTrace(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        Assert(!(callInfo.Flags & CallFlags_New));
+        AssertMsg(args.Info.Count > 0, "Should always have implicit 'this'");
+
+        if (args.Info.Count < 2 || args[1] == nullptr || !JavascriptOperators::IsObject(args[1]))
+        {
+            JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedObject, _u("Error.captureStackTrace"));
+        }
+
+        RecyclableObject* target = VarTo<RecyclableObject>(args[1]);
+        const bool isError = JavascriptExceptionOperators::IsErrorInstance(target);
+
+        if (!isError)
+        {
+            if (VarIs<JavascriptProxy>(target) || !target->IsExtensible())
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotExtensible, _u("stack"));
+            }
+
+            PropertyDescriptor existingDesc;
+            if (JavascriptOperators::GetOwnPropertyDescriptor(target, PropertyIds::stack, scriptContext, &existingDesc) &&
+                !existingDesc.IsConfigurable())
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotConfigurable, _u("stack"));
+            }
+        }
+        else
+        {
+            PropertyDescriptor existingDesc;
+            if (JavascriptOperators::GetOwnPropertyDescriptor(target, PropertyIds::stack, scriptContext, &existingDesc))
+            {
+                if (existingDesc.IsAccessorDescriptor())
+                {
+                    if (!existingDesc.IsConfigurable())
+                    {
+                        JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotConfigurable, _u("stack"));
+                    }
+                }
+                else if (!existingDesc.IsWritable())
+                {
+                    JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotWritable, _u("stack"));
+                }
+            }
+        }
+
+        if (!scriptContext->GetConfig()->IsErrorStackTraceEnabled())
+        {
+            return scriptContext->GetLibrary()->GetUndefined();
+        }
+
+        RecyclableObject* constructorOpt = nullptr;
+        if (args.Info.Count > 2 && JavascriptConversion::IsCallable(args[2]) && args[2] != function)
+        {
+            constructorOpt = VarTo<RecyclableObject>(args[2]);
+        }
+
+        // Reading Error.stackTraceLimit may invoke a user getter that mutates target.
+        uint64 stackCrawlLimit = JavascriptExceptionOperators::GetStackTraceLimit(target, scriptContext, /* checkIsError = */ false);
+
+        JavascriptExceptionContext exceptionContext;
+        JavascriptExceptionOperators::WalkStackForCaptureStackTrace(*scriptContext, exceptionContext, stackCrawlLimit, constructorOpt);
+
+        JavascriptExceptionContext::StackTrace* stackTrace = exceptionContext.GetStackTrace();
+        if (stackTrace == nullptr)
+        {
+            stackTrace = RecyclerNew(scriptContext->GetRecycler(), JavascriptExceptionContext::StackTrace, scriptContext->GetRecycler());
+        }
+
+        if (isError)
+        {
+            target->SetInternalProperty(InternalPropertyIds::StackTrace, stackTrace, PropertyOperationFlags::PropertyOperation_Force, NULL);
+            target->SetInternalProperty(InternalPropertyIds::StackTraceCache, NULL, PropertyOperationFlags::PropertyOperation_Force, NULL);
+            VarTo<JavascriptError>(target)->SetStackPropertyRedefined(true);
+
+            PropertyDescriptor postDesc;
+            if (JavascriptOperators::GetOwnPropertyDescriptor(target, PropertyIds::stack, scriptContext, &postDesc))
+            {
+                if (postDesc.IsAccessorDescriptor())
+                {
+                    if (!postDesc.IsConfigurable())
+                    {
+                        JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotConfigurable, _u("stack"));
+                    }
+                    if (!target->DeleteProperty(PropertyIds::stack, PropertyOperation_StrictMode))
+                    {
+                        JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotConfigurable, _u("stack"));
+                    }
+                }
+                else
+                {
+                    if (!postDesc.IsWritable())
+                    {
+                        JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotWritable, _u("stack"));
+                    }
+                    Var formatted = JavascriptExceptionOperators::FormatStackTrace(target, scriptContext);
+                    if (!JavascriptOperators::SetProperty(target, target, PropertyIds::stack, formatted, scriptContext, PropertyOperation_StrictMode))
+                    {
+                        JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotWritable, _u("stack"));
+                    }
+                }
+            }
+        }
+        else
+        {
+            if (!target->IsExtensible())
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotExtensible, _u("stack"));
+            }
+
+            JavascriptLibrary* library = scriptContext->GetLibrary();
+            PropertyDescriptor stackPropertyDescriptor;
+            stackPropertyDescriptor.SetGetter(library->EnsureCaptureStackTraceGetterFunction());
+            stackPropertyDescriptor.SetSetter(library->EnsureCaptureStackTraceSetterFunction());
+            stackPropertyDescriptor.SetConfigurable(true);
+            stackPropertyDescriptor.SetEnumerable(false);
+
+            if (JavascriptOperators::DefineOwnPropertyDescriptor(target, PropertyIds::stack, stackPropertyDescriptor, /* throwOnError = */ true, scriptContext, PropertyOperation_StrictMode))
+            {
+                target->SetInternalProperty(InternalPropertyIds::StackTrace, stackTrace, PropertyOperationFlags::PropertyOperation_Force, NULL);
+                target->SetInternalProperty(InternalPropertyIds::StackTraceCache, NULL, PropertyOperationFlags::PropertyOperation_Force, NULL);
+            }
+        }
+
+        return scriptContext->GetLibrary()->GetUndefined();
     }
 
     void __declspec(noreturn) JavascriptError::MapAndThrowError(ScriptContext* scriptContext, HRESULT hr)

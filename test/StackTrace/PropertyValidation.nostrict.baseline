@@ -11,7 +11,11 @@ e.stack: ReferenceError: 'BadType' is not defined
 Deleting e.stack ...
 
 e.stack after delete:
-undefined
+ReferenceError: 'BadType' is not defined
+   at throwException (PropertyValidation.js:65:9)
+   at bar (PropertyValidation.js:85:5)
+   at foo (PropertyValidation.js:90:5)
+   at Global code (PropertyValidation.js:93:1)
 Properties of e:
 
 e.number: -2146823279
@@ -28,7 +32,7 @@ e.stack after update:
 foo
 
 Object.preventExtensions test:
-true
-true
-true
-true
+false
+false
+false
+false

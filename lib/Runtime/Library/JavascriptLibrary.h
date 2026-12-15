@@ -565,6 +565,8 @@ namespace Js
         FieldNoBarrier(PromiseHookCallback) nativeHostPromiseHook = nullptr;
         Field(void *) nativeHostPromiseHookState = nullptr;
         Field(bool) inNativeHostPromiseHook = false;
+        Field(JavascriptFunction*) captureStackTraceGetterFunction = nullptr;
+        Field(JavascriptFunction*) captureStackTraceSetterFunction = nullptr;
 
         typedef SList<Js::FunctionProxy*, Recycler> FunctionReferenceList;
 #ifdef _CHAKRACOREBUILD
@@ -970,6 +972,8 @@ namespace Js
         DynamicType * GetListIteratorType() const { return listIteratorType; }
         JavascriptFunction* GetDefaultAccessorFunction() const { return defaultAccessorFunction; }
         JavascriptFunction* GetStackTraceAccessorFunction() const { return stackTraceAccessorFunction; }
+        JavascriptFunction* EnsureCaptureStackTraceGetterFunction();
+        JavascriptFunction* EnsureCaptureStackTraceSetterFunction();
         JavascriptFunction* GetThrowTypeErrorRestrictedPropertyAccessorFunction() const { return throwTypeErrorRestrictedPropertyAccessorFunction; }
         JavascriptFunction* Get__proto__getterFunction() const { return __proto__getterFunction; }
         JavascriptFunction* Get__proto__setterFunction() const { return __proto__setterFunction; }

@@ -1,18 +1,8 @@
 Prototype is new Error()
-Error: Prototype is new Error()
-   at testErrorStack (ErrorPrototype.js:21:9)
-   at testErrorPrototype (ErrorPrototype.js:34:5)
-   at testErrorPrototypeChain (ErrorPrototype.js:41:5)
-   at runtest (ErrorPrototype.js:46:5)
-   at Global code (ErrorPrototype.js:62:1)
+undefined
 
 Prototype has new Error()
-Error: Prototype has new Error()
-   at testErrorStack (ErrorPrototype.js:21:9)
-   at testErrorPrototype (ErrorPrototype.js:34:5)
-   at testErrorPrototypeChain (ErrorPrototype.js:42:5)
-   at runtest (ErrorPrototype.js:46:5)
-   at Global code (ErrorPrototype.js:62:1)
+undefined
 
 Prototype is Error.prototype
 undefined
@@ -21,20 +11,10 @@ Prototype has Error.prototype
 undefined
 
 Prototype is new RangeError()
-RangeError: Prototype is new RangeError()
-   at testErrorStack (ErrorPrototype.js:21:9)
-   at testErrorPrototype (ErrorPrototype.js:34:5)
-   at testErrorPrototypeChain (ErrorPrototype.js:41:5)
-   at runtest (ErrorPrototype.js:48:5)
-   at Global code (ErrorPrototype.js:62:1)
+undefined
 
 Prototype has new RangeError()
-RangeError: Prototype has new RangeError()
-   at testErrorStack (ErrorPrototype.js:21:9)
-   at testErrorPrototype (ErrorPrototype.js:34:5)
-   at testErrorPrototypeChain (ErrorPrototype.js:42:5)
-   at runtest (ErrorPrototype.js:48:5)
-   at Global code (ErrorPrototype.js:62:1)
+undefined
 
 Prototype is RangeError.prototype
 undefined
