@@ -101,11 +101,12 @@ namespace JsrtH1ErgonomicsTests
 
     inline int EvalUtf8(const char* src, const char* url, JsValueRef* outRes)
     {
+        static std::atomic<JsSourceContext> nextSourceContext{1000};
         JsValueRef srcVal = JS_INVALID_REFERENCE;
         JsValueRef urlVal = JS_INVALID_REFERENCE;
         H1E_CHECK_EC(JsCreateString(src, strlen(src), &srcVal));
         H1E_CHECK_EC(JsCreateString(url, strlen(url), &urlVal));
-        H1E_CHECK_EC(JsRun(srcVal, 1, urlVal, JsParseScriptAttributeNone, outRes));
+        H1E_CHECK_EC(JsRun(srcVal, nextSourceContext.fetch_add(1, std::memory_order_relaxed), urlVal, JsParseScriptAttributeNone, outRes));
         return 0;
     }
 

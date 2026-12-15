@@ -70,21 +70,50 @@ WANT = ["jit-add 5", "jit-rest 2", "jit-apply 28",
         "jit-class-new 7,true", "jit-class-derived true,true,Anon"]
 
 
-def _is_elf_or_macho_magic(path):
-    """True for ELF or Mach-O (32/64/fat) header magic."""
+def _is_macho_magic(path):
+    """True for Mach-O (32/64/fat) header magic."""
     try:
         with open(path, "rb") as f:
             magic = f.read(4)
     except OSError:
         return False
     return magic in (
-        b"\x7fELF",
         b"\xcf\xfa\xed\xfe",
         b"\xce\xfa\xed\xfe",
         b"\xfe\xed\xfa\xcf",
         b"\xfe\xed\xfa\xce",
         b"\xca\xfe\xba\xbe",
     )
+
+
+def _is_elf_or_macho_magic(path):
+    """True for ELF or Mach-O (32/64/fat) header magic."""
+    if _is_macho_magic(path):
+        return True
+    try:
+        with open(path, "rb") as f:
+            magic = f.read(4)
+    except OSError:
+        return False
+    return magic == b"\x7fELF"
+
+
+def _binary_contains_marker(path, marker):
+    """Stream `path` in chunks to check for an exact byte marker."""
+    overlap = max(0, len(marker) - 1)
+    tail = b""
+    try:
+        with open(path, "rb") as f:
+            while True:
+                chunk = f.read(1024 * 1024)
+                if not chunk:
+                    return False
+                buf = tail + chunk
+                if marker in buf:
+                    return True
+                tail = buf[-overlap:] if overlap else b""
+    except OSError:
+        return False
 
 
 def _has_pe_magic(path):
@@ -174,6 +203,15 @@ def check_symbols(ch):
     if rc != 0:
         return "nm %s exited %d: %s" % (target, rc, err.strip())
     if "NativeCodeGenerator" not in out:
+        # Mach-O binaries built with -fvisibility=hidden + -Wl,-x discard
+        # local C++ symbols from LC_SYMTAB while keeping the RTTI typeinfo
+        # name in __TEXT,__const (absent in DISABLE_JIT builds).
+        if _is_macho_magic(target) and _binary_contains_marker(
+            target, b"19NativeCodeGenerator"
+        ):
+            print("check_jit: NativeCodeGenerator RTTI marker present (%s)"
+                  % os.path.basename(target))
+            return None
         return ("%s has no NativeCodeGenerator symbol; the JIT was compiled out"
                 % target)
     print("check_jit: NativeCodeGenerator symbol present (%s)"
@@ -429,6 +467,12 @@ def self_test():
             with mock.patch.object(common, "run_capture", side_effect=fake_nm_no_symbol):
                 bad += report("%s missing NativeCodeGenerator fails check_symbols" % kind_name,
                               check_symbols(bin_path) is not None)
+        macho_hidden_bin = os.path.join(tmp, "ch.macho.hidden")
+        with open(macho_hidden_bin, "wb") as f:
+            f.write(b"\xcf\xfa\xed\xfe" + b"\x00" * 32 + b"19NativeCodeGenerator\x00")
+        with mock.patch.object(common, "run_capture", side_effect=fake_nm_no_symbol):
+            bad += report("Mach-O hidden-visibility RTTI fallback passes check_symbols",
+                          check_symbols(macho_hidden_bin) is None)
             with mock.patch.object(common, "run_capture", side_effect=fake_nm_with_jit):
                 bad += report("main() passes %s JIT build with BackEnd trace" % kind_name,
                               main(["check_jit.py", bin_path]) == 0)
