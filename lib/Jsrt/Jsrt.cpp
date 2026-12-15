@@ -5808,27 +5808,72 @@ CHAKRA_API JsSetRuntimeOption(
         {
             return JsErrorInvalidArgument;
         }
+        if (threadContext->IsThreadBound() && ThreadContext::GetContextForCurrentThread() != threadContext)
+        {
+            return JsErrorWrongThread;
+        }
+        ThreadContextScope scope(threadContext);
+        if (!scope.IsValid())
+        {
+            return JsErrorWrongThread;
+        }
         const uint32 limit = static_cast<uint32>(value);
         threadContext->SetErrorStackTraceLimit(limit);
-        if (threadContext->GetScriptContextList() != nullptr)
+        for (Js::ScriptContext * sc = threadContext->GetScriptContextList(); sc != nullptr; sc = sc->next)
         {
-            ThreadContextScope scope(threadContext);
-            if (!scope.IsValid())
+            if (!sc->IsClosed() && sc->GetLibrary() != nullptr)
             {
-                return JsErrorWrongThread;
-            }
-            for (Js::ScriptContext * sc = threadContext->GetScriptContextList(); sc != nullptr; sc = sc->next)
-            {
-                if (!sc->IsClosed() && sc->GetLibrary() != nullptr)
+                Js::JavascriptFunction * errorCtor = sc->GetLibrary()->GetErrorConstructor();
+                if (errorCtor != nullptr)
                 {
-                    Js::JavascriptFunction * errorCtor = sc->GetLibrary()->GetErrorConstructor();
-                    if (errorCtor != nullptr)
+                    JsErrorCode errCode = JsNoError;
+                    try
                     {
-                        Js::JavascriptOperators::OP_SetProperty(
-                            errorCtor,
-                            Js::PropertyIds::stackTraceLimit,
-                            Js::JavascriptNumber::ToVar(limit, sc),
-                            sc);
+                        AUTO_NESTED_HANDLED_EXCEPTION_TYPE((ExceptionType)(ExceptionType_OutOfMemory | ExceptionType_StackOverflow | ExceptionType_JavascriptException));
+                        BEGIN_ENTER_SCRIPT(sc, true, true, true)
+                        {
+                            Js::JavascriptOperators::OP_SetProperty(
+                                errorCtor,
+                                Js::PropertyIds::stackTraceLimit,
+                                Js::JavascriptNumber::ToVar(limit, sc),
+                                sc);
+                        }
+                        END_ENTER_SCRIPT
+                    }
+                    catch (Js::OutOfMemoryException)
+                    {
+                        errCode = JsErrorOutOfMemory;
+                    }
+                    catch (const Js::JavascriptException& err)
+                    {
+                        Js::JavascriptExceptionObject * exObj = err.GetAndClear();
+                        if (threadContext->GetRecordedException() == nullptr)
+                        {
+                            threadContext->SetRecordedException(exObj);
+                        }
+                        errCode = JsErrorScriptException;
+                    }
+                    catch (Js::ScriptAbortException)
+                    {
+                        if (threadContext->GetRecordedException() == nullptr)
+                        {
+                            threadContext->SetRecordedException(threadContext->GetPendingTerminatedErrorObject());
+                        }
+                        errCode = JsErrorScriptTerminated;
+                    }
+                    catch (Js::EvalDisabledException)
+                    {
+                        errCode = JsErrorScriptEvalDisabled;
+                    }
+                    catch (Js::StackOverflowException)
+                    {
+                        errCode = JsErrorOutOfMemory;
+                    }
+                    CATCH_OTHER_EXCEPTIONS(errCode)
+
+                    if (errCode != JsNoError)
+                    {
+                        return errCode;
                     }
                 }
             }

@@ -413,6 +413,37 @@ namespace JsrtH1ErgonomicsTests
         H1E_CHECK_EC(JsNumberToInt(res, &intRes));
         H1E_CHECK(intRes == 5, "existing context Error.stackTraceLimit updated to 5");
 
+        // Wrong-thread check for ErrorStackTraceLimit must return JsErrorWrongThread
+        // and leave runtime option value unmutated.
+        JsErrorCode wrongThreadEc = JsNoError;
+        std::thread wrongThread([runtime, &wrongThreadEc]() {
+            wrongThreadEc = JsSetRuntimeOption(runtime, JsRuntimeOptionErrorStackTraceLimit, 77);
+        });
+        wrongThread.join();
+        H1E_CHECK(wrongThreadEc == JsErrorWrongThread, "ErrorStackTraceLimit from wrong thread rejected");
+        H1E_CHECK_EC(JsGetRuntimeOption(runtime, JsRuntimeOptionErrorStackTraceLimit, &val));
+        H1E_CHECK(val == 5, "ErrorStackTraceLimit unmutated after wrong-thread rejection");
+
+        // Throwing setter on Error.stackTraceLimit must be caught inside JsSetRuntimeOption
+        // and surface cleanly as JsErrorScriptException (never escape extern "C").
+        H1E_CHECK(EvalUtf8(
+            "Object.defineProperty(Error, 'stackTraceLimit', {"
+            "  configurable: true,"
+            "  set: function() { throw new Error('setter-boom'); }"
+            "}); true;",
+            "opt_throwing_setter.js", &res) == 0, "install throwing Error.stackTraceLimit setter");
+        JsErrorCode setterEc = JsSetRuntimeOption(runtime, JsRuntimeOptionErrorStackTraceLimit, 9);
+        H1E_CHECK(setterEc == JsErrorScriptException, "throwing setter returns JsErrorScriptException");
+        JsValueRef thrownEx = JS_INVALID_REFERENCE;
+        H1E_CHECK_EC(JsGetAndClearException(&thrownEx));
+        JsValueRef exStrRef = JS_INVALID_REFERENCE;
+        H1E_CHECK_EC(JsConvertValueToString(thrownEx, &exStrRef));
+        std::string exStr;
+        H1E_CHECK(CopyJsString(exStrRef, &exStr), "copy setter exception string");
+        H1E_CHECK(exStr.find("setter-boom") != std::string::npos, "recovered setter-boom exception");
+        H1E_CHECK(EvalUtf8("delete Error.stackTraceLimit; Error.stackTraceLimit = 5;", "opt_restore_limit.js", &res) == 0,
+            "restore Error.stackTraceLimit");
+
         // ErrorStackTraceEnabled toggle 0 -> 1.
         H1E_CHECK_EC(JsSetRuntimeOption(runtime, JsRuntimeOptionErrorStackTraceEnabled, 0));
         H1E_CHECK_EC(JsGetRuntimeOption(runtime, JsRuntimeOptionErrorStackTraceEnabled, &val));
@@ -543,6 +574,19 @@ namespace JsrtH1ErgonomicsTests
         std::vector<TaskRecord> timers;
         int totalTimerEnqueues = 0;
     };
+
+    struct BatchAgentSlot
+    {
+        JsRuntimeHandle rt = JS_INVALID_REFERENCE;
+        JsContextRef ctx = JS_INVALID_REFERENCE;
+        HostQueues queues;
+        std::atomic<int> wakeups{0};
+    };
+
+    inline void CHAKRA_CALLBACK OnBatchAgentWakeup(void* state)
+    {
+        static_cast<BatchAgentSlot*>(state)->wakeups.fetch_add(1, std::memory_order_release);
+    }
 
     inline void CHAKRA_CALLBACK EnqueueMicrotask(JsValueRef task, void* state)
     {
@@ -783,6 +827,96 @@ namespace JsrtH1ErgonomicsTests
 
             notifier.join();
             delete heapState;
+            H1E_CHECK_EC(JsReleaseSharedArrayBufferContentHandle(sharedContent));
+        }
+
+        // Part C: Batch overflow (> 16 distinct foreign ThreadContexts notified in one Atomics.notify).
+        {
+            const int kWaiterCount = 20;
+            BatchAgentSlot agents[kWaiterCount];
+            JsSharedArrayBufferContentHandle sharedContent = nullptr;
+            for (int i = 0; i < kWaiterCount; i++)
+            {
+                H1E_CHECK_EC(JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &agents[i].rt));
+                H1E_CHECK_EC(JsCreateContext(agents[i].rt, &agents[i].ctx));
+                H1E_CHECK_EC(JsSetCurrentContext(agents[i].ctx));
+                H1E_CHECK_EC(JsSetPromiseContinuationCallback(EnqueueMicrotask, &agents[i].queues));
+                H1E_CHECK_EC(JsSetTimerContinuationCallback(EnqueueTimer, &agents[i].queues));
+                H1E_CHECK_EC(JsSetCrossAgentWakeupCallback(agents[i].rt, OnBatchAgentWakeup, &agents[i]));
+
+                JsValueRef sabVal = JS_INVALID_REFERENCE;
+                if (i == 0)
+                {
+                    H1E_CHECK(EvalUtf8("var sab = new SharedArrayBuffer(16); sab;", "batch_sab0.js", &sabVal) == 0,
+                        "create shared SAB for batch overflow");
+                    H1E_CHECK_EC(JsGetSharedArrayBufferContent(sabVal, &sharedContent));
+                }
+                else
+                {
+                    H1E_CHECK_EC(JsCreateSharedArrayBufferWithSharedContent(sharedContent, &sabVal));
+                    JsValueRef globalObj = JS_INVALID_REFERENCE;
+                    JsPropertyIdRef propId = JS_INVALID_REFERENCE;
+                    H1E_CHECK_EC(JsGetGlobalObject(&globalObj));
+                    H1E_CHECK_EC(JsCreatePropertyId("sab", 3, &propId));
+                    H1E_CHECK_EC(JsSetProperty(globalObj, propId, sabVal, true));
+                }
+
+                JsValueRef dummy = JS_INVALID_REFERENCE;
+                H1E_CHECK(EvalUtf8(
+                    "var ia = new Int32Array(sab);"
+                    "globalThis.__wDone = false;"
+                    "Atomics.waitAsync(ia, 0, 0).value.then(function(v){ globalThis.__wDone = (v === 'ok'); });",
+                    "batch_wait.js", &dummy) == 0, "register waiter in batch agent");
+                H1E_CHECK(DrainMicrotasks(&agents[i].queues) == 0, "drain batch initial microtasks");
+            }
+
+            H1E_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));
+
+            int notified = -1;
+            std::thread batchNotifier([sharedContent, &notified]() {
+                JsRuntimeHandle rtN = JS_INVALID_REFERENCE;
+                JsContextRef ctxN = JS_INVALID_REFERENCE;
+                if (JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &rtN) != JsNoError) return;
+                if (JsCreateContext(rtN, &ctxN) != JsNoError) { JsDisposeRuntime(rtN); return; }
+                if (JsSetCurrentContext(ctxN) != JsNoError) { JsDisposeRuntime(rtN); return; }
+                JsValueRef sabN = JS_INVALID_REFERENCE;
+                if (JsCreateSharedArrayBufferWithSharedContent(sharedContent, &sabN) == JsNoError)
+                {
+                    JsValueRef globalN = JS_INVALID_REFERENCE;
+                    JsPropertyIdRef propId = JS_INVALID_REFERENCE;
+                    if (JsGetGlobalObject(&globalN) == JsNoError &&
+                        JsCreatePropertyId("sab", 3, &propId) == JsNoError &&
+                        JsSetProperty(globalN, propId, sabN, true) == JsNoError)
+                    {
+                        JsValueRef resN = JS_INVALID_REFERENCE;
+                        if (EvalUtf8("Atomics.notify(new Int32Array(sab), 0, 32);", "batch_notify.js", &resN) == 0)
+                        {
+                            JsNumberToInt(resN, &notified);
+                        }
+                    }
+                }
+                JsSetCurrentContext(JS_INVALID_REFERENCE);
+                JsDisposeRuntime(rtN);
+            });
+            batchNotifier.join();
+            H1E_CHECK(notified == kWaiterCount, "batch notify woke all 20 foreign waitAsync agents");
+
+            for (int i = 0; i < kWaiterCount; i++)
+            {
+                H1E_CHECK(agents[i].wakeups.load(std::memory_order_acquire) == 1, "each batch agent got 1 wakeup callback");
+                H1E_CHECK_EC(JsSetCurrentContext(agents[i].ctx));
+                H1E_CHECK_EC(JsProcessCrossAgentWakeups());
+                H1E_CHECK(DrainMicrotasks(&agents[i].queues) == 0, "drain batch woken microtasks");
+                JsValueRef doneVal = JS_INVALID_REFERENCE;
+                H1E_CHECK(EvalUtf8("globalThis.__wDone;", "batch_check.js", &doneVal) == 0, "read __wDone");
+                bool done = false;
+                H1E_CHECK_EC(JsBooleanToBool(doneVal, &done));
+                H1E_CHECK(done, "batch agent promise resolved ok");
+                H1E_CHECK_EC(JsSetCrossAgentWakeupCallback(agents[i].rt, nullptr, nullptr));
+                ReleaseHostQueues(&agents[i].queues);
+                H1E_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));
+                H1E_CHECK_EC(JsDisposeRuntime(agents[i].rt));
+            }
             H1E_CHECK_EC(JsReleaseSharedArrayBufferContentHandle(sharedContent));
         }
 

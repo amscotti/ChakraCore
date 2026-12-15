@@ -1441,32 +1441,41 @@ namespace Js
                 return;
             }
         }
-        if (overflowHandles != nullptr)
+        for (size_t i = 0; i < overflowCount; i++)
         {
-            for (int i = 0; i < overflowHandles->Count(); i++)
-            {
-                if (overflowHandles->Item(i) == handle)
-                {
-                    return;
-                }
-            }
-        }
-        if (inlineCount < InlineCapacity)
-        {
-            handle->AddRef();
-            inlineHandles[inlineCount++] = handle;
-            return;
-        }
-        if (overflowHandles == nullptr)
-        {
-            overflowHandles = HeapNewNoThrow(CrossAgentWakeupHandleList, &HeapAllocator::Instance);
-            if (overflowHandles == nullptr)
+            if (overflowHandles[i] == handle)
             {
                 return;
             }
         }
+        if (inlineCount < InlineCapacity)
+        {
+            inlineHandles[inlineCount++] = handle;
+            handle->AddRef();
+            return;
+        }
+        if (overflowCount >= overflowCapacity)
+        {
+            size_t newCapacity = (overflowCapacity == 0) ? InlineCapacity : (overflowCapacity <= (SIZE_MAX / 2) ? overflowCapacity * 2 : overflowCapacity);
+            if (newCapacity <= overflowCount)
+            {
+                return;
+            }
+            CrossAgentWakeupHandle** newBuf = HeapNewNoThrowArray(CrossAgentWakeupHandle*, newCapacity);
+            if (newBuf == nullptr)
+            {
+                return;
+            }
+            if (overflowHandles != nullptr)
+            {
+                js_memcpy_s(newBuf, newCapacity * sizeof(CrossAgentWakeupHandle*), overflowHandles, overflowCount * sizeof(CrossAgentWakeupHandle*));
+                HeapDeleteArray(overflowCapacity, overflowHandles);
+            }
+            overflowHandles = newBuf;
+            overflowCapacity = newCapacity;
+        }
+        overflowHandles[overflowCount++] = handle;
         handle->AddRef();
-        overflowHandles->Add(handle);
     }
 
     void ForeignWakeupBatch::InvokeAndRelease()
@@ -1491,9 +1500,10 @@ namespace Js
 
         if (overflowHandles != nullptr)
         {
-            for (int i = 0; i < overflowHandles->Count(); i++)
+            for (size_t i = 0; i < overflowCount; i++)
             {
-                CrossAgentWakeupHandle* handle = overflowHandles->Item(i);
+                CrossAgentWakeupHandle* handle = overflowHandles[i];
+                overflowHandles[i] = nullptr;
                 if (handle != nullptr)
                 {
                     {
@@ -1506,8 +1516,10 @@ namespace Js
                     handle->Release();
                 }
             }
-            HeapDelete(overflowHandles);
+            HeapDeleteArray(overflowCapacity, overflowHandles);
             overflowHandles = nullptr;
+            overflowCount = 0;
+            overflowCapacity = 0;
         }
     }
 
@@ -1525,15 +1537,18 @@ namespace Js
 
         if (overflowHandles != nullptr)
         {
-            for (int i = 0; i < overflowHandles->Count(); i++)
+            for (size_t i = 0; i < overflowCount; i++)
             {
-                if (overflowHandles->Item(i) != nullptr)
+                if (overflowHandles[i] != nullptr)
                 {
-                    overflowHandles->Item(i)->Release();
+                    overflowHandles[i]->Release();
+                    overflowHandles[i] = nullptr;
                 }
             }
-            HeapDelete(overflowHandles);
+            HeapDeleteArray(overflowCapacity, overflowHandles);
             overflowHandles = nullptr;
+            overflowCount = 0;
+            overflowCapacity = 0;
         }
     }
 

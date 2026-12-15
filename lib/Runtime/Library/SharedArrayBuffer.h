@@ -696,18 +696,19 @@ namespace Js
         AtomicsAsyncWaiterRegistration* asyncRegistration; // non-owning; owner is JavascriptSharedArrayBuffer
     };
 
-    typedef JsUtil::List<CrossAgentWakeupHandle*, HeapAllocator> CrossAgentWakeupHandleList;
-
     // Collects unique CrossAgentWakeupHandle references under WaiterList::csForAccess
     // so Atomics.notify can release the waiter-list CS BEFORE invoking host wakeup callbacks.
+    // Strictly non-throwing so OOM never leaks refs or unwinds while csForAccess is held.
     struct ForeignWakeupBatch
     {
         static const size_t InlineCapacity = 16;
         CrossAgentWakeupHandle* inlineHandles[InlineCapacity];
         size_t inlineCount;
-        CrossAgentWakeupHandleList* overflowHandles;
+        CrossAgentWakeupHandle** overflowHandles;
+        size_t overflowCount;
+        size_t overflowCapacity;
 
-        ForeignWakeupBatch() : inlineCount(0), overflowHandles(nullptr) {}
+        ForeignWakeupBatch() : inlineCount(0), overflowHandles(nullptr), overflowCount(0), overflowCapacity(0) {}
         ~ForeignWakeupBatch() { ReleaseAll(); }
 
         ForeignWakeupBatch(const ForeignWakeupBatch&) = delete;

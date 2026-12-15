@@ -2918,7 +2918,16 @@ class WorkflowHardeningTests(unittest.TestCase):
         ]
         self.assertEqual(lin_lines, sorted(set(lin_lines)), "linux_exports_so.txt must be LC_ALL=C sorted and unique")
         lin_set = set(lin_lines)
-        for sym in h1b_symbols:
+        h1_ergonomics_symbols = (
+            "JsParseWithOffsets",
+            "JsRunWithOffsets",
+            "JsParseModuleSourceWithOffsets",
+            "JsSetRuntimeOption",
+            "JsGetRuntimeOption",
+            "JsSetCrossAgentWakeupCallback",
+            "JsProcessCrossAgentWakeups",
+        )
+        for sym in (*h1b_symbols, *h1_ergonomics_symbols):
             self.assertIn(sym, def_lines, f"ChakraCore.def missing {sym}")
             self.assertIn(sym, lin_set, f"linux_exports_so.txt missing {sym}")
 

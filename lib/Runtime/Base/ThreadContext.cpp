@@ -4972,6 +4972,7 @@ void ThreadContext::ProcessCrossAgentWakeups()
                     madeProgress = true;
                     break;
                 }
+                i++;
                 continue;
             }
 

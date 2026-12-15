@@ -133,6 +133,7 @@ JsGetRuntime
 JsGetRuntimeCapabilities
 JsGetRuntimeMemoryLimit
 JsGetRuntimeMemoryUsage
+JsGetRuntimeOption
 JsGetSharedArrayBufferContent
 JsGetStringLength
 JsGetSymbolFromPropertyId
@@ -175,7 +176,9 @@ JsObjectSeal
 JsObjectSetProperty
 JsParse
 JsParseModuleSource
+JsParseModuleSourceWithOffsets
 JsParseSerialized
+JsParseWithOffsets
 JsPointerToString
 JsPreventExtension
 JsPrivateCollectGarbageSkipStack
@@ -185,6 +188,7 @@ JsPrivateFreeDetachedArrayBuffer
 JsPrivateGetProperty
 JsPrivateHasProperty
 JsPrivateSetProperty
+JsProcessCrossAgentWakeups
 JsQueueBackgroundParse_Experimental
 JsRelease
 JsReleaseSharedArrayBufferContentHandle
@@ -192,6 +196,7 @@ JsResetTimeZoneCache
 JsRun
 JsRunScriptWithParserState
 JsRunSerialized
+JsRunWithOffsets
 JsSerialize
 JsSerializeParserState
 JsSerializeParserStateCore
@@ -199,6 +204,7 @@ JsSerializeScript
 JsSetArrayBufferExtraInfo
 JsSetContextData
 JsSetContinuationPreservedEmbedderData
+JsSetCrossAgentWakeupCallback
 JsSetCurrentContext
 JsSetEmbedderData
 JsSetException
@@ -217,6 +223,7 @@ JsSetRuntimeBeforeSweepCallback
 JsSetRuntimeDomWrapperTracingCallbacks
 JsSetRuntimeMemoryAllocationCallback
 JsSetRuntimeMemoryLimit
+JsSetRuntimeOption
 JsSetSyntheticModuleExport
 JsSetTimerContinuationCallback
 JsSetTimerContinuationCancelCallback
