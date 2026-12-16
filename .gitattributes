@@ -41,6 +41,7 @@ test/es6/proxybugs.js whitespace=cr-at-eol
 test/es6/proxytest9.js whitespace=cr-at-eol
 test/typedarray/Uint8ClampedArray.js whitespace=cr-at-eol
 test/typedarray/sort.js whitespace=cr-at-eol
+test/Basics/SpecialSymbolCapture.js whitespace=cr-at-eol
 # Captured empty-string outputs include the space after the label.
 tools/bench/results/perf-updates/c10/ttd-*.txt whitespace=-blank-at-eol
 tools/bench/results/perf-updates/c11/proxy-prototype-before.txt whitespace=-blank-at-eol

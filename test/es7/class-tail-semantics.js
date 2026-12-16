@@ -179,7 +179,12 @@ var tests = [
 
             // GetSuperBase is captured before the key's ToPropertyKey.
             var proto = { p: 1 };
-            var proto2 = { p: -1 };
+            var proto2 = {
+                get p() { return -1; },
+                set p(v) { throw new Error("used proto2 p setter"); },
+                get q() { return -1; },
+                set q(v) { throw new Error("used proto2 q setter"); }
+            };
             var obj = {
                 __proto__: proto,
                 m() { return super[key] += 1; }
@@ -191,10 +196,12 @@ var tests = [
                 }
             };
             assert.areEqual(2, obj.m(), "compound super store uses the captured base");
-            assert.areEqual(2, proto.p, "store went through the captured base's property");
+            assert.areEqual(2, obj.p, "compound super store defines property on receiver");
+            assert.areEqual(1, proto.p, "captured base data property stays intact");
 
             // The plain store form also keeps the captured base.
-            var protoB = { q: 10 };
+            var protoBSet = 0;
+            var protoB = { set q(v) { protoBSet = v; } };
             var objB = {
                 __proto__: protoB,
                 set(v) { super[otherKey] = v; }
@@ -206,7 +213,7 @@ var tests = [
                 }
             };
             objB.set(7);
-            assert.areEqual(7, protoB.q, "plain super store uses the captured base");
+            assert.areEqual(7, protoBSet, "plain super store uses the captured base");
 
             // super() evaluates arguments before the not-a-constructor TypeError.
             var argEvaluated = false;

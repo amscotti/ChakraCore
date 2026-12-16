@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
@@ -781,9 +782,15 @@ var tests = [
             assert.areEqual('foo', obj.assignSuperPropertyViaDotArrow(), "Assign property via 'super.property' in arrow");
             assert.areEqual('foo', obj.assignSuperPropertyViaDotEval(), "Assign property via 'super.property' in eval");
             
-            assert.areEqual('something', obj.assignSuperPropertyViaIndex(), "Assign property via 'super[property]'");
-            assert.areEqual('something', obj.assignSuperPropertyViaIndexArrow(), "Assign property via 'super[property]' in arrow");
-            assert.areEqual('something', obj.assignSuperPropertyViaIndexEval(), "Assign property via 'super[property]' in eval");
+            delete obj.foo;
+            assert.areEqual('foo', obj.assignSuperPropertyViaIndex(), "Assign property via 'super[property]'");
+            assert.areEqual('something', obj.foo, "Assign property via 'super[property]' sets receiver");
+            delete obj.foo;
+            assert.areEqual('foo', obj.assignSuperPropertyViaIndexArrow(), "Assign property via 'super[property]' in arrow");
+            assert.areEqual('something', obj.foo, "Assign property via 'super[property]' in arrow sets receiver");
+            delete obj.foo;
+            assert.areEqual('foo', obj.assignSuperPropertyViaIndexEval(), "Assign property via 'super[property]' in eval");
+            assert.areEqual('something', obj.foo, "Assign property via 'super[property]' in eval sets receiver");
             
             assert.throws(() => obj.deleteSuperPropertyViaDot(), ReferenceError, "Delete property via 'super.property'", "Unable to delete property with a super reference");
             assert.throws(() => obj.deleteSuperPropertyViaDotArrow(), ReferenceError, "Delete property via 'super.property' in arrow", "Unable to delete property with a super reference");
