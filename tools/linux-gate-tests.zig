@@ -61,10 +61,10 @@ test "linux parameterized profile, glibc, ICU, and no-jit contracts" {
     try std.testing.expect(linux.uvernumMatchesMajor("#define U_ICU_VERSION_SHORT \"72\"\n", "72"));
     try std.testing.expect(!linux.uvernumMatchesMajor("#define U_ICU_VERSION_SHORT \"72\"\n", "74"));
 
-    try std.testing.expectEqual(@as(u32, 708), linux.expectedCompileCount(.@"test", true));
-    try std.testing.expectEqual(@as(u32, 617), linux.expectedCompileCount(.@"test", false));
-    try std.testing.expectEqual(@as(u32, 706), linux.expectedCompileCount(.debug_static, true));
-    try std.testing.expectEqual(@as(u32, 671), linux.expectedCompileCount(.release_shared, true));
+    try std.testing.expectEqual(@as(u32, 709), linux.expectedCompileCount(.@"test", true));
+    try std.testing.expectEqual(@as(u32, 618), linux.expectedCompileCount(.@"test", false));
+    try std.testing.expectEqual(@as(u32, 707), linux.expectedCompileCount(.debug_static, true));
+    try std.testing.expectEqual(@as(u32, 672), linux.expectedCompileCount(.release_shared, true));
 }
 
 test "linux sanitizer options, install prefixes, and gate applicability" {

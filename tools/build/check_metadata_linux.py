@@ -79,15 +79,15 @@ for sanitizer lanes):
      to their lib/ sources; on shared profiles, bin/ and lib/ .so copies
      identical; on debug-static, no .so and no singular archives, plus
      required JsRT symbols defined in libChakraCoreStatic.a; archives
-     present with parameterized member counts (base static 694
-     (693 static_order C/C++/ASM TUs + zig_codec.o) minus 91 when
+     present with parameterized member counts (base static 695
+     (694 static_order C/C++/ASM TUs + zig_codec.o) minus 91 when
      --no-jit and minus 37 on release-shared; Pal 90, Codex 1,
      PlatformAgnostic 11 on shared profiles; `ar t`), and
      libChakraCoreStatic.a contains zig_codec.o.
   6. Phase-4 symbol & Node-API checks: zero leaked `zig_*` dynamic
      exports on ch, GCStress, libChakraCore.so, or (when staged)
      libChakraNodeApi.so; tools/build/nodeapi_exports.txt carries the
-     162 Node-API v10 + host exports (checked against libChakraNodeApi.so
+     168 Node-API v10 + host exports (checked against libChakraNodeApi.so
      when present in the prefix).
   7. The `.profile` marker reads `<profile>` (exact `sanitize-<mode>`
      or `<base>-sanitize-<mode>` on sanitizer builds).
@@ -118,7 +118,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 EXPORTS_SO = os.path.join(HERE, "linux_exports_so.txt")
 EXPORTS_CH = os.path.join(HERE, "linux_exports_ch.txt")
 NODEAPI_EXPORTS = os.path.join(HERE, "nodeapi_exports.txt")
-EXPECTED_NODEAPI_EXPORT_COUNT = 162
+EXPECTED_NODEAPI_EXPORT_COUNT = 168
 FORBIDDEN_EXPORT_PREFIXES = ("zig_u8a_", "zig_strtod_", "zig_utf8_", "zig_uri_")
 REQUIRED_STATIC_ARCHIVE_MEMBERS = ("zig_codec.o",)
 
@@ -137,7 +137,7 @@ SANITIZE_BASE_PROFILES = ("test", "debug-static")
 DEFAULT_ICU_MAJOR = "74"
 BACKEND_TU_COUNT = 91
 WABT_TU_COUNT = 37
-STATIC_ARCHIVE_BASE = 694
+STATIC_ARCHIVE_BASE = 695
 
 WANT_SONAME = "libChakraCore.so"
 WANT_NODEAPI_SONAME = "libChakraNodeApi.so"
@@ -206,8 +206,8 @@ ALL_SANITIZER_SYM_PREFIXES = (
 )
 WANT_WABT_SHA256 = "4d365a89ec93f99a52137a5db99446514892cf928b2ff4a824ca997a271749d9"
 WANT_MEMBERS = {
-    # 693 static_order C/C++/ASM TUs + 1 zig_codec.o = 694 members
-    # (tables_linux.zig compiles 708 C/C++/ASM TUs + zig_codec.zig).
+    # 694 static_order C/C++/ASM TUs + 1 zig_codec.o = 695 members
+    # (tables_linux.zig compiles 709 C/C++/ASM TUs + zig_codec.zig).
     "lib/libChakraCoreStatic.a": STATIC_ARCHIVE_BASE,
     "lib/libChakra.Pal.Singular.a": 90,
     "lib/libChakra.Common.Codex.Singular.a": 1,
@@ -1149,25 +1149,25 @@ def self_test():
                       and not validate_icu_major("abc"))
 
         # Archive member parameterization across profiles and --no-jit.
-        bad += report("test JIT expects 694 static + 3 singular archives",
+        bad += report("test JIT expects 695 static + 3 singular archives",
                       expected_archive_members("test", jit=True) == WANT_MEMBERS)
-        bad += report("test --no-jit expects 603 static + 3 singular",
+        bad += report("test --no-jit expects 604 static + 3 singular",
                       expected_archive_members("test", jit=False)[
-                          "lib/libChakraCoreStatic.a"] == 603
+                          "lib/libChakraCoreStatic.a"] == 604
                       and len(expected_archive_members("test", jit=False)) == 4)
-        bad += report("release-shared JIT expects 657 static + 3 singular",
+        bad += report("release-shared JIT expects 658 static + 3 singular",
                       expected_archive_members("release-shared", jit=True)[
-                          "lib/libChakraCoreStatic.a"] == 657
+                          "lib/libChakraCoreStatic.a"] == 658
                       and len(expected_archive_members("release-shared", jit=True)) == 4)
-        bad += report("release-shared --no-jit expects 566 static",
+        bad += report("release-shared --no-jit expects 567 static",
                       expected_archive_members("release-shared", jit=False)[
-                          "lib/libChakraCoreStatic.a"] == 566)
-        bad += report("debug-static JIT expects 694 static, no singulars",
+                          "lib/libChakraCoreStatic.a"] == 567)
+        bad += report("debug-static JIT expects 695 static, no singulars",
                       expected_archive_members("debug-static", jit=True)
-                      == {"lib/libChakraCoreStatic.a": 694})
-        bad += report("debug-static --no-jit expects 603 static, no singulars",
+                      == {"lib/libChakraCoreStatic.a": 695})
+        bad += report("debug-static --no-jit expects 604 static, no singulars",
                       expected_archive_members("debug-static", jit=False)
-                      == {"lib/libChakraCoreStatic.a": 603})
+                      == {"lib/libChakraCoreStatic.a": 604})
 
         # Static no-so & self-contained controls.
         static_dir = os.path.join(tmp, "static-clean")
@@ -1254,11 +1254,11 @@ def self_test():
                           resolve_profile(base_san)
                           == ("debug-static", mode, base_san))
             bad += report("expected_archive_members(%s, jit=False) uses test counts" % sname,
-                          expected_archive_members(sname, jit=False)["lib/libChakraCoreStatic.a"] == 603
+                          expected_archive_members(sname, jit=False)["lib/libChakraCoreStatic.a"] == 604
                           and len(expected_archive_members(sname, jit=False)) == 4)
             bad += report("expected_archive_members(%s, jit=False) uses static counts" % base_san,
                           expected_archive_members(base_san, jit=False)
-                          == {"lib/libChakraCoreStatic.a": 603})
+                          == {"lib/libChakraCoreStatic.a": 604})
 
         bad += report("resolve_profile(test, none) -> (test, None, test)",
                       resolve_profile("test", "none") == ("test", None, "test"))
@@ -1466,7 +1466,7 @@ def self_test():
         bad += report("sanitize-address .profile fails plain test gate",
                       check_profile_marker(static_dir, "test") is not None)
 
-        # Phase-4 zig_codec.o archive membership, zero zig_* leak, and 162 Node-API exports ref.
+        # Phase-4 zig_codec.o archive membership, zero zig_* leak, and 168 Node-API exports ref.
         if have_ar:
             p_zig = os.path.join(tmp, "zig_codec.o")
             with open(p_zig, "wb") as f:
@@ -1495,10 +1495,10 @@ def self_test():
                       find_forbidden_symbol_prefixes(["JsCreateRuntime", "napi_create_int32"]) == [])
         bad += report("non-ELF target fails no-leaked-prefix gate",
                       check_no_leaked_symbol_prefixes(p_txt) is not None)
-        bad += report("nodeapi_exports.txt passes at 162 exports",
+        bad += report("nodeapi_exports.txt passes at 168 exports",
                       check_nodeapi_exports_ref(NODEAPI_EXPORTS, EXPECTED_NODEAPI_EXPORT_COUNT) is None)
-        bad += report("nodeapi_exports.txt fails at mismatched count 161",
-                      check_nodeapi_exports_ref(NODEAPI_EXPORTS, 161) is not None)
+        bad += report("nodeapi_exports.txt fails at mismatched count 167",
+                      check_nodeapi_exports_ref(NODEAPI_EXPORTS, 167) is not None)
         bad += report("REQUIRED_STATIC_JSRT_SYMBOLS has all 32 Wave H1-B symbols",
                       len(REQUIRED_STATIC_JSRT_SYMBOLS) == 32
                       and "JsSetPromiseHook" in REQUIRED_STATIC_JSRT_SYMBOLS

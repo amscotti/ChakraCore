@@ -55,6 +55,12 @@
         "prototype": "Object {...}",
         "name": "string <large string>"
       },
+      "ShadowRealm": {
+        "#__proto__": "function <large string>",
+        "length": "number 0",
+        "prototype": "Object {...}",
+        "name": "string ShadowRealm"
+      },
       "SuppressedError": {
         "#__proto__": "function <large string>",
         "prototype": "Object {...}",
@@ -349,6 +355,12 @@
         "prototype": "Object {...}",
         "name": "string <large string>"
       },
+      "ShadowRealm": {
+        "#__proto__": "function <large string>",
+        "length": "number 0",
+        "prototype": "Object {...}",
+        "name": "string ShadowRealm"
+      },
       "SuppressedError": {
         "#__proto__": "function <large string>",
         "prototype": "Object {...}",
@@ -621,6 +633,7 @@
       "FinalizationRegistry": "function <large string>",
       "DisposableStack": "function <large string>",
       "AsyncDisposableStack": "function <large string>",
+      "ShadowRealm": "function <large string>",
       "SuppressedError": "function <large string>",
       "foo": "function <large string>",
       "foo1": "function <large string>",
@@ -657,6 +670,7 @@
       "FinalizationRegistry": "function <large string>",
       "DisposableStack": "function <large string>",
       "AsyncDisposableStack": "function <large string>",
+      "ShadowRealm": "function <large string>",
       "SuppressedError": "function <large string>",
       "foo": "function <large string>",
       "foo1": "function <large string>",
@@ -694,6 +708,7 @@
       "FinalizationRegistry": "function <large string>",
       "DisposableStack": "function <large string>",
       "AsyncDisposableStack": "function <large string>",
+      "ShadowRealm": "function <large string>",
       "SuppressedError": "function <large string>",
       "foo": "function <large string>",
       "foo1": "function <large string>",
@@ -732,6 +747,7 @@
       "FinalizationRegistry": "function <large string>",
       "DisposableStack": "function <large string>",
       "AsyncDisposableStack": "function <large string>",
+      "ShadowRealm": "function <large string>",
       "SuppressedError": "function <large string>",
       "foo": "function <large string>",
       "foo1": "function <large string>",

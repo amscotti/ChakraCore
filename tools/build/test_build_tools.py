@@ -156,7 +156,7 @@ class B1VerdictTests(unittest.TestCase):
                 [sys.executable, str(ROOT / "tools/build-contract/validate_contract.py"),
                  "--database", str(database)], capture_output=True, text=True,
                 timeout=30)
-            self.assertIn("MISSING from DB (563)", proc.stdout)
+            self.assertIn("MISSING from DB (564)", proc.stdout)
             self.assertEqual(proc.returncode, 1)
 
     @unittest.skipUnless(sys.platform == "darwin" and platform.machine() in ("arm64", "aarch64")
@@ -888,7 +888,7 @@ class GateCountsTests(unittest.TestCase):
             self.assertNotIsInstance(data[select]["failed"], bool)
             self.assertGreaterEqual(data[select]["passed"], 0)
             self.assertGreaterEqual(data[select]["failed"], 0)
-        self.assertEqual(data["fulljit"], {"passed": 697, "failed": 0})
+        self.assertEqual(data["fulljit"], {"passed": 701, "failed": 0})
         for key in ("debug", "win32_test", "win32_debug"):
             entry = data["fulljit_variants"][key]
             self.assertIsInstance(entry["passed"], int)
@@ -1463,21 +1463,21 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
         self.assertEqual(cml.want_icu_needed("76"),
                          ("libicuuc.so.76", "libicui18n.so.76"))
         self.assertEqual(cml.expected_archive_members("test", jit=True)[
-            "lib/libChakraCoreStatic.a"], 694)
+            "lib/libChakraCoreStatic.a"], 695)
         self.assertEqual(cml.expected_archive_members("test", jit=False)[
-            "lib/libChakraCoreStatic.a"], 603)
+            "lib/libChakraCoreStatic.a"], 604)
         self.assertEqual(
             cml.expected_archive_members("release-shared", jit=True)[
-                "lib/libChakraCoreStatic.a"], 657)
+                "lib/libChakraCoreStatic.a"], 658)
         self.assertEqual(
             cml.expected_archive_members("release-shared", jit=False)[
-                "lib/libChakraCoreStatic.a"], 566)
+                "lib/libChakraCoreStatic.a"], 567)
         self.assertEqual(
             cml.expected_archive_members("debug-static", jit=True),
-            {"lib/libChakraCoreStatic.a": 694})
+            {"lib/libChakraCoreStatic.a": 695})
         self.assertEqual(
             cml.expected_archive_members("debug-static", jit=False),
-            {"lib/libChakraCoreStatic.a": 603})
+            {"lib/libChakraCoreStatic.a": 604})
 
     def test_tables_linux_has_no_duplicate_sources_and_matches_compile_count(self):
         import re
@@ -1509,7 +1509,7 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
                                  f"duplicate source across groups: {src}")
                 seen.add(src)
                 total += 1
-        self.assertEqual(total, 708)
+        self.assertEqual(total, 709)
 
     def _render_wabt_config_bytes(self):
         tmpl = (ROOT / "lib/wabt/src/config.h.in").read_text(encoding="utf-8")
@@ -1975,10 +1975,10 @@ class Tier1GateAndSanitizerTests(unittest.TestCase):
 class WindowsToolsAndNodeApiPeTests(unittest.TestCase):
     """Cross-platform tests for Windows .def, PE32+ checkers, and installer paths."""
 
-    def test_gen_nodeapi_exports_def_writes_exact_162_order(self):
+    def test_gen_nodeapi_exports_def_writes_exact_168_order(self):
         exports_path = HERE / "nodeapi_exports.txt"
         expected_syms = gen_nodeapi_exports.parse_exports_file(exports_path)
-        self.assertEqual(len(expected_syms), 162)
+        self.assertEqual(len(expected_syms), 168)
         self.assertIn("chakra_nodeapi_drain_finalizers", expected_syms)
         with tempfile.TemporaryDirectory(prefix="def-gen-test-") as tmp:
             def_out = Path(tmp) / "sub" / "libChakraNodeApi.def"
@@ -1992,11 +1992,11 @@ class WindowsToolsAndNodeApiPeTests(unittest.TestCase):
             self.assertEqual(lines[1], "EXPORTS")
             self.assertEqual(lines[2:], expected_syms)
 
-    def test_gen_nodeapi_exports_host_forward_def_writes_155_forwards(self):
+    def test_gen_nodeapi_exports_host_forward_def_writes_161_forwards(self):
         exports_path = HERE / "nodeapi_exports.txt"
         expected_syms = gen_nodeapi_exports.parse_exports_file(exports_path)
         napi_syms = [s for s in expected_syms if s.startswith(("napi_", "node_api_"))]
-        self.assertEqual(len(napi_syms), 155)
+        self.assertEqual(len(napi_syms), 161)
         with tempfile.TemporaryDirectory(prefix="host-fwd-def-test-") as tmp:
             fwd_out = Path(tmp) / "sub" / "h1_nodeapi_forward.def"
             proc = subprocess.run(
@@ -2346,7 +2346,7 @@ class GateIntegrityWave2Tests(unittest.TestCase):
     def test_fulljit_live_selection_matches_gate_counts_pin(self):
         with open(HERE / "gate_counts.json", encoding="utf-8") as f:
             data = json.load(f)
-        self.assertEqual(data["fulljit"], {"passed": 697, "failed": 0})
+        self.assertEqual(data["fulljit"], {"passed": 701, "failed": 0})
         test_root = ROOT / "test"
         folder_tags = check_fulljit.load_folder_tags(str(test_root))
         for select, plat, machine, want in (

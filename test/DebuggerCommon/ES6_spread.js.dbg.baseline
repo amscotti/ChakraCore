@@ -10,6 +10,7 @@
       "FinalizationRegistry": "function <large string>",
       "DisposableStack": "function <large string>",
       "AsyncDisposableStack": "function <large string>",
+      "ShadowRealm": "function <large string>",
       "SuppressedError": "function <large string>",
       "a": "Array [1,2,check]",
       "bar": "function <large string>",

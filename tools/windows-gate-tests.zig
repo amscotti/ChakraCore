@@ -379,7 +379,7 @@ test "Windows B6 first-contact compile fixes: unused-command-line-argument and N
     try std.testing.expect(std.mem.indexOf(u8, win_src[pkg_block_start..pkg_block_end], "addIcuRuntimePath") == null);
 }
 
-test "libChakraNodeApiStub links ChakraCore.lib without full 162-export .def" {
+test "libChakraNodeApiStub links ChakraCore.lib without full 168-export .def" {
     const win_src = @embedFile("build/windows.zig");
     const stub_idx = std.mem.indexOf(u8, win_src, "\"tools/nodeapi/stub/stub_provider.cpp\",") orelse return error.MissingStubLink;
     const out_idx = std.mem.indexOfPos(u8, win_src, stub_idx, "libChakraNodeApiStub.dll") orelse return error.MissingStubOutput;
@@ -446,7 +446,7 @@ test "strict extensions, no jserr.gen in groups, and exact non-overlapping TU co
     try std.testing.expectEqual(@as(usize, 0), tables.ch_group.c.len + tables.ch_group.asm_files.len);
     try std.testing.expectEqual(@as(usize, 0), tables.gcstress_group.c.len + tables.gcstress_group.asm_files.len);
 
-    try std.testing.expectEqual(@as(usize, 595), engine_cxx);
+    try std.testing.expectEqual(@as(usize, 596), engine_cxx);
     try std.testing.expectEqual(@as(usize, 1), engine_c);
     try std.testing.expectEqual(@as(usize, 7), engine_asm);
     try std.testing.expectEqual(@as(usize, 3), tables.dll_group.cxx.len);
@@ -456,8 +456,8 @@ test "strict extensions, no jserr.gen in groups, and exact non-overlapping TU co
 
     const engine_bin_total = engine_cxx + engine_c + engine_asm +
         tables.dll_group.cxx.len + tables.ch_group.cxx.len + tables.gcstress_group.cxx.len;
-    try std.testing.expectEqual(@as(usize, 619), engine_bin_total);
-    try std.testing.expectEqual(@as(usize, 619 + 1 + 16), files.len);
+    try std.testing.expectEqual(@as(usize, 620), engine_bin_total);
+    try std.testing.expectEqual(@as(usize, 620 + 1 + 16), files.len);
 
     const win_src = @embedFile("build/windows.zig");
     try std.testing.expect(std.mem.indexOf(u8, win_src, "ch_link.addFileArg(common_codex_lib);") != null);

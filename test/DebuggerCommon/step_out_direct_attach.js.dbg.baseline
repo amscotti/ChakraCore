@@ -26,6 +26,7 @@
       "FinalizationRegistry": "function <large string>",
       "DisposableStack": "function <large string>",
       "AsyncDisposableStack": "function <large string>",
+      "ShadowRealm": "function <large string>",
       "SuppressedError": "function <large string>",
       "Run": "function <large string>",
       "bar": "function <large string>"
@@ -73,6 +74,7 @@
       "FinalizationRegistry": "function <large string>",
       "DisposableStack": "function <large string>",
       "AsyncDisposableStack": "function <large string>",
+      "ShadowRealm": "function <large string>",
       "SuppressedError": "function <large string>",
       "Run": "function <large string>",
       "bar": "function <large string>"
@@ -133,6 +135,7 @@
       "FinalizationRegistry": "function <large string>",
       "DisposableStack": "function <large string>",
       "AsyncDisposableStack": "function <large string>",
+      "ShadowRealm": "function <large string>",
       "SuppressedError": "function <large string>",
       "Run": "function <large string>",
       "bar": "function <large string>"
@@ -180,6 +183,7 @@
       "FinalizationRegistry": "function <large string>",
       "DisposableStack": "function <large string>",
       "AsyncDisposableStack": "function <large string>",
+      "ShadowRealm": "function <large string>",
       "SuppressedError": "function <large string>",
       "Run": "function <large string>",
       "bar": "function <large string>"

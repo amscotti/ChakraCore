@@ -18,6 +18,7 @@
       "FinalizationRegistry": "function <large string>",
       "DisposableStack": "function <large string>",
       "AsyncDisposableStack": "function <large string>",
+      "ShadowRealm": "function <large string>",
       "SuppressedError": "function <large string>",
       "x": "number 1"
     },
@@ -40,6 +41,7 @@
       "FinalizationRegistry": "function <large string>",
       "DisposableStack": "function <large string>",
       "AsyncDisposableStack": "function <large string>",
+      "ShadowRealm": "function <large string>",
       "SuppressedError": "function <large string>",
       "x": "number 1"
     },
@@ -62,6 +64,7 @@
       "FinalizationRegistry": "function <large string>",
       "DisposableStack": "function <large string>",
       "AsyncDisposableStack": "function <large string>",
+      "ShadowRealm": "function <large string>",
       "SuppressedError": "function <large string>",
       "x": "number 1"
     },

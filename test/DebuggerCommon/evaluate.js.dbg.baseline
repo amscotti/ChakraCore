@@ -116,6 +116,7 @@
         "FinalizationRegistry": "function function FinalizationRegistry() { [native code] }",
         "DisposableStack": "function function DisposableStack() { [native code] }",
         "AsyncDisposableStack": "function function AsyncDisposableStack() { [native code] }",
+        "ShadowRealm": "function function ShadowRealm() { [native code] }",
         "SuppressedError": "function function SuppressedError() { [native code] }",
         "not_used": "number 0"
       }
@@ -178,6 +179,7 @@
         "FinalizationRegistry": "function function FinalizationRegistry() { [native code] }",
         "DisposableStack": "function function DisposableStack() { [native code] }",
         "AsyncDisposableStack": "function function AsyncDisposableStack() { [native code] }",
+        "ShadowRealm": "function function ShadowRealm() { [native code] }",
         "SuppressedError": "function function SuppressedError() { [native code] }",
         "not_used": "number 0"
       }

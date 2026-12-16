@@ -566,7 +566,7 @@ pub const all_groups = [_]*const tables.Group{
 };
 
 pub fn expectedCompileCount(profile: Profile, jit: bool) u32 {
-    var count: u32 = 708;
+    var count: u32 = 709;
     if (!jit) count -= 91;
     if (isReleaseProfile(profile)) count -= 37;
     if (isStaticProfile(profile)) count = count - 3 + @as(u32, @intCast(mac_tables.ch_static_extra_cxx.len));
@@ -593,12 +593,12 @@ test "linux group, define, and compile-count filtering across profiles" {
     try std.testing.expect(isExcludedStaticObj("lib/wabt/src/ast.cc", .release_shared, true));
     try std.testing.expect(!isExcludedStaticObj("lib/wabt/src/ast.cc", .debug_static, true));
 
-    try std.testing.expectEqual(@as(u32, 708), expectedCompileCount(.@"test", true));
-    try std.testing.expectEqual(@as(u32, 617), expectedCompileCount(.@"test", false));
-    try std.testing.expectEqual(@as(u32, 671), expectedCompileCount(.release_shared, true));
-    try std.testing.expectEqual(@as(u32, 580), expectedCompileCount(.release_shared, false));
-    try std.testing.expectEqual(@as(u32, 706), expectedCompileCount(.debug_static, true));
-    try std.testing.expectEqual(@as(u32, 615), expectedCompileCount(.debug_static, false));
+    try std.testing.expectEqual(@as(u32, 709), expectedCompileCount(.@"test", true));
+    try std.testing.expectEqual(@as(u32, 618), expectedCompileCount(.@"test", false));
+    try std.testing.expectEqual(@as(u32, 672), expectedCompileCount(.release_shared, true));
+    try std.testing.expectEqual(@as(u32, 581), expectedCompileCount(.release_shared, false));
+    try std.testing.expectEqual(@as(u32, 707), expectedCompileCount(.debug_static, true));
+    try std.testing.expectEqual(@as(u32, 616), expectedCompileCount(.debug_static, false));
 
     var seen: std.StringHashMap(void) = .init(std.testing.allocator);
     defer seen.deinit();
@@ -1354,7 +1354,7 @@ pub fn build(b: *std.Build) void {
         exports_check.step.dependOn(&prov_link.step);
         exports_check.step.dependOn(&exports_gen_check.step);
         exports_check.stdio = .inherit;
-        const check_nodeapi_top = b.step("check-nodeapi", "Verify libChakraNodeApi exports exactly tools/build/nodeapi_exports.txt (full 155 + 7 = 162; not part of the default build or check)");
+        const check_nodeapi_top = b.step("check-nodeapi", "Verify libChakraNodeApi exports exactly tools/build/nodeapi_exports.txt (full 161 + 7 = 168; not part of the default build or check)");
         check_nodeapi_top.dependOn(&exports_gen_check.step);
         check_nodeapi_top.dependOn(&exports_check.step);
 

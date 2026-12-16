@@ -1224,7 +1224,7 @@ pub fn build(b: *std.Build) void {
     std.debug.assert(singular_libs.items.len == expect_singular);
 
     // Unified Pattern A freestanding leaf Zig codec (u8a, strtod, utf8, uri).
-    // Built outside C/C++ TU count (`n`) so compile_commands / contract TU count remains 563 (shared) / 561 (static).
+    // Built outside C/C++ TU count (`n`) so compile_commands / contract TU count remains 564 (shared) / 562 (static).
     const zig_codec_obj = b.addObject(.{
         .name = "zig_codec",
         .use_llvm = true,
@@ -1493,7 +1493,7 @@ pub fn build(b: *std.Build) void {
     var prov_objs: std.ArrayList(std.Build.LazyPath) = .empty;
     if (build_prov_objs) {
         for (tables.nodeapi_provider_tus) |src| {
-            // HIGH-5: hidden by default. The 155 napi_*/node_api_*
+            // HIGH-5: hidden by default. The 161 napi_*/node_api_*
             // declarations already carry __attribute__((visibility("default")))
             // via NAPI_EXTERN in the vendored headers, and the private
             // host entries carry it on their NodeApiEnv.cpp / NodeApiHost.cpp
@@ -1717,7 +1717,7 @@ pub fn build(b: *std.Build) void {
 
     // Node-API exports gate (N1.6/N5.5, HIGH-5): `zig build check-nodeapi`
     // verifies libChakraNodeApi exports EXACTLY the allowlist in
-    // tools/build/nodeapi_exports.txt (full 155 napi_*/node_api_* + 7 host = 162)
+    // tools/build/nodeapi_exports.txt (full 161 napi_*/node_api_* + 7 host = 168)
     // and that the allowlist matches its generator.
     if (prov_lib) |lib| {
         const exports_gen_check = b.addSystemCommand(&.{python});
@@ -1732,7 +1732,7 @@ pub fn build(b: *std.Build) void {
         exports_check.step.dependOn(lib.step);
         exports_check.step.dependOn(&exports_gen_check.step);
         exports_check.stdio = .inherit;
-        const check_nodeapi_top = b.step("check-nodeapi", "Verify libChakraNodeApi exports exactly tools/build/nodeapi_exports.txt (full 155 + 7 = 162; not part of the default build or check)");
+        const check_nodeapi_top = b.step("check-nodeapi", "Verify libChakraNodeApi exports exactly tools/build/nodeapi_exports.txt (full 161 + 7 = 168; not part of the default build or check)");
         check_nodeapi_top.dependOn(&exports_gen_check.step);
         check_nodeapi_top.dependOn(&exports_check.step);
     }
@@ -2160,7 +2160,7 @@ pub fn build(b: *std.Build) void {
     // (PASS requires build+run to SUCCESS, plus archive-symbol and
     // Makefile linkage evidence), output-asserted smoke, and
     // static-aware metadata (minos 26.0, LC_MAIN stacksize 0 - the
-    // U-B3.1-2 pin - headers, no dylib, 550-member archive with JsRT
+    // U-B3.1-2 pin - headers, no dylib, 551-member archive with JsRT
     // symbols, self-contained ch). B3.4 paths: plain out/debug-static
     // strings (the side prefix is fixed, not --prefix-relative); each
     // step depends on the copy-out (ordering) and fingerprints the

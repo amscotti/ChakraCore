@@ -7,7 +7,7 @@
 #     zig_codec.zig) + Python build/package tool unit tests & gate self-tests;
 #   - zig (test): default native x86_64-windows-msvc build (`zig build`) +
 #     check-build-tools, check-metadata (PE32+ & COFF .lib), verify-bytecode,
-#     check-jit, check-gcstress, libChakraNodeApi (`162` PE32+ exports),
+#     check-jit, check-gcstress, libChakraNodeApi (`168` PE32+ exports),
 #     ch-nodeapi, check-nodeapi, check-smoke (`ch.exe` + `ch-nodeapi.exe`),
 #     and check-package;
 #   - zig-variants: parameterized Windows build matrix (-Djit=false,

@@ -1453,7 +1453,7 @@ pub fn build(b: *std.Build) void {
         exports_check.step.dependOn(&prov_link.step);
         exports_check.step.dependOn(&exports_gen_check.step);
         exports_check.stdio = .inherit;
-        const check_nodeapi_top = b.step("check-nodeapi", "Verify libChakraNodeApi.dll exports exactly tools/build/nodeapi_exports.txt (162 symbols)");
+        const check_nodeapi_top = b.step("check-nodeapi", "Verify libChakraNodeApi.dll exports exactly tools/build/nodeapi_exports.txt (168 symbols)");
         check_nodeapi_top.dependOn(&exports_gen_check.step);
         check_nodeapi_top.dependOn(&exports_check.step);
         check_nodeapi_step_opt = &exports_check.step;
@@ -1500,7 +1500,7 @@ pub fn build(b: *std.Build) void {
         nodeapi_stub.addFileArg(nodeapi_stub_obj);
         // Stub provider exports only its minimal subset (via NAPI_EXTERN and
         // STUB_HOST_EXPORT) and resolves Js* symbols against ChakraCore.lib;
-        // never link the full 162-symbol libChakraNodeApi.def here.
+        // never link the full 168-symbol libChakraNodeApi.def here.
         nodeapi_stub.addFileArg(dr.implib);
         addWinLibs(nodeapi_stub, tables.nodeapi_win_libs);
         const nodeapi_stub_bin = nodeapi_stub.addPrefixedOutputFileArg("-o", "libChakraNodeApiStub.dll");

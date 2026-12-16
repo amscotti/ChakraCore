@@ -294,21 +294,33 @@ var tests = [
 
 testRunner.runTests(tests, { verbose: WScript.Arguments[0] != "summary" });
 
-WScript.SetTimeout(function () {
+var expected = [
+    "ok_imports",
+    "missing_export_rejected",
+    "obj_export_rejected",
+    "bad_eval_rejected",
+    "nonexistent_rejected",
+    "module_caller_ok"
+];
+var attempts = 0;
+function checkAsyncResults() {
     if (asyncFailures.length > 0) {
         throw new Error("Async ShadowRealm failures: " + asyncFailures.join("; "));
     }
-    var expected = [
-        "ok_imports",
-        "missing_export_rejected",
-        "obj_export_rejected",
-        "bad_eval_rejected",
-        "nonexistent_rejected",
-        "module_caller_ok"
-    ];
+    var missing = null;
     for (var i = 0; i < expected.length; i++) {
         if (asyncResults.indexOf(expected[i]) === -1) {
-            throw new Error("Missing async ShadowRealm result: " + expected[i]);
+            missing = expected[i];
+            break;
         }
     }
-}, 50);
+    if (missing === null) {
+        return;
+    }
+    if (++attempts < 200) {
+        WScript.SetTimeout(checkAsyncResults, 25);
+        return;
+    }
+    throw new Error("Missing async ShadowRealm result: " + missing);
+}
+WScript.SetTimeout(checkAsyncResults, 25);

@@ -77,6 +77,12 @@
         "prototype": "Object {...}",
         "name": "string <large string>"
       },
+      "ShadowRealm": {
+        "#__proto__": "function <large string>",
+        "length": "number 0",
+        "prototype": "Object {...}",
+        "name": "string ShadowRealm"
+      },
       "SuppressedError": {
         "#__proto__": "function <large string>",
         "prototype": "Object {...}",
