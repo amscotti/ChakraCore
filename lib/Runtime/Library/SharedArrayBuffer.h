@@ -300,13 +300,25 @@ namespace Js
     // Cross-runtime shared backing metadata for SharedArrayBuffer.
     // Allocation domain: native C++ heap (HeapNew, untraced by Recycler).
     // Ownership: intrusive refCount shared across all runtime
-    // SharedArrayBuffer wrappers; released in Finalize(), freed when
-    // refCount reaches 0. Thread contract: csGrow serializes Grow/GrowMemory
+    // SharedArrayBuffer wrappers and content handles; released in
+    // Finalize() / ReleaseAndDeleteIfZero(), freed when refCount reaches 0.
+    // For external SharedArrayBuffers (isExternal == true), the last
+    // release invokes externalFinalizeCallback(externalFinalizeState)
+    // once after Cleanup() + HeapDelete(this) instead of freeing buffer.
+    // Thread contract: csGrow serializes Grow/GrowMemory
     // backing zero-fill/commit with release-store to bufferLength; concurrent
     // readers across runtimes load bufferLength with memory_order_acquire.
     class SharedContents
     {
     public:
+#if defined(_WIN32)
+        typedef void(__stdcall *ExternalFinalizeFn)(void* callbackState);
+#elif defined(__i386__)
+        typedef void(__attribute__((cdecl)) *ExternalFinalizeFn)(void* callbackState);
+#else
+        typedef void(*ExternalFinalizeFn)(void* callbackState);
+#endif
+
         BYTE  *buffer;             // Points to a heap allocated RGBA buffer, can be null
         IndexToWaitersMap *indexToWaiterList;  // Map of agents waiting on a particular index.
         std::atomic<uint32> bufferLength;       // Current [[ArrayBufferByteLength]]; growable buffers update this atomically
@@ -316,6 +328,9 @@ namespace Js
         bool isWebAssembly = false;
         bool isGrowable = false;   // Growable (ES2024) JS SharedArrayBuffer; capacity is maxBufferLength
         bool isVirtualAllocated = false; // Physical backing provenance: VirtualAlloc/FreeMemAlloc vs HeapDeleteArray
+        bool isExternal = false;   // External host-owned backing released via externalFinalizeCallback when refCount == 0
+        ExternalFinalizeFn externalFinalizeCallback = nullptr;
+        void* externalFinalizeState = nullptr;
 
         // S6e: this content was (or may be) shared with another runtime -- a
         // host extracted a content handle (JsGetSharedArrayBufferContent) or

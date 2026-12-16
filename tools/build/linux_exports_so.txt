@@ -33,6 +33,7 @@ JsCreateError
 JsCreateExternalArrayBuffer
 JsCreateExternalObject
 JsCreateExternalObjectWithPrototype
+JsCreateExternalSharedArrayBuffer
 JsCreateFunction
 JsCreateNamedFunction
 JsCreateObject

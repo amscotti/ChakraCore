@@ -1128,6 +1128,30 @@ CHAKRA_API
         _Out_ JsValueRef* value);
 
 /// <summary>
+///     Creates a Javascript SharedArrayBuffer object with external backing storage.
+/// </summary>
+/// <remarks>
+///     Requires an active script context. The finalizeCallback runs once when the
+///     last reference to the underlying shared contents is released (from any
+///     runtime or content handle).
+/// </remarks>
+/// <param name="data">The backing storage pointer (may be null only if byteLength is 0).</param>
+/// <param name="byteLength">The length in bytes of the backing storage.</param>
+/// <param name="finalizeCallback">Optional callback invoked when the last shared reference is released.</param>
+/// <param name="callbackState">User state pointer passed to finalizeCallback.</param>
+/// <param name="result">The new SharedArrayBuffer object.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsCreateExternalSharedArrayBuffer(
+    _Pre_maybenull_ _Pre_writable_byte_size_(byteLength) void *data,
+    _In_ unsigned int byteLength,
+    _In_opt_ JsFinalizeCallback finalizeCallback,
+    _In_opt_ void *callbackState,
+    _Out_ JsValueRef *result);
+
+/// <summary>
 ///     Creates a Javascript SharedArrayBuffer object with shared content get from JsGetSharedArrayBufferContent.
 /// </summary>
 /// <remarks>

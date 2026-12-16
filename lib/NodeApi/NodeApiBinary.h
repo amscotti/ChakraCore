@@ -64,5 +64,6 @@ napi_status NodeApiBinary_IsArrayBufferDetached(napi_env env, JsValueRef ab,
 // record was invoked-or-discarded exactly once.
 size_t NodeApiBinary_ExternalLiveCount();
 size_t NodeApiBinary_ExternalQueuedCount();
+size_t NodeApiBinary_ExternalSabLiveCount();
 
 #endif /* CHAKRA_NODEAPI_BINARY_H_ */

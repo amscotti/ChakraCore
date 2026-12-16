@@ -78,6 +78,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -204,6 +205,17 @@ struct NodeEnv {
   std::vector<napi_async_cleanup_hook_handle> async_cleanup_hooks;
   std::vector<napi_async_cleanup_hook_handle> retired_async_handles;
 
+  // Deferred finalizers posted via node_api_post_finalizer (NAPI_EXPERIMENTAL).
+  // Owner-thread only. Drained asynchronously via host services.post_task,
+  // explicitly via chakra_nodeapi_drain_finalizers, and at destroy_env.
+  struct PostedFinalizer {
+    napi_finalize cb = nullptr;
+    void* data = nullptr;
+    void* hint = nullptr;
+  };
+  std::deque<PostedFinalizer> posted_finalizers;
+  bool posted_finalizer_scheduled = false;
+
   // Debug/test teardown log sink. nullptr in any non-probe build use.
   // Set only via chakra_nodeapi_test_set_teardown_log (below). The
   // destroy sequence emits "closing"/"wrap_drain"/
@@ -312,6 +324,7 @@ struct NodeEnv {
     JsValueRef class_brand_map = JS_INVALID_REFERENCE;
     JsValueRef symbol_to_primitive = JS_INVALID_REFERENCE;
     JsValueRef reflect_delete_property = JS_INVALID_REFERENCE;
+    JsValueRef sharedarraybuffer_ctor = JS_INVALID_REFERENCE;
   };
   CachedIntrinsics cached_intrinsics{};
 };
@@ -557,6 +570,8 @@ CHAKRA_NODEAPI_HIDDEN
 JsValueRef GetCachedSymbolToPrimitive(napi_env env);
 CHAKRA_NODEAPI_HIDDEN
 JsValueRef GetCachedReflectDeleteProperty(napi_env env);
+CHAKRA_NODEAPI_HIDDEN
+JsValueRef GetCachedSharedArrayBufferCtor(napi_env env);
 
 } /* namespace nodeapi */
 

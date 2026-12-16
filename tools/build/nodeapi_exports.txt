@@ -1,11 +1,11 @@
 # libChakraNodeApi exports (generated) -- do not edit by hand.
 # Regenerate: python3 tools/build/gen_nodeapi_exports.py
-# Sources: doc/node-api-inventory.md (155 at NAPI_VERSION=10)
+# Sources: doc/node-api-inventory.md (161 at NAPI_VERSION=10 + NAPI_EXPERIMENTAL)
 #   + public host API (include/nodeapi/chakra_nodeapi_host.h):
 #     chakra_nodeapi_create_env, chakra_nodeapi_destroy_env,
 #     chakra_nodeapi_drain_finalizers, chakra_nodeapi_set_module_api_version,
 #     plus 3 pending-module helpers (7 host symbols).
-# Full coverage: 155 napi_*/node_api_* + 7 host = 162 symbols.
+# Full coverage: 161 napi_*/node_api_* + 7 host = 168 symbols.
 # Format: one symbol per line, plain C name (no Mach-O leading
 # underscore). check-nodeapi compares nm -gU T symbols,
 # normalized by stripping one leading underscore on Mach-O.
@@ -163,12 +163,18 @@ napi_unref_threadsafe_function
 napi_unwrap
 napi_wrap
 node_api_create_buffer_from_arraybuffer
+node_api_create_external_sharedarraybuffer
 node_api_create_external_string_latin1
 node_api_create_external_string_utf16
+node_api_create_object_with_properties
 node_api_create_property_key_latin1
 node_api_create_property_key_utf16
 node_api_create_property_key_utf8
+node_api_create_sharedarraybuffer
 node_api_create_syntax_error
 node_api_get_module_file_name
+node_api_is_sharedarraybuffer
+node_api_post_finalizer
+node_api_set_prototype
 node_api_symbol_for
 node_api_throw_syntax_error

@@ -986,6 +986,73 @@ JsDetachArrayBuffer(
     });
 }
 
+CHAKRA_API JsCreateExternalSharedArrayBuffer(
+    _Pre_maybenull_ _Pre_writable_byte_size_(byteLength) void *data,
+    _In_ unsigned int byteLength,
+    _In_opt_ JsFinalizeCallback finalizeCallback,
+    _In_opt_ void *callbackState,
+    _Out_ JsValueRef *result)
+{
+    return ContextAPIWrapper<JSRT_MAYBE_TRUE>([&](Js::ScriptContext *scriptContext, TTDRecorder& _actionEntryPopper) -> JsErrorCode {
+        PARAM_NOT_NULL(result);
+
+        if (data == nullptr && byteLength > 0)
+        {
+            return JsErrorInvalidArgument;
+        }
+        if (byteLength > Js::SharedArrayBuffer::MaxSharedArrayBufferLength)
+        {
+            return JsErrorInvalidArgument;
+        }
+
+        Js::JavascriptLibrary* library = scriptContext->GetLibrary();
+        if (!scriptContext->GetConfig()->IsESSharedArrayBufferEnabled() ||
+            library->GetSharedArrayBufferConstructor() == nullptr)
+        {
+            return JsErrorInvalidArgument;
+        }
+
+        Js::SharedContents* contents = HeapNewNoThrow(
+            Js::SharedContents,
+            reinterpret_cast<BYTE*>(data),
+            byteLength,
+            byteLength);
+        if (contents == nullptr)
+        {
+            Js::Throw::OutOfMemory();
+        }
+        contents->isExternal = true;
+        contents->externalFinalizeCallback = finalizeCallback;
+        contents->externalFinalizeState = callbackState;
+
+        struct RollbackSharedContents
+        {
+            Js::SharedContents* contents;
+            bool committed = false;
+            ~RollbackSharedContents()
+            {
+                if (!committed && contents != nullptr)
+                {
+                    contents->externalFinalizeCallback = nullptr;
+                    contents->externalFinalizeState = nullptr;
+                    contents->ReleaseAndDeleteIfZero();
+                }
+            }
+        } rollback{ contents };
+
+        // CreateSharedArrayBuffer(contents) calls contents->AddRef() (refCount 1 -> 2),
+        // so release the initial constructor ref once published.
+        *result = library->CreateSharedArrayBuffer(contents);
+        rollback.committed = true;
+        contents->Release();
+
+        PERFORM_JSRT_TTD_RECORD_ACTION_RESULT(scriptContext, result);
+
+        JS_ETW(EventWriteJSCRIPT_RECYCLER_ALLOCATE_OBJECT(*result));
+        return JsNoError;
+    });
+}
+
 CHAKRA_API JsCreateSharedArrayBufferWithSharedContent(_In_ JsSharedArrayBufferContentHandle sharedContents, _Out_ JsValueRef *result)
 {
     if (sharedContents == nullptr)

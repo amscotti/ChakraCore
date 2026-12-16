@@ -9,21 +9,21 @@ Compares the dylib's exported PROVIDER text symbols (nm -gU, type
 T, normalized by stripping one leading underscore on Mach-O)
 against tools/build/nodeapi_exports.txt. Fails on any missing or
 extra PROVIDER symbol. Also verifies every allowlisted symbol is in
-the normative inventory (doc/node-api-inventory.md, 155 at
-NAPI_VERSION=10) or the private host API (plan §3.2). The
+the normative inventory (doc/node-api-inventory.md, 161 at
+NAPI_VERSION=10 + NAPI_EXPERIMENTAL) or the private host API (plan §3.2). The
 exports-file-vs-generator check
 (tools/build/gen_nodeapi_exports.py --check) is a separate step
 owned by `zig build check-nodeapi`, not run by this script.
 
 Full coverage (HIGH-5): the allowlist is the full surface.
-All 155 inventory symbols are landed and must appear in the dylib;
+All 161 inventory symbols are landed and must appear in the dylib;
 landing or removing a napi_*/node_api_* requires updating the generator's
 landed list, regenerating the allowlist, and rebuilding -- this
 check then fails until all three happen together. The allowlist is
-155 napi_*/node_api_* + 7 host = 162 symbols.
+161 napi_*/node_api_* + 7 host = 168 symbols.
 
 Visibility: the provider builds with -fvisibility=hidden. The
-155 napi_*/node_api_* declarations already carry __attribute__((visibility
+161 napi_*/node_api_* declarations already carry __attribute__((visibility
 ("default"))) via NAPI_EXTERN in the vendored headers, and the
 7 host entries carry it on their definitions (create/destroy/drain/set_version in
 NodeApiEnv.cpp, pending-module helpers in NodeApiHost.cpp), so
@@ -340,8 +340,8 @@ def self_test() -> int:
     # Inventory parser sees only the Inventory section.
     import gen_nodeapi_exports as gen
     from pathlib import Path
-    bad += report("inventory parse sees 155",
-                  len(gen.parse_inventory(Path(repo_root()) / "doc" / "node-api-inventory.md")) == 155)
+    bad += report("inventory parse sees 161",
+                  len(gen.parse_inventory(Path(repo_root()) / "doc" / "node-api-inventory.md")) == 161)
 
     print("check_nodeapi self-test: %s"
           % ("ALL NEGATIVE CONTROLS BEHAVE" if bad == 0

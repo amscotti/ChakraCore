@@ -790,6 +790,19 @@ bool ProbeIsExtensible(JsValueRef obj, bool* out_is_ext) {
 
 extern "C" {
 
+#ifndef NAPI_EXPERIMENTAL
+NAPI_EXTERN napi_status NAPI_CDECL node_api_set_prototype(napi_env env,
+                                                          napi_value object,
+                                                          napi_value value);
+NAPI_EXTERN napi_status NAPI_CDECL
+node_api_create_object_with_properties(napi_env env,
+                                       napi_value prototype_or_null,
+                                       napi_value* property_names,
+                                       napi_value* property_values,
+                                       size_t property_count,
+                                       napi_value* result);
+#endif
+
 // ---------------------------------------------------------------------
 // Creates (C-column Yes: execute with pending)
 // ---------------------------------------------------------------------
@@ -806,6 +819,131 @@ napi_status NAPI_CDECL napi_create_object(napi_env env, napi_value* result) {
   JsValueRef obj = JS_INVALID_REFERENCE;
   JsErrorCode e = JsCreateObject(&obj);
   if (e != JsNoError) return MapJsError(env, e, "JsCreateObject");
+  napi_status s = RootAndPublish(env, obj, result);
+  if (s != napi_ok) return s;
+  nodeapi::ClearLastError(env);
+  return napi_ok;
+}
+
+napi_status NAPI_CDECL node_api_create_object_with_properties(
+    napi_env env, napi_value prototype_or_null, napi_value* property_names,
+    napi_value* property_values, size_t property_count, napi_value* result) {
+  if (result == nullptr) {
+    if (env) {
+      nodeapi::SetLastError(env, napi_invalid_arg,
+                            "create_object_with_properties: result is NULL");
+    }
+    return napi_invalid_arg;
+  }
+  if (property_count > 0 &&
+      (property_names == nullptr || property_values == nullptr)) {
+    if (env) {
+      nodeapi::SetLastError(
+          env, napi_invalid_arg,
+          "create_object_with_properties: NULL property names or values");
+    }
+    return napi_invalid_arg;
+  }
+  nodeapi::EntryGuard guard(env, /*allowClosing=*/false,
+                            /*allowPending=*/false, /*needContext=*/true);
+  if (!guard.ok()) return guard.status();
+
+  if (prototype_or_null != nullptr) {
+    JsValueType pt = JsUndefined;
+    JsErrorCode te = JsGetValueType(ToJs(prototype_or_null), &pt);
+    if (te != JsNoError) {
+      return MapJsError(env, te, "create_object_with_properties: proto type");
+    }
+    if (pt != JsNull &&
+        (pt == JsUndefined || pt == JsNumber || pt == JsString ||
+         pt == JsBoolean || pt == JsSymbol || pt == JsBigInt)) {
+      nodeapi::SetLastError(
+          env, napi_invalid_arg,
+          "create_object_with_properties: prototype must be an object or null");
+      return napi_invalid_arg;
+    }
+  }
+
+  for (size_t i = 0; i < property_count; ++i) {
+    if (property_names[i] == nullptr || property_values[i] == nullptr) {
+      nodeapi::SetLastError(
+          env, napi_invalid_arg,
+          "create_object_with_properties: NULL property name or value");
+      return napi_invalid_arg;
+    }
+    napi_status ks = CheckName(env, property_names[i]);
+    if (ks != napi_ok) return ks;
+  }
+
+  JsValueRef obj = JS_INVALID_REFERENCE;
+  JsErrorCode e = JsCreateObject(&obj);
+  if (e != JsNoError) {
+    return MapJsError(env, e, "create_object_with_properties: JsCreateObject");
+  }
+  ScratchRoot obj_root(obj);
+
+  if (prototype_or_null != nullptr) {
+    ScratchRoot proto_root(ToJs(prototype_or_null));
+    e = JsSetPrototype(obj, ToJs(prototype_or_null));
+    if (e != JsNoError) {
+      return MapJsError(env, e, "create_object_with_properties: JsSetPrototype");
+    }
+  }
+
+  if (property_count > 0) {
+    JsPropertyIdRef id_value = JS_INVALID_REFERENCE;
+    JsPropertyIdRef id_writable = JS_INVALID_REFERENCE;
+    JsPropertyIdRef id_enumerable = JS_INVALID_REFERENCE;
+    JsPropertyIdRef id_configurable = JS_INVALID_REFERENCE;
+    e = MakeId("value", &id_value);
+    if (e == JsNoError) e = MakeId("writable", &id_writable);
+    if (e == JsNoError) e = MakeId("enumerable", &id_enumerable);
+    if (e == JsNoError) e = MakeId("configurable", &id_configurable);
+    if (e != JsNoError) {
+      return MapJsError(env, e, "create_object_with_properties: field ids");
+    }
+
+    JsValueRef btrue = BoolScratch(true);
+    JsValueRef desc_obj = JS_INVALID_REFERENCE;
+    e = JsCreateObject(&desc_obj);
+    if (e != JsNoError) {
+      return MapJsError(env, e, "create_object_with_properties: desc");
+    }
+    ScratchRoot desc_root(desc_obj);
+    JsValueRef js_null = JS_INVALID_REFERENCE;
+    if (JsGetNullValue(&js_null) == JsNoError &&
+        js_null != JS_INVALID_REFERENCE) {
+      (void)JsSetPrototype(desc_obj, js_null);
+    }
+    napi_status fs = SetField(env, desc_obj, id_writable, btrue,
+                              "create_object_with_properties: writable");
+    if (fs != napi_ok) return fs;
+    fs = SetField(env, desc_obj, id_enumerable, btrue,
+                  "create_object_with_properties: enumerable");
+    if (fs != napi_ok) return fs;
+    fs = SetField(env, desc_obj, id_configurable, btrue,
+                  "create_object_with_properties: configurable");
+    if (fs != napi_ok) return fs;
+
+    for (size_t i = 0; i < property_count; ++i) {
+      fs = SetField(env, desc_obj, id_value, ToJs(property_values[i]),
+                    "create_object_with_properties: value");
+      if (fs != napi_ok) return fs;
+      bool defined = false;
+      e = JsObjectDefineProperty(obj, ToJs(property_names[i]), desc_obj,
+                                 &defined);
+      if (e != JsNoError) {
+        return MapJsError(env, e, "create_object_with_properties: define");
+      }
+      if (!defined) {
+        nodeapi::SetLastError(
+            env, napi_generic_failure,
+            "create_object_with_properties: property not defined");
+        return napi_generic_failure;
+      }
+    }
+  }
+
   napi_status s = RootAndPublish(env, obj, result);
   if (s != napi_ok) return s;
   nodeapi::ClearLastError(env);
@@ -1661,10 +1799,26 @@ napi_status NAPI_CDECL NodeApiObjects_SetPrototype(napi_env env,
   napi_status s = ToObject(env, object, &obj);
   if (s != napi_ok) return s;
   ScratchRoot obj_root(ToJs(obj));
+  JsValueType pt = JsUndefined;
+  JsErrorCode te = JsGetValueType(ToJs(prototype), &pt);
+  if (te != JsNoError) return MapJsError(env, te, "set_prototype: proto type");
+  if (pt != JsNull &&
+      (pt == JsUndefined || pt == JsNumber || pt == JsString ||
+       pt == JsBoolean || pt == JsSymbol || pt == JsBigInt)) {
+    nodeapi::SetLastError(env, napi_invalid_arg,
+                          "set_prototype: prototype must be an object or null");
+    return napi_invalid_arg;
+  }
+  ScratchRoot proto_root(ToJs(prototype));
   JsErrorCode e = JsSetPrototype(ToJs(obj), ToJs(prototype));
   if (e != JsNoError) return MapJsError(env, e, "set_prototype");
   nodeapi::ClearLastError(env);
   return napi_ok;
+}
+
+napi_status NAPI_CDECL node_api_set_prototype(napi_env env, napi_value object,
+                                              napi_value value) {
+  return NodeApiObjects_SetPrototype(env, object, value);
 }
 
 

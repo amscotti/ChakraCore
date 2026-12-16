@@ -188,6 +188,21 @@ namespace Js
         long ret = Release();
         if (ret == 0)
         {
+            if (isExternal)
+            {
+                ExternalFinalizeFn cb = externalFinalizeCallback;
+                void* state = externalFinalizeState;
+                externalFinalizeCallback = nullptr;
+                externalFinalizeState = nullptr;
+                buffer = nullptr;
+                Cleanup();
+                HeapDelete(this);
+                if (cb != nullptr)
+                {
+                    cb(state);
+                }
+                return ret;
+            }
             if (buffer != nullptr)
             {
                 if (isVirtualAllocated)
@@ -210,6 +225,8 @@ namespace Js
         Assert(refCount == 0);
         buffer = nullptr;
         bufferLength.store(0, std::memory_order_release);
+        externalFinalizeCallback = nullptr;
+        externalFinalizeState = nullptr;
 #if DBG
         {
             AutoCriticalSection autoCS(&csAgent);
@@ -902,6 +919,13 @@ namespace Js
 
         if (sharedContents == nullptr)
         {
+            return;
+        }
+
+        if (sharedContents->isExternal)
+        {
+            sharedContents->ReleaseAndDeleteIfZero();
+            sharedContents = nullptr;
             return;
         }
 

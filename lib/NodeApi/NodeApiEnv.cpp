@@ -948,6 +948,8 @@ void CaptureIntrinsics(NodeEnv* env) {
                       &env->cached_intrinsics.symbol_to_primitive);
   CaptureGlobalMethod(global, "Reflect", "deleteProperty",
                       &env->cached_intrinsics.reflect_delete_property);
+  CaptureGlobalValue(global, "SharedArrayBuffer", JsFunction,
+                     &env->cached_intrinsics.sharedarraybuffer_ctor);
 }
 
 void ReleaseCachedIntrinsics(NodeEnv* env) {
@@ -966,6 +968,7 @@ void ReleaseCachedIntrinsics(NodeEnv* env) {
   ReleaseIntrinsicSlot(&env->cached_intrinsics.class_brand_map);
   ReleaseIntrinsicSlot(&env->cached_intrinsics.symbol_to_primitive);
   ReleaseIntrinsicSlot(&env->cached_intrinsics.reflect_delete_property);
+  ReleaseIntrinsicSlot(&env->cached_intrinsics.sharedarraybuffer_ctor);
 }
 
 } /* namespace */
@@ -1127,6 +1130,127 @@ JsValueRef GetCachedReflectDeleteProperty(napi_env env_value) {
   }
   return env->cached_intrinsics.reflect_delete_property;
 }
+
+JsValueRef GetCachedSharedArrayBufferCtor(napi_env env_value) {
+  NodeEnv* env = nullptr;
+  if (!LookupLiveEnvForOwner(static_cast<void*>(env_value), &env) || !env) {
+    return JS_INVALID_REFERENCE;
+  }
+  return env->cached_intrinsics.sharedarraybuffer_ctor;
+}
+
+namespace {
+
+struct PostedFinalizerTaskArg {
+  napi_env env = nullptr;
+  std::uint64_t generation = 0;
+};
+
+void InvokePostedFinalizerWithScope(napi_env env, napi_finalize cb,
+                                    void* data, void* hint) {
+  if (cb == nullptr) return;
+  size_t entry_depth = NodeApiScopes_Depth(env);
+  napi_handle_scope implicit = nullptr;
+  napi_status openSt = NodeApiScopes_OpenImplicit(env, &implicit);
+  if (openSt == napi_ok && implicit != nullptr) {
+    try {
+      cb(env, data, hint);
+    } catch (...) {
+      SetLastError(env, napi_generic_failure,
+                   "posted finalizer: user callback threw");
+    }
+    napi_status bal = NodeApiScopes_EnforceImplicitBalance(env, entry_depth);
+    if (bal != napi_ok) {
+      SetLastError(env, bal, "posted finalizer: balance");
+    }
+    if (NodeApiScopes_IsOpen(env, implicit)) {
+      (void)napi_close_handle_scope(env, implicit);
+    }
+  } else {
+    try {
+      cb(env, data, hint);
+    } catch (...) {
+    }
+  }
+}
+
+bool HasPostedFinalizers(napi_env env_value) {
+  NodeEnv* env = nullptr;
+  if (!LookupLiveEnvForOwner(static_cast<void*>(env_value), &env) ||
+      env == nullptr || env->state == EnvState::Dead) {
+    return false;
+  }
+  return !env->posted_finalizers.empty();
+}
+
+void DrainPostedFinalizersOneBatch(napi_env env_value) {
+  if (!env_value) return;
+  NodeEnv* env = nullptr;
+  if (!LookupLiveEnvForOwner(static_cast<void*>(env_value), &env) ||
+      env == nullptr || env->state == EnvState::Dead) {
+    return;
+  }
+  env->posted_finalizer_scheduled = false;
+  if (env->posted_finalizers.empty()) return;
+  std::deque<NodeEnv::PostedFinalizer> batch =
+      std::move(env->posted_finalizers);
+  env->posted_finalizers.clear();
+  ContextGuard guard(env_value);
+  (void)guard.entered();
+  for (const auto& item : batch) {
+    InvokePostedFinalizerWithScope(env_value, item.cb, item.data, item.hint);
+  }
+}
+
+void DrainPostedFinalizersUntilEmpty(napi_env env_value) {
+  if (!env_value) return;
+  for (;;) {
+    NodeEnv* env = nullptr;
+    if (!LookupLiveEnvForOwner(static_cast<void*>(env_value), &env) ||
+        env == nullptr || env->state == EnvState::Dead) {
+      return;
+    }
+    if (env->posted_finalizers.empty()) {
+      env->posted_finalizer_scheduled = false;
+      return;
+    }
+    DrainPostedFinalizersOneBatch(env_value);
+  }
+}
+
+void PostedFinalizerTaskTramp(void* raw_arg) {
+  auto* arg = static_cast<PostedFinalizerTaskArg*>(raw_arg);
+  if (arg == nullptr) return;
+  napi_env env_value = arg->env;
+  std::uint64_t gen = arg->generation;
+  delete arg;
+  if (env_value == nullptr || gen == 0) return;
+  NodeEnv* env = nullptr;
+  if (!LookupLiveEnvWithGeneration(static_cast<void*>(env_value), gen, &env) ||
+      env == nullptr) {
+    return;
+  }
+  if (env->state != EnvState::Alive) {
+    return;
+  }
+  DrainPostedFinalizersOneBatch(env_value);
+}
+
+void SchedulePostedFinalizerDrain(napi_env env_value, std::uint64_t generation) {
+  if (env_value == nullptr || generation == 0) return;
+  auto* arg = new (std::nothrow) PostedFinalizerTaskArg{env_value, generation};
+  if (arg == nullptr) return;
+  if (!DispatchHostPostTask(env_value, PostedFinalizerTaskTramp, arg)) {
+    delete arg;
+    NodeEnv* env = nullptr;
+    if (LookupLiveEnvForOwner(static_cast<void*>(env_value), &env) &&
+        env != nullptr) {
+      env->posted_finalizer_scheduled = false;
+    }
+  }
+}
+
+} /* namespace */
 
 } /* namespace nodeapi */
 
@@ -1380,6 +1504,7 @@ void chakra_nodeapi_destroy_env(napi_env env_value) {
     // finalizers above). Records enqueued later during teardown are
     // discarded without invocation at step 7.
     DrainExternalFinalizers(env_value);
+    nodeapi::DrainPostedFinalizersUntilEmpty(env_value);
 
     // Step 3-5 (N1.4). NOTE (N5.1 vendored-oracle amendment):
     // the instance finalizer historically ran here (plan 3.6 step 5),
@@ -1403,9 +1528,11 @@ void chakra_nodeapi_destroy_env(napi_env env_value) {
     // "refs_scopes_release" verbatim.
     nodeapi::TeardownWraps(env);
     NodeApiBinary_TeardownForEnv(env_value, live_generation);
+    nodeapi::DrainPostedFinalizersUntilEmpty(env_value);
     nodeapi::TeardownRefs(env);
     nodeapi::TeardownScopes(env);
     nodeapi::Lifetime_RunInstanceFinalizer(env);
+    nodeapi::DrainPostedFinalizersUntilEmpty(env_value);
     nodeapi::TeardownPromiseScript(env);
   }
 
@@ -1452,6 +1579,10 @@ napi_status chakra_nodeapi_drain_finalizers(napi_env env_value) {
     }
     if (NodeApiBinary_HasQueuedForEnv(env_value)) {
       DrainExternalFinalizers(env_value);
+      did_work = true;
+    }
+    if (nodeapi::HasPostedFinalizers(env_value)) {
+      nodeapi::DrainPostedFinalizersOneBatch(env_value);
       did_work = true;
     }
     if (!did_work) break;
@@ -1611,6 +1742,47 @@ napi_status NAPI_CDECL napi_get_node_version(
   }
   *version =
       te->has_custom_node_version ? &te->custom_node_version : &g_provider_version;
+  nodeapi::ClearLastError(env);
+  return napi_ok;
+}
+
+NAPI_EXTERN napi_status NAPI_CDECL node_api_post_finalizer(
+    node_api_basic_env env_raw, napi_finalize finalize_cb,
+    void* finalize_data, void* finalize_hint) {
+  napi_env env = const_cast<napi_env>(env_raw);
+  if (env == nullptr) return napi_invalid_arg;
+  if (finalize_cb == nullptr) {
+    nodeapi::SetLastError(env, napi_invalid_arg,
+                          "node_api_post_finalizer: finalize_cb is NULL");
+    return napi_invalid_arg;
+  }
+  napi_status v = nodeapi::CheckAliveAllowClosing(env);
+  if (v != napi_ok) return v;
+  nodeapi::NodeEnv* nenv = nullptr;
+  if (!nodeapi::LookupLiveEnvForOwner(static_cast<void*>(env), &nenv) ||
+      nenv == nullptr) {
+    return napi_invalid_arg;
+  }
+  bool should_schedule = false;
+  std::uint64_t gen = nenv->generation;
+  try {
+    nenv->posted_finalizers.push_back(
+        nodeapi::NodeEnv::PostedFinalizer{finalize_cb, finalize_data,
+                                          finalize_hint});
+  } catch (...) {
+    nodeapi::SetLastError(env, napi_generic_failure,
+                          "node_api_post_finalizer: OOM");
+    return napi_generic_failure;
+  }
+  if (nenv->state == nodeapi::EnvState::Alive &&
+      nenv->services.post_task != nullptr &&
+      !nenv->posted_finalizer_scheduled) {
+    nenv->posted_finalizer_scheduled = true;
+    should_schedule = true;
+  }
+  if (should_schedule) {
+    nodeapi::SchedulePostedFinalizerDrain(env, gen);
+  }
   nodeapi::ClearLastError(env);
   return napi_ok;
 }

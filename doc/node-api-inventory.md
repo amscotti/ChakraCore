@@ -8,13 +8,13 @@ Normative source: `doc/node-api-plan.md` §4 (Q1.1 v10 counts).
 
 ## Summary
 
-- `js_native_api.h`: 123 symbols visible at `NAPI_VERSION=10` (129 total declarations; 6 excluded: 6 experimental).
+- `js_native_api.h`: 129 symbols visible at `NAPI_VERSION=10` + `NAPI_EXPERIMENTAL` (129 total declarations; 0 excluded: none).
 - `node_api.h`: 32 symbols visible at `NAPI_VERSION=10` (32 total declarations; 0 excluded: none).
-- Provider target at v10: **155 symbols** (expected 123 + 32 = 155).
+- Provider target at v10 + `NAPI_EXPERIMENTAL`: **161 symbols** (expected 129 + 32 = 161).
 
-Visibility rule: a declaration is listed iff it is outside `NAPI_EXPERIMENTAL` blocks, with `NAPI_EXPERIMENTAL` undefined and `NODE_API_NO_EXTERNAL_BUFFERS_ALLOWED` undefined (the provider never defines it, so `napi_create_external_arraybuffer` and `napi_create_external_buffer` are included). `#if NAPI_VERSION >= 2/3/4/5/6/7/8/9/10` blocks are included at v10.
+Visibility rule: includes all declarations at `NAPI_VERSION=10` plus the 6 `NAPI_EXPERIMENTAL` declarations in `js_native_api.h`, with `NODE_API_NO_EXTERNAL_BUFFERS_ALLOWED` undefined (the provider never defines it, so `napi_create_external_arraybuffer`, `node_api_create_external_sharedarraybuffer`, and `napi_create_external_buffer` are included). `#if NAPI_VERSION >= 2/3/4/5/6/7/8/9/10` blocks are included at v10.
 
-## Inventory (155 symbols at `NAPI_VERSION=10`)
+## Inventory (161 symbols at `NAPI_VERSION=10` + `NAPI_EXPERIMENTAL`)
 
 | Symbol | Header | Group |
 |---|---|---|
@@ -164,23 +164,23 @@ Visibility rule: a declaration is listed iff it is outside `NAPI_EXPERIMENTAL` b
 | `napi_unwrap` | `js_native_api.h` | A3 |
 | `napi_wrap` | `js_native_api.h` | A3 |
 | `node_api_create_buffer_from_arraybuffer` | `node_api.h` | B2 |
+| `node_api_create_external_sharedarraybuffer` | `js_native_api.h` | A5 (`NAPI_EXPERIMENTAL`) |
 | `node_api_create_external_string_latin1` | `js_native_api.h` | A1 |
 | `node_api_create_external_string_utf16` | `js_native_api.h` | A1 |
+| `node_api_create_object_with_properties` | `js_native_api.h` | A2 (`NAPI_EXPERIMENTAL`) |
 | `node_api_create_property_key_latin1` | `js_native_api.h` | A1 |
 | `node_api_create_property_key_utf16` | `js_native_api.h` | A1 |
 | `node_api_create_property_key_utf8` | `js_native_api.h` | A1 |
+| `node_api_create_sharedarraybuffer` | `js_native_api.h` | A5 (`NAPI_EXPERIMENTAL`) |
 | `node_api_create_syntax_error` | `js_native_api.h` | A4 |
 | `node_api_get_module_file_name` | `node_api.h` | B1 |
+| `node_api_is_sharedarraybuffer` | `js_native_api.h` | A5 (`NAPI_EXPERIMENTAL`) |
+| `node_api_post_finalizer` | `js_native_api.h` | A3 (`NAPI_EXPERIMENTAL`) |
+| `node_api_set_prototype` | `js_native_api.h` | A2 (`NAPI_EXPERIMENTAL`) |
 | `node_api_symbol_for` | `js_native_api.h` | A1 |
 | `node_api_throw_syntax_error` | `js_native_api.h` | A4 |
 
-## Excluded at `NAPI_VERSION=10` (for audit)
+## Excluded at `NAPI_VERSION=10` + `NAPI_EXPERIMENTAL` (for audit)
 
 | Symbol | Header | Reason |
 |---|---|---|
-| `node_api_create_external_sharedarraybuffer` | `js_native_api.h` | #ifdef NAPI_EXPERIMENTAL |
-| `node_api_create_object_with_properties` | `js_native_api.h` | #ifdef NAPI_EXPERIMENTAL |
-| `node_api_create_sharedarraybuffer` | `js_native_api.h` | #ifdef NAPI_EXPERIMENTAL |
-| `node_api_is_sharedarraybuffer` | `js_native_api.h` | #ifdef NAPI_EXPERIMENTAL |
-| `node_api_post_finalizer` | `js_native_api.h` | #ifdef NAPI_EXPERIMENTAL |
-| `node_api_set_prototype` | `js_native_api.h` | #ifdef NAPI_EXPERIMENTAL |

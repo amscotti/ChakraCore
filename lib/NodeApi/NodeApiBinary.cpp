@@ -543,6 +543,46 @@ size_t NodeApiBinary_ExternalQueuedCount() {
   return n;
 }
 
+// --- External SharedArrayBuffer finalizer record (ref-counted in SharedContents) ---
+//
+// Ownership record (memory-management.md section 3):
+//   Resource: `ExternalSabRecord` (provider C++ heap new/delete).
+//   Owner / transfer: allocated in `node_api_create_external_sharedarraybuffer`,
+//     ownership transfers to `Js::SharedContents` inside
+//     `JsCreateExternalSharedArrayBuffer`. Shared across all realms,
+//     runtimes, and `JsSharedArrayBufferContentHandle` clones via
+//     `SharedContents::refCount`.
+//   Release: `ExternalSabTrampoline` runs once from `SharedContents` when
+//     `refCount` reaches 0 (from any thread/runtime/content-handle release),
+//     deletes `ExternalSabRecord`, and invokes `node_api_noenv_finalize(data, hint)`.
+//     If `JsCreateExternalSharedArrayBuffer` fails, `ExternalSabRecord` is
+//     deleted inline; if `RootAndPublish` fails, `finalize_cb` is cleared
+//     while `sabRoot` keeps `sab` alive so late GC deletes the record as a no-op.
+struct ExternalSabRecord {
+  node_api_noenv_finalize finalize_cb = nullptr;
+  void* external_data = nullptr;
+  void* finalize_hint = nullptr;
+};
+
+std::atomic<size_t> g_ext_sab_live_records{0};
+
+void CHAKRA_CALLBACK ExternalSabTrampoline(void* state) {
+  ExternalSabRecord* rec = static_cast<ExternalSabRecord*>(state);
+  if (rec == nullptr) return;
+  node_api_noenv_finalize cb = rec->finalize_cb;
+  void* data = rec->external_data;
+  void* hint = rec->finalize_hint;
+  g_ext_sab_live_records.fetch_sub(1, std::memory_order_relaxed);
+  delete rec;
+  if (cb != nullptr) {
+    cb(data, hint);
+  }
+}
+
+size_t NodeApiBinary_ExternalSabLiveCount() {
+  return g_ext_sab_live_records.load(std::memory_order_relaxed);
+}
+
 namespace {
 
 napi_status CheckBackingBuffer(napi_env env, JsValueRef candidate,
@@ -662,6 +702,17 @@ napi_status ValidateSizeToUInt(napi_env env, size_t v, unsigned int* out,
 }  // namespace
 
 extern "C" {
+
+#ifndef NAPI_EXPERIMENTAL
+NAPI_EXTERN napi_status NAPI_CDECL node_api_is_sharedarraybuffer(
+    napi_env env, napi_value value, bool* result);
+NAPI_EXTERN napi_status NAPI_CDECL node_api_create_sharedarraybuffer(
+    napi_env env, size_t byte_length, void** data, napi_value* result);
+NAPI_EXTERN napi_status NAPI_CDECL node_api_create_external_sharedarraybuffer(
+    napi_env env, void* external_data, size_t byte_length,
+    node_api_noenv_finalize finalize_cb, void* finalize_hint,
+    napi_value* result);
+#endif
 
 // ---------------------------------------------------------------------
 // napi_create_arraybuffer (C No: gated)
@@ -1401,6 +1452,154 @@ napi_status NAPI_CDECL napi_get_dataview_info(napi_env env,
     *arraybuffer = FromJs(abVal);
   }
   if (byte_offset != nullptr) *byte_offset = static_cast<size_t>(off);
+  nodeapi::ClearLastError(env);
+  return napi_ok;
+}
+
+// ---------------------------------------------------------------------
+// SharedArrayBuffer experimental v10 APIs
+// ---------------------------------------------------------------------
+
+napi_status NAPI_CDECL node_api_is_sharedarraybuffer(napi_env env,
+                                                     napi_value value,
+                                                     bool* result) {
+  if (value == nullptr || result == nullptr) {
+    if (env) {
+      nodeapi::SetLastError(env, napi_invalid_arg,
+                            "is_sharedarraybuffer: null arg");
+    }
+    return napi_invalid_arg;
+  }
+  nodeapi::EntryGuard guard(env, /*allowClosing=*/false,
+                            /*allowPending=*/true, /*needContext=*/true);
+  if (!guard.ok()) return guard.status();
+  DrainExternalFinalizers(env);
+  bool is_ab = false;
+  bool is_sab = false;
+  napi_status bks = CheckBackingBuffer(env, ToJs(value), &is_ab, &is_sab);
+  if (bks != napi_ok) return bks;
+  *result = is_sab;
+  nodeapi::ClearLastError(env);
+  return napi_ok;
+}
+
+napi_status NAPI_CDECL node_api_create_sharedarraybuffer(napi_env env,
+                                                         size_t byte_length,
+                                                         void** data,
+                                                         napi_value* result) {
+  if (result == nullptr) {
+    if (env) {
+      nodeapi::SetLastError(env, napi_invalid_arg,
+                            "create_sharedarraybuffer: result is NULL");
+    }
+    return napi_invalid_arg;
+  }
+  nodeapi::EntryGuard guard(env, /*allowClosing=*/false,
+                            /*allowPending=*/false, /*needContext=*/true);
+  if (!guard.ok()) return guard.status();
+  DrainExternalFinalizers(env);
+  unsigned int len32 = 0;
+  napi_status vs = ValidateSizeToUInt(env, byte_length, &len32,
+                                      "create_sharedarraybuffer: length too large");
+  if (vs != napi_ok) return vs;
+  JsValueRef sabCtor = nodeapi::GetCachedSharedArrayBufferCtor(env);
+  if (sabCtor == JS_INVALID_REFERENCE) {
+    nodeapi::SetLastError(env, napi_generic_failure,
+                          "create_sharedarraybuffer: SharedArrayBuffer unavailable");
+    return napi_generic_failure;
+  }
+  JsValueRef lenVal = JS_INVALID_REFERENCE;
+  JsErrorCode ec = JsDoubleToNumber(static_cast<double>(len32), &lenVal);
+  if (ec != JsNoError) {
+    return MapJsError(env, ec, "create_sharedarraybuffer: length");
+  }
+  ScratchRoot lenRoot(lenVal);
+  JsValueRef args[2] = {sabCtor, lenVal};
+  JsValueRef sab = JS_INVALID_REFERENCE;
+  ec = JsConstructObject(sabCtor, args, 2, &sab);
+  if (ec != JsNoError) {
+    return MapJsError(env, ec, "create_sharedarraybuffer");
+  }
+  ScratchRoot sabRoot(sab);
+  if (data != nullptr) {
+    BYTE* outPtr = nullptr;
+    unsigned int outLen = 0;
+    ec = JsGetArrayBufferStorage(sab, &outPtr, &outLen);
+    if (ec != JsNoError) return MapJsError(env, ec, "JsGetArrayBufferStorage");
+    if (outLen != len32) {
+      nodeapi::SetLastError(env, napi_generic_failure,
+                            "create_sharedarraybuffer: length mismatch");
+      return napi_generic_failure;
+    }
+    *data = reinterpret_cast<void*>(outPtr);
+  }
+  napi_status rs = RootAndPublish(env, sab, result);
+  if (rs != napi_ok) return rs;
+  nodeapi::ClearLastError(env);
+  return napi_ok;
+}
+
+napi_status NAPI_CDECL node_api_create_external_sharedarraybuffer(
+    napi_env env, void* external_data, size_t byte_length,
+    node_api_noenv_finalize finalize_cb, void* finalize_hint,
+    napi_value* result) {
+  if (result == nullptr) {
+    if (env) {
+      nodeapi::SetLastError(env, napi_invalid_arg,
+                            "create_external_sharedarraybuffer: result is NULL");
+    }
+    return napi_invalid_arg;
+  }
+  nodeapi::EntryGuard guard(env, /*allowClosing=*/false,
+                            /*allowPending=*/false, /*needContext=*/true);
+  if (!guard.ok()) return guard.status();
+  DrainExternalFinalizers(env);
+  if (external_data == nullptr && byte_length > 0) {
+    nodeapi::SetLastError(
+        env, napi_invalid_arg,
+        "create_external_sharedarraybuffer: data NULL with length");
+    return napi_invalid_arg;
+  }
+  unsigned int len32 = 0;
+  napi_status vs = ValidateSizeToUInt(
+      env, byte_length, &len32,
+      "create_external_sharedarraybuffer: length too large");
+  if (vs != napi_ok) return vs;
+
+  ExternalSabRecord* rec = nullptr;
+  JsFinalizeCallback tramp = nullptr;
+  if (finalize_cb != nullptr) {
+    rec = new (std::nothrow) ExternalSabRecord();
+    if (rec == nullptr) {
+      nodeapi::SetLastError(env, napi_generic_failure,
+                            "create_external_sharedarraybuffer: record OOM");
+      return napi_generic_failure;
+    }
+    rec->finalize_cb = finalize_cb;
+    rec->external_data = external_data;
+    rec->finalize_hint = finalize_hint;
+    g_ext_sab_live_records.fetch_add(1, std::memory_order_relaxed);
+    tramp = ExternalSabTrampoline;
+  }
+
+  JsValueRef sab = JS_INVALID_REFERENCE;
+  JsErrorCode ec = JsCreateExternalSharedArrayBuffer(
+      external_data, len32, tramp, static_cast<void*>(rec), &sab);
+  if (ec != JsNoError) {
+    if (rec != nullptr) {
+      g_ext_sab_live_records.fetch_sub(1, std::memory_order_relaxed);
+      delete rec;
+    }
+    return MapJsError(env, ec, "JsCreateExternalSharedArrayBuffer");
+  }
+  ScratchRoot sabRoot(sab);
+  napi_status rs = RootAndPublish(env, sab, result);
+  if (rs != napi_ok) {
+    if (rec != nullptr) {
+      rec->finalize_cb = nullptr;
+    }
+    return rs;
+  }
   nodeapi::ClearLastError(env);
   return napi_ok;
 }

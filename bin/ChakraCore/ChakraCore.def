@@ -65,6 +65,7 @@ JsGetModuleNamespace
 JsInitializeJITServer
 #endif
 
+JsCreateExternalSharedArrayBuffer
 JsCreateSharedArrayBufferWithSharedContent
 JsGetSharedArrayBufferContent
 JsReleaseSharedArrayBufferContentHandle
