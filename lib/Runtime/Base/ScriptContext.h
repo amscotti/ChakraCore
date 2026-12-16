@@ -885,6 +885,7 @@ private:
         void CleanSourceListInternal(bool calledDuringMark);
         typedef JsUtil::List<RecyclerWeakReference<Utf8SourceInfo>*, Recycler, false, Js::FreeListedRemovePolicy> SourceList;
         RecyclerRootPtr<SourceList> sourceList;
+        RecyclerRootPtr<Field(JavascriptString*)> smallIntStrings;
 
 #ifdef ENABLE_SCRIPT_DEBUGGING
         typedef void(*RaiseMessageToDebuggerFunctionType)(ScriptContext *, DEBUG_EVENT_INFO_TYPE, LPCWSTR, LPCWSTR);
@@ -1450,9 +1451,29 @@ private:
         JavascriptSymbol* GetSymbol(PropertyId propertyId);
         JavascriptSymbol* GetSymbol(const PropertyRecord* propertyRecord);
         void InvalidatePropertyStringAndSymbolCaches(PropertyId propertyId, Type* type);
+        static const uint32 kSmallIntStringCacheSize = 1024;
         JavascriptString* GetIntegerString(Var aValue);
         JavascriptString* GetIntegerString(int value);
         JavascriptString* GetIntegerString(uint value);
+        inline JavascriptString* GetSmallIntString(uint32 value)
+        {
+            Assert(value < kSmallIntStringCacheSize);
+            if (value <= 9u)
+            {
+                return GetLibrary()->GetCharStringCache().GetStringForCharA('0' + static_cast<char>(value));
+            }
+            Field(JavascriptString*)* table = this->smallIntStrings;
+            if (table != nullptr)
+            {
+                JavascriptString* str = table[value];
+                if (str != nullptr)
+                {
+                    return str;
+                }
+            }
+            return GetSmallIntStringSlow(value);
+        }
+        JavascriptString* GetSmallIntStringSlow(uint32 value);
 
         void CheckEvalRestriction();
 

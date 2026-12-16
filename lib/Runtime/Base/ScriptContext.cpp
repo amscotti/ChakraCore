@@ -432,6 +432,11 @@ namespace Js
         {
             this->calleeUtf8SourceInfoList.Unroot(this->GetRecycler());
         }
+
+        if (this->smallIntStrings)
+        {
+            this->smallIntStrings.Unroot(this->GetRecycler());
+        }
     }
 
     ScriptContext::~ScriptContext()
@@ -1959,12 +1964,45 @@ namespace Js
         return TaggedInt::ToString(value, this);
     }
 
+    // Ownership record (doc/memory-management.md section 3):
+    //   Resource: Lazily allocated Recycler non-leaf array `Field(JavascriptString*)[1024]`
+    //     held via `RecyclerRootPtr` on `ScriptContext` (`smallIntStrings`).
+    //   Domain / allocator: This context's `Recycler` (`RecyclerNewArrayZ`). Elements are
+    //     write-barriered `Field(JavascriptString*)` slots pointing to Recycler `LiteralString`s.
+    //   Owner & cycle-breaking release: `ScriptContext` owns the root; `ClearScriptContextCaches()`
+    //     unroots it before every GC mark (`PreCollectionCallBack`) and on `InternalClose()` so
+    //     cached `JavascriptString -> StaticType -> JavascriptLibrary` references never pin an
+    //     otherwise unreachable `JavascriptLibrary` / `JsrtContext` across GC, and
+    //     `ShutdownClearSourceLists()` unroots it before `~ScriptContext()` runs.
+    //   Reentrancy & GC safety: `Int32ToStringSlow` allocates first; `pinnedStr` is pinned via
+    //     `ENTER_PINNED_SCOPE` across `RecyclerNewArrayZ` so a GC during table allocation keeps
+    //     `pinnedStr` alive, and `Root()` runs only when `!IsClosed()`.
+    JavascriptString* ScriptContext::GetSmallIntStringSlow(uint32 value)
+    {
+        Assert(value < kSmallIntStringCacheSize);
+        JavascriptString* str = JavascriptNumber::Int32ToStringSlow(static_cast<int32>(value), this);
+        if (this->IsClosed())
+        {
+            return str;
+        }
+
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedStr);
+        pinnedStr = str;
+        if (!this->smallIntStrings)
+        {
+            Field(JavascriptString*)* table = RecyclerNewArrayZ(GetRecycler(), Field(JavascriptString*), kSmallIntStringCacheSize);
+            this->smallIntStrings.Root(table, GetRecycler());
+        }
+        this->smallIntStrings[value] = pinnedStr;
+        LEAVE_PINNED_SCOPE();
+        return pinnedStr;
+    }
+
     JavascriptString* ScriptContext::GetIntegerString(int value)
     {
-        // Optimize for 0-9
-        if (0 <= value && value <= 9)
+        if (static_cast<uint32>(value) < kSmallIntStringCacheSize)
         {
-            return GetLibrary()->GetCharStringCache().GetStringForCharA('0' + static_cast<char>(value));
+            return GetSmallIntString(static_cast<uint32>(value));
         }
 
         JavascriptString *string;
@@ -5242,6 +5280,11 @@ ExitTempAllocator:
 
     void ScriptContext::ClearScriptContextCaches()
     {
+        if (this->smallIntStrings)
+        {
+            this->smallIntStrings.Unroot(this->GetRecycler());
+        }
+
         // Prevent reentrancy for the following work, which is not required to be done on every call to this function including
         // reentrant calls
         if (this->isPerformingNonreentrantWork || !this->hasUsedInlineCache)

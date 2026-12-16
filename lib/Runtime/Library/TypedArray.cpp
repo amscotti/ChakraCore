@@ -3258,6 +3258,226 @@ namespace Js
     }
 
 
+    inline uint32 CountDecimalDigitsU32(uint32 u)
+    {
+        if (u < 10u) return 1;
+        if (u < 100u) return 2;
+        if (u < 1000u) return 3;
+        if (u < 10000u) return 4;
+        if (u < 100000u) return 5;
+        if (u < 1000000u) return 6;
+        if (u < 10000000u) return 7;
+        if (u < 100000000u) return 8;
+        if (u < 1000000000u) return 9;
+        return 10;
+    }
+
+    template <typename T>
+    inline uint32 IntElementCharLength(T elem)
+    {
+        if constexpr (sizeof(T) == 1 && !std::is_signed_v<T>)
+        {
+            const uint32 u = static_cast<uint32>(elem);
+            return 1u + (u >= 10u ? 1u : 0u) + (u >= 100u ? 1u : 0u);
+        }
+        else if constexpr (std::is_signed_v<T>)
+        {
+            const int32 v = static_cast<int32>(elem);
+            const bool neg = (v < 0);
+            // Unsigned negation avoids signed UB on INT32_MIN (-2147483648).
+            const uint32 u = neg ? (0u - static_cast<uint32>(v)) : static_cast<uint32>(v);
+            return (neg ? 1u : 0u) + CountDecimalDigitsU32(u);
+        }
+        else
+        {
+            return CountDecimalDigitsU32(static_cast<uint32>(elem));
+        }
+    }
+
+    template <typename T>
+    inline char16* WriteIntElement(char16* dst, T elem)
+    {
+        uint32 u;
+        if constexpr (std::is_signed_v<T>)
+        {
+            const int32 v = static_cast<int32>(elem);
+            if (v < 0)
+            {
+                *dst++ = _u('-');
+                u = 0u - static_cast<uint32>(v);
+            }
+            else
+            {
+                u = static_cast<uint32>(v);
+            }
+        }
+        else
+        {
+            u = static_cast<uint32>(elem);
+        }
+
+        if (u < 10u)
+        {
+            *dst++ = static_cast<char16>(_u('0') + u);
+            return dst;
+        }
+        if (u < 100u)
+        {
+            const char16* src = &NumberUtilities::kTwoDigits[u * 2];
+            dst[0] = src[0];
+            dst[1] = src[1];
+            return dst + 2;
+        }
+        if constexpr (sizeof(T) == 1)
+        {
+            // uint8 in [100, 255] or int8 (-128..-100 -> u in [100, 128]).
+            const uint32 q = u / 100u;
+            const uint32 r = u - q * 100u;
+            *dst++ = static_cast<char16>(_u('0') + q);
+            const char16* src = &NumberUtilities::kTwoDigits[r * 2];
+            dst[0] = src[0];
+            dst[1] = src[1];
+            return dst + 2;
+        }
+
+        const uint32 digits = CountDecimalDigitsU32(u);
+        char16* const end = dst + digits;
+        char16* p = end;
+        while (u >= 100u)
+        {
+            const uint32 r = u % 100u;
+            u /= 100u;
+            p -= 2;
+            const char16* src = &NumberUtilities::kTwoDigits[r * 2];
+            p[0] = src[0];
+            p[1] = src[1];
+        }
+        if (u >= 10u)
+        {
+            p -= 2;
+            const char16* src = &NumberUtilities::kTwoDigits[u * 2];
+            p[0] = src[0];
+            p[1] = src[1];
+        }
+        else
+        {
+            *--p = static_cast<char16>(_u('0') + u);
+        }
+        Assert(p == dst);
+        return end;
+    }
+
+    // Ownership & GC lifetime record (doc/memory-management.md section 3):
+    //   Resource: One Recycler leaf buffer (`char16[totalChars + 1]`) allocated via
+    //     `RecyclerNewArrayLeaf` and transferred on return to `JavascriptString::NewWithBuffer`.
+    //   Domain / allocator: `scriptContext->GetRecycler()`, leaf heap; no native heap/Zig alloc.
+    //   Reentrancy & invalidation: `ValidateTypedArray` and `ToString(separator)` run BEFORE
+    //     entering this helper. `ToString(separator)` can detach or resize a ResizableArrayBuffer
+    //     and run GC, so this helper re-checks `!IsDetachedBuffer() && !IsOutOfBounds()` and
+    //     clamps `validCount = min(length, GetLength())` before reading `GetByteBuffer()`.
+    //     No JS callbacks run inside this helper. `SharedArrayBuffer` is excluded by the caller
+    //     so concurrent worker writes cannot cause a length/format TOCTOU mismatch.
+    //   Pinning & bounds: `pinnedTa` and `pinnedSep` are pinned via `ENTER_PINNED_SCOPE` across
+    //     `RecyclerNewArrayLeaf` and `pinnedSep->GetString()`; raw pointers are acquired only
+    //     after allocation. `totalChars` is checked in `uint64` against `MaxCharLength` and
+    //     `(1u << 30)` (`MaxSingleAllocSizeInMB`) before allocation, throwing `RangeError` on
+    //     overflow. Shrunk/OOB tail slots `[validCount, length)` stringify as `""` with all
+    //     `length - 1` separators preserved.
+    template <typename T>
+    static JavascriptString* JoinIntegerTypedArrayFast(
+        TypedArrayBase* typedArrayBase,
+        uint32 length,
+        JavascriptString* separator,
+        ScriptContext* scriptContext)
+    {
+        Assert(length >= 2);
+        Assert(!typedArrayBase->GetArrayBuffer()->IsSharedArrayBuffer());
+
+        uint32 validCount = 0;
+        if (!typedArrayBase->IsDetachedBuffer() && !typedArrayBase->IsOutOfBounds())
+        {
+            const uint32 currentLength = typedArrayBase->GetLength();
+            validCount = min(length, currentLength);
+        }
+
+        const charcount_t sepLen = separator->GetLength();
+        uint64 totalChars = static_cast<uint64>(length - 1) * static_cast<uint64>(sepLen);
+
+        if (validCount > 0)
+        {
+            const T* const data = reinterpret_cast<const T*>(typedArrayBase->GetByteBuffer());
+            Assert(data != nullptr);
+            for (uint32 i = 0; i < validCount; ++i)
+            {
+                totalChars += IntElementCharLength<T>(data[i]);
+            }
+        }
+
+        if (totalChars == 0)
+        {
+            return scriptContext->GetLibrary()->GetEmptyString();
+        }
+
+        if (totalChars > static_cast<uint64>(SIZE_MAX) ||
+            !IsValidCharCount(static_cast<size_t>(totalChars)) ||
+            (totalChars + 1) >= (1u << 30))
+        {
+            JavascriptError::ThrowRangeError(scriptContext, JSERR_OutOfBoundString);
+        }
+
+        const charcount_t finalLen = static_cast<charcount_t>(totalChars);
+        JavascriptString* result = nullptr;
+        ENTER_PINNED_SCOPE(TypedArrayBase, pinnedTa);
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedSep);
+        pinnedTa = typedArrayBase;
+        pinnedSep = separator;
+
+        char16* const buffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, finalLen + 1);
+        const char16* const sepRaw = (sepLen > 0) ? pinnedSep->GetString() : nullptr;
+        const char16 sepChar0 = (sepLen == 1) ? sepRaw[0] : _u('\0');
+        const size_t sepBytes = static_cast<size_t>(sepLen) * sizeof(char16);
+        const T* const data = (validCount > 0) ? reinterpret_cast<const T*>(pinnedTa->GetByteBuffer()) : nullptr;
+
+        char16* dst = buffer;
+        for (uint32 i = 0; i < validCount; ++i)
+        {
+            if (i > 0)
+            {
+                if (sepLen == 1)
+                {
+                    *dst++ = sepChar0;
+                }
+                else if (sepLen > 1)
+                {
+                    memcpy(dst, sepRaw, sepBytes);
+                    dst += sepLen;
+                }
+            }
+            dst = WriteIntElement<T>(dst, data[i]);
+        }
+
+        for (uint32 i = (validCount == 0 ? 1u : validCount); i < length; ++i)
+        {
+            if (sepLen == 1)
+            {
+                *dst++ = sepChar0;
+            }
+            else if (sepLen > 1)
+            {
+                memcpy(dst, sepRaw, sepBytes);
+                dst += sepLen;
+            }
+        }
+
+        Assert(static_cast<size_t>(dst - buffer) == static_cast<size_t>(finalLen));
+        *dst = _u('\0');
+        result = JavascriptString::NewWithBuffer(buffer, finalLen, scriptContext);
+
+        LEAVE_PINNED_SCOPE();
+        LEAVE_PINNED_SCOPE();
+        return result;
+    }
+
     // Join walks the captured length but reads only indices that are still
     // valid; OOB and detached positions stringify as the empty string.
     static JavascriptString* GetTypedArrayJoinElement(TypedArrayBase* typedArrayBase, uint32 index, ScriptContext* scriptContext)
@@ -3301,6 +3521,28 @@ namespace Js
         else if (length == 1)
         {
             return GetTypedArrayJoinElement(typedArrayBase, 0, scriptContext);
+        }
+
+        if (!typedArrayBase->GetArrayBuffer()->IsSharedArrayBuffer())
+        {
+            switch (typedArrayBase->GetTypeId())
+            {
+            case TypeIds_Uint8Array:
+            case TypeIds_Uint8ClampedArray:
+                return JoinIntegerTypedArrayFast<uint8>(typedArrayBase, length, separator, scriptContext);
+            case TypeIds_Int8Array:
+                return JoinIntegerTypedArrayFast<int8>(typedArrayBase, length, separator, scriptContext);
+            case TypeIds_Uint16Array:
+                return JoinIntegerTypedArrayFast<uint16>(typedArrayBase, length, separator, scriptContext);
+            case TypeIds_Int16Array:
+                return JoinIntegerTypedArrayFast<int16>(typedArrayBase, length, separator, scriptContext);
+            case TypeIds_Uint32Array:
+                return JoinIntegerTypedArrayFast<uint32>(typedArrayBase, length, separator, scriptContext);
+            case TypeIds_Int32Array:
+                return JoinIntegerTypedArrayFast<int32>(typedArrayBase, length, separator, scriptContext);
+            default:
+                break;
+            }
         }
 
         bool hasSeparator = (separator->GetLength() != 0);
@@ -4262,6 +4504,13 @@ namespace Js
             return created;
         }
 
+        // Ownership & GC lifetime record (doc/memory-management.md section 3):
+        //   Resource: `char16[charLen + 1]` leaf buffer allocated via `RecyclerNewArrayLeaf`
+        //     from `scriptContext->GetRecycler()`, transferred to `JavascriptString::NewWithBuffer`.
+        //   Bounds & pinning: `typedArray` is validated non-detached/in-bounds and `outLen` is
+        //     range-checked against `MaxCharLength` and `(1u << 30)` before allocation; `pinnedTa`
+        //     is pinned via `ENTER_PINNED_SCOPE` across `RecyclerNewArrayLeaf` and `GetByteBuffer()`
+        //     is read after allocation. No JS callbacks occur after entry validation.
         Var EncodeFromUint8Array(
             TypedArrayBase* typedArray,
             ScriptContext* scriptContext,
@@ -4284,16 +4533,17 @@ namespace Js
             size_t outLen = isHex
                 ? (static_cast<size_t>(byteLen) * 2)
                 : zig_u8a_encode_base64_len(byteLen, omitPadding);
-            if (!IsValidCharCount(outLen))
+            if (!IsValidCharCount(outLen) || (outLen + 1) >= (1u << 30))
             {
                 JavascriptError::ThrowRangeError(scriptContext, JSERR_OutOfBoundString);
             }
 
+            const charcount_t charLen = static_cast<charcount_t>(outLen);
             Var result = nullptr;
             ENTER_PINNED_SCOPE(TypedArrayBase, pinnedTa);
             pinnedTa = typedArray;
-            BufferStringBuilder builder(static_cast<charcount_t>(outLen), scriptContext);
-            uint16_t* dstPtr = reinterpret_cast<uint16_t*>(builder.DangerousGetWritableBuffer());
+            char16* dst = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, charLen + 1);
+            uint16_t* dstPtr = reinterpret_cast<uint16_t*>(dst);
             const uint8_t* srcPtr = pinnedTa->GetByteBuffer();
             if (isHex)
             {
@@ -4304,7 +4554,8 @@ namespace Js
                 size_t writtenChars = zig_u8a_encode_base64(srcPtr, byteLen, dstPtr, urlAlphabet, omitPadding);
                 AssertOrFailFast(writtenChars == outLen);
             }
-            result = builder.ToString();
+            dst[charLen] = _u('\0');
+            result = JavascriptString::NewWithBuffer(dst, charLen, scriptContext);
             LEAVE_PINNED_SCOPE();
             return result;
         }

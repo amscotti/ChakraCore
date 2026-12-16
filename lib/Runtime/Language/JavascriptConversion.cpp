@@ -635,7 +635,15 @@ CommonNumber:
                 return scriptContext->GetLibrary()->GetNullDisplayString();
 
             case TypeIds_Integer:
-                return JavascriptNumber::Int32ToString(TaggedInt::ToInt32(aValue), scriptContext);
+                {
+                    const int32 val = TaggedInt::ToInt32(aValue);
+                    const uint32 u = static_cast<uint32>(val);
+                    if (u < ScriptContext::kSmallIntStringCacheSize)
+                    {
+                        return scriptContext->GetSmallIntString(u);
+                    }
+                    return JavascriptNumber::Int32ToStringSlow(val, scriptContext);
+                }
 
             case TypeIds_Boolean:
                 return UnsafeVarTo<JavascriptBoolean>(aValue)->GetValue() ? scriptContext->GetLibrary()->GetTrueDisplayString() : scriptContext->GetLibrary()->GetFalseDisplayString();
