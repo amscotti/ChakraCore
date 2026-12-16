@@ -5,6 +5,7 @@
 //-------------------------------------------------------------------------------------------------------
 #include "CommonCommonPch.h"
 #include "DataStructures/BigUInt.h"
+#include "Dragonbox.h"
 #include "../../ZigCodec/strtod.h"
 
 namespace Js
@@ -1132,7 +1133,7 @@ LFail:
 }
 
 
-static BOOL FormatDigits(_In_reads_(pbLim - pbSrc) byte *pbSrc, byte *pbLim, int wExp10, _Out_writes_(cchDst) OLECHAR *pchDst, int cchDst)
+static BOOL FormatDigits(_In_reads_(pbLim - pbSrc) byte *pbSrc, byte *pbLim, int wExp10, _Out_writes_(cchDst) OLECHAR *pchDst, int cchDst, int *pcchOut = nullptr)
 {
     AnalysisAssert(pbLim > pbSrc);
 
@@ -1163,6 +1164,8 @@ static BOOL FormatDigits(_In_reads_(pbLim - pbSrc) byte *pbSrc, byte *pbLim, int
         Assert(0);
         return FALSE;
     }
+
+    char16 *pchStart = pchDst;
 
 
     if (wExp10 <= -6 || wExp10 > 21)
@@ -1230,6 +1233,10 @@ static BOOL FormatDigits(_In_reads_(pbLim - pbSrc) byte *pbSrc, byte *pbLim, int
         for( ; wExp10 > 0; wExp10--)
             *pchDst++ = '0';
         *pchDst = 0;
+    }
+    if (pcchOut != nullptr)
+    {
+        *pcchOut = static_cast<int>(pchDst - pchStart);
     }
     return TRUE;
 }
@@ -2223,32 +2230,6 @@ static int FormatExactDoubleFast(double dbl, NumberUtilities::FormatType ft, int
     return len + 1;
 }
 
-// Shortest round-trip digits from std::to_chars, in the FDblToRgbFast form
-// ([prgb, *ppbLim) holds the digits and value == 0.d1d2...dn * 10^*pwExp10).
-static bool FShortestDigitsToChars(double dbl, _Out_writes_(kcbMaxRgb) byte *prgb, int *pwExp10, byte **ppbLim)
-{
-    char buf[64];
-    char digits[kcbMaxRgb + 1];
-    int n = 0;
-    int exp10 = 0;
-    std::to_chars_result res = std::to_chars(buf, buf + sizeof(buf), dbl, std::chars_format::scientific);
-    if (res.ec != std::errc())
-    {
-        return false;
-    }
-    if (!FParseToCharsScientific(buf, res.ptr, digits, _countof(digits), &n, &exp10) || n > kcbMaxRgb)
-    {
-        return false;
-    }
-    for (int i = 0; i < n; ++i)
-    {
-        prgb[i] = (byte)(digits[i] - '0');
-    }
-    *pwExp10 = exp10;
-    *ppbLim = prgb + n;
-    return true;
-}
-
 #ifdef ENABLE_DEBUG_CONFIG_OPTIONS
 // -VerifyNumberToString check for the shortest digits, run after
 // FShortestDigitsToChars produced (rgbFast, pbLimFast, wExp10Fast).
@@ -2368,10 +2349,10 @@ static void VerifyShortestDigits(double dbl, const byte *rgbFast, const byte *pb
 template <bool fUseToChars>
 static int FDblToStrImpl(double dbl, Js::NumberUtilities::FormatType ft, int nDigits, __out_ecount(cchDst) char16 *pchDst, int cchDst);
 
-// FNonZeroFiniteDblToStr's body, shared by the legacy front end and the
-// std::to_chars front end (fUseToChars selects the shortest-digit generator).
-template <bool fUseToChars>
-static BOOL FNonZeroFiniteDblToStrImpl(double dbl, __out_ecount(cchDst) OLECHAR *pchDst, int cchDst);
+// NonZeroFiniteDblToStr's body, shared by the legacy front end and the
+// Dragonbox front end (fUseDragonbox selects direct Dragonbox formatting).
+template <bool fUseDragonbox>
+static charcount_t NonZeroFiniteDblToStrImpl(double dbl, __out_ecount(cchDst) OLECHAR *pchDst, int cchDst);
 
 int Js::NumberUtilities::FDblToStr(double dbl, Js::NumberUtilities::FormatType ft, int nDigits, __out_ecount(cchDst) char16 *pchDst, int cchDst)
 {
@@ -2439,6 +2420,21 @@ static int FDblToStrImpl(double dbl, Js::NumberUtilities::FormatType ft, int nDi
         }
         return n;
     }
+    // Freestanding Dragonbox / 128-bit half-up fast paths for common
+    // requested-digit calls (toFixed 0..16, toExponential 0..15, toPrecision 1..16).
+    if (nDigits >= 0 && fUseToChars)
+    {
+        static_assert(Js::NumberUtilities::FormatFixed == 0, "FormatFixed enum value");
+        static_assert(Js::NumberUtilities::FormatExponential == 1, "FormatExponential enum value");
+        static_assert(Js::NumberUtilities::FormatPrecision == 2, "FormatPrecision enum value");
+        const int nFast = (ft == Js::NumberUtilities::FormatFixed)
+            ? Js::Dragonbox::FormatFixedFast(dbl, nDigits, pchDst, cchDst)
+            : Js::Dragonbox::FormatExpOrPrecFast(dbl, static_cast<int>(ft), nDigits, pchDst, cchDst);
+        if (nFast > 0)
+        {
+            return nFast;
+        }
+    }
 #if NUMBERUTILS_EXACT_FORMATTING
     // Every requested-digit format goes through the exact decimal expansion.
     // The legacy BCD paths compute at most 20 significant digits (and their
@@ -2480,13 +2476,13 @@ static int FDblToStrImpl(double dbl, Js::NumberUtilities::FormatType ft, int nDi
         }
 
         BOOL fHaveDigits = FALSE;
-#if NUMBERUTILS_EXACT_FORMATTING
-        // The shortest forms (nDigits < 0) take the std::to_chars digits.
+        // The shortest forms (nDigits < 0) take the Dragonbox digits.
         if (fUseToChars && nDigits < 0)
         {
-            fHaveDigits = FShortestDigitsToChars(dbl, rgb, &wExp10, &pbLim);
-#ifdef ENABLE_DEBUG_CONFIG_OPTIONS
-            if (fHaveDigits && CONFIG_FLAG(VerifyNumberToString))
+            Js::Dragonbox::DecimalToDigits(Js::NumberUtilities::ToSpecial(dbl), rgb, &wExp10, &pbLim);
+            fHaveDigits = TRUE;
+#if NUMBERUTILS_EXACT_FORMATTING && defined(ENABLE_DEBUG_CONFIG_OPTIONS)
+            if (CONFIG_FLAG(VerifyNumberToString))
             {
                 byte rgbLegacy[kcbMaxRgb];
                 int wExp10Legacy = 0;
@@ -2499,7 +2495,6 @@ static int FDblToStrImpl(double dbl, Js::NumberUtilities::FormatType ft, int nDi
             }
 #endif
         }
-#endif
         // in case we restrict the number of digits, do not push for a higher bound
         if (!fHaveDigits && !FDblToRgbFast(dbl, rgb, &wExp10, &pbLim, nDigits) &&
             !FDblToRgbPrecise(dbl, rgb, &wExp10, &pbLim, nDigits))
@@ -2600,102 +2595,135 @@ BOOL Js::NumberUtilities::FDblToStr(double dbl, __out_ecount(cchDst) char16 *pch
 
 BOOL Js::NumberUtilities::FNonZeroFiniteDblToStr(double dbl, __out_ecount(cchDst) OLECHAR *pchDst, int cchDst)
 {
-#if NUMBERUTILS_EXACT_FORMATTING
+    return NonZeroFiniteDblToStr(dbl, pchDst, cchDst) > 0;
+}
+
+charcount_t Js::NumberUtilities::NonZeroFiniteDblToStr(double dbl, _Out_writes_(cchDst) char16* pchDst, int cchDst)
+{
 #ifdef ENABLE_DEBUG_CONFIG_OPTIONS
     if (CONFIG_FLAG(LegacyNumberToString))
     {
-        return FNonZeroFiniteDblToStrImpl<false>(dbl, pchDst, cchDst);
+        return NonZeroFiniteDblToStrImpl<false>(dbl, pchDst, cchDst);
     }
 #endif
-    return FNonZeroFiniteDblToStrImpl<true>(dbl, pchDst, cchDst);
-#else
-    return FNonZeroFiniteDblToStrImpl<false>(dbl, pchDst, cchDst);
-#endif
+    return NonZeroFiniteDblToStrImpl<true>(dbl, pchDst, cchDst);
 }
 
-// FNonZeroFiniteDblToStr's body, shared by the legacy front end and the
-// std::to_chars front end (fUseToChars selects the shortest-digit generator).
-template <bool fUseToChars>
-static BOOL FNonZeroFiniteDblToStrImpl(double dbl, __out_ecount(cchDst) OLECHAR *pchDst, int cchDst)
+// NonZeroFiniteDblToStr's body, shared by the legacy front end and the
+// Dragonbox front end (fUseDragonbox selects direct Dragonbox formatting).
+template <bool fUseDragonbox>
+static charcount_t NonZeroFiniteDblToStrImpl(double dbl, __out_ecount(cchDst) OLECHAR *pchDst, int cchDst)
 {
+    Assert(Js::NumberUtilities::IsFinite(dbl));
+    Assert(dbl != 0);
+
+#if DBG
+    const double origDbl = dbl;
+    {
+        double absDbl = dbl;
+        Js::NumberUtilities::LuHiDbl(absDbl) &= 0x7FFFFFFF;
+        int wExp10Dbg;
+        byte rgbDbg[kcbMaxRgb];
+        byte *pbLimDbg;
+        char16 dbgBuf[64];
+        const char16 *pchDbg;
+        LikelyNumberType likelyIntDbg = LikelyNumberType::Int;
+
+        // In Debug, always call FDblToRgbPrecise and verify that it converts back.
+        if (FDblToRgbPrecise(absDbl, rgbDbg, &wExp10Dbg, &pbLimDbg))
+        {
+            if (FormatDigits(rgbDbg, pbLimDbg, wExp10Dbg, dbgBuf, _countof(dbgBuf)))
+            {
+                double dblT = Js::NumberUtilities::StrToDbl<char16>(dbgBuf, &pchDbg, likelyIntDbg);
+                Assert(0 == *pchDbg);
+                Assert(dblT == absDbl);
+            }
+            else
+                AssertMsg(FALSE, "Failure in FormatDigits");
+        }
+        else
+            AssertMsg(FALSE, "Failure in FDblToRgbPrecise");
+    }
+#endif //DBG
+
+    if (fUseDragonbox)
+    {
+        const int cchWritten = Js::Dragonbox::FormatToChar16(dbl, pchDst, cchDst);
+        if (cchWritten <= 0)
+        {
+            AssertMsg(FALSE, "Failure in Dragonbox::FormatToChar16");
+            return 0;
+        }
+#if NUMBERUTILS_EXACT_FORMATTING && defined(ENABLE_DEBUG_CONFIG_OPTIONS)
+        if (CONFIG_FLAG(VerifyNumberToString))
+        {
+            double absDbl = dbl;
+            Js::NumberUtilities::LuHiDbl(absDbl) &= 0x7FFFFFFF;
+            byte rgb[kcbMaxRgb];
+            int wExp10 = 0;
+            byte *pbLim = nullptr;
+            Js::Dragonbox::DecimalToDigits(Js::NumberUtilities::ToSpecial(absDbl), rgb, &wExp10, &pbLim);
+
+            byte rgbLegacy[kcbMaxRgb];
+            int wExp10Legacy = 0;
+            byte *pbLimLegacy = nullptr;
+            if (FDblToRgbFast(absDbl, rgbLegacy, &wExp10Legacy, &pbLimLegacy) ||
+                FDblToRgbPrecise(absDbl, rgbLegacy, &wExp10Legacy, &pbLimLegacy))
+            {
+                VerifyShortestDigits(absDbl, rgb, pbLim, wExp10, rgbLegacy, pbLimLegacy, wExp10Legacy);
+            }
+        }
+#endif
+#if DBG
+        const char16 *pch;
+        LikelyNumberType likelyInt = LikelyNumberType::Int;
+        double dblT = Js::NumberUtilities::StrToDbl<char16>(pchDst, &pch, likelyInt);
+        Assert(0 == *pch);
+        Assert(pch - pchDst == cchWritten);
+        Assert(dblT == origDbl);
+#endif //DBG
+        return static_cast<charcount_t>(cchWritten);
+    }
+
     int wExp10;
     byte rgb[kcbMaxRgb];
     byte *pbLim;
-
-    Assert(Js::NumberUtilities::IsFinite(dbl));
-    Assert(dbl != 0);
+    int prefixLen = 0;
 
     // Handle the sign.
     if (Js::NumberUtilities::LuHiDbl(dbl) & 0x80000000)
     {
-        if (cchDst < 2) return FALSE;
+        if (cchDst < 2) return 0;
         *pchDst++ = '-';
         cchDst--;
+        prefixLen = 1;
         Js::NumberUtilities::LuHiDbl(dbl) &= 0x7FFFFFFF;
     }
 
-#if DBG
-    double dblT;
-    const char16 *pch;
-
-    // In Debug, always call FDblToRgbPrecise and verify that it converts back.
-    if (FDblToRgbPrecise(dbl, rgb, &wExp10, &pbLim))
-    {
-        if (FormatDigits(rgb, pbLim, wExp10, pchDst, cchDst))
-        {
-            LikelyNumberType likelyInt = LikelyNumberType::Int;
-            dblT = Js::NumberUtilities::StrToDbl<char16>(pchDst, &pch, likelyInt);
-            Assert(0 == *pch);
-            Assert(dblT == dbl);
-        }
-        else
-            AssertMsg(FALSE, "Failure in FormatDigits");
-    }
-    else
-        AssertMsg(FALSE, "Failure in FDblToRgbPrecise");
-#endif //DBG
-
-    BOOL fHaveDigits = FALSE;
-#if NUMBERUTILS_EXACT_FORMATTING
-    if (fUseToChars)
-    {
-        fHaveDigits = FShortestDigitsToChars(dbl, rgb, &wExp10, &pbLim);
-#ifdef ENABLE_DEBUG_CONFIG_OPTIONS
-        if (fHaveDigits && CONFIG_FLAG(VerifyNumberToString))
-        {
-            byte rgbLegacy[kcbMaxRgb];
-            int wExp10Legacy = 0;
-            byte *pbLimLegacy = nullptr;
-            if (FDblToRgbFast(dbl, rgbLegacy, &wExp10Legacy, &pbLimLegacy) ||
-                FDblToRgbPrecise(dbl, rgbLegacy, &wExp10Legacy, &pbLimLegacy))
-            {
-                VerifyShortestDigits(dbl, rgb, pbLim, wExp10, rgbLegacy, pbLimLegacy, wExp10Legacy);
-            }
-        }
-#endif
-    }
-#endif
-    if (!fHaveDigits && !FDblToRgbFast(dbl, rgb, &wExp10, &pbLim) &&
+    if (!FDblToRgbFast(dbl, rgb, &wExp10, &pbLim) &&
         !FDblToRgbPrecise(dbl, rgb, &wExp10, &pbLim))
     {
         AssertMsg(FALSE, "Failure in FDblToRgbPrecise");
-        return FALSE;
+        return 0;
     }
 
-    if (!FormatDigits(rgb, pbLim, wExp10, pchDst, cchDst))
+    int cchBody = 0;
+    if (!FormatDigits(rgb, pbLim, wExp10, pchDst, cchDst, &cchBody))
     {
         AssertMsg(FALSE, "Failure in FormatDigits");
-        return FALSE;
+        return 0;
     }
 
 #if DBG
+    const char16 *pch;
     LikelyNumberType likelyInt = LikelyNumberType::Int;
-    dblT = Js::NumberUtilities::StrToDbl<char16>(pchDst, &pch, likelyInt);
+    double dblT = Js::NumberUtilities::StrToDbl<char16>(pchDst, &pch, likelyInt);
     Assert(0 == *pch);
+    Assert(pch - pchDst == cchBody);
     Assert(dblT == dbl);
 #endif //DBG
 
-    return TRUE;
+    return static_cast<charcount_t>(prefixLen + cchBody);
 }
 
 // Maximum number of digits to show for each base
@@ -2709,12 +2737,25 @@ static const int g_rgcchSig[] =
     11,11,11,11,11,11,11
 };
 
+static const char16 g_rgchRadixDigits[] =
+{
+    '0','1','2','3','4','5','6','7','8','9',
+    'a','b','c','d','e','f','g','h','i','j',
+    'k','l','m','n','o','p','q','r','s','t',
+    'u','v','w','x','y','z'
+};
+
 //
 // Convert a non-Nan, non-Zero, non-Infinite double value to string representation 
 // with given radix. (Moved from JavascriptNumber.cpp, back compat port of FDblToStrRadix()).
 //
 _Success_(return)
 BOOL Js::NumberUtilities::FNonZeroFiniteDblToStr(double dbl, _In_range_(2, 36) int radix, _Out_writes_(nDstBufSize) WCHAR* psz, int nDstBufSize)
+{
+    return NonZeroFiniteDblToStr(dbl, radix, psz, nDstBufSize) > 0;
+}
+
+charcount_t Js::NumberUtilities::NonZeroFiniteDblToStr(double dbl, _In_range_(2, 36) int radix, _Out_writes_(nDstBufSize) char16* psz, int nDstBufSize)
 {
     Assert(!Js::NumberUtilities::IsNan(dbl));
     Assert(dbl != 0);
@@ -2733,11 +2774,92 @@ BOOL Js::NumberUtilities::FNonZeroFiniteDblToStr(double dbl, _In_range_(2, 36) i
     {
         if (len < 2)
         {
-            return FALSE;
+            return 0;
         }
         *ppsz++ = '-';
         len--;
         Js::NumberUtilities::LuHiDbl(dbl) &= 0x7FFFFFFF;
+    }
+
+    // Fast path for exact integers in [1, 2^64 - 1] (zero fractional part).
+    {
+        const uint64 bits = Js::NumberUtilities::ToSpecial(dbl);
+        const int exp2 = static_cast<int>((bits >> 52) & 0x7FFULL) - 1023;
+        if (exp2 >= 0 && exp2 <= 63)
+        {
+            const uint64 mant = (1ULL << 52) | (bits & 0x000FFFFFFFFFFFFFULL);
+            bool exactInt = false;
+            uint64 intVal = 0;
+            if (exp2 <= 52)
+            {
+                const int fracBits = 52 - exp2;
+                const uint64 fracMask = (1ULL << fracBits) - 1ULL;
+                if ((mant & fracMask) == 0)
+                {
+                    intVal = mant >> fracBits;
+                    exactInt = true;
+                }
+            }
+            else
+            {
+                intVal = mant << (exp2 - 52);
+                exactInt = true;
+            }
+
+            if (exactInt)
+            {
+                char16 reversed[65];
+                int digitCount = 0;
+                if (radix == 16)
+                {
+                    do
+                    {
+                        reversed[digitCount++] = g_rgchRadixDigits[intVal & 0xFULL];
+                        intVal >>= 4;
+                    } while (intVal != 0);
+                }
+                else if ((radix & (radix - 1)) == 0)
+                {
+                    const int shift = (radix == 2) ? 1 : (radix == 4 ? 2 : (radix == 8 ? 3 : 5));
+                    const uint64 mask = static_cast<uint64>(radix - 1);
+                    do
+                    {
+                        reversed[digitCount++] = g_rgchRadixDigits[intVal & mask];
+                        intVal >>= shift;
+                    } while (intVal != 0);
+                }
+                else if (intVal <= UINT32_MAX)
+                {
+                    uint32 u32 = static_cast<uint32>(intVal);
+                    const uint32 r = static_cast<uint32>(radix);
+                    do
+                    {
+                        reversed[digitCount++] = g_rgchRadixDigits[u32 % r];
+                        u32 /= r;
+                    } while (u32 != 0);
+                }
+                else
+                {
+                    const uint64 r = static_cast<uint64>(radix);
+                    do
+                    {
+                        reversed[digitCount++] = g_rgchRadixDigits[intVal % r];
+                        intVal /= r;
+                    } while (intVal != 0);
+                }
+
+                if (len < digitCount + 1)
+                {
+                    return 0;
+                }
+                for (cch = digitCount - 1; cch >= 0; --cch)
+                {
+                    *ppsz++ = reversed[cch];
+                }
+                *ppsz = 0;
+                return static_cast<charcount_t>(ppsz - psz);
+            }
+        }
     }
 
     const int maxOutDigits = g_rgcchSig[radix];
@@ -2777,7 +2899,7 @@ BOOL Js::NumberUtilities::FNonZeroFiniteDblToStr(double dbl, _In_range_(2, 36) i
         }
         if (!initialized)
         {
-            return FALSE;
+            return 0;
         }
 
         char16 reversed[1100];
@@ -2799,7 +2921,7 @@ BOOL Js::NumberUtilities::FNonZeroFiniteDblToStr(double dbl, _In_range_(2, 36) i
 
         if (len < digitCount + 1)
         {
-            return FALSE; //We run out of buffer size.
+            return 0; //We run out of buffer size.
         }
         len -= digitCount;
         for (cch = digitCount - 1; cch >= 0; --cch)
@@ -2817,7 +2939,7 @@ BOOL Js::NumberUtilities::FNonZeroFiniteDblToStr(double dbl, _In_range_(2, 36) i
         // Output the radix point.
         if (len < 3)
         {
-            return FALSE; //We run out of buffer size.
+            return 0; //We run out of buffer size.
         }
         len--;
         *ppsz++ = '.';
@@ -2833,7 +2955,7 @@ BOOL Js::NumberUtilities::FNonZeroFiniteDblToStr(double dbl, _In_range_(2, 36) i
 
             if (len < 2)
             {
-                return FALSE; //We run out of buffer size.
+                return 0; //We run out of buffer size.
             }
             len--;
             dbl -= wDig;
@@ -2867,12 +2989,12 @@ BOOL Js::NumberUtilities::FNonZeroFiniteDblToStr(double dbl, _In_range_(2, 36) i
 
     if (len < 1)
     {
-        return FALSE; //We run out of buffer size.
+        return 0; //We run out of buffer size.
     }
 
     *ppsz = 0;
 
-    return TRUE;
+    return static_cast<charcount_t>(ppsz - psz);
 }
 
 

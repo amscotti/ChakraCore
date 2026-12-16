@@ -740,6 +740,15 @@ namespace Js
             JavascriptError::ThrowRangeError(scriptContext, JSERR_FractionOutOfRange);
         }
 
+        if (TaggedInt::Is(args[0])
+#ifdef ENABLE_DEBUG_CONFIG_OPTIONS
+            && !CONFIG_FLAG(VerifyNumberToString) && !CONFIG_FLAG(LegacyNumberToString)
+#endif
+            )
+        {
+            return Int32ToFixedString(TaggedInt::ToInt32(args[0]), fractionDigits, scriptContext);
+        }
+
         if(IsNan(value))
         {
             return ToStringNan(scriptContext);
@@ -933,10 +942,24 @@ namespace Js
             JavascriptError::ThrowTypeError(scriptContext, JSERR_This_NeedNumber, _u("Number.prototype.toString"));
         }
 
-        // Optimize base 10 of TaggedInt numbers
-        if (TaggedInt::Is(args[0]) && (args.Info.Count == 1 || (TaggedInt::Is(args[1]) && TaggedInt::ToInt32(args[1]) == 10)))
+        // Optimize TaggedInt numbers
+        if (TaggedInt::Is(args[0]))
         {
-            return scriptContext->GetIntegerString(args[0]);
+            if (args.Info.Count == 1 ||
+                JavascriptOperators::GetTypeId(args[1]) == TypeIds_Undefined ||
+                (TaggedInt::Is(args[1]) && TaggedInt::ToInt32(args[1]) == 10))
+            {
+                return Int32ToString(TaggedInt::ToInt32(args[0]), scriptContext);
+            }
+            if (TaggedInt::Is(args[1]))
+            {
+                const int radix = TaggedInt::ToInt32(args[1]);
+                if (radix < 2 || radix > 36)
+                {
+                    JavascriptError::ThrowRangeError(scriptContext, JSERR_FunctionArgument_Invalid, _u("Number.prototype.toString"));
+                }
+                return Int32ToStringRadix(TaggedInt::ToInt32(args[0]), radix, scriptContext);
+            }
         }
 
         double value;
@@ -1068,25 +1091,150 @@ namespace Js
 
     JavascriptString* JavascriptNumber::ToStringRadix10(double value, ScriptContext* scriptContext)
     {
-        JavascriptString* string = ToStringNanOrInfiniteOrZero(value, scriptContext);
-        if (string != nullptr)
+        const uint64 bits = NumberUtilities::ToSpecial(value);
+        if ((bits << 1) == 0)
         {
-            return string;
+            return scriptContext->GetLibrary()->GetCharStringCache().GetStringForCharA('0');
+        }
+        if (((bits >> 52) & 0x7FFULL) == 0x7FFULL)
+        {
+            if (IsNan(value))
+            {
+                return ToStringNan(scriptContext);
+            }
+            return (bits == k_PosInf)
+                ? scriptContext->GetLibrary()->CreateStringFromCppLiteral(_u("Infinity"))
+                : scriptContext->GetLibrary()->CreateStringFromCppLiteral(_u("-Infinity"));
         }
 
-        string = scriptContext->GetLastNumberToStringRadix10(value);
+        JavascriptString* string = scriptContext->GetLastNumberToStringRadix10(value);
         if (string == nullptr)
         {
-            char16 szBuffer[bufSize];
-
-            if(!Js::NumberUtilities::FNonZeroFiniteDblToStr(value, szBuffer, bufSize))
+            char16 szBuffer[64];
+            const charcount_t cch = Js::NumberUtilities::NonZeroFiniteDblToStr(value, szBuffer, _countof(szBuffer));
+            if (cch == 0)
             {
                 Js::JavascriptError::ThrowOutOfMemoryError(scriptContext);
             }
-            string = JavascriptString::NewCopySz(szBuffer, scriptContext);
+            string = JavascriptString::NewCopyBuffer(szBuffer, cch, scriptContext);
             scriptContext->SetLastNumberToStringRadix10(value, string);
         }
         return string;
+    }
+
+    static char16* WriteInt32DigitsBackwards(int32 value, char16* end)
+    {
+        const bool neg = (value < 0);
+        uint32 u = neg ? (0u - static_cast<uint32>(value)) : static_cast<uint32>(value);
+        char16* p = end;
+        while (u >= 100u)
+        {
+            const uint32 r = u % 100u;
+            u /= 100u;
+            p -= 2;
+            const char16* src = &NumberUtilities::kTwoDigits[r * 2];
+            p[0] = src[0];
+            p[1] = src[1];
+        }
+        if (u >= 10u)
+        {
+            p -= 2;
+            const char16* src = &NumberUtilities::kTwoDigits[u * 2];
+            p[0] = src[0];
+            p[1] = src[1];
+        }
+        else
+        {
+            *--p = static_cast<char16>(_u('0') + u);
+        }
+        if (neg)
+        {
+            *--p = _u('-');
+        }
+        return p;
+    }
+
+    JavascriptString* JavascriptNumber::Int32ToStringSlow(int32 value, ScriptContext* scriptContext)
+    {
+        char16 buf[16];
+        char16* const end = buf + _countof(buf);
+        char16* const p = WriteInt32DigitsBackwards(value, end);
+        return JavascriptString::NewCopyBuffer(p, static_cast<charcount_t>(end - p), scriptContext);
+    }
+
+    JavascriptString* JavascriptNumber::Int32ToFixedString(int32 value, int fractionDigits, ScriptContext* scriptContext)
+    {
+        Assert(fractionDigits >= 0 && fractionDigits <= kMaxFractionDigits);
+        if (fractionDigits == 0)
+        {
+            return Int32ToString(value, scriptContext);
+        }
+
+        // Max int32 is 11 chars ("-2147483648") + '.' + 100 zeros = 112 chars.
+        char16 buf[128];
+        char16* const intEnd = buf + 16;
+        char16* const p = WriteInt32DigitsBackwards(value, intEnd);
+        char16* frac = intEnd;
+        *frac++ = _u('.');
+        for (int i = 0; i < fractionDigits; ++i)
+        {
+            frac[i] = _u('0');
+        }
+        const charcount_t len = static_cast<charcount_t>((intEnd - p) + 1 + fractionDigits);
+        return JavascriptString::NewCopyBuffer(p, len, scriptContext);
+    }
+
+    JavascriptString* JavascriptNumber::Int32ToStringRadix(int32 value, int radix, ScriptContext* scriptContext)
+    {
+        Assert(radix != 10);
+        Assert(radix >= 2 && radix <= 36);
+
+        if (value == 0)
+        {
+            return scriptContext->GetLibrary()->GetCharStringCache().GetStringForCharA('0');
+        }
+
+        static const char16 kRadixDigits[] = _u("0123456789abcdefghijklmnopqrstuvwxyz");
+        const bool neg = (value < 0);
+        uint32 u = neg ? (0u - static_cast<uint32>(value)) : static_cast<uint32>(value);
+        char16 buf[36];
+        char16* p = buf + _countof(buf);
+
+        if (radix == 16)
+        {
+            do
+            {
+                *--p = kRadixDigits[u & 0xFu];
+                u >>= 4;
+            } while (u != 0);
+        }
+        else if ((radix & (radix - 1)) == 0)
+        {
+            const int shift = (radix == 2) ? 1 : (radix == 4 ? 2 : (radix == 8 ? 3 : 5));
+            const uint32 mask = static_cast<uint32>(radix - 1);
+            do
+            {
+                *--p = kRadixDigits[u & mask];
+                u >>= shift;
+            } while (u != 0);
+        }
+        else
+        {
+            const uint32 r = static_cast<uint32>(radix);
+            do
+            {
+                *--p = kRadixDigits[u % r];
+                u /= r;
+            } while (u != 0);
+        }
+
+        if (neg)
+        {
+            *--p = _u('-');
+        }
+
+        const charcount_t len = static_cast<charcount_t>((buf + _countof(buf)) - p);
+        return JavascriptString::NewCopyBuffer(p, len, scriptContext);
     }
 
     JavascriptString* JavascriptNumber::ToStringRadixHelper(double value, int radix, ScriptContext* scriptContext)
@@ -1101,13 +1249,13 @@ namespace Js
         }
 
         char16 szBuffer[bufSize];
-
-        if (!Js::NumberUtilities::FNonZeroFiniteDblToStr(value, radix, szBuffer, _countof(szBuffer)))
+        const charcount_t cch = Js::NumberUtilities::NonZeroFiniteDblToStr(value, radix, szBuffer, _countof(szBuffer));
+        if (cch == 0)
         {
             Js::JavascriptError::ThrowOutOfMemoryError(scriptContext);
         }
 
-        return JavascriptString::NewCopySz(szBuffer, scriptContext);
+        return JavascriptString::NewCopyBuffer(szBuffer, cch, scriptContext);
     }
 
     BOOL JavascriptNumber::GetThisValue(Var aValue, double* pDouble)

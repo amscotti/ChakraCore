@@ -1,0 +1,1536 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (c) 2026 ChakraCore Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
+#pragma once
+
+#include <stdint.h>
+#include <string.h>
+
+namespace Js
+{
+namespace Dragonbox
+{
+
+struct Uint128
+{
+    uint64_t high;
+    uint64_t low;
+};
+
+struct Decimal
+{
+    uint64_t significand;
+    int32_t exponent10;
+};
+
+static constexpr int kCacheMinK = -308;
+static constexpr int kCacheMaxK = 339;
+
+// Exact ceiling 128-bit significands for 10^k normalized to [2^127, 2^128).
+// Entry at index (k - kCacheMinK) equals ceil(10^k * 2^(127 - floor(k * log2(10)))).
+static const Uint128 kPow10Cache[kCacheMaxK - kCacheMinK + 1] =
+{
+    { 0xe61acf033d1a45dfULL, 0x6fb92487298e33beULL }, // 10^-308
+    { 0x8fd0c16206306babULL, 0xa5d3b6d479f8e057ULL }, // 10^-307
+    { 0xb3c4f1ba87bc8696ULL, 0x8f48a4899877186dULL }, // 10^-306
+    { 0xe0b62e2929aba83cULL, 0x331acdabfe94de88ULL }, // 10^-305
+    { 0x8c71dcd9ba0b4925ULL, 0x9ff0c08b7f1d0b15ULL }, // 10^-304
+    { 0xaf8e5410288e1b6fULL, 0x07ecf0ae5ee44ddaULL }, // 10^-303
+    { 0xdb71e91432b1a24aULL, 0xc9e82cd9f69d6151ULL }, // 10^-302
+    { 0x892731ac9faf056eULL, 0xbe311c083a225cd3ULL }, // 10^-301
+    { 0xab70fe17c79ac6caULL, 0x6dbd630a48aaf407ULL }, // 10^-300
+    { 0xd64d3d9db981787dULL, 0x092cbbccdad5b109ULL }, // 10^-299
+    { 0x85f0468293f0eb4eULL, 0x25bbf56008c58ea6ULL }, // 10^-298
+    { 0xa76c582338ed2621ULL, 0xaf2af2b80af6f24fULL }, // 10^-297
+    { 0xd1476e2c07286faaULL, 0x1af5af660db4aee2ULL }, // 10^-296
+    { 0x82cca4db847945caULL, 0x50d98d9fc890ed4eULL }, // 10^-295
+    { 0xa37fce126597973cULL, 0xe50ff107bab528a1ULL }, // 10^-294
+    { 0xcc5fc196fefd7d0cULL, 0x1e53ed49a96272c9ULL }, // 10^-293
+    { 0xff77b1fcbebcdc4fULL, 0x25e8e89c13bb0f7bULL }, // 10^-292
+    { 0x9faacf3df73609b1ULL, 0x77b191618c54e9adULL }, // 10^-291
+    { 0xc795830d75038c1dULL, 0xd59df5b9ef6a2418ULL }, // 10^-290
+    { 0xf97ae3d0d2446f25ULL, 0x4b0573286b44ad1eULL }, // 10^-289
+    { 0x9becce62836ac577ULL, 0x4ee367f9430aec33ULL }, // 10^-288
+    { 0xc2e801fb244576d5ULL, 0x229c41f793cda740ULL }, // 10^-287
+    { 0xf3a20279ed56d48aULL, 0x6b43527578c11110ULL }, // 10^-286
+    { 0x9845418c345644d6ULL, 0x830a13896b78aaaaULL }, // 10^-285
+    { 0xbe5691ef416bd60cULL, 0x23cc986bc656d554ULL }, // 10^-284
+    { 0xedec366b11c6cb8fULL, 0x2cbfbe86b7ec8aa9ULL }, // 10^-283
+    { 0x94b3a202eb1c3f39ULL, 0x7bf7d71432f3d6aaULL }, // 10^-282
+    { 0xb9e08a83a5e34f07ULL, 0xdaf5ccd93fb0cc54ULL }, // 10^-281
+    { 0xe858ad248f5c22c9ULL, 0xd1b3400f8f9cff69ULL }, // 10^-280
+    { 0x91376c36d99995beULL, 0x23100809b9c21fa2ULL }, // 10^-279
+    { 0xb58547448ffffb2dULL, 0xabd40a0c2832a78bULL }, // 10^-278
+    { 0xe2e69915b3fff9f9ULL, 0x16c90c8f323f516dULL }, // 10^-277
+    { 0x8dd01fad907ffc3bULL, 0xae3da7d97f6792e4ULL }, // 10^-276
+    { 0xb1442798f49ffb4aULL, 0x99cd11cfdf41779dULL }, // 10^-275
+    { 0xdd95317f31c7fa1dULL, 0x40405643d711d584ULL }, // 10^-274
+    { 0x8a7d3eef7f1cfc52ULL, 0x482835ea666b2573ULL }, // 10^-273
+    { 0xad1c8eab5ee43b66ULL, 0xda3243650005eed0ULL }, // 10^-272
+    { 0xd863b256369d4a40ULL, 0x90bed43e40076a83ULL }, // 10^-271
+    { 0x873e4f75e2224e68ULL, 0x5a7744a6e804a292ULL }, // 10^-270
+    { 0xa90de3535aaae202ULL, 0x711515d0a205cb37ULL }, // 10^-269
+    { 0xd3515c2831559a83ULL, 0x0d5a5b44ca873e04ULL }, // 10^-268
+    { 0x8412d9991ed58091ULL, 0xe858790afe9486c3ULL }, // 10^-267
+    { 0xa5178fff668ae0b6ULL, 0x626e974dbe39a873ULL }, // 10^-266
+    { 0xce5d73ff402d98e3ULL, 0xfb0a3d212dc81290ULL }, // 10^-265
+    { 0x80fa687f881c7f8eULL, 0x7ce66634bc9d0b9aULL }, // 10^-264
+    { 0xa139029f6a239f72ULL, 0x1c1fffc1ebc44e81ULL }, // 10^-263
+    { 0xc987434744ac874eULL, 0xa327ffb266b56221ULL }, // 10^-262
+    { 0xfbe9141915d7a922ULL, 0x4bf1ff9f0062baa9ULL }, // 10^-261
+    { 0x9d71ac8fada6c9b5ULL, 0x6f773fc3603db4aaULL }, // 10^-260
+    { 0xc4ce17b399107c22ULL, 0xcb550fb4384d21d4ULL }, // 10^-259
+    { 0xf6019da07f549b2bULL, 0x7e2a53a146606a49ULL }, // 10^-258
+    { 0x99c102844f94e0fbULL, 0x2eda7444cbfc426eULL }, // 10^-257
+    { 0xc0314325637a1939ULL, 0xfa911155fefb5309ULL }, // 10^-256
+    { 0xf03d93eebc589f88ULL, 0x793555ab7eba27cbULL }, // 10^-255
+    { 0x96267c7535b763b5ULL, 0x4bc1558b2f3458dfULL }, // 10^-254
+    { 0xbbb01b9283253ca2ULL, 0x9eb1aaedfb016f17ULL }, // 10^-253
+    { 0xea9c227723ee8bcbULL, 0x465e15a979c1caddULL }, // 10^-252
+    { 0x92a1958a7675175fULL, 0x0bfacd89ec191ecaULL }, // 10^-251
+    { 0xb749faed14125d36ULL, 0xcef980ec671f667cULL }, // 10^-250
+    { 0xe51c79a85916f484ULL, 0x82b7e12780e7401bULL }, // 10^-249
+    { 0x8f31cc0937ae58d2ULL, 0xd1b2ecb8b0908811ULL }, // 10^-248
+    { 0xb2fe3f0b8599ef07ULL, 0x861fa7e6dcb4aa16ULL }, // 10^-247
+    { 0xdfbdcece67006ac9ULL, 0x67a791e093e1d49bULL }, // 10^-246
+    { 0x8bd6a141006042bdULL, 0xe0c8bb2c5c6d24e1ULL }, // 10^-245
+    { 0xaecc49914078536dULL, 0x58fae9f773886e19ULL }, // 10^-244
+    { 0xda7f5bf590966848ULL, 0xaf39a475506a899fULL }, // 10^-243
+    { 0x888f99797a5e012dULL, 0x6d8406c952429604ULL }, // 10^-242
+    { 0xaab37fd7d8f58178ULL, 0xc8e5087ba6d33b84ULL }, // 10^-241
+    { 0xd5605fcdcf32e1d6ULL, 0xfb1e4a9a90880a65ULL }, // 10^-240
+    { 0x855c3be0a17fcd26ULL, 0x5cf2eea09a550680ULL }, // 10^-239
+    { 0xa6b34ad8c9dfc06fULL, 0xf42faa48c0ea481fULL }, // 10^-238
+    { 0xd0601d8efc57b08bULL, 0xf13b94daf124da27ULL }, // 10^-237
+    { 0x823c12795db6ce57ULL, 0x76c53d08d6b70859ULL }, // 10^-236
+    { 0xa2cb1717b52481edULL, 0x54768c4b0c64ca6fULL }, // 10^-235
+    { 0xcb7ddcdda26da268ULL, 0xa9942f5dcf7dfd0aULL }, // 10^-234
+    { 0xfe5d54150b090b02ULL, 0xd3f93b35435d7c4dULL }, // 10^-233
+    { 0x9efa548d26e5a6e1ULL, 0xc47bc5014a1a6db0ULL }, // 10^-232
+    { 0xc6b8e9b0709f109aULL, 0x359ab6419ca1091cULL }, // 10^-231
+    { 0xf867241c8cc6d4c0ULL, 0xc30163d203c94b63ULL }, // 10^-230
+    { 0x9b407691d7fc44f8ULL, 0x79e0de63425dcf1eULL }, // 10^-229
+    { 0xc21094364dfb5636ULL, 0x985915fc12f542e5ULL }, // 10^-228
+    { 0xf294b943e17a2bc4ULL, 0x3e6f5b7b17b2939eULL }, // 10^-227
+    { 0x979cf3ca6cec5b5aULL, 0xa705992ceecf9c43ULL }, // 10^-226
+    { 0xbd8430bd08277231ULL, 0x50c6ff782a838354ULL }, // 10^-225
+    { 0xece53cec4a314ebdULL, 0xa4f8bf5635246429ULL }, // 10^-224
+    { 0x940f4613ae5ed136ULL, 0x871b7795e136be9aULL }, // 10^-223
+    { 0xb913179899f68584ULL, 0x28e2557b59846e40ULL }, // 10^-222
+    { 0xe757dd7ec07426e5ULL, 0x331aeada2fe589d0ULL }, // 10^-221
+    { 0x9096ea6f3848984fULL, 0x3ff0d2c85def7622ULL }, // 10^-220
+    { 0xb4bca50b065abe63ULL, 0x0fed077a756b53aaULL }, // 10^-219
+    { 0xe1ebce4dc7f16dfbULL, 0xd3e8495912c62895ULL }, // 10^-218
+    { 0x8d3360f09cf6e4bdULL, 0x64712dd7abbbd95dULL }, // 10^-217
+    { 0xb080392cc4349decULL, 0xbd8d794d96aacfb4ULL }, // 10^-216
+    { 0xdca04777f541c567ULL, 0xecf0d7a0fc5583a1ULL }, // 10^-215
+    { 0x89e42caaf9491b60ULL, 0xf41686c49db57245ULL }, // 10^-214
+    { 0xac5d37d5b79b6239ULL, 0x311c2875c522ced6ULL }, // 10^-213
+    { 0xd77485cb25823ac7ULL, 0x7d633293366b828cULL }, // 10^-212
+    { 0x86a8d39ef77164bcULL, 0xae5dff9c02033198ULL }, // 10^-211
+    { 0xa8530886b54dbdebULL, 0xd9f57f830283fdfdULL }, // 10^-210
+    { 0xd267caa862a12d66ULL, 0xd072df63c324fd7cULL }, // 10^-209
+    { 0x8380dea93da4bc60ULL, 0x4247cb9e59f71e6eULL }, // 10^-208
+    { 0xa46116538d0deb78ULL, 0x52d9be85f074e609ULL }, // 10^-207
+    { 0xcd795be870516656ULL, 0x67902e276c921f8cULL }, // 10^-206
+    { 0x806bd9714632dff6ULL, 0x00ba1cd8a3db53b7ULL }, // 10^-205
+    { 0xa086cfcd97bf97f3ULL, 0x80e8a40eccd228a5ULL }, // 10^-204
+    { 0xc8a883c0fdaf7df0ULL, 0x6122cd128006b2ceULL }, // 10^-203
+    { 0xfad2a4b13d1b5d6cULL, 0x796b805720085f82ULL }, // 10^-202
+    { 0x9cc3a6eec6311a63ULL, 0xcbe3303674053bb1ULL }, // 10^-201
+    { 0xc3f490aa77bd60fcULL, 0xbedbfc4411068a9dULL }, // 10^-200
+    { 0xf4f1b4d515acb93bULL, 0xee92fb5515482d45ULL }, // 10^-199
+    { 0x991711052d8bf3c5ULL, 0x751bdd152d4d1c4bULL }, // 10^-198
+    { 0xbf5cd54678eef0b6ULL, 0xd262d45a78a0635eULL }, // 10^-197
+    { 0xef340a98172aace4ULL, 0x86fb897116c87c35ULL }, // 10^-196
+    { 0x9580869f0e7aac0eULL, 0xd45d35e6ae3d4da1ULL }, // 10^-195
+    { 0xbae0a846d2195712ULL, 0x8974836059cca10aULL }, // 10^-194
+    { 0xe998d258869facd7ULL, 0x2bd1a438703fc94cULL }, // 10^-193
+    { 0x91ff83775423cc06ULL, 0x7b6306a34627ddd0ULL }, // 10^-192
+    { 0xb67f6455292cbf08ULL, 0x1a3bc84c17b1d543ULL }, // 10^-191
+    { 0xe41f3d6a7377eecaULL, 0x20caba5f1d9e4a94ULL }, // 10^-190
+    { 0x8e938662882af53eULL, 0x547eb47b7282ee9dULL }, // 10^-189
+    { 0xb23867fb2a35b28dULL, 0xe99e619a4f23aa44ULL }, // 10^-188
+    { 0xdec681f9f4c31f31ULL, 0x6405fa00e2ec94d5ULL }, // 10^-187
+    { 0x8b3c113c38f9f37eULL, 0xde83bc408dd3dd05ULL }, // 10^-186
+    { 0xae0b158b4738705eULL, 0x9624ab50b148d446ULL }, // 10^-185
+    { 0xd98ddaee19068c76ULL, 0x3badd624dd9b0958ULL }, // 10^-184
+    { 0x87f8a8d4cfa417c9ULL, 0xe54ca5d70a80e5d7ULL }, // 10^-183
+    { 0xa9f6d30a038d1dbcULL, 0x5e9fcf4ccd211f4dULL }, // 10^-182
+    { 0xd47487cc8470652bULL, 0x7647c32000696720ULL }, // 10^-181
+    { 0x84c8d4dfd2c63f3bULL, 0x29ecd9f40041e074ULL }, // 10^-180
+    { 0xa5fb0a17c777cf09ULL, 0xf468107100525891ULL }, // 10^-179
+    { 0xcf79cc9db955c2ccULL, 0x7182148d4066eeb5ULL }, // 10^-178
+    { 0x81ac1fe293d599bfULL, 0xc6f14cd848405531ULL }, // 10^-177
+    { 0xa21727db38cb002fULL, 0xb8ada00e5a506a7dULL }, // 10^-176
+    { 0xca9cf1d206fdc03bULL, 0xa6d90811f0e4851dULL }, // 10^-175
+    { 0xfd442e4688bd304aULL, 0x908f4a166d1da664ULL }, // 10^-174
+    { 0x9e4a9cec15763e2eULL, 0x9a598e4e043287ffULL }, // 10^-173
+    { 0xc5dd44271ad3cdbaULL, 0x40eff1e1853f29feULL }, // 10^-172
+    { 0xf7549530e188c128ULL, 0xd12bee59e68ef47dULL }, // 10^-171
+    { 0x9a94dd3e8cf578b9ULL, 0x82bb74f8301958cfULL }, // 10^-170
+    { 0xc13a148e3032d6e7ULL, 0xe36a52363c1faf02ULL }, // 10^-169
+    { 0xf18899b1bc3f8ca1ULL, 0xdc44e6c3cb279ac2ULL }, // 10^-168
+    { 0x96f5600f15a7b7e5ULL, 0x29ab103a5ef8c0baULL }, // 10^-167
+    { 0xbcb2b812db11a5deULL, 0x7415d448f6b6f0e8ULL }, // 10^-166
+    { 0xebdf661791d60f56ULL, 0x111b495b3464ad22ULL }, // 10^-165
+    { 0x936b9fcebb25c995ULL, 0xcab10dd900beec35ULL }, // 10^-164
+    { 0xb84687c269ef3bfbULL, 0x3d5d514f40eea743ULL }, // 10^-163
+    { 0xe65829b3046b0afaULL, 0x0cb4a5a3112a5113ULL }, // 10^-162
+    { 0x8ff71a0fe2c2e6dcULL, 0x47f0e785eaba72acULL }, // 10^-161
+    { 0xb3f4e093db73a093ULL, 0x59ed216765690f57ULL }, // 10^-160
+    { 0xe0f218b8d25088b8ULL, 0x306869c13ec3532dULL }, // 10^-159
+    { 0x8c974f7383725573ULL, 0x1e414218c73a13fcULL }, // 10^-158
+    { 0xafbd2350644eeacfULL, 0xe5d1929ef90898fbULL }, // 10^-157
+    { 0xdbac6c247d62a583ULL, 0xdf45f746b74abf3aULL }, // 10^-156
+    { 0x894bc396ce5da772ULL, 0x6b8bba8c328eb784ULL }, // 10^-155
+    { 0xab9eb47c81f5114fULL, 0x066ea92f3f326565ULL }, // 10^-154
+    { 0xd686619ba27255a2ULL, 0xc80a537b0efefebeULL }, // 10^-153
+    { 0x8613fd0145877585ULL, 0xbd06742ce95f5f37ULL }, // 10^-152
+    { 0xa798fc4196e952e7ULL, 0x2c48113823b73705ULL }, // 10^-151
+    { 0xd17f3b51fca3a7a0ULL, 0xf75a15862ca504c6ULL }, // 10^-150
+    { 0x82ef85133de648c4ULL, 0x9a984d73dbe722fcULL }, // 10^-149
+    { 0xa3ab66580d5fdaf5ULL, 0xc13e60d0d2e0ebbbULL }, // 10^-148
+    { 0xcc963fee10b7d1b3ULL, 0x318df905079926a9ULL }, // 10^-147
+    { 0xffbbcfe994e5c61fULL, 0xfdf17746497f7053ULL }, // 10^-146
+    { 0x9fd561f1fd0f9bd3ULL, 0xfeb6ea8bedefa634ULL }, // 10^-145
+    { 0xc7caba6e7c5382c8ULL, 0xfe64a52ee96b8fc1ULL }, // 10^-144
+    { 0xf9bd690a1b68637bULL, 0x3dfdce7aa3c673b1ULL }, // 10^-143
+    { 0x9c1661a651213e2dULL, 0x06bea10ca65c084fULL }, // 10^-142
+    { 0xc31bfa0fe5698db8ULL, 0x486e494fcff30a63ULL }, // 10^-141
+    { 0xf3e2f893dec3f126ULL, 0x5a89dba3c3efccfbULL }, // 10^-140
+    { 0x986ddb5c6b3a76b7ULL, 0xf89629465a75e01dULL }, // 10^-139
+    { 0xbe89523386091465ULL, 0xf6bbb397f1135824ULL }, // 10^-138
+    { 0xee2ba6c0678b597fULL, 0x746aa07ded582e2dULL }, // 10^-137
+    { 0x94db483840b717efULL, 0xa8c2a44eb4571cddULL }, // 10^-136
+    { 0xba121a4650e4ddebULL, 0x92f34d62616ce414ULL }, // 10^-135
+    { 0xe896a0d7e51e1566ULL, 0x77b020baf9c81d18ULL }, // 10^-134
+    { 0x915e2486ef32cd60ULL, 0x0ace1474dc1d122fULL }, // 10^-133
+    { 0xb5b5ada8aaff80b8ULL, 0x0d819992132456bbULL }, // 10^-132
+    { 0xe3231912d5bf60e6ULL, 0x10e1fff697ed6c6aULL }, // 10^-131
+    { 0x8df5efabc5979c8fULL, 0xca8d3ffa1ef463c2ULL }, // 10^-130
+    { 0xb1736b96b6fd83b3ULL, 0xbd308ff8a6b17cb3ULL }, // 10^-129
+    { 0xddd0467c64bce4a0ULL, 0xac7cb3f6d05ddbdfULL }, // 10^-128
+    { 0x8aa22c0dbef60ee4ULL, 0x6bcdf07a423aa96cULL }, // 10^-127
+    { 0xad4ab7112eb3929dULL, 0x86c16c98d2c953c7ULL }, // 10^-126
+    { 0xd89d64d57a607744ULL, 0xe871c7bf077ba8b8ULL }, // 10^-125
+    { 0x87625f056c7c4a8bULL, 0x11471cd764ad4973ULL }, // 10^-124
+    { 0xa93af6c6c79b5d2dULL, 0xd598e40d3dd89bd0ULL }, // 10^-123
+    { 0xd389b47879823479ULL, 0x4aff1d108d4ec2c4ULL }, // 10^-122
+    { 0x843610cb4bf160cbULL, 0xcedf722a585139bbULL }, // 10^-121
+    { 0xa54394fe1eedb8feULL, 0xc2974eb4ee658829ULL }, // 10^-120
+    { 0xce947a3da6a9273eULL, 0x733d226229feea33ULL }, // 10^-119
+    { 0x811ccc668829b887ULL, 0x0806357d5a3f5260ULL }, // 10^-118
+    { 0xa163ff802a3426a8ULL, 0xca07c2dcb0cf26f8ULL }, // 10^-117
+    { 0xc9bcff6034c13052ULL, 0xfc89b393dd02f0b6ULL }, // 10^-116
+    { 0xfc2c3f3841f17c67ULL, 0xbbac2078d443ace3ULL }, // 10^-115
+    { 0x9d9ba7832936edc0ULL, 0xd54b944b84aa4c0eULL }, // 10^-114
+    { 0xc5029163f384a931ULL, 0x0a9e795e65d4df12ULL }, // 10^-113
+    { 0xf64335bcf065d37dULL, 0x4d4617b5ff4a16d6ULL }, // 10^-112
+    { 0x99ea0196163fa42eULL, 0x504bced1bf8e4e46ULL }, // 10^-111
+    { 0xc06481fb9bcf8d39ULL, 0xe45ec2862f71e1d7ULL }, // 10^-110
+    { 0xf07da27a82c37088ULL, 0x5d767327bb4e5a4dULL }, // 10^-109
+    { 0x964e858c91ba2655ULL, 0x3a6a07f8d510f870ULL }, // 10^-108
+    { 0xbbe226efb628afeaULL, 0x890489f70a55368cULL }, // 10^-107
+    { 0xeadab0aba3b2dbe5ULL, 0x2b45ac74ccea842fULL }, // 10^-106
+    { 0x92c8ae6b464fc96fULL, 0x3b0b8bc90012929eULL }, // 10^-105
+    { 0xb77ada0617e3bbcbULL, 0x09ce6ebb40173745ULL }, // 10^-104
+    { 0xe55990879ddcaabdULL, 0xcc420a6a101d0516ULL }, // 10^-103
+    { 0x8f57fa54c2a9eab6ULL, 0x9fa946824a12232eULL }, // 10^-102
+    { 0xb32df8e9f3546564ULL, 0x47939822dc96abfaULL }, // 10^-101
+    { 0xdff9772470297ebdULL, 0x59787e2b93bc56f8ULL }, // 10^-100
+    { 0x8bfbea76c619ef36ULL, 0x57eb4edb3c55b65bULL }, // 10^-99
+    { 0xaefae51477a06b03ULL, 0xede622920b6b23f2ULL }, // 10^-98
+    { 0xdab99e59958885c4ULL, 0xe95fab368e45eceeULL }, // 10^-97
+    { 0x88b402f7fd75539bULL, 0x11dbcb0218ebb415ULL }, // 10^-96
+    { 0xaae103b5fcd2a881ULL, 0xd652bdc29f26a11aULL }, // 10^-95
+    { 0xd59944a37c0752a2ULL, 0x4be76d3346f04960ULL }, // 10^-94
+    { 0x857fcae62d8493a5ULL, 0x6f70a4400c562ddcULL }, // 10^-93
+    { 0xa6dfbd9fb8e5b88eULL, 0xcb4ccd500f6bb953ULL }, // 10^-92
+    { 0xd097ad07a71f26b2ULL, 0x7e2000a41346a7a8ULL }, // 10^-91
+    { 0x825ecc24c873782fULL, 0x8ed400668c0c28c9ULL }, // 10^-90
+    { 0xa2f67f2dfa90563bULL, 0x728900802f0f32fbULL }, // 10^-89
+    { 0xcbb41ef979346bcaULL, 0x4f2b40a03ad2ffbaULL }, // 10^-88
+    { 0xfea126b7d78186bcULL, 0xe2f610c84987bfa9ULL }, // 10^-87
+    { 0x9f24b832e6b0f436ULL, 0x0dd9ca7d2df4d7caULL }, // 10^-86
+    { 0xc6ede63fa05d3143ULL, 0x91503d1c79720dbcULL }, // 10^-85
+    { 0xf8a95fcf88747d94ULL, 0x75a44c6397ce912bULL }, // 10^-84
+    { 0x9b69dbe1b548ce7cULL, 0xc986afbe3ee11abbULL }, // 10^-83
+    { 0xc24452da229b021bULL, 0xfbe85badce996169ULL }, // 10^-82
+    { 0xf2d56790ab41c2a2ULL, 0xfae27299423fb9c4ULL }, // 10^-81
+    { 0x97c560ba6b0919a5ULL, 0xdccd879fc967d41bULL }, // 10^-80
+    { 0xbdb6b8e905cb600fULL, 0x5400e987bbc1c921ULL }, // 10^-79
+    { 0xed246723473e3813ULL, 0x290123e9aab23b69ULL }, // 10^-78
+    { 0x9436c0760c86e30bULL, 0xf9a0b6720aaf6522ULL }, // 10^-77
+    { 0xb94470938fa89bceULL, 0xf808e40e8d5b3e6aULL }, // 10^-76
+    { 0xe7958cb87392c2c2ULL, 0xb60b1d1230b20e05ULL }, // 10^-75
+    { 0x90bd77f3483bb9b9ULL, 0xb1c6f22b5e6f48c3ULL }, // 10^-74
+    { 0xb4ecd5f01a4aa828ULL, 0x1e38aeb6360b1af4ULL }, // 10^-73
+    { 0xe2280b6c20dd5232ULL, 0x25c6da63c38de1b1ULL }, // 10^-72
+    { 0x8d590723948a535fULL, 0x579c487e5a38ad0fULL }, // 10^-71
+    { 0xb0af48ec79ace837ULL, 0x2d835a9df0c6d852ULL }, // 10^-70
+    { 0xdcdb1b2798182244ULL, 0xf8e431456cf88e66ULL }, // 10^-69
+    { 0x8a08f0f8bf0f156bULL, 0x1b8e9ecb641b5900ULL }, // 10^-68
+    { 0xac8b2d36eed2dac5ULL, 0xe272467e3d222f40ULL }, // 10^-67
+    { 0xd7adf884aa879177ULL, 0x5b0ed81dcc6abb10ULL }, // 10^-66
+    { 0x86ccbb52ea94baeaULL, 0x98e947129fc2b4eaULL }, // 10^-65
+    { 0xa87fea27a539e9a5ULL, 0x3f2398d747b36225ULL }, // 10^-64
+    { 0xd29fe4b18e88640eULL, 0x8eec7f0d19a03aaeULL }, // 10^-63
+    { 0x83a3eeeef9153e89ULL, 0x1953cf68300424adULL }, // 10^-62
+    { 0xa48ceaaab75a8e2bULL, 0x5fa8c3423c052dd8ULL }, // 10^-61
+    { 0xcdb02555653131b6ULL, 0x3792f412cb06794eULL }, // 10^-60
+    { 0x808e17555f3ebf11ULL, 0xe2bbd88bbee40bd1ULL }, // 10^-59
+    { 0xa0b19d2ab70e6ed6ULL, 0x5b6aceaeae9d0ec5ULL }, // 10^-58
+    { 0xc8de047564d20a8bULL, 0xf245825a5a445276ULL }, // 10^-57
+    { 0xfb158592be068d2eULL, 0xeed6e2f0f0d56713ULL }, // 10^-56
+    { 0x9ced737bb6c4183dULL, 0x55464dd69685606cULL }, // 10^-55
+    { 0xc428d05aa4751e4cULL, 0xaa97e14c3c26b887ULL }, // 10^-54
+    { 0xf53304714d9265dfULL, 0xd53dd99f4b3066a9ULL }, // 10^-53
+    { 0x993fe2c6d07b7fabULL, 0xe546a8038efe402aULL }, // 10^-52
+    { 0xbf8fdb78849a5f96ULL, 0xde98520472bdd034ULL }, // 10^-51
+    { 0xef73d256a5c0f77cULL, 0x963e66858f6d4441ULL }, // 10^-50
+    { 0x95a8637627989aadULL, 0xdde7001379a44aa9ULL }, // 10^-49
+    { 0xbb127c53b17ec159ULL, 0x5560c018580d5d53ULL }, // 10^-48
+    { 0xe9d71b689dde71afULL, 0xaab8f01e6e10b4a7ULL }, // 10^-47
+    { 0x9226712162ab070dULL, 0xcab3961304ca70e9ULL }, // 10^-46
+    { 0xb6b00d69bb55c8d1ULL, 0x3d607b97c5fd0d23ULL }, // 10^-45
+    { 0xe45c10c42a2b3b05ULL, 0x8cb89a7db77c506bULL }, // 10^-44
+    { 0x8eb98a7a9a5b04e3ULL, 0x77f3608e92adb243ULL }, // 10^-43
+    { 0xb267ed1940f1c61cULL, 0x55f038b237591ed4ULL }, // 10^-42
+    { 0xdf01e85f912e37a3ULL, 0x6b6c46dec52f6689ULL }, // 10^-41
+    { 0x8b61313bbabce2c6ULL, 0x2323ac4b3b3da016ULL }, // 10^-40
+    { 0xae397d8aa96c1b77ULL, 0xabec975e0a0d081bULL }, // 10^-39
+    { 0xd9c7dced53c72255ULL, 0x96e7bd358c904a22ULL }, // 10^-38
+    { 0x881cea14545c7575ULL, 0x7e50d64177da2e55ULL }, // 10^-37
+    { 0xaa242499697392d2ULL, 0xdde50bd1d5d0b9eaULL }, // 10^-36
+    { 0xd4ad2dbfc3d07787ULL, 0x955e4ec64b44e865ULL }, // 10^-35
+    { 0x84ec3c97da624ab4ULL, 0xbd5af13bef0b113fULL }, // 10^-34
+    { 0xa6274bbdd0fadd61ULL, 0xecb1ad8aeacdd58fULL }, // 10^-33
+    { 0xcfb11ead453994baULL, 0x67de18eda5814af3ULL }, // 10^-32
+    { 0x81ceb32c4b43fcf4ULL, 0x80eacf948770ced8ULL }, // 10^-31
+    { 0xa2425ff75e14fc31ULL, 0xa1258379a94d028eULL }, // 10^-30
+    { 0xcad2f7f5359a3b3eULL, 0x096ee45813a04331ULL }, // 10^-29
+    { 0xfd87b5f28300ca0dULL, 0x8bca9d6e188853fdULL }, // 10^-28
+    { 0x9e74d1b791e07e48ULL, 0x775ea264cf55347eULL }, // 10^-27
+    { 0xc612062576589ddaULL, 0x95364afe032a819eULL }, // 10^-26
+    { 0xf79687aed3eec551ULL, 0x3a83ddbd83f52205ULL }, // 10^-25
+    { 0x9abe14cd44753b52ULL, 0xc4926a9672793543ULL }, // 10^-24
+    { 0xc16d9a0095928a27ULL, 0x75b7053c0f178294ULL }, // 10^-23
+    { 0xf1c90080baf72cb1ULL, 0x5324c68b12dd6339ULL }, // 10^-22
+    { 0x971da05074da7beeULL, 0xd3f6fc16ebca5e04ULL }, // 10^-21
+    { 0xbce5086492111aeaULL, 0x88f4bb1ca6bcf585ULL }, // 10^-20
+    { 0xec1e4a7db69561a5ULL, 0x2b31e9e3d06c32e6ULL }, // 10^-19
+    { 0x9392ee8e921d5d07ULL, 0x3aff322e62439fd0ULL }, // 10^-18
+    { 0xb877aa3236a4b449ULL, 0x09befeb9fad487c3ULL }, // 10^-17
+    { 0xe69594bec44de15bULL, 0x4c2ebe687989a9b4ULL }, // 10^-16
+    { 0x901d7cf73ab0acd9ULL, 0x0f9d37014bf60a11ULL }, // 10^-15
+    { 0xb424dc35095cd80fULL, 0x538484c19ef38c95ULL }, // 10^-14
+    { 0xe12e13424bb40e13ULL, 0x2865a5f206b06fbaULL }, // 10^-13
+    { 0x8cbccc096f5088cbULL, 0xf93f87b7442e45d4ULL }, // 10^-12
+    { 0xafebff0bcb24aafeULL, 0xf78f69a51539d749ULL }, // 10^-11
+    { 0xdbe6fecebdedd5beULL, 0xb573440e5a884d1cULL }, // 10^-10
+    { 0x89705f4136b4a597ULL, 0x31680a88f8953031ULL }, // 10^-9
+    { 0xabcc77118461cefcULL, 0xfdc20d2b36ba7c3eULL }, // 10^-8
+    { 0xd6bf94d5e57a42bcULL, 0x3d32907604691b4dULL }, // 10^-7
+    { 0x8637bd05af6c69b5ULL, 0xa63f9a49c2c1b110ULL }, // 10^-6
+    { 0xa7c5ac471b478423ULL, 0x0fcf80dc33721d54ULL }, // 10^-5
+    { 0xd1b71758e219652bULL, 0xd3c36113404ea4a9ULL }, // 10^-4
+    { 0x83126e978d4fdf3bULL, 0x645a1cac083126eaULL }, // 10^-3
+    { 0xa3d70a3d70a3d70aULL, 0x3d70a3d70a3d70a4ULL }, // 10^-2
+    { 0xccccccccccccccccULL, 0xcccccccccccccccdULL }, // 10^-1
+    { 0x8000000000000000ULL, 0x0000000000000000ULL }, // 10^0
+    { 0xa000000000000000ULL, 0x0000000000000000ULL }, // 10^1
+    { 0xc800000000000000ULL, 0x0000000000000000ULL }, // 10^2
+    { 0xfa00000000000000ULL, 0x0000000000000000ULL }, // 10^3
+    { 0x9c40000000000000ULL, 0x0000000000000000ULL }, // 10^4
+    { 0xc350000000000000ULL, 0x0000000000000000ULL }, // 10^5
+    { 0xf424000000000000ULL, 0x0000000000000000ULL }, // 10^6
+    { 0x9896800000000000ULL, 0x0000000000000000ULL }, // 10^7
+    { 0xbebc200000000000ULL, 0x0000000000000000ULL }, // 10^8
+    { 0xee6b280000000000ULL, 0x0000000000000000ULL }, // 10^9
+    { 0x9502f90000000000ULL, 0x0000000000000000ULL }, // 10^10
+    { 0xba43b74000000000ULL, 0x0000000000000000ULL }, // 10^11
+    { 0xe8d4a51000000000ULL, 0x0000000000000000ULL }, // 10^12
+    { 0x9184e72a00000000ULL, 0x0000000000000000ULL }, // 10^13
+    { 0xb5e620f480000000ULL, 0x0000000000000000ULL }, // 10^14
+    { 0xe35fa931a0000000ULL, 0x0000000000000000ULL }, // 10^15
+    { 0x8e1bc9bf04000000ULL, 0x0000000000000000ULL }, // 10^16
+    { 0xb1a2bc2ec5000000ULL, 0x0000000000000000ULL }, // 10^17
+    { 0xde0b6b3a76400000ULL, 0x0000000000000000ULL }, // 10^18
+    { 0x8ac7230489e80000ULL, 0x0000000000000000ULL }, // 10^19
+    { 0xad78ebc5ac620000ULL, 0x0000000000000000ULL }, // 10^20
+    { 0xd8d726b7177a8000ULL, 0x0000000000000000ULL }, // 10^21
+    { 0x878678326eac9000ULL, 0x0000000000000000ULL }, // 10^22
+    { 0xa968163f0a57b400ULL, 0x0000000000000000ULL }, // 10^23
+    { 0xd3c21bcecceda100ULL, 0x0000000000000000ULL }, // 10^24
+    { 0x84595161401484a0ULL, 0x0000000000000000ULL }, // 10^25
+    { 0xa56fa5b99019a5c8ULL, 0x0000000000000000ULL }, // 10^26
+    { 0xcecb8f27f4200f3aULL, 0x0000000000000000ULL }, // 10^27
+    { 0x813f3978f8940984ULL, 0x4000000000000000ULL }, // 10^28
+    { 0xa18f07d736b90be5ULL, 0x5000000000000000ULL }, // 10^29
+    { 0xc9f2c9cd04674edeULL, 0xa400000000000000ULL }, // 10^30
+    { 0xfc6f7c4045812296ULL, 0x4d00000000000000ULL }, // 10^31
+    { 0x9dc5ada82b70b59dULL, 0xf020000000000000ULL }, // 10^32
+    { 0xc5371912364ce305ULL, 0x6c28000000000000ULL }, // 10^33
+    { 0xf684df56c3e01bc6ULL, 0xc732000000000000ULL }, // 10^34
+    { 0x9a130b963a6c115cULL, 0x3c7f400000000000ULL }, // 10^35
+    { 0xc097ce7bc90715b3ULL, 0x4b9f100000000000ULL }, // 10^36
+    { 0xf0bdc21abb48db20ULL, 0x1e86d40000000000ULL }, // 10^37
+    { 0x96769950b50d88f4ULL, 0x1314448000000000ULL }, // 10^38
+    { 0xbc143fa4e250eb31ULL, 0x17d955a000000000ULL }, // 10^39
+    { 0xeb194f8e1ae525fdULL, 0x5dcfab0800000000ULL }, // 10^40
+    { 0x92efd1b8d0cf37beULL, 0x5aa1cae500000000ULL }, // 10^41
+    { 0xb7abc627050305adULL, 0xf14a3d9e40000000ULL }, // 10^42
+    { 0xe596b7b0c643c719ULL, 0x6d9ccd05d0000000ULL }, // 10^43
+    { 0x8f7e32ce7bea5c6fULL, 0xe4820023a2000000ULL }, // 10^44
+    { 0xb35dbf821ae4f38bULL, 0xdda2802c8a800000ULL }, // 10^45
+    { 0xe0352f62a19e306eULL, 0xd50b2037ad200000ULL }, // 10^46
+    { 0x8c213d9da502de45ULL, 0x4526f422cc340000ULL }, // 10^47
+    { 0xaf298d050e4395d6ULL, 0x9670b12b7f410000ULL }, // 10^48
+    { 0xdaf3f04651d47b4cULL, 0x3c0cdd765f114000ULL }, // 10^49
+    { 0x88d8762bf324cd0fULL, 0xa5880a69fb6ac800ULL }, // 10^50
+    { 0xab0e93b6efee0053ULL, 0x8eea0d047a457a00ULL }, // 10^51
+    { 0xd5d238a4abe98068ULL, 0x72a4904598d6d880ULL }, // 10^52
+    { 0x85a36366eb71f041ULL, 0x47a6da2b7f864750ULL }, // 10^53
+    { 0xa70c3c40a64e6c51ULL, 0x999090b65f67d924ULL }, // 10^54
+    { 0xd0cf4b50cfe20765ULL, 0xfff4b4e3f741cf6dULL }, // 10^55
+    { 0x82818f1281ed449fULL, 0xbff8f10e7a8921a5ULL }, // 10^56
+    { 0xa321f2d7226895c7ULL, 0xaff72d52192b6a0eULL }, // 10^57
+    { 0xcbea6f8ceb02bb39ULL, 0x9bf4f8a69f764491ULL }, // 10^58
+    { 0xfee50b7025c36a08ULL, 0x02f236d04753d5b5ULL }, // 10^59
+    { 0x9f4f2726179a2245ULL, 0x01d762422c946591ULL }, // 10^60
+    { 0xc722f0ef9d80aad6ULL, 0x424d3ad2b7b97ef6ULL }, // 10^61
+    { 0xf8ebad2b84e0d58bULL, 0xd2e0898765a7deb3ULL }, // 10^62
+    { 0x9b934c3b330c8577ULL, 0x63cc55f49f88eb30ULL }, // 10^63
+    { 0xc2781f49ffcfa6d5ULL, 0x3cbf6b71c76b25fcULL }, // 10^64
+    { 0xf316271c7fc3908aULL, 0x8bef464e3945ef7bULL }, // 10^65
+    { 0x97edd871cfda3a56ULL, 0x97758bf0e3cbb5adULL }, // 10^66
+    { 0xbde94e8e43d0c8ecULL, 0x3d52eeed1cbea318ULL }, // 10^67
+    { 0xed63a231d4c4fb27ULL, 0x4ca7aaa863ee4bdeULL }, // 10^68
+    { 0x945e455f24fb1cf8ULL, 0x8fe8caa93e74ef6bULL }, // 10^69
+    { 0xb975d6b6ee39e436ULL, 0xb3e2fd538e122b45ULL }, // 10^70
+    { 0xe7d34c64a9c85d44ULL, 0x60dbbca87196b617ULL }, // 10^71
+    { 0x90e40fbeea1d3a4aULL, 0xbc8955e946fe31ceULL }, // 10^72
+    { 0xb51d13aea4a488ddULL, 0x6babab6398bdbe42ULL }, // 10^73
+    { 0xe264589a4dcdab14ULL, 0xc696963c7eed2dd2ULL }, // 10^74
+    { 0x8d7eb76070a08aecULL, 0xfc1e1de5cf543ca3ULL }, // 10^75
+    { 0xb0de65388cc8ada8ULL, 0x3b25a55f43294bccULL }, // 10^76
+    { 0xdd15fe86affad912ULL, 0x49ef0eb713f39ebfULL }, // 10^77
+    { 0x8a2dbf142dfcc7abULL, 0x6e3569326c784338ULL }, // 10^78
+    { 0xacb92ed9397bf996ULL, 0x49c2c37f07965405ULL }, // 10^79
+    { 0xd7e77a8f87daf7fbULL, 0xdc33745ec97be907ULL }, // 10^80
+    { 0x86f0ac99b4e8dafdULL, 0x69a028bb3ded71a4ULL }, // 10^81
+    { 0xa8acd7c0222311bcULL, 0xc40832ea0d68ce0dULL }, // 10^82
+    { 0xd2d80db02aabd62bULL, 0xf50a3fa490c30191ULL }, // 10^83
+    { 0x83c7088e1aab65dbULL, 0x792667c6da79e0fbULL }, // 10^84
+    { 0xa4b8cab1a1563f52ULL, 0x577001b891185939ULL }, // 10^85
+    { 0xcde6fd5e09abcf26ULL, 0xed4c0226b55e6f87ULL }, // 10^86
+    { 0x80b05e5ac60b6178ULL, 0x544f8158315b05b5ULL }, // 10^87
+    { 0xa0dc75f1778e39d6ULL, 0x696361ae3db1c722ULL }, // 10^88
+    { 0xc913936dd571c84cULL, 0x03bc3a19cd1e38eaULL }, // 10^89
+    { 0xfb5878494ace3a5fULL, 0x04ab48a04065c724ULL }, // 10^90
+    { 0x9d174b2dcec0e47bULL, 0x62eb0d64283f9c77ULL }, // 10^91
+    { 0xc45d1df942711d9aULL, 0x3ba5d0bd324f8395ULL }, // 10^92
+    { 0xf5746577930d6500ULL, 0xca8f44ec7ee3647aULL }, // 10^93
+    { 0x9968bf6abbe85f20ULL, 0x7e998b13cf4e1eccULL }, // 10^94
+    { 0xbfc2ef456ae276e8ULL, 0x9e3fedd8c321a67fULL }, // 10^95
+    { 0xefb3ab16c59b14a2ULL, 0xc5cfe94ef3ea101fULL }, // 10^96
+    { 0x95d04aee3b80ece5ULL, 0xbba1f1d158724a13ULL }, // 10^97
+    { 0xbb445da9ca61281fULL, 0x2a8a6e45ae8edc98ULL }, // 10^98
+    { 0xea1575143cf97226ULL, 0xf52d09d71a3293beULL }, // 10^99
+    { 0x924d692ca61be758ULL, 0x593c2626705f9c57ULL }, // 10^100
+    { 0xb6e0c377cfa2e12eULL, 0x6f8b2fb00c77836dULL }, // 10^101
+    { 0xe498f455c38b997aULL, 0x0b6dfb9c0f956448ULL }, // 10^102
+    { 0x8edf98b59a373fecULL, 0x4724bd4189bd5eadULL }, // 10^103
+    { 0xb2977ee300c50fe7ULL, 0x58edec91ec2cb658ULL }, // 10^104
+    { 0xdf3d5e9bc0f653e1ULL, 0x2f2967b66737e3eeULL }, // 10^105
+    { 0x8b865b215899f46cULL, 0xbd79e0d20082ee75ULL }, // 10^106
+    { 0xae67f1e9aec07187ULL, 0xecd8590680a3aa12ULL }, // 10^107
+    { 0xda01ee641a708de9ULL, 0xe80e6f4820cc9496ULL }, // 10^108
+    { 0x884134fe908658b2ULL, 0x3109058d147fdcdeULL }, // 10^109
+    { 0xaa51823e34a7eedeULL, 0xbd4b46f0599fd416ULL }, // 10^110
+    { 0xd4e5e2cdc1d1ea96ULL, 0x6c9e18ac7007c91bULL }, // 10^111
+    { 0x850fadc09923329eULL, 0x03e2cf6bc604ddb1ULL }, // 10^112
+    { 0xa6539930bf6bff45ULL, 0x84db8346b786151dULL }, // 10^113
+    { 0xcfe87f7cef46ff16ULL, 0xe612641865679a64ULL }, // 10^114
+    { 0x81f14fae158c5f6eULL, 0x4fcb7e8f3f60c07fULL }, // 10^115
+    { 0xa26da3999aef7749ULL, 0xe3be5e330f38f09eULL }, // 10^116
+    { 0xcb090c8001ab551cULL, 0x5cadf5bfd3072cc6ULL }, // 10^117
+    { 0xfdcb4fa002162a63ULL, 0x73d9732fc7c8f7f7ULL }, // 10^118
+    { 0x9e9f11c4014dda7eULL, 0x2867e7fddcdd9afbULL }, // 10^119
+    { 0xc646d63501a1511dULL, 0xb281e1fd541501b9ULL }, // 10^120
+    { 0xf7d88bc24209a565ULL, 0x1f225a7ca91a4227ULL }, // 10^121
+    { 0x9ae757596946075fULL, 0x3375788de9b06959ULL }, // 10^122
+    { 0xc1a12d2fc3978937ULL, 0x0052d6b1641c83afULL }, // 10^123
+    { 0xf209787bb47d6b84ULL, 0xc0678c5dbd23a49bULL }, // 10^124
+    { 0x9745eb4d50ce6332ULL, 0xf840b7ba963646e1ULL }, // 10^125
+    { 0xbd176620a501fbffULL, 0xb650e5a93bc3d899ULL }, // 10^126
+    { 0xec5d3fa8ce427affULL, 0xa3e51f138ab4cebfULL }, // 10^127
+    { 0x93ba47c980e98cdfULL, 0xc66f336c36b10138ULL }, // 10^128
+    { 0xb8a8d9bbe123f017ULL, 0xb80b0047445d4185ULL }, // 10^129
+    { 0xe6d3102ad96cec1dULL, 0xa60dc059157491e6ULL }, // 10^130
+    { 0x9043ea1ac7e41392ULL, 0x87c89837ad68db30ULL }, // 10^131
+    { 0xb454e4a179dd1877ULL, 0x29babe4598c311fcULL }, // 10^132
+    { 0xe16a1dc9d8545e94ULL, 0xf4296dd6fef3d67bULL }, // 10^133
+    { 0x8ce2529e2734bb1dULL, 0x1899e4a65f58660dULL }, // 10^134
+    { 0xb01ae745b101e9e4ULL, 0x5ec05dcff72e7f90ULL }, // 10^135
+    { 0xdc21a1171d42645dULL, 0x76707543f4fa1f74ULL }, // 10^136
+    { 0x899504ae72497ebaULL, 0x6a06494a791c53a9ULL }, // 10^137
+    { 0xabfa45da0edbde69ULL, 0x0487db9d17636893ULL }, // 10^138
+    { 0xd6f8d7509292d603ULL, 0x45a9d2845d3c42b7ULL }, // 10^139
+    { 0x865b86925b9bc5c2ULL, 0x0b8a2392ba45a9b3ULL }, // 10^140
+    { 0xa7f26836f282b732ULL, 0x8e6cac7768d7141fULL }, // 10^141
+    { 0xd1ef0244af2364ffULL, 0x3207d795430cd927ULL }, // 10^142
+    { 0x8335616aed761f1fULL, 0x7f44e6bd49e807b9ULL }, // 10^143
+    { 0xa402b9c5a8d3a6e7ULL, 0x5f16206c9c6209a7ULL }, // 10^144
+    { 0xcd036837130890a1ULL, 0x36dba887c37a8c10ULL }, // 10^145
+    { 0x802221226be55a64ULL, 0xc2494954da2c978aULL }, // 10^146
+    { 0xa02aa96b06deb0fdULL, 0xf2db9baa10b7bd6dULL }, // 10^147
+    { 0xc83553c5c8965d3dULL, 0x6f92829494e5acc8ULL }, // 10^148
+    { 0xfa42a8b73abbf48cULL, 0xcb772339ba1f17faULL }, // 10^149
+    { 0x9c69a97284b578d7ULL, 0xff2a760414536efcULL }, // 10^150
+    { 0xc38413cf25e2d70dULL, 0xfef5138519684abbULL }, // 10^151
+    { 0xf46518c2ef5b8cd1ULL, 0x7eb258665fc25d6aULL }, // 10^152
+    { 0x98bf2f79d5993802ULL, 0xef2f773ffbd97a62ULL }, // 10^153
+    { 0xbeeefb584aff8603ULL, 0xaafb550ffacfd8fbULL }, // 10^154
+    { 0xeeaaba2e5dbf6784ULL, 0x95ba2a53f983cf39ULL }, // 10^155
+    { 0x952ab45cfa97a0b2ULL, 0xdd945a747bf26184ULL }, // 10^156
+    { 0xba756174393d88dfULL, 0x94f971119aeef9e5ULL }, // 10^157
+    { 0xe912b9d1478ceb17ULL, 0x7a37cd5601aab85eULL }, // 10^158
+    { 0x91abb422ccb812eeULL, 0xac62e055c10ab33bULL }, // 10^159
+    { 0xb616a12b7fe617aaULL, 0x577b986b314d600aULL }, // 10^160
+    { 0xe39c49765fdf9d94ULL, 0xed5a7e85fda0b80cULL }, // 10^161
+    { 0x8e41ade9fbebc27dULL, 0x14588f13be847308ULL }, // 10^162
+    { 0xb1d219647ae6b31cULL, 0x596eb2d8ae258fc9ULL }, // 10^163
+    { 0xde469fbd99a05fe3ULL, 0x6fca5f8ed9aef3bcULL }, // 10^164
+    { 0x8aec23d680043beeULL, 0x25de7bb9480d5855ULL }, // 10^165
+    { 0xada72ccc20054ae9ULL, 0xaf561aa79a10ae6bULL }, // 10^166
+    { 0xd910f7ff28069da4ULL, 0x1b2ba1518094da05ULL }, // 10^167
+    { 0x87aa9aff79042286ULL, 0x90fb44d2f05d0843ULL }, // 10^168
+    { 0xa99541bf57452b28ULL, 0x353a1607ac744a54ULL }, // 10^169
+    { 0xd3fa922f2d1675f2ULL, 0x42889b8997915ce9ULL }, // 10^170
+    { 0x847c9b5d7c2e09b7ULL, 0x69956135febada12ULL }, // 10^171
+    { 0xa59bc234db398c25ULL, 0x43fab9837e699096ULL }, // 10^172
+    { 0xcf02b2c21207ef2eULL, 0x94f967e45e03f4bcULL }, // 10^173
+    { 0x8161afb94b44f57dULL, 0x1d1be0eebac278f6ULL }, // 10^174
+    { 0xa1ba1ba79e1632dcULL, 0x6462d92a69731733ULL }, // 10^175
+    { 0xca28a291859bbf93ULL, 0x7d7b8f7503cfdcffULL }, // 10^176
+    { 0xfcb2cb35e702af78ULL, 0x5cda735244c3d43fULL }, // 10^177
+    { 0x9defbf01b061adabULL, 0x3a0888136afa64a8ULL }, // 10^178
+    { 0xc56baec21c7a1916ULL, 0x088aaa1845b8fdd1ULL }, // 10^179
+    { 0xf6c69a72a3989f5bULL, 0x8aad549e57273d46ULL }, // 10^180
+    { 0x9a3c2087a63f6399ULL, 0x36ac54e2f678864cULL }, // 10^181
+    { 0xc0cb28a98fcf3c7fULL, 0x84576a1bb416a7deULL }, // 10^182
+    { 0xf0fdf2d3f3c30b9fULL, 0x656d44a2a11c51d6ULL }, // 10^183
+    { 0x969eb7c47859e743ULL, 0x9f644ae5a4b1b326ULL }, // 10^184
+    { 0xbc4665b596706114ULL, 0x873d5d9f0dde1fefULL }, // 10^185
+    { 0xeb57ff22fc0c7959ULL, 0xa90cb506d155a7ebULL }, // 10^186
+    { 0x9316ff75dd87cbd8ULL, 0x09a7f12442d588f3ULL }, // 10^187
+    { 0xb7dcbf5354e9beceULL, 0x0c11ed6d538aeb30ULL }, // 10^188
+    { 0xe5d3ef282a242e81ULL, 0x8f1668c8a86da5fbULL }, // 10^189
+    { 0x8fa475791a569d10ULL, 0xf96e017d694487bdULL }, // 10^190
+    { 0xb38d92d760ec4455ULL, 0x37c981dcc395a9adULL }, // 10^191
+    { 0xe070f78d3927556aULL, 0x85bbe253f47b1418ULL }, // 10^192
+    { 0x8c469ab843b89562ULL, 0x93956d7478ccec8fULL }, // 10^193
+    { 0xaf58416654a6babbULL, 0x387ac8d1970027b3ULL }, // 10^194
+    { 0xdb2e51bfe9d0696aULL, 0x06997b05fcc0319fULL }, // 10^195
+    { 0x88fcf317f22241e2ULL, 0x441fece3bdf81f04ULL }, // 10^196
+    { 0xab3c2fddeeaad25aULL, 0xd527e81cad7626c4ULL }, // 10^197
+    { 0xd60b3bd56a5586f1ULL, 0x8a71e223d8d3b075ULL }, // 10^198
+    { 0x85c7056562757456ULL, 0xf6872d5667844e4aULL }, // 10^199
+    { 0xa738c6bebb12d16cULL, 0xb428f8ac016561dcULL }, // 10^200
+    { 0xd106f86e69d785c7ULL, 0xe13336d701beba53ULL }, // 10^201
+    { 0x82a45b450226b39cULL, 0xecc0024661173474ULL }, // 10^202
+    { 0xa34d721642b06084ULL, 0x27f002d7f95d0191ULL }, // 10^203
+    { 0xcc20ce9bd35c78a5ULL, 0x31ec038df7b441f5ULL }, // 10^204
+    { 0xff290242c83396ceULL, 0x7e67047175a15272ULL }, // 10^205
+    { 0x9f79a169bd203e41ULL, 0x0f0062c6e984d387ULL }, // 10^206
+    { 0xc75809c42c684dd1ULL, 0x52c07b78a3e60869ULL }, // 10^207
+    { 0xf92e0c3537826145ULL, 0xa7709a56ccdf8a83ULL }, // 10^208
+    { 0x9bbcc7a142b17ccbULL, 0x88a66076400bb692ULL }, // 10^209
+    { 0xc2abf989935ddbfeULL, 0x6acff893d00ea436ULL }, // 10^210
+    { 0xf356f7ebf83552feULL, 0x0583f6b8c4124d44ULL }, // 10^211
+    { 0x98165af37b2153deULL, 0xc3727a337a8b704bULL }, // 10^212
+    { 0xbe1bf1b059e9a8d6ULL, 0x744f18c0592e4c5dULL }, // 10^213
+    { 0xeda2ee1c7064130cULL, 0x1162def06f79df74ULL }, // 10^214
+    { 0x9485d4d1c63e8be7ULL, 0x8addcb5645ac2ba9ULL }, // 10^215
+    { 0xb9a74a0637ce2ee1ULL, 0x6d953e2bd7173693ULL }, // 10^216
+    { 0xe8111c87c5c1ba99ULL, 0xc8fa8db6ccdd0438ULL }, // 10^217
+    { 0x910ab1d4db9914a0ULL, 0x1d9c9892400a22a3ULL }, // 10^218
+    { 0xb54d5e4a127f59c8ULL, 0x2503beb6d00cab4cULL }, // 10^219
+    { 0xe2a0b5dc971f303aULL, 0x2e44ae64840fd61eULL }, // 10^220
+    { 0x8da471a9de737e24ULL, 0x5ceaecfed289e5d3ULL }, // 10^221
+    { 0xb10d8e1456105dadULL, 0x7425a83e872c5f48ULL }, // 10^222
+    { 0xdd50f1996b947518ULL, 0xd12f124e28f7771aULL }, // 10^223
+    { 0x8a5296ffe33cc92fULL, 0x82bd6b70d99aaa70ULL }, // 10^224
+    { 0xace73cbfdc0bfb7bULL, 0x636cc64d1001550cULL }, // 10^225
+    { 0xd8210befd30efa5aULL, 0x3c47f7e05401aa4fULL }, // 10^226
+    { 0x8714a775e3e95c78ULL, 0x65acfaec34810a72ULL }, // 10^227
+    { 0xa8d9d1535ce3b396ULL, 0x7f1839a741a14d0eULL }, // 10^228
+    { 0xd31045a8341ca07cULL, 0x1ede48111209a051ULL }, // 10^229
+    { 0x83ea2b892091e44dULL, 0x934aed0aab460433ULL }, // 10^230
+    { 0xa4e4b66b68b65d60ULL, 0xf81da84d56178540ULL }, // 10^231
+    { 0xce1de40642e3f4b9ULL, 0x36251260ab9d668fULL }, // 10^232
+    { 0x80d2ae83e9ce78f3ULL, 0xc1d72b7c6b42601aULL }, // 10^233
+    { 0xa1075a24e4421730ULL, 0xb24cf65b8612f820ULL }, // 10^234
+    { 0xc94930ae1d529cfcULL, 0xdee033f26797b628ULL }, // 10^235
+    { 0xfb9b7cd9a4a7443cULL, 0x169840ef017da3b2ULL }, // 10^236
+    { 0x9d412e0806e88aa5ULL, 0x8e1f289560ee864fULL }, // 10^237
+    { 0xc491798a08a2ad4eULL, 0xf1a6f2bab92a27e3ULL }, // 10^238
+    { 0xf5b5d7ec8acb58a2ULL, 0xae10af696774b1dcULL }, // 10^239
+    { 0x9991a6f3d6bf1765ULL, 0xacca6da1e0a8ef2aULL }, // 10^240
+    { 0xbff610b0cc6edd3fULL, 0x17fd090a58d32af4ULL }, // 10^241
+    { 0xeff394dcff8a948eULL, 0xddfc4b4cef07f5b1ULL }, // 10^242
+    { 0x95f83d0a1fb69cd9ULL, 0x4abdaf101564f98fULL }, // 10^243
+    { 0xbb764c4ca7a4440fULL, 0x9d6d1ad41abe37f2ULL }, // 10^244
+    { 0xea53df5fd18d5513ULL, 0x84c86189216dc5eeULL }, // 10^245
+    { 0x92746b9be2f8552cULL, 0x32fd3cf5b4e49bb5ULL }, // 10^246
+    { 0xb7118682dbb66a77ULL, 0x3fbc8c33221dc2a2ULL }, // 10^247
+    { 0xe4d5e82392a40515ULL, 0x0fabaf3feaa5334bULL }, // 10^248
+    { 0x8f05b1163ba6832dULL, 0x29cb4d87f2a7400fULL }, // 10^249
+    { 0xb2c71d5bca9023f8ULL, 0x743e20e9ef511013ULL }, // 10^250
+    { 0xdf78e4b2bd342cf6ULL, 0x914da9246b255417ULL }, // 10^251
+    { 0x8bab8eefb6409c1aULL, 0x1ad089b6c2f7548fULL }, // 10^252
+    { 0xae9672aba3d0c320ULL, 0xa184ac2473b529b2ULL }, // 10^253
+    { 0xda3c0f568cc4f3e8ULL, 0xc9e5d72d90a2741fULL }, // 10^254
+    { 0x8865899617fb1871ULL, 0x7e2fa67c7a658893ULL }, // 10^255
+    { 0xaa7eebfb9df9de8dULL, 0xddbb901b98feeab8ULL }, // 10^256
+    { 0xd51ea6fa85785631ULL, 0x552a74227f3ea566ULL }, // 10^257
+    { 0x8533285c936b35deULL, 0xd53a88958f872760ULL }, // 10^258
+    { 0xa67ff273b8460356ULL, 0x8a892abaf368f138ULL }, // 10^259
+    { 0xd01fef10a657842cULL, 0x2d2b7569b0432d86ULL }, // 10^260
+    { 0x8213f56a67f6b29bULL, 0x9c3b29620e29fc74ULL }, // 10^261
+    { 0xa298f2c501f45f42ULL, 0x8349f3ba91b47b90ULL }, // 10^262
+    { 0xcb3f2f7642717713ULL, 0x241c70a936219a74ULL }, // 10^263
+    { 0xfe0efb53d30dd4d7ULL, 0xed238cd383aa0111ULL }, // 10^264
+    { 0x9ec95d1463e8a506ULL, 0xf4363804324a40abULL }, // 10^265
+    { 0xc67bb4597ce2ce48ULL, 0xb143c6053edcd0d6ULL }, // 10^266
+    { 0xf81aa16fdc1b81daULL, 0xdd94b7868e94050bULL }, // 10^267
+    { 0x9b10a4e5e9913128ULL, 0xca7cf2b4191c8327ULL }, // 10^268
+    { 0xc1d4ce1f63f57d72ULL, 0xfd1c2f611f63a3f1ULL }, // 10^269
+    { 0xf24a01a73cf2dccfULL, 0xbc633b39673c8cedULL }, // 10^270
+    { 0x976e41088617ca01ULL, 0xd5be0503e085d814ULL }, // 10^271
+    { 0xbd49d14aa79dbc82ULL, 0x4b2d8644d8a74e19ULL }, // 10^272
+    { 0xec9c459d51852ba2ULL, 0xddf8e7d60ed1219fULL }, // 10^273
+    { 0x93e1ab8252f33b45ULL, 0xcabb90e5c942b504ULL }, // 10^274
+    { 0xb8da1662e7b00a17ULL, 0x3d6a751f3b936244ULL }, // 10^275
+    { 0xe7109bfba19c0c9dULL, 0x0cc512670a783ad5ULL }, // 10^276
+    { 0x906a617d450187e2ULL, 0x27fb2b80668b24c6ULL }, // 10^277
+    { 0xb484f9dc9641e9daULL, 0xb1f9f660802dedf7ULL }, // 10^278
+    { 0xe1a63853bbd26451ULL, 0x5e7873f8a0396974ULL }, // 10^279
+    { 0x8d07e33455637eb2ULL, 0xdb0b487b6423e1e9ULL }, // 10^280
+    { 0xb049dc016abc5e5fULL, 0x91ce1a9a3d2cda63ULL }, // 10^281
+    { 0xdc5c5301c56b75f7ULL, 0x7641a140cc7810fcULL }, // 10^282
+    { 0x89b9b3e11b6329baULL, 0xa9e904c87fcb0a9eULL }, // 10^283
+    { 0xac2820d9623bf429ULL, 0x546345fa9fbdcd45ULL }, // 10^284
+    { 0xd732290fbacaf133ULL, 0xa97c177947ad4096ULL }, // 10^285
+    { 0x867f59a9d4bed6c0ULL, 0x49ed8eabcccc485eULL }, // 10^286
+    { 0xa81f301449ee8c70ULL, 0x5c68f256bfff5a75ULL }, // 10^287
+    { 0xd226fc195c6a2f8cULL, 0x73832eec6fff3112ULL }, // 10^288
+    { 0x83585d8fd9c25db7ULL, 0xc831fd53c5ff7eacULL }, // 10^289
+    { 0xa42e74f3d032f525ULL, 0xba3e7ca8b77f5e56ULL }, // 10^290
+    { 0xcd3a1230c43fb26fULL, 0x28ce1bd2e55f35ecULL }, // 10^291
+    { 0x80444b5e7aa7cf85ULL, 0x7980d163cf5b81b4ULL }, // 10^292
+    { 0xa0555e361951c366ULL, 0xd7e105bcc3326220ULL }, // 10^293
+    { 0xc86ab5c39fa63440ULL, 0x8dd9472bf3fefaa8ULL }, // 10^294
+    { 0xfa856334878fc150ULL, 0xb14f98f6f0feb952ULL }, // 10^295
+    { 0x9c935e00d4b9d8d2ULL, 0x6ed1bf9a569f33d4ULL }, // 10^296
+    { 0xc3b8358109e84f07ULL, 0x0a862f80ec4700c9ULL }, // 10^297
+    { 0xf4a642e14c6262c8ULL, 0xcd27bb612758c0fbULL }, // 10^298
+    { 0x98e7e9cccfbd7dbdULL, 0x8038d51cb897789dULL }, // 10^299
+    { 0xbf21e44003acdd2cULL, 0xe0470a63e6bd56c4ULL }, // 10^300
+    { 0xeeea5d5004981478ULL, 0x1858ccfce06cac75ULL }, // 10^301
+    { 0x95527a5202df0ccbULL, 0x0f37801e0c43ebc9ULL }, // 10^302
+    { 0xbaa718e68396cffdULL, 0xd30560258f54e6bbULL }, // 10^303
+    { 0xe950df20247c83fdULL, 0x47c6b82ef32a206aULL }, // 10^304
+    { 0x91d28b7416cdd27eULL, 0x4cdc331d57fa5442ULL }, // 10^305
+    { 0xb6472e511c81471dULL, 0xe0133fe4adf8e953ULL }, // 10^306
+    { 0xe3d8f9e563a198e5ULL, 0x58180fddd97723a7ULL }, // 10^307
+    { 0x8e679c2f5e44ff8fULL, 0x570f09eaa7ea7649ULL }, // 10^308
+    { 0xb201833b35d63f73ULL, 0x2cd2cc6551e513dbULL }, // 10^309
+    { 0xde81e40a034bcf4fULL, 0xf8077f7ea65e58d2ULL }, // 10^310
+    { 0x8b112e86420f6191ULL, 0xfb04afaf27faf783ULL }, // 10^311
+    { 0xadd57a27d29339f6ULL, 0x79c5db9af1f9b564ULL }, // 10^312
+    { 0xd94ad8b1c7380874ULL, 0x18375281ae7822bdULL }, // 10^313
+    { 0x87cec76f1c830548ULL, 0x8f2293910d0b15b6ULL }, // 10^314
+    { 0xa9c2794ae3a3c69aULL, 0xb2eb3875504ddb23ULL }, // 10^315
+    { 0xd433179d9c8cb841ULL, 0x5fa60692a46151ecULL }, // 10^316
+    { 0x849feec281d7f328ULL, 0xdbc7c41ba6bcd334ULL }, // 10^317
+    { 0xa5c7ea73224deff3ULL, 0x12b9b522906c0801ULL }, // 10^318
+    { 0xcf39e50feae16befULL, 0xd768226b34870a01ULL }, // 10^319
+    { 0x81842f29f2cce375ULL, 0xe6a1158300d46641ULL }, // 10^320
+    { 0xa1e53af46f801c53ULL, 0x60495ae3c1097fd1ULL }, // 10^321
+    { 0xca5e89b18b602368ULL, 0x385bb19cb14bdfc5ULL }, // 10^322
+    { 0xfcf62c1dee382c42ULL, 0x46729e03dd9ed7b6ULL }, // 10^323
+    { 0x9e19db92b4e31ba9ULL, 0x6c07a2c26a8346d2ULL }, // 10^324
+    { 0xc5a05277621be293ULL, 0xc7098b7305241886ULL }, // 10^325
+    { 0xf70867153aa2db38ULL, 0xb8cbee4fc66d1ea8ULL }, // 10^326
+    { 0x9a65406d44a5c903ULL, 0x737f74f1dc043329ULL }, // 10^327
+    { 0xc0fe908895cf3b44ULL, 0x505f522e53053ff3ULL }, // 10^328
+    { 0xf13e34aabb430a15ULL, 0x647726b9e7c68ff0ULL }, // 10^329
+    { 0x96c6e0eab509e64dULL, 0x5eca783430dc19f6ULL }, // 10^330
+    { 0xbc789925624c5fe0ULL, 0xb67d16413d132073ULL }, // 10^331
+    { 0xeb96bf6ebadf77d8ULL, 0xe41c5bd18c57e890ULL }, // 10^332
+    { 0x933e37a534cbaae7ULL, 0x8e91b962f7b6f15aULL }, // 10^333
+    { 0xb80dc58e81fe95a1ULL, 0x723627bbb5a4adb1ULL }, // 10^334
+    { 0xe61136f2227e3b09ULL, 0xcec3b1aaa30dd91dULL }, // 10^335
+    { 0x8fcac257558ee4e6ULL, 0x213a4f0aa5e8a7b2ULL }, // 10^336
+    { 0xb3bd72ed2af29e1fULL, 0xa988e2cd4f62d19eULL }, // 10^337
+    { 0xe0accfa875af45a7ULL, 0x93eb1b80a33b8606ULL }, // 10^338
+    { 0x8c6c01c9498d8b88ULL, 0xbc72f130660533c4ULL }, // 10^339
+};
+
+static const char16 kTwoDigits[200] =
+{
+    '0','0','0','1','0','2','0','3','0','4','0','5','0','6','0','7','0','8','0','9',
+    '1','0','1','1','1','2','1','3','1','4','1','5','1','6','1','7','1','8','1','9',
+    '2','0','2','1','2','2','2','3','2','4','2','5','2','6','2','7','2','8','2','9',
+    '3','0','3','1','3','2','3','3','3','4','3','5','3','6','3','7','3','8','3','9',
+    '4','0','4','1','4','2','4','3','4','4','4','5','4','6','4','7','4','8','4','9',
+    '5','0','5','1','5','2','5','3','5','4','5','5','5','6','5','7','5','8','5','9',
+    '6','0','6','1','6','2','6','3','6','4','6','5','6','6','6','7','6','8','6','9',
+    '7','0','7','1','7','2','7','3','7','4','7','5','7','6','7','7','7','8','7','9',
+    '8','0','8','1','8','2','8','3','8','4','8','5','8','6','8','7','8','8','8','9',
+    '9','0','9','1','9','2','9','3','9','4','9','5','9','6','9','7','9','8','9','9'
+};
+
+static const uint64_t kPow10U64[20] =
+{
+    1ULL,
+    10ULL,
+    100ULL,
+    1000ULL,
+    10000ULL,
+    100000ULL,
+    1000000ULL,
+    10000000ULL,
+    100000000ULL,
+    1000000000ULL,
+    10000000000ULL,
+    100000000000ULL,
+    1000000000000ULL,
+    10000000000000ULL,
+    100000000000000ULL,
+    1000000000000000ULL,
+    10000000000000000ULL,
+    100000000000000000ULL,
+    1000000000000000000ULL,
+    10000000000000000000ULL
+};
+
+inline void WriteTwoDigits(char16* dst, uint32_t v)
+{
+    const char16* src = &kTwoDigits[v * 2];
+    dst[0] = src[0];
+    dst[1] = src[1];
+}
+
+inline int BitWidth64(uint64_t v)
+{
+#if defined(__GNUC__) || defined(__clang__)
+    return v ? (64 - __builtin_clzll(v)) : 0;
+#else
+    int n = 0;
+    if (v >> 32) { v >>= 32; n += 32; }
+    if (v >> 16) { v >>= 16; n += 16; }
+    if (v >> 8)  { v >>= 8;  n += 8;  }
+    if (v >> 4)  { v >>= 4;  n += 4;  }
+    if (v >> 2)  { v >>= 2;  n += 2;  }
+    if (v >> 1)  { n += 1; }
+    return n + (v != 0);
+#endif
+}
+
+inline int32_t ArithShiftRight(int32_t x, int shift)
+{
+    return (x < 0) ? ~((~x) >> shift) : (x >> shift);
+}
+
+inline int32_t FloorLog10Pow2(int32_t e)
+{
+    return ArithShiftRight(e * 315653, 20);
+}
+
+inline int32_t FloorLog10Pow2MinusLog10_4Over3(int32_t e)
+{
+    return ArithShiftRight(e * 315653 - 131008, 20);
+}
+
+inline int32_t FloorLog2Pow10(int32_t k)
+{
+    return ArithShiftRight(k * 1741647, 19);
+}
+
+inline int CountDecimalDigits(uint64_t v)
+{
+    // Exact for 1 <= v < 10^19
+    const int bw = BitWidth64(v);
+    const int t = ((bw - 1) * 1233) >> 12;
+    return t + 1 + (v >= kPow10U64[t + 1] ? 1 : 0);
+}
+
+inline Uint128 UMul128(uint64_t a, uint64_t b)
+{
+#if defined(__SIZEOF_INT128__)
+    const __uint128_t p = static_cast<__uint128_t>(a) * static_cast<__uint128_t>(b);
+    return { static_cast<uint64_t>(p >> 64), static_cast<uint64_t>(p) };
+#else
+    const uint64_t a_lo = static_cast<uint32_t>(a);
+    const uint64_t a_hi = a >> 32;
+    const uint64_t b_lo = static_cast<uint32_t>(b);
+    const uint64_t b_hi = b >> 32;
+
+    const uint64_t p00 = a_lo * b_lo;
+    const uint64_t p01 = a_lo * b_hi;
+    const uint64_t p10 = a_hi * b_lo;
+    const uint64_t p11 = a_hi * b_hi;
+
+    const uint64_t mid = (p00 >> 32) + static_cast<uint32_t>(p01) + static_cast<uint32_t>(p10);
+    const uint64_t low = (p00 & 0xFFFFFFFFULL) | (mid << 32);
+    const uint64_t high = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+    return { high, low };
+#endif
+}
+
+inline Uint128 UMul192Upper128(uint64_t x, Uint128 y)
+{
+#if defined(__SIZEOF_INT128__)
+    const __uint128_t p_lo = static_cast<__uint128_t>(x) * y.low;
+    const __uint128_t p_hi = static_cast<__uint128_t>(x) * y.high + (p_lo >> 64);
+    return { static_cast<uint64_t>(p_hi >> 64), static_cast<uint64_t>(p_hi) };
+#else
+    const Uint128 a = UMul128(x, y.low);
+    const Uint128 b = UMul128(x, y.high);
+    const uint64_t lo = b.low + a.high;
+    const uint64_t hi = b.high + (lo < b.low ? 1ULL : 0ULL);
+    return { hi, lo };
+#endif
+}
+
+inline uint64_t MulShiftHalfUp(uint64_t fc, Uint128 phi, int S)
+{
+    if (S >= 192)
+    {
+        return 0;
+    }
+    const Uint128 upper = UMul192Upper128(fc, phi);
+    const uint64_t hi = upper.high;
+    const uint64_t mid = upper.low;
+    if (S == 128)
+    {
+        return hi + (mid >> 63);
+    }
+    if (S > 128)
+    {
+        const int shift = S - 128;
+        return (hi >> shift) + ((hi >> (shift - 1)) & 1ULL);
+    }
+    const int rshift = S - 64;
+    const int lshift = 128 - S;
+    return ((hi << lshift) | (mid >> rshift)) + ((mid >> (rshift - 1)) & 1ULL);
+}
+
+inline uint64_t MulShiftFloor(uint64_t fc, Uint128 phi, int S)
+{
+    if (S >= 192)
+    {
+        return 0;
+    }
+    const Uint128 upper = UMul192Upper128(fc, phi);
+    if (S == 128)
+    {
+        return upper.high;
+    }
+    if (S > 128)
+    {
+        return upper.high >> (S - 128);
+    }
+    return (upper.high << (128 - S)) | (upper.low >> (S - 64));
+}
+
+// Computes shortest decimal representation (significand, exponent10) with
+// trailing zeros stripped, for a positive finite non-zero binary64 bit pattern.
+inline Decimal ToDecimal(uint64_t absBits)
+{
+    const int32_t ieeeExp = static_cast<int32_t>((absBits >> 52) & 0x7FFULL);
+    const uint64_t ieeeMant = absBits & 0x000FFFFFFFFFFFFFULL;
+
+    uint64_t fc;
+    int32_t e2;
+    bool asym = false;
+    if (ieeeExp != 0)
+    {
+        fc = (1ULL << 52) | ieeeMant;
+        e2 = ieeeExp - 1075;
+        asym = (ieeeMant == 0 && ieeeExp > 1);
+    }
+    else
+    {
+        fc = ieeeMant;
+        e2 = -1074;
+    }
+
+    const bool isEven = (fc & 1ULL) == 0;
+
+    int32_t k;
+    uint64_t ux, uy, uz;
+    if (asym)
+    {
+        k = 2 - FloorLog10Pow2MinusLog10_4Over3(e2);
+        const int32_t e10 = FloorLog2Pow10(k);
+        const int32_t betaEff = e2 + e10 - 1;
+        ux = (4ULL * fc - 1ULL) << betaEff;
+        uy = (4ULL * fc) << betaEff;
+        uz = (4ULL * fc + 2ULL) << betaEff;
+    }
+    else
+    {
+        k = 2 - FloorLog10Pow2(e2);
+        const int32_t e10 = FloorLog2Pow10(k);
+        const int32_t betaEff = e2 + e10;
+        ux = (2ULL * fc - 1ULL) << betaEff;
+        uy = (2ULL * fc) << betaEff;
+        uz = (2ULL * fc + 1ULL) << betaEff;
+    }
+
+    const Uint128 phi = kPow10Cache[k - kCacheMinK];
+    const Uint128 xRes = UMul192Upper128(ux, phi);
+    const Uint128 zRes = UMul192Upper128(uz, phi);
+
+    const bool intWindow = (k >= -23 && k <= 27);
+    const bool isXInt = (xRes.low == 0) && intWindow;
+    const bool isZInt = (zRes.low == 0) && intWindow;
+
+    const uint64_t xCeil = (isEven && isXInt) ? xRes.high : (xRes.high + 1ULL);
+    const uint64_t zFloor = (!isEven && isZInt) ? (zRes.high - 1ULL) : zRes.high;
+
+    const uint64_t a100 = (xCeil + 99ULL) / 100ULL;
+    const uint64_t b100 = zFloor / 100ULL;
+
+    uint64_t sig;
+    int32_t exp10;
+
+    if (a100 <= b100)
+    {
+        const uint64_t t = (b100 / 10ULL) * 10ULL;
+        if (t >= a100)
+        {
+            sig = t;
+            exp10 = -k + 2;
+        }
+        else
+        {
+            const Uint128 yRes = UMul192Upper128(uy, phi);
+            const uint64_t qLo = yRes.high / 100ULL;
+            const uint64_t rLo = yRes.high % 100ULL;
+            if (qLo < a100)
+            {
+                sig = a100;
+            }
+            else if (qLo >= b100)
+            {
+                sig = b100;
+            }
+            else if (rLo < 50ULL)
+            {
+                sig = qLo;
+            }
+            else if (rLo > 50ULL)
+            {
+                sig = qLo + 1ULL;
+            }
+            else
+            {
+                const bool isYInt = (yRes.low == 0) && intWindow;
+                sig = (isYInt && (qLo & 1ULL) == 0) ? qLo : (qLo + 1ULL);
+            }
+            exp10 = -k + 2;
+        }
+    }
+    else
+    {
+        const uint64_t a10 = (xCeil + 9ULL) / 10ULL;
+        const uint64_t b10 = zFloor / 10ULL;
+        const Uint128 yRes = UMul192Upper128(uy, phi);
+        const uint64_t qLo = yRes.high / 10ULL;
+        const uint64_t rLo = yRes.high % 10ULL;
+        if (qLo < a10)
+        {
+            sig = a10;
+        }
+        else if (qLo >= b10)
+        {
+            sig = b10;
+        }
+        else if (rLo < 5ULL)
+        {
+            sig = qLo;
+        }
+        else if (rLo > 5ULL)
+        {
+            sig = qLo + 1ULL;
+        }
+        else
+        {
+            const bool isYInt = (yRes.low == 0) && intWindow;
+            sig = (isYInt && (qLo & 1ULL) == 0) ? qLo : (qLo + 1ULL);
+        }
+        exp10 = -k + 1;
+    }
+
+    if ((sig & 1ULL) == 0)
+    {
+        while ((sig % 100ULL) == 0)
+        {
+            sig /= 100ULL;
+            exp10 += 2;
+        }
+        if ((sig % 10ULL) == 0)
+        {
+            sig /= 10ULL;
+            exp10 += 1;
+        }
+    }
+
+    return { sig, exp10 };
+}
+
+// Write the exact decimal digits of v (>= 1) backwards ending at `end` (which
+// is caller-guaranteed to be at `start + CountDecimalDigits(v)`).
+inline void WriteUInt64DigitsBackwards(uint64_t v, char16* end)
+{
+    char16* p = end;
+    while (v >= 100ULL)
+    {
+        const uint32_t r = static_cast<uint32_t>(v % 100ULL);
+        v /= 100ULL;
+        p -= 2;
+        WriteTwoDigits(p, r);
+    }
+    if (v >= 10ULL)
+    {
+        p -= 2;
+        WriteTwoDigits(p, static_cast<uint32_t>(v));
+    }
+    else
+    {
+        *--p = static_cast<char16>('0' + static_cast<uint32_t>(v));
+    }
+}
+
+// Write `count` digits of `v` zero-padded on the left, ending at `end`.
+inline void WriteZeroPaddedDigitsBackwards(uint64_t v, int count, char16* end)
+{
+    char16* p = end;
+    while (count >= 2)
+    {
+        const uint32_t r = static_cast<uint32_t>(v % 100ULL);
+        v /= 100ULL;
+        p -= 2;
+        WriteTwoDigits(p, r);
+        count -= 2;
+    }
+    if (count == 1)
+    {
+        *--p = static_cast<char16>('0' + static_cast<uint32_t>(v % 10ULL));
+    }
+}
+
+// Write exponential suffix "e+X" / "e-XXX" and terminating NUL, returning pointer to NUL.
+inline char16* WriteExponent(char16* ep, int32_t exp)
+{
+    const bool expNeg = (exp < 0);
+    const uint32_t absExp = static_cast<uint32_t>(expNeg ? -exp : exp);
+    *ep++ = static_cast<char16>('e');
+    *ep++ = static_cast<char16>(expNeg ? '-' : '+');
+    if (absExp >= 100U)
+    {
+        const uint32_t d2 = absExp / 100U;
+        const uint32_t r2 = absExp % 100U;
+        *ep++ = static_cast<char16>('0' + d2);
+        WriteTwoDigits(ep, r2);
+        ep += 2;
+    }
+    else if (absExp >= 10U)
+    {
+        WriteTwoDigits(ep, absExp);
+        ep += 2;
+    }
+    else
+    {
+        *ep++ = static_cast<char16>('0' + absExp);
+    }
+    *ep = 0;
+    return ep;
+}
+
+// Populates byte digits [prgb, *ppbLim) and *pwExp10 such that
+// abs(dbl) == 0.d1d2...dk * 10^(*pwExp10).
+inline void DecimalToDigits(uint64_t absBits, uint8_t* prgb, int* pwExp10, uint8_t** ppbLim)
+{
+    const Decimal dec = ToDecimal(absBits);
+    uint64_t sig = dec.significand;
+    const int k = CountDecimalDigits(sig);
+    *pwExp10 = dec.exponent10 + k;
+    for (int i = k - 1; i >= 0; --i)
+    {
+        prgb[i] = static_cast<uint8_t>(sig % 10ULL);
+        sig /= 10ULL;
+    }
+    *ppbLim = prgb + k;
+}
+
+// Formats a non-zero finite double per ES2025 Number::toString(x, 10) directly
+// into `pchDst` (NUL-terminated). Returns character count excluding NUL, or 0
+// if `cchDst` is insufficient.
+inline int FormatToChar16(double dbl, char16* pchDst, int cchDst)
+{
+    uint64_t bits;
+    memcpy(&bits, &dbl, sizeof(bits));
+
+    int prefixLen = 0;
+    if (bits >> 63)
+    {
+        if (cchDst < 2)
+        {
+            return 0;
+        }
+        *pchDst++ = static_cast<char16>('-');
+        cchDst--;
+        prefixLen = 1;
+        bits &= 0x7FFFFFFFFFFFFFFFULL;
+    }
+
+    const Decimal dec = ToDecimal(bits);
+    uint64_t sig = dec.significand;
+    const int k = CountDecimalDigits(sig);
+    const int n = dec.exponent10 + k;
+
+    if (k <= n && n <= 21)
+    {
+        if (cchDst < n + 1)
+        {
+            return 0;
+        }
+        WriteUInt64DigitsBackwards(sig, pchDst + k);
+        for (int i = k; i < n; ++i)
+        {
+            pchDst[i] = static_cast<char16>('0');
+        }
+        pchDst[n] = 0;
+        return prefixLen + n;
+    }
+    if (0 < n && n < k)
+    {
+        if (cchDst < k + 2)
+        {
+            return 0;
+        }
+        char16* p = pchDst + k + 1;
+        int fracRemain = k - n;
+        while (fracRemain >= 2)
+        {
+            const uint32_t r = static_cast<uint32_t>(sig % 100ULL);
+            sig /= 100ULL;
+            p -= 2;
+            WriteTwoDigits(p, r);
+            fracRemain -= 2;
+        }
+        if (fracRemain == 1)
+        {
+            *--p = static_cast<char16>('0' + static_cast<uint32_t>(sig % 10ULL));
+            sig /= 10ULL;
+        }
+        *--p = static_cast<char16>('.');
+        WriteUInt64DigitsBackwards(sig, p);
+        pchDst[k + 1] = 0;
+        return prefixLen + k + 1;
+    }
+    if (-6 < n && n <= 0)
+    {
+        const int zeros = -n;
+        const int total = 2 + zeros + k;
+        if (cchDst < total + 1)
+        {
+            return 0;
+        }
+        pchDst[0] = static_cast<char16>('0');
+        pchDst[1] = static_cast<char16>('.');
+        for (int i = 0; i < zeros; ++i)
+        {
+            pchDst[2 + i] = static_cast<char16>('0');
+        }
+        WriteUInt64DigitsBackwards(sig, pchDst + total);
+        pchDst[total] = 0;
+        return prefixLen + total;
+    }
+
+    // Exponential notation (n <= -6 || n > 21)
+    const int32_t exp = n - 1;
+    const uint32_t absExp = static_cast<uint32_t>(exp < 0 ? -exp : exp);
+    const int expLen = (absExp >= 100U) ? 3 : (absExp >= 10U ? 2 : 1);
+    const int mantLen = (k == 1) ? 1 : (k + 1);
+    const int total = mantLen + 2 + expLen;
+    if (cchDst < total + 1)
+    {
+        return 0;
+    }
+    if (k == 1)
+    {
+        pchDst[0] = static_cast<char16>('0' + static_cast<uint32_t>(sig));
+    }
+    else
+    {
+        char16* p = pchDst + k + 1;
+        int fracRemain = k - 1;
+        while (fracRemain >= 2)
+        {
+            const uint32_t r = static_cast<uint32_t>(sig % 100ULL);
+            sig /= 100ULL;
+            p -= 2;
+            WriteTwoDigits(p, r);
+            fracRemain -= 2;
+        }
+        if (fracRemain == 1)
+        {
+            *--p = static_cast<char16>('0' + static_cast<uint32_t>(sig % 10ULL));
+            sig /= 10ULL;
+        }
+        *--p = static_cast<char16>('.');
+        pchDst[0] = static_cast<char16>('0' + static_cast<uint32_t>(sig));
+    }
+    WriteExponent(pchDst + mantLen, exp);
+    return prefixLen + total;
+}
+
+// Formats exact uint64 integer fixed-point (toFixed) or falls back to 128-bit
+// half-up rounding when |dbl| * 10^nDigits < 2^57.
+// Returns total length INCLUDING NUL (matching FDblToStr convention), or 0 to
+// let caller fall back to general path.
+inline int FormatFixedFast(double dbl, int nDigits, char16* pchDst, int cchDst)
+{
+    if (nDigits < 0 || nDigits > 16)
+    {
+        return 0;
+    }
+
+    if (dbl == 0.0)
+    {
+        const int len = (nDigits == 0) ? 1 : (2 + nDigits);
+        if (cchDst >= len + 1)
+        {
+            pchDst[0] = static_cast<char16>('0');
+            if (nDigits > 0)
+            {
+                pchDst[1] = static_cast<char16>('.');
+                for (int i = 0; i < nDigits; ++i)
+                {
+                    pchDst[2 + i] = static_cast<char16>('0');
+                }
+            }
+            pchDst[len] = 0;
+        }
+        return len + 1;
+    }
+
+    uint64_t bits;
+    memcpy(&bits, &dbl, sizeof(bits));
+    const bool neg = (bits >> 63) != 0;
+    const uint64_t absBits = bits & 0x7FFFFFFFFFFFFFFFULL;
+    const int32_t ieeeExp = static_cast<int32_t>((absBits >> 52) & 0x7FFULL);
+    const uint64_t ieeeMant = absBits & 0x000FFFFFFFFFFFFFULL;
+
+    uint64_t fc;
+    int32_t e2;
+    if (ieeeExp != 0)
+    {
+        fc = (1ULL << 52) | ieeeMant;
+        e2 = ieeeExp - 1075;
+    }
+    else
+    {
+        fc = ieeeMant;
+        e2 = -1074;
+    }
+
+    const int32_t e10 = FloorLog2Pow10(nDigits);
+    const int32_t S = 127 - e2 - e10;
+    if (S < 123)
+    {
+        return 0;
+    }
+
+    const uint64_t q = MulShiftHalfUp(fc, kPow10Cache[nDigits - kCacheMinK], S);
+    const int prefix = neg ? 1 : 0;
+
+    if (nDigits == 0)
+    {
+        const int digits = (q == 0) ? 1 : CountDecimalDigits(q);
+        const int len = prefix + digits;
+        if (cchDst >= len + 1)
+        {
+            if (neg)
+            {
+                pchDst[0] = static_cast<char16>('-');
+            }
+            if (q == 0)
+            {
+                pchDst[prefix] = static_cast<char16>('0');
+            }
+            else
+            {
+                WriteUInt64DigitsBackwards(q, pchDst + len);
+            }
+            pchDst[len] = 0;
+        }
+        return len + 1;
+    }
+
+    if (q < kPow10U64[nDigits])
+    {
+        const int len = prefix + 2 + nDigits;
+        if (cchDst >= len + 1)
+        {
+            if (neg)
+            {
+                pchDst[0] = static_cast<char16>('-');
+            }
+            pchDst[prefix] = static_cast<char16>('0');
+            pchDst[prefix + 1] = static_cast<char16>('.');
+            WriteZeroPaddedDigitsBackwards(q, nDigits, pchDst + len);
+            pchDst[len] = 0;
+        }
+        return len + 1;
+    }
+
+    const uint64_t scale = kPow10U64[nDigits];
+    const uint64_t qInt = q / scale;
+    const uint64_t qFrac = q % scale;
+    const int intDigits = CountDecimalDigits(qInt);
+    const int len = prefix + intDigits + 1 + nDigits;
+    if (cchDst >= len + 1)
+    {
+        if (neg)
+        {
+            pchDst[0] = static_cast<char16>('-');
+        }
+        WriteUInt64DigitsBackwards(qInt, pchDst + prefix + intDigits);
+        pchDst[prefix + intDigits] = static_cast<char16>('.');
+        WriteZeroPaddedDigitsBackwards(qFrac, nDigits, pchDst + len);
+        pchDst[len] = 0;
+    }
+    return len + 1;
+}
+
+// Formats exact 128-bit half-up rounded exponential/precision for keep in [1..16].
+// formatType: 1 = FormatExponential (nDigits = fractionDigits in 0..15),
+//             2 = FormatPrecision   (nDigits = precision in 1..16).
+// Returns total length INCLUDING NUL, or 0 to fall back.
+inline int FormatExpOrPrecFast(double dbl, int formatType, int nDigits, char16* pchDst, int cchDst)
+{
+    const int keep = (formatType == 1) ? (nDigits + 1) : nDigits;
+    if (keep < 1 || keep > 16)
+    {
+        return 0;
+    }
+
+    if (dbl == 0.0)
+    {
+        if (formatType == 1)
+        {
+            const int frac = nDigits;
+            const int len = (frac == 0) ? 4 : (5 + frac);
+            if (cchDst >= len + 1)
+            {
+                char16* p = pchDst;
+                *p++ = static_cast<char16>('0');
+                if (frac > 0)
+                {
+                    *p++ = static_cast<char16>('.');
+                    for (int i = 0; i < frac; ++i)
+                    {
+                        *p++ = static_cast<char16>('0');
+                    }
+                }
+                *p++ = static_cast<char16>('e');
+                *p++ = static_cast<char16>('+');
+                *p++ = static_cast<char16>('0');
+                *p = 0;
+            }
+            return len + 1;
+        }
+        else
+        {
+            const int frac = nDigits - 1;
+            const int len = (frac == 0) ? 1 : (2 + frac);
+            if (cchDst >= len + 1)
+            {
+                pchDst[0] = static_cast<char16>('0');
+                if (frac > 0)
+                {
+                    pchDst[1] = static_cast<char16>('.');
+                    for (int i = 0; i < frac; ++i)
+                    {
+                        pchDst[2 + i] = static_cast<char16>('0');
+                    }
+                }
+                pchDst[len] = 0;
+            }
+            return len + 1;
+        }
+    }
+
+    uint64_t bits;
+    memcpy(&bits, &dbl, sizeof(bits));
+    const bool neg = (bits >> 63) != 0;
+    const uint64_t absBits = bits & 0x7FFFFFFFFFFFFFFFULL;
+    const int32_t ieeeExp = static_cast<int32_t>((absBits >> 52) & 0x7FFULL);
+    const uint64_t ieeeMant = absBits & 0x000FFFFFFFFFFFFFULL;
+
+    uint64_t fc;
+    int32_t e2;
+    int32_t msbPos;
+    if (ieeeExp != 0)
+    {
+        fc = (1ULL << 52) | ieeeMant;
+        e2 = ieeeExp - 1075;
+        msbPos = ieeeExp - 1023;
+    }
+    else
+    {
+        fc = ieeeMant;
+        e2 = -1074;
+        msbPos = e2 + BitWidth64(fc) - 1;
+    }
+
+    int32_t exp10Est = FloorLog10Pow2(msbPos);
+    int32_t k = (keep - 1) - exp10Est;
+    if (k < kCacheMinK || k > kCacheMaxK)
+    {
+        return 0;
+    }
+
+    int32_t e10 = FloorLog2Pow10(k);
+    int32_t S = 127 - e2 - e10;
+    if (S < 65)
+    {
+        return 0;
+    }
+
+    Uint128 phi = kPow10Cache[k - kCacheMinK];
+    const uint64_t qFloor = MulShiftFloor(fc, phi, S);
+    if (qFloor >= kPow10U64[keep])
+    {
+        exp10Est += 1;
+        k -= 1;
+        if (k < kCacheMinK)
+        {
+            return 0;
+        }
+        e10 = FloorLog2Pow10(k);
+        S = 127 - e2 - e10;
+        if (S < 65)
+        {
+            return 0;
+        }
+        phi = kPow10Cache[k - kCacheMinK];
+    }
+
+    uint64_t q = MulShiftHalfUp(fc, phi, S);
+    int32_t exp10 = exp10Est;
+    if (q >= kPow10U64[keep])
+    {
+        q /= 10ULL;
+        exp10 += 1;
+    }
+
+    const int prefix = neg ? 1 : 0;
+
+    if (formatType == 2 && exp10 >= -6 && exp10 < keep)
+    {
+        // FormatPrecision fixed branch
+        if (exp10 < 0)
+        {
+            const int zeros = -exp10 - 1;
+            const int len = prefix + 2 + zeros + keep;
+            if (cchDst >= len + 1)
+            {
+                if (neg)
+                {
+                    pchDst[0] = static_cast<char16>('-');
+                }
+                pchDst[prefix] = static_cast<char16>('0');
+                pchDst[prefix + 1] = static_cast<char16>('.');
+                for (int i = 0; i < zeros; ++i)
+                {
+                    pchDst[prefix + 2 + i] = static_cast<char16>('0');
+                }
+                WriteUInt64DigitsBackwards(q, pchDst + len);
+                pchDst[len] = 0;
+            }
+            return len + 1;
+        }
+        const int intDigits = exp10 + 1;
+        const int fracDigits = keep - intDigits;
+        if (fracDigits == 0)
+        {
+            const int len = prefix + keep;
+            if (cchDst >= len + 1)
+            {
+                if (neg)
+                {
+                    pchDst[0] = static_cast<char16>('-');
+                }
+                WriteUInt64DigitsBackwards(q, pchDst + len);
+                pchDst[len] = 0;
+            }
+            return len + 1;
+        }
+        const int len = prefix + keep + 1;
+        if (cchDst >= len + 1)
+        {
+            if (neg)
+            {
+                pchDst[0] = static_cast<char16>('-');
+            }
+            const uint64_t scale = kPow10U64[fracDigits];
+            WriteUInt64DigitsBackwards(q / scale, pchDst + prefix + intDigits);
+            pchDst[prefix + intDigits] = static_cast<char16>('.');
+            WriteZeroPaddedDigitsBackwards(q % scale, fracDigits, pchDst + len);
+            pchDst[len] = 0;
+        }
+        return len + 1;
+    }
+
+    // Exponential formatting
+    const bool expNeg = (exp10 < 0);
+    const uint32_t absExp = static_cast<uint32_t>(expNeg ? -exp10 : exp10);
+    const int expLen = (absExp >= 100U) ? 3 : (absExp >= 10U ? 2 : 1);
+    const int mantLen = (keep == 1) ? 1 : (keep + 1);
+    const int len = prefix + mantLen + 2 + expLen;
+    if (cchDst >= len + 1)
+    {
+        if (neg)
+        {
+            pchDst[0] = static_cast<char16>('-');
+        }
+        char16* p = pchDst + prefix;
+        if (keep == 1)
+        {
+            p[0] = static_cast<char16>('0' + static_cast<uint32_t>(q));
+        }
+        else
+        {
+            WriteZeroPaddedDigitsBackwards(q, keep - 1, p + keep + 1);
+            // Leading digit is top digit of q
+            p[0] = static_cast<char16>('0' + static_cast<uint32_t>(q / kPow10U64[keep - 1]));
+            p[1] = static_cast<char16>('.');
+        }
+        WriteExponent(p + mantLen, exp10);
+    }
+    return len + 1;
+}
+
+} // namespace Dragonbox
+} // namespace Js

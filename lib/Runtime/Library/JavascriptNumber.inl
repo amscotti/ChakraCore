@@ -258,10 +258,19 @@ namespace Js
         return nullptr;
     }
 
+    inline JavascriptString* JavascriptNumber::Int32ToString(int32 value, ScriptContext* scriptContext)
+    {
+        if (static_cast<uint32>(value) <= 9u)
+        {
+            return scriptContext->GetLibrary()->GetCharStringCache().GetStringForCharA('0' + static_cast<char>(value));
+        }
+        return Int32ToStringSlow(value, scriptContext);
+    }
+
     inline Var JavascriptNumber::FormatDoubleToString( double value, Js::NumberUtilities::FormatType formatType, int formatDigits, ScriptContext* scriptContext )
     {
         static const int bufSize = 256;
-        char16 szBuffer[bufSize] = _u("");
+        char16 szBuffer[bufSize];
         char16 * psz = szBuffer;
         char16 * pszToBeFreed = NULL;
         int nOut;

@@ -88,4 +88,11 @@
       <timeout>300</timeout> <!-- differential double formatting over a 150k-value corpus; debug-static is unoptimized -->
     </default>
   </test>
+  <test>
+    <default>
+      <files>dragonbox_roundtrip_spec.js</files>
+      <compile-flags>-args summary -endargs</compile-flags>
+      <timeout>120</timeout>
+    </default>
+  </test>
 </regress-exe>

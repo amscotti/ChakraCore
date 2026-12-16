@@ -272,6 +272,14 @@ namespace Js
         static BOOL FNonZeroFiniteDblToStr(double dbl, _Out_writes_(nDstBufSize) WCHAR* psz, int nDstBufSize);
         _Success_(return) static BOOL FNonZeroFiniteDblToStr(double dbl, _In_range_(2, 36) int radix, _Out_writes_(nDstBufSize) WCHAR* psz, int nDstBufSize);
 
+        // Direct Dragonbox shortest double-to-char16 formatting returning character
+        // count excluding NUL (0 on failure / insufficient buffer).
+        static charcount_t NonZeroFiniteDblToStr(double dbl, _Out_writes_(cchDst) char16* pchDst, int cchDst);
+        // Radix double-to-char16 formatting returning character count excluding NUL (0 on failure).
+        static charcount_t NonZeroFiniteDblToStr(double dbl, _In_range_(2, 36) int radix, _Out_writes_(nDstBufSize) char16* psz, int nDstBufSize);
+
+        static const char16 kTwoDigits[200];
+
         static double DblFromDecimal(DECIMAL * pdecIn);
 
         static void CodePointAsSurrogatePair(codepoint_t codePointValue, _Out_ char16* first, _Out_ char16* second);

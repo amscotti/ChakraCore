@@ -149,6 +149,10 @@ namespace Js
 
         static JavascriptString* ToStringNan(ScriptContext* scriptContext);
         static JavascriptString* ToStringRadix10(double dValue, ScriptContext* scriptContext);
+        static JavascriptString* Int32ToString(int32 value, ScriptContext* scriptContext);
+        static JavascriptString* Int32ToStringSlow(int32 value, ScriptContext* scriptContext);
+        static JavascriptString* Int32ToFixedString(int32 value, int fractionDigits, ScriptContext* scriptContext);
+        static JavascriptString* Int32ToStringRadix(int32 value, int radix, ScriptContext* scriptContext);
 
         // when radix is 10, ToStringRadix10 should be used instead
         static JavascriptString* ToStringRadixHelper(double value, int radix, ScriptContext* scriptContext);

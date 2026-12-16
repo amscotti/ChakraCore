@@ -635,7 +635,7 @@ CommonNumber:
                 return scriptContext->GetLibrary()->GetNullDisplayString();
 
             case TypeIds_Integer:
-                return scriptContext->GetIntegerString(aValue);
+                return JavascriptNumber::Int32ToString(TaggedInt::ToInt32(aValue), scriptContext);
 
             case TypeIds_Boolean:
                 return UnsafeVarTo<JavascriptBoolean>(aValue)->GetValue() ? scriptContext->GetLibrary()->GetTrueDisplayString() : scriptContext->GetLibrary()->GetFalseDisplayString();
