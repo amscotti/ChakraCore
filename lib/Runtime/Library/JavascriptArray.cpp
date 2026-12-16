@@ -8196,9 +8196,12 @@ Case0:
             static_assert(sizeof(T) == sizeof(U), "Float/uint size mismatch");
             constexpr U nanExpMask = sizeof(U) == 4 ? 0x7F800000u : 0x7FF0000000000000ULL;
             constexpr U absMask = sizeof(U) == 4 ? 0x7FFFFFFFu : 0x7FFFFFFFFFFFFFFFULL;
+            const size_t totalBytes = static_cast<size_t>(length) * sizeof(U);
 
-            U* keys = reinterpret_cast<U*>(list);
-            U* scratch = reinterpret_cast<U*>(AnewArray(allocator, T, length));
+            // Copy via memcpy into uint buffers so float*/double* never aliases uint32*/uint64*.
+            U* keys = AnewArray(allocator, U, length);
+            U* scratch = AnewArray(allocator, U, length);
+            js_memcpy_s(keys, totalBytes, list, totalBytes);
 
             uint32 nonNanCount = 0;
             uint32 nanCount = 0;
@@ -8229,6 +8232,8 @@ Case0:
             {
                 keys[i] = SortableBitsToFloat(keys[i]);
             }
+
+            js_memcpy_s(list, totalBytes, keys, totalBytes);
         }
 
         template <typename T>
@@ -8313,19 +8318,19 @@ Case0:
             }
             else if constexpr (sizeof(T) == 2)
             {
-                uint16* scratch = reinterpret_cast<uint16*>(AnewArray(allocator, T, length));
+                uint16* scratch = AnewArray(allocator, uint16, length);
                 RadixSortKeys<uint16, std::is_signed_v<T>>(reinterpret_cast<uint16*>(list), scratch, length);
                 return true;
             }
             else if constexpr (sizeof(T) == 4)
             {
-                uint32* scratch = reinterpret_cast<uint32*>(AnewArray(allocator, T, length));
+                uint32* scratch = AnewArray(allocator, uint32, length);
                 RadixSortKeys<uint32, std::is_signed_v<T>>(reinterpret_cast<uint32*>(list), scratch, length);
                 return true;
             }
             else if constexpr (sizeof(T) == 8)
             {
-                uint64* scratch = reinterpret_cast<uint64*>(AnewArray(allocator, T, length));
+                uint64* scratch = AnewArray(allocator, uint64, length);
                 RadixSortKeys<uint64, std::is_signed_v<T>>(reinterpret_cast<uint64*>(list), scratch, length);
                 return true;
             }

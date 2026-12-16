@@ -1201,6 +1201,12 @@ namespace Js
             }
         }
 
+#if defined(__GNUC__) || defined(__clang__)
+#define TA_LIKELY(x) __builtin_expect(!!(x), 1)
+#else
+#define TA_LIKELY(x) (x)
+#endif
+
         template <typename DestT, typename SrcT, bool integerSource>
         void StoreRawElements(DestT* destination, const SrcT* source, uint32 count)
         {
@@ -1224,7 +1230,7 @@ namespace Js
                     {
                         const float32x4_t vf = vld1q_f32(source + i);
                         const uint32x4_t isNan = vcgtq_u32(vandq_u32(vreinterpretq_u32_f32(vf), absMask), expMask);
-                        if (__builtin_expect(vmaxvq_u32(isNan) == 0, 1))
+                        if (TA_LIKELY(vmaxvq_u32(isNan) == 0))
                         {
                             vst1q_f64(destination + i, vcvt_f64_f32(vget_low_f32(vf)));
                             vst1q_f64(destination + i + 2, vcvt_high_f64_f32(vf));
@@ -1250,7 +1256,7 @@ namespace Js
                         const float64x2_t vd1 = vld1q_f64(source + i + 2);
                         const uint64x2_t nan0 = vcgtq_u64(vandq_u64(vreinterpretq_u64_f64(vd0), absMask), expMask);
                         const uint64x2_t nan1 = vcgtq_u64(vandq_u64(vreinterpretq_u64_f64(vd1), absMask), expMask);
-                        if (__builtin_expect(vmaxvq_u32(vreinterpretq_u32_u64(vorrq_u64(nan0, nan1))) == 0, 1))
+                        if (TA_LIKELY(vmaxvq_u32(vreinterpretq_u32_u64(vorrq_u64(nan0, nan1))) == 0))
                         {
                             vst1q_f32(destination + i, vcvt_high_f32_f64(vcvt_f32_f64(vd0), vd1));
                         }
@@ -1270,7 +1276,7 @@ namespace Js
                 for (; i < count; ++i)
                 {
                     const SrcT v = source[i];
-                    if (__builtin_expect(v == v, 1))
+                    if (TA_LIKELY(v == v))
                     {
                         destination[i] = static_cast<DestT>(v);
                     }
@@ -1298,12 +1304,19 @@ namespace Js
                         const float64x2_t d1 = vld1q_f64(source + i + 2);
                         const uint64x2_t ok0 = vandq_u64(vcgeq_f64(d0, minV), vcleq_f64(d0, maxV));
                         const uint64x2_t ok1 = vandq_u64(vcgeq_f64(d1, minV), vcleq_f64(d1, maxV));
-                        if (__builtin_expect(vminvq_u32(vreinterpretq_u32_u64(vandq_u64(ok0, ok1))) == 0xFFFFFFFFu, 1))
+                        if (TA_LIKELY(vminvq_u32(vreinterpretq_u32_u64(vandq_u64(ok0, ok1))) == 0xFFFFFFFFu))
                         {
                             const int32x4_t res = vuzp1q_s32(
                                 vreinterpretq_s32_s64(vcvtq_s64_f64(d0)),
                                 vreinterpretq_s32_s64(vcvtq_s64_f64(d1)));
-                            vst1q_s32(reinterpret_cast<int32*>(destination + i), res);
+                            if constexpr (std::is_same_v<DestT, int32>)
+                            {
+                                vst1q_s32(destination + i, res);
+                            }
+                            else
+                            {
+                                vst1q_u32(destination + i, vreinterpretq_u32_s32(res));
+                            }
                         }
                         else
                         {
@@ -1322,7 +1335,7 @@ namespace Js
                 {
                     const SrcT v = source[i];
                     const double d = static_cast<double>(v);
-                    if (__builtin_expect(d >= -2147483648.0 && d <= 2147483647.0, 1))
+                    if (TA_LIKELY(d >= -2147483648.0 && d <= 2147483647.0))
                     {
                         const int32 i32 = static_cast<int32>(d);
                         if constexpr (std::is_unsigned_v<DestT>)
@@ -1348,6 +1361,7 @@ namespace Js
                 }
             }
         }
+#undef TA_LIKELY
 
         template <typename SrcT, bool integerSource>
         void StoreRawElementsClamped(uint8* destination, const SrcT* source, uint32 count)
@@ -3679,9 +3693,10 @@ namespace Js
         SortScratch scratch(scriptContext, _u("Runtime"));
         byte* buffer = typedArrayBase->GetByteBuffer();
 
-        // Spec mandates copy before sort
-        // But it is only detectable if a compare function was provided
-        if (compareFn != nullptr)
+        // Spec mandates copy before sort when a compareFn is supplied. Also
+        // snapshot SharedArrayBuffer storage so multi-pass radix/counting sorts
+        // never observe concurrent mutations between histogram and scatter passes.
+        if (compareFn != nullptr || typedArrayBase->GetArrayBuffer()->IsSharedArrayBuffer())
         {
             uint32 elementSize = typedArrayBase->GetBytesPerElement();
             uint32 byteLength = 0;
@@ -3697,12 +3712,12 @@ namespace Js
             // A comparison callback may have detached the buffer (throw)
             // or shrunk it. Write only the indices that are still valid;
             // an OOB fixed view leaves its retained bytes unchanged.
-            if (typedArrayBase->IsDetachedBuffer())
+            if (compareFn != nullptr && typedArrayBase->IsDetachedBuffer())
             {
                 JavascriptError::ThrowTypeError(scriptContext, JSERR_DetachedTypedArray, _u("[TypedArray].prototype.sort"));
             }
 
-            uint32 currentLength = typedArrayBase->GetLength();
+            uint32 currentLength = compareFn != nullptr ? typedArrayBase->GetLength() : length;
             if (currentLength > 0)
             {
                 uint32 copyLength = min(length, currentLength);

@@ -525,6 +525,30 @@ function detachBuffer(ab) {
     var custom = new Int32Array([1, 2, 3, 4]);
     custom.sort(function (a, b) { return b - a; });
     assertEq("ta.sort.custom", Array.prototype.join.call(custom, ","), "4,3,2,1");
+
+    // SharedArrayBuffer sort snapshot coverage
+    if (typeof SharedArrayBuffer !== "undefined") {
+        var sabI32 = new Int32Array(new SharedArrayBuffer(512));
+        for (var i = 0; i < sabI32.length; i++) sabI32[i] = ((sabI32.length - i) * ((i & 1) ? -1 : 1));
+        sabI32.sort();
+        for (var i = 1; i < sabI32.length; i++) {
+            if (sabI32[i - 1] > sabI32[i]) { failures.push("ta.sort.sabI32 order at " + i); break; }
+        }
+        checks++;
+
+        var sabF64 = new Float64Array(new SharedArrayBuffer(1024));
+        for (var i = 0; i < sabF64.length; i++) sabF64[i] = (sabF64.length - i) * ((i & 1) ? -0.5 : 0.5);
+        sabF64[3] = NaN;
+        sabF64[7] = -0.0;
+        sabF64[9] = +0.0;
+        sabF64.sort();
+        assertEq("ta.sort.sabF64.nanEnd", isNaN(sabF64[sabF64.length - 1]), true);
+        var sabZeroIdx = [];
+        for (var i = 0; i < sabF64.length - 1; i++) {
+            if (sabF64[i] === 0) sabZeroIdx.push(1 / sabF64[i]);
+        }
+        assertEq("ta.sort.sabF64.zeros", sabZeroIdx.join(","), "-Infinity,Infinity");
+    }
 })();
 
 if (failures.length > 0) {
