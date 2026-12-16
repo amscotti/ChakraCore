@@ -1438,7 +1438,12 @@ pub fn build(b: *std.Build) void {
                 if (!context.profile.isDebug()) cmd.addArg("-O1");
                 cmd.addArgs(&.{ "-g", "-fno-omit-frame-pointer", context.sanitize.fsanitizeFlag() });
             } else {
-                cmd.addArgs(&.{ "-target", prof_target, "--sysroot", context.sdk_path, "-std=gnu++17", "-O3", "-g" });
+                cmd.addArgs(&.{ "-target", prof_target, "--sysroot", context.sdk_path, "-std=gnu++17" });
+                if (context.profile.isDebug()) {
+                    cmd.addArgs(&.{ "-g", "-fno-sanitize=undefined" });
+                } else {
+                    cmd.addArgs(&.{ "-O3", "-g" });
+                }
             }
         }
         fn addTail(context: *const Ctx, cmd: *std.Build.Step.Run) void {
@@ -1484,8 +1489,9 @@ pub fn build(b: *std.Build) void {
         }
     };
 
-    const prov_lib: ?LinkedArtifact = if (is_static) null else blk: {
-        var prov_objs: std.ArrayList(std.Build.LazyPath) = .empty;
+    const build_prov_objs = !is_static or install_static_archive;
+    var prov_objs: std.ArrayList(std.Build.LazyPath) = .empty;
+    if (build_prov_objs) {
         for (tables.nodeapi_provider_tus) |src| {
             // HIGH-5: hidden by default. The 155 napi_*/node_api_*
             // declarations already carry __attribute__((visibility("default")))
@@ -1510,6 +1516,12 @@ pub fn build(b: *std.Build) void {
             );
             prov_objs.append(arena, out) catch @panic("OOM");
         }
+    }
+    const prov_static_lib: ?LinkedArtifact = if (install_static_archive)
+        createLibtoolArchive(b, "ChakraNodeApi", prov_objs.items)
+    else
+        null;
+    const prov_lib: ?LinkedArtifact = if (is_static) null else blk: {
         if (sanitize != .none) {
             const link = b.addSystemCommand(&.{ctx.host_cxx});
             addSanitizeHostLinkPrefix(&ctx, link);
@@ -1566,6 +1578,9 @@ pub fn build(b: *std.Build) void {
                 b.installArtifact(c);
             } else {
                 b.getInstallStep().dependOn(&b.addInstallFile(static_archive.bin, "lib/libChakraCoreStatic.a").step);
+            }
+            if (prov_static_lib) |slib| {
+                b.getInstallStep().dependOn(&b.addInstallFile(slib.bin, "lib/libChakraNodeApi.a").step);
             }
         }
         for (singular_libs.items) |lib| b.installArtifact(lib.compile.?);
@@ -1626,6 +1641,11 @@ pub fn build(b: *std.Build) void {
         // private wrapper lib/NodeApi/NodeApiHostApi.h is NOT staged).
         if (prov_lib) |lib| {
             cp.addPrefixedFileArg("--map=lib/libChakraNodeApi.dylib=", lib.bin);
+        }
+        if (prov_static_lib) |slib| {
+            cp.addPrefixedFileArg("--map=lib/libChakraNodeApi.a=", slib.bin);
+        }
+        if (prov_lib != null or prov_static_lib != null) {
             for ([_][]const u8{ "include/nodeapi/js_native_api.h", "include/nodeapi/js_native_api_types.h", "include/nodeapi/node_api.h", "include/nodeapi/node_api_types.h", "include/nodeapi/chakra_nodeapi_host.h" }) |hdr| {
                 cp.addPrefixedFileArg(b.fmt("--map={s}=", .{hdr}), b.path(b.fmt("include/nodeapi/{s}", .{std.fs.path.basename(hdr)})));
             }
@@ -1672,11 +1692,16 @@ pub fn build(b: *std.Build) void {
     // <prefix>/include/nodeapi/ (N5.5 consumer builds need both);
     // side-prefix builds copy dylib + headers to out/<side_name>/ via copy_out.
     var prov_step_opt: ?*std.Build.Step = null;
-    if (prov_lib) |lib| {
-        const prov_step = b.step("libChakraNodeApi", "Build libChakraNodeApi (N1.1 provider) linked against libChakraCore (shared profiles; not part of the default build)");
+    if (prov_lib != null or prov_static_lib != null) {
+        const prov_step = b.step("libChakraNodeApi", "Build libChakraNodeApi (N1.1 provider) linked against libChakraCore (shared .dylib and/or static .a; not part of the default build)");
         prov_step_opt = prov_step;
         if (side_name == null) {
-            prov_step.dependOn(&b.addInstallFile(lib.bin, "lib/libChakraNodeApi.dylib").step);
+            if (prov_lib) |lib| {
+                prov_step.dependOn(&b.addInstallFile(lib.bin, "lib/libChakraNodeApi.dylib").step);
+            }
+            if (prov_static_lib) |slib| {
+                prov_step.dependOn(&b.addInstallFile(slib.bin, "lib/libChakraNodeApi.a").step);
+            }
             for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h" }) |hdr| {
                 const inst_h = b.addInstallFile(
                     b.path(b.fmt("include/nodeapi/{s}", .{hdr})),
@@ -2068,6 +2093,8 @@ pub fn build(b: *std.Build) void {
         rel_exports.addFileInput(dylib.?.bin);
         rel_exports.step.dependOn(cp_step);
         rel_exports.stdio = .inherit;
+        const rel_exports_top = b.step("check-exports", b.fmt("Verify {s} libChakraCore.dylib symbol export hygiene (not part of the default build)", .{sname}));
+        rel_exports_top.dependOn(&rel_exports.step);
         const rel_metadata_top = b.step("check-metadata", b.fmt("Assert {s} artifact metadata: minos, 8MiB stacks (direct otool), headers, exports (not part of the default build)", .{sname}));
         rel_metadata_top.dependOn(&rel_metadata.step);
         rel_metadata_top.dependOn(&rel_exports.step);
@@ -2325,6 +2352,8 @@ pub fn build(b: *std.Build) void {
             jit_exports.stdio = .inherit;
             jit_metadata_top.dependOn(&jit_exports.step);
             jit_exports_step = &jit_exports.step;
+            const jit_exports_top = b.step("check-exports", b.fmt("Verify {s} libChakraCore.dylib symbol export hygiene (not part of the default build)", .{sname}));
+            jit_exports_top.dependOn(&jit_exports.step);
         }
 
         const jit_feature_suites = b.addSystemCommand(&.{python});

@@ -2994,6 +2994,14 @@ class WorkflowHardeningTests(unittest.TestCase):
             ])
             self.assertEqual(rc2, 1)
 
+    def test_build_zig_wires_static_nodeapi_archive_and_check_exports(self):
+        bz = (ROOT / "build.zig").read_text(encoding="utf-8")
+        self.assertIn('createLibtoolArchive(b, "ChakraNodeApi", prov_objs.items)', bz)
+        self.assertIn('lib/libChakraNodeApi.a', bz)
+        self.assertIn('--map=lib/libChakraNodeApi.a=', bz)
+        # check-exports must be registered in release_shared/release_jit, jit, and test branches.
+        self.assertEqual(bz.count('b.step("check-exports",'), 3)
+
 
 if __name__ == "__main__":
     unittest.main()
