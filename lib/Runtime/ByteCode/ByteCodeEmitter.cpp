@@ -9,6 +9,7 @@
 #include "ConfigFlagsList.h"
 
 void EmitMethodFld(ParseNode *pnode, Js::RegSlot callObjLocation, Js::PropertyId propertyId, ByteCodeGenerator *byteCodeGenerator, FuncInfo *funcInfo, bool registerCacheIdForCall);
+void EmitMethodFld(bool isRoot, bool isScoped, Js::RegSlot location, Js::RegSlot callObjLocation, Js::PropertyId propertyId, ByteCodeGenerator *byteCodeGenerator, FuncInfo *funcInfo, bool registerCacheIdForCall = true);
 void EmitMethodElem(ParseNode *pnode, Js::RegSlot callObjLocation, Js::RegSlot indexLocation, ByteCodeGenerator *byteCodeGenerator);
 void EmitReference(ParseNode *pnode, ByteCodeGenerator *byteCodeGenerator, FuncInfo *funcInfo);
 void EmitSuperPropertyReferenceOperands(ParseNodeBin *pnodeIndex, ByteCodeGenerator *byteCodeGenerator, FuncInfo *funcInfo, bool captureBaseInPlace = true);
@@ -33,6 +34,7 @@ bool CallTargetIsArray(ParseNode *pnode)
 static bool IsComputedFieldNameNode(ParseNode * pnodeName);
 static ParseNodeVar * GetComputedFieldKeyDecl(ParseNode * pnodeName);
 static Js::RegSlot EmitComputedFieldKeyLoad(ParseNode * pnodeName, ByteCodeGenerator * byteCodeGenerator, FuncInfo * funcInfo);
+static void EmitClassProtoInitializerCalls(ParseNodeName * pnodeProtoInits, ByteCodeGenerator * byteCodeGenerator, FuncInfo * funcInfo, Js::RegSlot thisLocationOverride = Js::Constants::NoRegister);
 
 // S1 private fields: `obj.#x` is represented as a knopDot whose property name
 // is a private knopName bound to the class-block brand token.
@@ -2922,11 +2924,24 @@ void ByteCodeGenerator::EmitSuperCall(FuncInfo* funcInfo, ParseNodeSuperCall * p
             EmitClassPrivateMethodInits(
                 nonLambdaFunc->root->pnodeClassPrivateMethods, funcInfo, pnodeSuperCall->pnodeThis->location);
         }
+        if (nonLambdaFunc->root->pnodeClassProtoInits != nullptr)
+        {
+            EmitClassProtoInitializerCalls(
+                nonLambdaFunc->root->pnodeClassProtoInits, this, funcInfo, pnodeSuperCall->pnodeThis->location);
+        }
     }
-    else if (funcInfo->root->pnodeClassPrivateMethods != nullptr)
+    else
     {
-        EmitClassPrivateMethodInits(
-            funcInfo->root->pnodeClassPrivateMethods, funcInfo, pnodeSuperCall->pnodeThis->location);
+        if (funcInfo->root->pnodeClassPrivateMethods != nullptr)
+        {
+            EmitClassPrivateMethodInits(
+                funcInfo->root->pnodeClassPrivateMethods, funcInfo, pnodeSuperCall->pnodeThis->location);
+        }
+        if (funcInfo->root->pnodeClassProtoInits != nullptr)
+        {
+            EmitClassProtoInitializerCalls(
+                funcInfo->root->pnodeClassProtoInits, this, funcInfo, pnodeSuperCall->pnodeThis->location);
+        }
     }
 
     // S1: derived class instance fields initialize immediately after super()
@@ -2959,6 +2974,120 @@ void ByteCodeGenerator::EmitSuperCall(FuncInfo* funcInfo, ParseNodeSuperCall * p
 // S1 private methods/accessors: install the method/accessor brand on the
 // instance before any field initializer runs. The function values were created
 // once during class evaluation and live in the brand record itself.
+template <size_t N>
+static void EmitDecLibCall(
+    Js::RegSlot resultReg,
+    const char16(&helperName)[N],
+    Js::ArgSlot nArgs,
+    const Js::RegSlot* argRegs,
+    ByteCodeGenerator* byteCodeGenerator,
+    FuncInfo* funcInfo)
+{
+    Js::PropertyId propId = byteCodeGenerator->GetScriptContext()->GetOrAddPropertyIdTracked(helperName);
+    Js::RegSlot libReg = funcInfo->AcquireTmpRegister();
+    Js::RegSlot funcReg = funcInfo->AcquireTmpRegister();
+    byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdChakraLib, libReg);
+    EmitMethodFld(false, false, funcReg, libReg, propId, byteCodeGenerator, funcInfo);
+
+    Js::ArgSlot totalArgs = nArgs + 1;
+    funcInfo->StartRecordingOutArgs(totalArgs);
+    Js::ProfileId callSiteId = byteCodeGenerator->GetNextCallSiteId(Js::OpCode::CallI);
+    byteCodeGenerator->Writer()->StartCall(Js::OpCode::StartCall, totalArgs);
+    byteCodeGenerator->Writer()->ArgOut<true>(0, libReg, callSiteId, false);
+    for (Js::ArgSlot i = 0; i < nArgs; i++)
+    {
+        byteCodeGenerator->Writer()->ArgOut<true>(i + 1, argRegs[i], callSiteId, false);
+    }
+    byteCodeGenerator->Writer()->CallI(Js::OpCode::CallI, resultReg, funcReg, totalArgs, callSiteId);
+
+    funcInfo->ReleaseTmpRegister(funcReg);
+    funcInfo->ReleaseTmpRegister(libReg);
+}
+
+static Js::RegSlot EmitDecoratorListArray(
+    ParseNode * pnodeDecs,
+    ByteCodeGenerator * byteCodeGenerator,
+    FuncInfo * funcInfo)
+{
+    Js::RegSlot arrReg = funcInfo->AcquireTmpRegister();
+    ParseNode * pnodeWalker = pnodeDecs;
+    bool firstChunk = true;
+
+    while (pnodeWalker != nullptr)
+    {
+        constexpr int kMaxChunk = 7;
+        ParseNode * chunkNodes[kMaxChunk];
+        Js::RegSlot argRegs[kMaxChunk + 1];
+        int chunkCount = 0;
+        if (!firstChunk)
+        {
+            argRegs[0] = arrReg;
+        }
+        while (pnodeWalker != nullptr && chunkCount < kMaxChunk)
+        {
+            ParseNode * node = pnodeWalker->nop == knopList
+                ? pnodeWalker->AsParseNodeBin()->pnode1
+                : pnodeWalker;
+            chunkNodes[chunkCount] = node;
+            Emit(node, byteCodeGenerator, funcInfo, false);
+            Assert(node->location != Js::Constants::NoRegister);
+            argRegs[(firstChunk ? 0 : 1) + chunkCount] = node->location;
+            chunkCount++;
+            pnodeWalker = pnodeWalker->nop == knopList
+                ? pnodeWalker->AsParseNodeBin()->pnode2
+                : nullptr;
+        }
+
+        if (firstChunk)
+        {
+            EmitDecLibCall(arrReg, _u("__decPack"), static_cast<Js::ArgSlot>(chunkCount), argRegs, byteCodeGenerator, funcInfo);
+            firstChunk = false;
+        }
+        else
+        {
+            EmitDecLibCall(arrReg, _u("__decAppend"), static_cast<Js::ArgSlot>(chunkCount + 1), argRegs, byteCodeGenerator, funcInfo);
+        }
+
+        for (int i = chunkCount - 1; i >= 0; i--)
+        {
+            funcInfo->ReleaseLoc(chunkNodes[i]);
+        }
+    }
+
+    return arrReg;
+}
+
+static void EmitClassProtoInitializerCalls(
+    ParseNodeName * pnodeProtoInits,
+    ByteCodeGenerator * byteCodeGenerator,
+    FuncInfo * funcInfo,
+    Js::RegSlot thisLocationOverride)
+{
+    if (pnodeProtoInits == nullptr)
+    {
+        return;
+    }
+    Js::RegSlot thisLocation = thisLocationOverride;
+    if (thisLocation == Js::Constants::NoRegister)
+    {
+        Symbol * thisSym = funcInfo->GetThisSymbol();
+        Assert(thisSym != nullptr);
+        thisLocation = thisSym->GetLocation();
+    }
+    Js::RegSlot zeroConst = funcInfo->constantToRegister.Lookup(0, Js::Constants::NoRegister);
+    Assert(zeroConst != Js::Constants::NoRegister);
+
+    Js::RegSlot initsReg = funcInfo->AcquireTmpRegister();
+    Js::RegSlot resultReg = funcInfo->AcquireTmpRegister();
+    byteCodeGenerator->EmitPropLoad(
+        initsReg, pnodeProtoInits->sym, pnodeProtoInits->pid, funcInfo,
+        /*skipUseBeforeDeclarationCheck*/ true);
+    Js::RegSlot args[3] = { thisLocation, initsReg, zeroConst };
+    EmitDecLibCall(resultReg, _u("__decRunInits"), 3, args, byteCodeGenerator, funcInfo);
+    funcInfo->ReleaseTmpRegister(resultReg);
+    funcInfo->ReleaseTmpRegister(initsReg);
+}
+
 void ByteCodeGenerator::EmitClassPrivateMethodInits(ParseNode * pnodePrivateMethods, FuncInfo * funcInfo, Js::RegSlot thisLocationOverride)
 {
     if (pnodePrivateMethods == nullptr)
@@ -3062,6 +3191,45 @@ void ByteCodeGenerator::EmitClassFieldInitializerCalls(ParseNode * pnodeFields, 
             {
                 Writer()->Reg2(Js::OpCode::SetComputedNameVar, valueLocation, keyLocation);
             }
+        }
+
+        bool isAutoAccessor = false;
+        int32 decFieldIndex = -1;
+        ParseNodeVar * pnodeAccSlot = nullptr;
+        ParseNodeVar * pnodeDecInits = nullptr;
+        if (pnodeField->grfpn & fpnClassFieldEx)
+        {
+            ParseNodeClassField * pnodeFieldEx = static_cast<ParseNodeClassField *>(pnodeField);
+            isAutoAccessor = pnodeFieldEx->isAutoAccessor;
+            decFieldIndex = pnodeFieldEx->decFieldIndex;
+            pnodeAccSlot = pnodeFieldEx->pnodeAccSlot;
+            pnodeDecInits = pnodeFieldEx->pnodeDecInits;
+        }
+
+        if (decFieldIndex >= 0 && pnodeDecInits != nullptr)
+        {
+            Js::RegSlot idxConst = funcInfo->constantToRegister.Lookup(static_cast<uint>(decFieldIndex), Js::Constants::NoRegister);
+            Assert(idxConst != Js::Constants::NoRegister);
+            Js::RegSlot finitsReg = funcInfo->AcquireTmpRegister();
+            this->EmitPropLoad(finitsReg, pnodeDecInits->sym, pnodeDecInits->pid, funcInfo, /*skipUseBeforeDeclarationCheck*/ true);
+            Js::RegSlot args[4] = { thisLocation, finitsReg, idxConst, valueLocation };
+            EmitDecLibCall(valueLocation, _u("__decRunFieldInits"), 4, args, this, funcInfo);
+            funcInfo->ReleaseTmpRegister(finitsReg);
+        }
+
+        if (isAutoAccessor)
+        {
+            Assert(pnodeAccSlot != nullptr);
+            Js::RegSlot accSlotReg = funcInfo->AcquireTmpRegister();
+            Js::RegSlot accResReg = funcInfo->AcquireTmpRegister();
+            this->EmitPropLoad(accSlotReg, pnodeAccSlot->sym, pnodeAccSlot->pid, funcInfo, /*skipUseBeforeDeclarationCheck*/ true);
+            Js::RegSlot args[3] = { thisLocation, accSlotReg, valueLocation };
+            EmitDecLibCall(accResReg, _u("__decInitAutoAccessor"), 3, args, this, funcInfo);
+            funcInfo->ReleaseTmpRegister(accResReg);
+            funcInfo->ReleaseTmpRegister(accSlotReg);
+        }
+        else if (isComputed)
+        {
             Writer()->Element(Js::OpCode::InitClassFieldComputedName, valueLocation, thisLocation, keyLocation,
                 /*instanceAtReturnRegOK*/ true, this->forceStrictModeForClassComputedPropertyName);
         }
@@ -3168,6 +3336,45 @@ void ByteCodeGenerator::EmitStaticClassFieldDefinition(ParseNode * pnodeField, J
         {
             Writer()->Reg2(Js::OpCode::SetComputedNameVar, valueLocation, keyLocation);
         }
+    }
+
+    bool isAutoAccessor = false;
+    int32 decFieldIndex = -1;
+    ParseNodeVar * pnodeAccSlot = nullptr;
+    ParseNodeVar * pnodeDecInits = nullptr;
+    if (pnodeField->grfpn & fpnClassFieldEx)
+    {
+        ParseNodeClassField * pnodeFieldEx = static_cast<ParseNodeClassField *>(pnodeField);
+        isAutoAccessor = pnodeFieldEx->isAutoAccessor;
+        decFieldIndex = pnodeFieldEx->decFieldIndex;
+        pnodeAccSlot = pnodeFieldEx->pnodeAccSlot;
+        pnodeDecInits = pnodeFieldEx->pnodeDecInits;
+    }
+
+    if (decFieldIndex >= 0 && pnodeDecInits != nullptr)
+    {
+        Js::RegSlot idxConst = funcInfo->constantToRegister.Lookup(static_cast<uint>(decFieldIndex), Js::Constants::NoRegister);
+        Assert(idxConst != Js::Constants::NoRegister);
+        Js::RegSlot finitsReg = funcInfo->AcquireTmpRegister();
+        this->EmitPropLoad(finitsReg, pnodeDecInits->sym, pnodeDecInits->pid, funcInfo, /*skipUseBeforeDeclarationCheck*/ true);
+        Js::RegSlot args[4] = { classLocation, finitsReg, idxConst, valueLocation };
+        EmitDecLibCall(valueLocation, _u("__decRunFieldInits"), 4, args, this, funcInfo);
+        funcInfo->ReleaseTmpRegister(finitsReg);
+    }
+
+    if (isAutoAccessor)
+    {
+        Assert(pnodeAccSlot != nullptr);
+        Js::RegSlot accSlotReg = funcInfo->AcquireTmpRegister();
+        Js::RegSlot accResReg = funcInfo->AcquireTmpRegister();
+        this->EmitPropLoad(accSlotReg, pnodeAccSlot->sym, pnodeAccSlot->pid, funcInfo, /*skipUseBeforeDeclarationCheck*/ true);
+        Js::RegSlot args[3] = { classLocation, accSlotReg, valueLocation };
+        EmitDecLibCall(accResReg, _u("__decInitAutoAccessor"), 3, args, this, funcInfo);
+        funcInfo->ReleaseTmpRegister(accResReg);
+        funcInfo->ReleaseTmpRegister(accSlotReg);
+    }
+    else if (isComputed)
+    {
         Writer()->Element(Js::OpCode::InitClassFieldComputedName, valueLocation, classLocation, keyLocation,
             /*instanceAtReturnRegOK*/ true, this->forceStrictModeForClassComputedPropertyName);
     }
@@ -3899,6 +4106,10 @@ void ByteCodeGenerator::EmitOneFunction(ParseNodeFnc *pnodeFnc)
             {
                 EmitClassPrivateMethodInits(pnodeFnc->pnodeClassPrivateMethods, funcInfo);
             }
+            if (pnodeFnc->pnodeClassProtoInits != nullptr)
+            {
+                EmitClassProtoInitializerCalls(pnodeFnc->pnodeClassProtoInits, this, funcInfo);
+            }
             if (pnodeFnc->pnodeClassFields != nullptr)
             {
                 EmitClassFieldInitializerCalls(pnodeFnc->pnodeClassFields, funcInfo);
@@ -3937,6 +4148,10 @@ void ByteCodeGenerator::EmitOneFunction(ParseNodeFnc *pnodeFnc)
             if (pnodeFnc->pnodeClassPrivateMethods != nullptr)
             {
                 EmitClassPrivateMethodInits(pnodeFnc->pnodeClassPrivateMethods, funcInfo);
+            }
+            if (pnodeFnc->pnodeClassProtoInits != nullptr)
+            {
+                EmitClassProtoInitializerCalls(pnodeFnc->pnodeClassProtoInits, this, funcInfo);
             }
             if (pnodeFnc->pnodeClassFields != nullptr)
             {
@@ -9961,7 +10176,7 @@ Js::ArgSlot EmitNewObjectOfConstants(
     return actualArgCount;
 }
 
-void EmitMethodFld(bool isRoot, bool isScoped, Js::RegSlot location, Js::RegSlot callObjLocation, Js::PropertyId propertyId, ByteCodeGenerator *byteCodeGenerator, FuncInfo *funcInfo, bool registerCacheIdForCall = true)
+void EmitMethodFld(bool isRoot, bool isScoped, Js::RegSlot location, Js::RegSlot callObjLocation, Js::PropertyId propertyId, ByteCodeGenerator *byteCodeGenerator, FuncInfo *funcInfo, bool registerCacheIdForCall)
 {
     Js::OpCode opcode;
     if (!isRoot)
@@ -13362,7 +13577,19 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
 
     Assert(pnodeClass->pnodeConstructor);
     pnodeClass->pnodeConstructor->location = pnodeClass->location;
+
+    const bool hasDecorators = pnodeClass->hasDecorators;
+    const bool hasAutoAccessors = pnodeClass->hasAutoAccessors;
+
+    Js::RegSlot classDecsLoc = Js::Constants::NoRegister;
+    if (hasDecorators && pnodeClass->pnodeDecorators != nullptr)
+    {
+        classDecsLoc = EmitDecoratorListArray(pnodeClass->pnodeDecorators, byteCodeGenerator, funcInfo);
+    }
+
     Js::RegSlot protoLoc = funcInfo->AcquireTmpRegister();
+    Js::RegSlot origClassLoc = hasDecorators ? funcInfo->AcquireTmpRegister() : Js::Constants::NoRegister;
+    Js::RegSlot decStateLoc = hasDecorators ? funcInfo->AcquireTmpRegister() : Js::Constants::NoRegister;
     BeginEmitBlock(pnodeClass->pnodeBlock, byteCodeGenerator, funcInfo);
 
     // S1 private fields: give every private name declared by this class
@@ -13383,6 +13610,22 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
         funcInfo->ReleaseTmpRegister(brandLocation);
     }
 
+    // Stage 3 auto-accessors: allocate one hidden WeakMap backing store per accessor slot.
+    for (ParseNodePtr pnodeAcc = pnodeClass->pnodeAccSlots;
+         pnodeAcc != nullptr;
+         pnodeAcc = pnodeAcc->nop == knopList ? pnodeAcc->AsParseNodeBin()->pnode2 : nullptr)
+    {
+        ParseNodePtr pnodeAccDecl = pnodeAcc->nop == knopList ? pnodeAcc->AsParseNodeBin()->pnode1 : pnodeAcc;
+        ParseNodeVar * pnodeVar = pnodeAccDecl->AsParseNodeVar();
+        Js::RegSlot accLocation = funcInfo->AcquireTmpRegister();
+        byteCodeGenerator->Writer()->Reg1(Js::OpCode::NewPrivateName, accLocation);
+        byteCodeGenerator->EmitPropStore(
+            accLocation, pnodeVar->sym, pnodeVar->pid, funcInfo,
+            /*isLetDecl*/ true, /*isConstDecl*/ false,
+            /*isFncDeclVar*/ false, /*skipUseBeforeDeclarationCheck*/ true);
+        funcInfo->ReleaseTmpRegister(accLocation);
+    }
+
     Js::RegSlot frameDisplayLoc = funcInfo->frameDisplayRegister != Js::Constants::NoRegister ? funcInfo->frameDisplayRegister : funcInfo->GetEnvRegister();
     Js::RegSlot tmpFrameDisplayLoc = funcInfo->AcquireTmpRegister();
     frameDisplayLoc = byteCodeGenerator->PrependLocalScopes(frameDisplayLoc, tmpFrameDisplayLoc, funcInfo);
@@ -13399,6 +13642,12 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
         byteCodeGenerator->StartStatement(pnodeClass->pnodeExtends);
 
         Js::RegSlot ctorParentLoc = funcInfo->IsTmpReg(pnodeClass->pnodeExtends->location) ? pnodeClass->pnodeExtends->location : funcInfo->AcquireTmpRegister();
+        Js::RegSlot superMetaLoc = Js::Constants::NoRegister;
+        if (hasDecorators)
+        {
+            superMetaLoc = funcInfo->AcquireTmpRegister();
+            byteCodeGenerator->Writer()->Reg2(Js::OpCode::Ld_A, superMetaLoc, pnodeClass->pnodeExtends->location);
+        }
         Js::RegSlot protoParentLoc = funcInfo->AcquireTmpRegister();
 
         if (pnodeClass->pnodeExtends->location != ctorParentLoc)
@@ -13426,30 +13675,45 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
         byteCodeGenerator->Writer()->BrReg1(Js::OpCode::BrOnObjectOrNull_A, labelParentsFound, protoParentLoc);
         byteCodeGenerator->Writer()->W1(Js::OpCode::RuntimeTypeError, SCODE_CODE(JSERR_InvalidPrototype));
 
+        Js::RegSlot initClassLoc = hasDecorators ? origClassLoc : pnodeClass->location;
         byteCodeGenerator->Writer()->MarkLabel(labelParentsFound);
         if (frameDisplayLoc == funcInfo->frameDisplayRegister || frameDisplayLoc  == funcInfo->GetEnvRegister())
         {
-            byteCodeGenerator->Writer()->Reg4U(Js::OpCode::InitClass, pnodeClass->location, protoLoc, ctorParentLoc, protoParentLoc, pnodeClass->pnodeConstructor->nestedIndex);
+            byteCodeGenerator->Writer()->Reg4U(Js::OpCode::InitClass, initClassLoc, protoLoc, ctorParentLoc, protoParentLoc, pnodeClass->pnodeConstructor->nestedIndex);
         }
         else
         {
-            byteCodeGenerator->Writer()->Reg5U(Js::OpCode::InitInnerClass, pnodeClass->location, protoLoc, ctorParentLoc, protoParentLoc, frameDisplayLoc, pnodeClass->pnodeConstructor->nestedIndex);
+            byteCodeGenerator->Writer()->Reg5U(Js::OpCode::InitInnerClass, initClassLoc, protoLoc, ctorParentLoc, protoParentLoc, frameDisplayLoc, pnodeClass->pnodeConstructor->nestedIndex);
         }
 
         funcInfo->ReleaseTmpRegister(protoParentLoc);
+        if (hasDecorators)
+        {
+            EmitDecLibCall(decStateLoc, _u("__decCreateState"), 1, &superMetaLoc, byteCodeGenerator, funcInfo);
+            funcInfo->ReleaseTmpRegister(superMetaLoc);
+        }
         funcInfo->ReleaseTmpRegister(ctorParentLoc);
 
         byteCodeGenerator->EndStatement(pnodeClass->pnodeExtends);
     }
     else
     {
+        Js::RegSlot initClassLoc = hasDecorators ? origClassLoc : pnodeClass->location;
         if (frameDisplayLoc == funcInfo->frameDisplayRegister || frameDisplayLoc  == funcInfo->GetEnvRegister())
         {
-            byteCodeGenerator->Writer()->Reg2U(Js::OpCode::InitBaseClass, pnodeClass->location, protoLoc, pnodeClass->pnodeConstructor->nestedIndex);
+            byteCodeGenerator->Writer()->Reg2U(Js::OpCode::InitBaseClass, initClassLoc, protoLoc, pnodeClass->pnodeConstructor->nestedIndex);
         }
         else
         {
-            byteCodeGenerator->Writer()->Reg3U(Js::OpCode::InitInnerBaseClass, pnodeClass->location, protoLoc, frameDisplayLoc, pnodeClass->pnodeConstructor->nestedIndex);
+            byteCodeGenerator->Writer()->Reg3U(Js::OpCode::InitInnerBaseClass, initClassLoc, protoLoc, frameDisplayLoc, pnodeClass->pnodeConstructor->nestedIndex);
+        }
+
+        if (hasDecorators)
+        {
+            Js::RegSlot undefLoc = funcInfo->AcquireTmpRegister();
+            byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef, undefLoc);
+            EmitDecLibCall(decStateLoc, _u("__decCreateState"), 1, &undefLoc, byteCodeGenerator, funcInfo);
+            funcInfo->ReleaseTmpRegister(undefLoc);
         }
     }
 
@@ -13466,6 +13730,186 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
             /*isConstDecl*/ false, /*isFncDeclVar*/ false,
             /*skipUseBeforeDeclarationCheck*/ true);
     }
+
+    auto EmitFieldPass1 = [&](ParseNode * pnodeField, bool isStatic)
+    {
+        ParseNode * pnodeName = pnodeField->AsParseNodeBin()->pnode1;
+        bool isPrivate = pnodeName->nop == knopName && pnodeName->AsParseNodeName()->IsPrivateName();
+        bool isComputed = !isPrivate && IsComputedFieldNameNode(pnodeName);
+        bool isAutoAccessor = false;
+        int32 decFieldIndex = -1;
+        ParseNodeVar * pnodeAccSlot = nullptr;
+        if (pnodeField->grfpn & fpnClassFieldEx)
+        {
+            ParseNodeClassField * pnodeFieldEx = static_cast<ParseNodeClassField *>(pnodeField);
+            isAutoAccessor = pnodeFieldEx->isAutoAccessor;
+            decFieldIndex = pnodeFieldEx->decFieldIndex;
+            pnodeAccSlot = pnodeFieldEx->pnodeAccSlot;
+        }
+        ParseNodePtr pnodeDecs = hasDecorators ? pnodeClass->GetElementDecorators(pnodeField) : nullptr;
+
+        if (hasDecorators)
+        {
+            Js::RegSlot decsReg = Js::Constants::NoRegister;
+            if (pnodeDecs != nullptr)
+            {
+                decsReg = EmitDecoratorListArray(pnodeDecs, byteCodeGenerator, funcInfo);
+            }
+            if (isComputed)
+            {
+                EmitComputedFieldKey(pnodeName, byteCodeGenerator, funcInfo);
+            }
+            if (pnodeDecs != nullptr || isAutoAccessor)
+            {
+                uint8 elemKind = isAutoAccessor ? 4 : 3;
+                uint flags = static_cast<uint>(elemKind) | (isStatic ? 0x10u : 0u) | (isPrivate ? 0x20u : 0u);
+                Js::RegSlot flagsConst = funcInfo->constantToRegister.Lookup(flags, Js::Constants::NoRegister);
+                Assert(flagsConst != Js::Constants::NoRegister);
+
+                Js::RegSlot keyReg = Js::Constants::NoRegister;
+                if (isComputed)
+                {
+                    keyReg = EmitComputedFieldKeyLoad(pnodeName, byteCodeGenerator, funcInfo);
+                }
+                else if (isPrivate)
+                {
+                    keyReg = funcInfo->stringToRegister.Lookup(pnodeName->AsParseNodeName()->pid, Js::Constants::NoRegister);
+                    Assert(keyReg != Js::Constants::NoRegister);
+                }
+                else
+                {
+                    keyReg = funcInfo->stringToRegister.Lookup(pnodeName->AsParseNodeStr()->pid, Js::Constants::NoRegister);
+                    Assert(keyReg != Js::Constants::NoRegister);
+                }
+
+                Js::RegSlot valReg = funcInfo->AcquireTmpRegister();
+                if (isAutoAccessor)
+                {
+                    Assert(pnodeAccSlot != nullptr);
+                    byteCodeGenerator->EmitPropLoad(
+                        valReg, pnodeAccSlot->sym, pnodeAccSlot->pid, funcInfo, /*skipUseBeforeDeclarationCheck*/ true);
+                }
+                else
+                {
+                    byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef, valReg);
+                }
+
+                Js::RegSlot brandReg;
+                if (isPrivate)
+                {
+                    brandReg = EmitPrivateBrand(pnodeName->AsParseNodeName(), byteCodeGenerator, funcInfo, /*skipUseBeforeDeclarationCheck*/ true);
+                }
+                else
+                {
+                    brandReg = funcInfo->AcquireTmpRegister();
+                    byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef, brandReg);
+                }
+
+                Js::RegSlot decsUndefReg = Js::Constants::NoRegister;
+                Js::RegSlot decsArgReg = decsReg;
+                if (decsArgReg == Js::Constants::NoRegister)
+                {
+                    decsUndefReg = funcInfo->AcquireTmpRegister();
+                    byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef, decsUndefReg);
+                    decsArgReg = decsUndefReg;
+                }
+
+                Js::RegSlot idxUndefReg = Js::Constants::NoRegister;
+                Js::RegSlot idxArgReg;
+                if (decFieldIndex >= 0)
+                {
+                    idxArgReg = funcInfo->constantToRegister.Lookup(static_cast<uint>(decFieldIndex), Js::Constants::NoRegister);
+                    Assert(idxArgReg != Js::Constants::NoRegister);
+                }
+                else
+                {
+                    idxUndefReg = funcInfo->AcquireTmpRegister();
+                    byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef, idxUndefReg);
+                    idxArgReg = idxUndefReg;
+                }
+
+                Js::RegSlot addResReg = funcInfo->AcquireTmpRegister();
+                Js::RegSlot callArgs[7] = { decStateLoc, flagsConst, keyReg, valReg, brandReg, decsArgReg, idxArgReg };
+                EmitDecLibCall(addResReg, _u("__decAddElement"), 7, callArgs, byteCodeGenerator, funcInfo);
+
+                funcInfo->ReleaseTmpRegister(addResReg);
+                if (idxUndefReg != Js::Constants::NoRegister)
+                {
+                    funcInfo->ReleaseTmpRegister(idxUndefReg);
+                }
+                if (decsUndefReg != Js::Constants::NoRegister)
+                {
+                    funcInfo->ReleaseTmpRegister(decsUndefReg);
+                }
+                funcInfo->ReleaseTmpRegister(brandReg);
+                funcInfo->ReleaseTmpRegister(valReg);
+                if (isComputed)
+                {
+                    funcInfo->ReleaseTmpRegister(keyReg);
+                }
+            }
+            if (decsReg != Js::Constants::NoRegister)
+            {
+                funcInfo->ReleaseTmpRegister(decsReg);
+            }
+        }
+        else
+        {
+            if (isComputed)
+            {
+                EmitComputedFieldKey(pnodeName, byteCodeGenerator, funcInfo);
+            }
+            if (isAutoAccessor)
+            {
+                Assert(pnodeAccSlot != nullptr);
+                Js::RegSlot isPrivConst = funcInfo->constantToRegister.Lookup(isPrivate ? 1u : 0u, Js::Constants::NoRegister);
+                Assert(isPrivConst != Js::Constants::NoRegister);
+
+                Js::RegSlot keyReg = Js::Constants::NoRegister;
+                if (isComputed)
+                {
+                    keyReg = EmitComputedFieldKeyLoad(pnodeName, byteCodeGenerator, funcInfo);
+                }
+                else if (isPrivate)
+                {
+                    keyReg = funcInfo->stringToRegister.Lookup(pnodeName->AsParseNodeName()->pid, Js::Constants::NoRegister);
+                    Assert(keyReg != Js::Constants::NoRegister);
+                }
+                else
+                {
+                    keyReg = funcInfo->stringToRegister.Lookup(pnodeName->AsParseNodeStr()->pid, Js::Constants::NoRegister);
+                    Assert(keyReg != Js::Constants::NoRegister);
+                }
+
+                Js::RegSlot accSlotReg = funcInfo->AcquireTmpRegister();
+                byteCodeGenerator->EmitPropLoad(
+                    accSlotReg, pnodeAccSlot->sym, pnodeAccSlot->pid, funcInfo, /*skipUseBeforeDeclarationCheck*/ true);
+
+                Js::RegSlot brandReg;
+                if (isPrivate)
+                {
+                    brandReg = EmitPrivateBrand(pnodeName->AsParseNodeName(), byteCodeGenerator, funcInfo, /*skipUseBeforeDeclarationCheck*/ true);
+                }
+                else
+                {
+                    brandReg = funcInfo->AcquireTmpRegister();
+                    byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef, brandReg);
+                }
+
+                Js::RegSlot resReg = funcInfo->AcquireTmpRegister();
+                Js::RegSlot callArgs[5] = { isStatic ? pnodeClass->location : protoLoc, isPrivConst, keyReg, accSlotReg, brandReg };
+                EmitDecLibCall(resReg, _u("__decCreateAutoAccessor"), 5, callArgs, byteCodeGenerator, funcInfo);
+
+                funcInfo->ReleaseTmpRegister(resReg);
+                funcInfo->ReleaseTmpRegister(brandReg);
+                funcInfo->ReleaseTmpRegister(accSlotReg);
+                if (isComputed)
+                {
+                    funcInfo->ReleaseTmpRegister(keyReg);
+                }
+            }
+        }
+    };
 
     // Evaluate and install every non-field class element first, in textual
     // order: methods, accessors, computed names and private methods/accessors.
@@ -13495,11 +13939,7 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
             {
                 break;
             }
-            ParseNode * pnodePendingName = pnodePendingField->AsParseNodeBin()->pnode1;
-            if (IsComputedFieldNameNode(pnodePendingName))
-            {
-                EmitComputedFieldKey(pnodePendingName, byteCodeGenerator, funcInfo);
-            }
+            EmitFieldPass1(pnodePendingField, false);
             if (pnodePendingInstanceFields->nop != knopList)
             {
                 pnodePendingInstanceFields = nullptr;
@@ -13514,16 +13954,111 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
              pnodeMember->AsParseNodeBin()->pnode2->nop == knopFncDecl));
         if (IsStaticFieldMemberNode(pnodeMember))
         {
-            ParseNode * pnodeStaticName = pnodeMember->AsParseNodeBin()->pnode1;
-            if (IsComputedFieldNameNode(pnodeStaticName))
-            {
-                EmitComputedFieldKey(pnodeStaticName, byteCodeGenerator, funcInfo);
-            }
+            EmitFieldPass1(pnodeMember, true);
         }
         else if (!IsStaticBlockMemberNode(pnodeMember))
         {
             ParseNodeFnc * pnodeMemberFnc = pnodeMember->AsParseNodeBin()->pnode2->AsParseNodeFnc();
-            if (IsPrivateMemberNode(pnodeMember))
+            if (hasDecorators)
+            {
+                ParseNode * nameNode = pnodeMember->AsParseNodeBin()->pnode1;
+                bool isStatic = pnodeMemberFnc->IsStaticMember() != FALSE;
+                bool isPrivate = IsPrivateMemberNode(pnodeMember);
+                uint8 elemKind = (pnodeMember->nop == knopGetMember) ? 1 : (pnodeMember->nop == knopSetMember ? 2 : 0);
+                uint flags = static_cast<uint>(elemKind) | (isStatic ? 0x10u : 0u) | (isPrivate ? 0x20u : 0u);
+                Js::RegSlot flagsConst = funcInfo->constantToRegister.Lookup(flags, Js::Constants::NoRegister);
+                Assert(flagsConst != Js::Constants::NoRegister);
+
+                ParseNodePtr pnodeDecs = pnodeClass->GetElementDecorators(pnodeMember);
+                Js::RegSlot decsReg = Js::Constants::NoRegister;
+                if (pnodeDecs != nullptr)
+                {
+                    decsReg = EmitDecoratorListArray(pnodeDecs, byteCodeGenerator, funcInfo);
+                }
+
+                pnodeMemberFnc->SetHomeObjLocation(isStatic ? origClassLoc : protoLoc);
+
+                bool isComputed = (!isPrivate && nameNode->nop == knopComputedName);
+                ParseNode * pnodeComputedExpr = nullptr;
+                Js::RegSlot keyReg = Js::Constants::NoRegister;
+                if (isComputed)
+                {
+                    pnodeComputedExpr = nameNode->AsParseNodeUni()->pnode1;
+                    bool prevFlag = byteCodeGenerator->forceStrictModeForClassComputedPropertyName;
+                    byteCodeGenerator->forceStrictModeForClassComputedPropertyName = true;
+                    Emit(pnodeComputedExpr, byteCodeGenerator, funcInfo, false);
+                    byteCodeGenerator->forceStrictModeForClassComputedPropertyName = prevFlag;
+                    keyReg = funcInfo->AcquireTmpRegister();
+                    byteCodeGenerator->Writer()->Reg2(Js::OpCode::Conv_Prop, keyReg, pnodeComputedExpr->location);
+                }
+
+                Emit(pnodeMemberFnc, byteCodeGenerator, funcInfo, false);
+                if (isComputed && pnodeMemberFnc->pnodeName == nullptr)
+                {
+                    byteCodeGenerator->Writer()->Reg2(Js::OpCode::SetComputedNameVar, pnodeMemberFnc->location, keyReg);
+                    pnodeMemberFnc->SetHasComputedName();
+                }
+
+                if (!isComputed)
+                {
+                    if (isPrivate)
+                    {
+                        keyReg = funcInfo->stringToRegister.Lookup(nameNode->AsParseNodeName()->pid, Js::Constants::NoRegister);
+                        Assert(keyReg != Js::Constants::NoRegister);
+                    }
+                    else
+                    {
+                        keyReg = funcInfo->stringToRegister.Lookup(nameNode->AsParseNodeStr()->pid, Js::Constants::NoRegister);
+                        Assert(keyReg != Js::Constants::NoRegister);
+                    }
+                }
+
+                Js::RegSlot brandReg;
+                if (isPrivate)
+                {
+                    brandReg = EmitPrivateBrand(nameNode->AsParseNodeName(), byteCodeGenerator, funcInfo, /*skipUseBeforeDeclarationCheck*/ true);
+                }
+                else
+                {
+                    brandReg = funcInfo->AcquireTmpRegister();
+                    byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef, brandReg);
+                }
+
+                Js::RegSlot decsUndefReg = Js::Constants::NoRegister;
+                Js::RegSlot decsArgReg = decsReg;
+                if (decsArgReg == Js::Constants::NoRegister)
+                {
+                    decsUndefReg = funcInfo->AcquireTmpRegister();
+                    byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef, decsUndefReg);
+                    decsArgReg = decsUndefReg;
+                }
+
+                Js::RegSlot idxUndefReg = funcInfo->AcquireTmpRegister();
+                byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef, idxUndefReg);
+
+                Js::RegSlot addResReg = funcInfo->AcquireTmpRegister();
+                Js::RegSlot callArgs[7] = { decStateLoc, flagsConst, keyReg, pnodeMemberFnc->location, brandReg, decsArgReg, idxUndefReg };
+                EmitDecLibCall(addResReg, _u("__decAddElement"), 7, callArgs, byteCodeGenerator, funcInfo);
+
+                funcInfo->ReleaseTmpRegister(addResReg);
+                funcInfo->ReleaseTmpRegister(idxUndefReg);
+                if (decsUndefReg != Js::Constants::NoRegister)
+                {
+                    funcInfo->ReleaseTmpRegister(decsUndefReg);
+                }
+                funcInfo->ReleaseTmpRegister(brandReg);
+                funcInfo->ReleaseLoc(pnodeMemberFnc);
+                if (isComputed)
+                {
+                    funcInfo->ReleaseTmpRegister(keyReg);
+                    funcInfo->ReleaseLoc(pnodeComputedExpr);
+                }
+                if (decsReg != Js::Constants::NoRegister)
+                {
+                    funcInfo->ReleaseTmpRegister(decsReg);
+                }
+            }
+            else if (IsPrivateMemberNode(pnodeMember))
             {
                 // Static private methods resolve `super` against the
                 // constructor; instance members resolve against the
@@ -13550,16 +14085,27 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
         ParseNode * pnodePendingField = pnodePendingInstanceFields->nop == knopList
             ? pnodePendingInstanceFields->AsParseNodeBin()->pnode1
             : pnodePendingInstanceFields;
-        ParseNode * pnodePendingName = pnodePendingField->AsParseNodeBin()->pnode1;
-        if (IsComputedFieldNameNode(pnodePendingName))
-        {
-            EmitComputedFieldKey(pnodePendingName, byteCodeGenerator, funcInfo);
-        }
+        EmitFieldPass1(pnodePendingField, false);
         if (pnodePendingInstanceFields->nop != knopList)
         {
             break;
         }
         pnodePendingInstanceFields = pnodePendingInstanceFields->AsParseNodeBin()->pnode2;
+    }
+
+    if (hasDecorators)
+    {
+        Js::RegSlot pinitsResReg = funcInfo->AcquireTmpRegister();
+        Js::RegSlot applyArgs[3] = { decStateLoc, origClassLoc, protoLoc };
+        EmitDecLibCall(pinitsResReg, _u("__decApplyElements"), 3, applyArgs, byteCodeGenerator, funcInfo);
+        if (pnodeClass->pnodeProtoExtraInits != nullptr)
+        {
+            byteCodeGenerator->EmitPropStore(
+                pinitsResReg, pnodeClass->pnodeProtoExtraInits->sym, pnodeClass->pnodeProtoExtraInits->pid, funcInfo,
+                /*isLetDecl*/ true, /*isConstDecl*/ false, /*isFncDeclVar*/ false,
+                /*skipUseBeforeDeclarationCheck*/ true);
+        }
+        funcInfo->ReleaseTmpRegister(pinitsResReg);
     }
 
     // S1 static private methods/accessors: install each brand on the
@@ -13571,7 +14117,51 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
     if (pnodeClass->pnodeClassStaticPrivateMethods != nullptr)
     {
         byteCodeGenerator->EmitClassPrivateMethodInits(
-            pnodeClass->pnodeClassStaticPrivateMethods, funcInfo, pnodeClass->location);
+            pnodeClass->pnodeClassStaticPrivateMethods, funcInfo, hasDecorators ? origClassLoc : pnodeClass->location);
+    }
+
+    if (hasDecorators)
+    {
+        Js::RegSlot classNameTmpReg = Js::Constants::NoRegister;
+        Js::RegSlot classNameArgReg;
+        if (pnodeClass->pnodeName != nullptr)
+        {
+            classNameArgReg = funcInfo->stringToRegister.Lookup(pnodeClass->pnodeName->pid, Js::Constants::NoRegister);
+            Assert(classNameArgReg != Js::Constants::NoRegister);
+        }
+        else if (pnodeClass->IsDefaultModuleExport())
+        {
+            classNameTmpReg = funcInfo->AcquireTmpRegister();
+            byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdC_A_Null, classNameTmpReg);
+            classNameArgReg = classNameTmpReg;
+        }
+        else
+        {
+            classNameTmpReg = funcInfo->AcquireTmpRegister();
+            byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef, classNameTmpReg);
+            classNameArgReg = classNameTmpReg;
+        }
+
+        Js::RegSlot classDecsUndefReg = Js::Constants::NoRegister;
+        Js::RegSlot classDecsArgReg = classDecsLoc;
+        if (classDecsArgReg == Js::Constants::NoRegister)
+        {
+            classDecsUndefReg = funcInfo->AcquireTmpRegister();
+            byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef, classDecsUndefReg);
+            classDecsArgReg = classDecsUndefReg;
+        }
+
+        Js::RegSlot applyClassArgs[4] = { decStateLoc, origClassLoc, classNameArgReg, classDecsArgReg };
+        EmitDecLibCall(pnodeClass->location, _u("__decApplyClass"), 4, applyClassArgs, byteCodeGenerator, funcInfo);
+
+        if (classDecsUndefReg != Js::Constants::NoRegister)
+        {
+            funcInfo->ReleaseTmpRegister(classDecsUndefReg);
+        }
+        if (classNameTmpReg != Js::Constants::NoRegister)
+        {
+            funcInfo->ReleaseTmpRegister(classNameTmpReg);
+        }
     }
 
     // The inner class binding stays in its TDZ while members (including
@@ -13585,6 +14175,23 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
         byteCodeGenerator->EmitPropStore(pnodeClass->location, sym, nullptr, funcInfo, false, true);
     }
 
+    if (hasDecorators)
+    {
+        Js::RegSlot oneConst = funcInfo->constantToRegister.Lookup(1u, Js::Constants::NoRegister);
+        Assert(oneConst != Js::Constants::NoRegister);
+        Js::RegSlot finitsResReg = funcInfo->AcquireTmpRegister();
+        Js::RegSlot staticInitArgs[3] = { origClassLoc, decStateLoc, oneConst };
+        EmitDecLibCall(finitsResReg, _u("__decRunInits"), 3, staticInitArgs, byteCodeGenerator, funcInfo);
+        if (pnodeClass->pnodeFieldInits != nullptr)
+        {
+            byteCodeGenerator->EmitPropStore(
+                finitsResReg, pnodeClass->pnodeFieldInits->sym, pnodeClass->pnodeFieldInits->pid, funcInfo,
+                /*isLetDecl*/ true, /*isConstDecl*/ false, /*isFncDeclVar*/ false,
+                /*skipUseBeforeDeclarationCheck*/ true);
+        }
+        funcInfo->ReleaseTmpRegister(finitsResReg);
+    }
+
     // Static fields and static blocks run only after all class elements have
     // been evaluated and the class name is bound, in their shared textual
     // order.
@@ -13596,11 +14203,11 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
             : pnodeMemberList;
         if (IsStaticFieldMemberNode(pnodeMember))
         {
-            byteCodeGenerator->EmitStaticClassFieldDefinition(pnodeMember, pnodeClass->location, funcInfo);
+            byteCodeGenerator->EmitStaticClassFieldDefinition(pnodeMember, hasDecorators ? origClassLoc : pnodeClass->location, funcInfo);
         }
         else if (IsStaticBlockMemberNode(pnodeMember))
         {
-            byteCodeGenerator->EmitStaticClassBlockDefinition(pnodeMember, pnodeClass->location, funcInfo);
+            byteCodeGenerator->EmitStaticClassBlockDefinition(pnodeMember, hasDecorators ? origClassLoc : pnodeClass->location, funcInfo);
         }
 
         if (pnodeMemberList->nop != knopList)
@@ -13610,9 +14217,27 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
         pnodeMemberList = pnodeMemberList->AsParseNodeBin()->pnode2;
     }
 
+    if (hasDecorators)
+    {
+        Js::RegSlot twoConst = funcInfo->constantToRegister.Lookup(2u, Js::Constants::NoRegister);
+        Assert(twoConst != Js::Constants::NoRegister);
+        Js::RegSlot clsInitResReg = funcInfo->AcquireTmpRegister();
+        Js::RegSlot clsInitArgs[3] = { pnodeClass->location, decStateLoc, twoConst };
+        EmitDecLibCall(clsInitResReg, _u("__decRunInits"), 3, clsInitArgs, byteCodeGenerator, funcInfo);
+        funcInfo->ReleaseTmpRegister(clsInitResReg);
+
+        funcInfo->ReleaseTmpRegister(decStateLoc);
+        funcInfo->ReleaseTmpRegister(origClassLoc);
+    }
+
     funcInfo->ReleaseTmpRegister(protoLoc);
 
     EndEmitBlock(pnodeClass->pnodeBlock, byteCodeGenerator, funcInfo);
+
+    if (classDecsLoc != Js::Constants::NoRegister)
+    {
+        funcInfo->ReleaseTmpRegister(classDecsLoc);
+    }
 
     if (pnodeClass->pnodeDeclName)
     {

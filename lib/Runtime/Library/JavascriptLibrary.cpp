@@ -1484,6 +1484,11 @@ namespace Js
         return scriptContext->GetThreadContext()->GetSymbolAsyncDisposePropertyId();
     }
 
+    PropertyId JavascriptLibraryBase::GetSymbolMetadataPropertyId()
+    {
+        return symbolMetadata->GetValue()->GetPropertyId();
+    }
+
     void JavascriptLibraryBase::Finalize(bool isShutdown)
     {
         if (scriptContext)
@@ -1566,6 +1571,26 @@ namespace Js
         symbolUnscopables = CreateSymbol(BuiltInPropertyRecords::_symbolUnscopables);
         symbolDispose = scriptContext->GetSymbol(scriptContext->GetThreadContext()->GetSymbolDisposePropertyRecord());
         symbolAsyncDispose = scriptContext->GetSymbol(scriptContext->GetThreadContext()->GetSymbolAsyncDisposePropertyRecord());
+        {
+            const PropertyRecord* metadataPropRecord = nullptr;
+            for (ScriptContext* existingCtx = scriptContext->GetThreadContext()->GetScriptContextList();
+                 existingCtx != nullptr;
+                 existingCtx = existingCtx->next)
+            {
+                if (existingCtx != scriptContext && !existingCtx->IsClosed() &&
+                    existingCtx->GetLibrary() != nullptr && existingCtx->GetLibrary()->GetSymbolMetadata() != nullptr)
+                {
+                    metadataPropRecord = existingCtx->GetLibrary()->GetSymbolMetadata()->GetValue();
+                    break;
+                }
+            }
+            if (metadataPropRecord == nullptr)
+            {
+                metadataPropRecord = scriptContext->GetThreadContext()->UncheckedAddPropertyId(
+                    _u("Symbol.metadata"), _countof(_u("Symbol.metadata")) - 1, true, true);
+            }
+            symbolMetadata = scriptContext->GetSymbol(metadataPropRecord);
+        }
 
         if (scriptContext->GetConfig()->IsES6RegExSymbolsEnabled())
         {
@@ -3008,7 +3033,7 @@ namespace Js
 
     bool JavascriptLibrary::InitializeSymbolConstructor(DynamicObject* symbolConstructor, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode)
     {
-        typeHandler->Convert(symbolConstructor, mode, 19);
+        typeHandler->Convert(symbolConstructor, mode, 20);
         // Note: Any new function addition/deletion/modification should also be updated in JavascriptLibrary::ProfilerRegisterSymbol
         // so that the update is in sync with profiler
         JavascriptLibrary* library = symbolConstructor->GetLibrary();
@@ -3029,6 +3054,7 @@ namespace Js
 
         library->AddMember(symbolConstructor, scriptContext->GetOrAddPropertyIdTracked(_u("dispose")), library->GetSymbolDispose(), PropertyNone);
         library->AddMember(symbolConstructor, scriptContext->GetOrAddPropertyIdTracked(_u("asyncDispose")), library->GetSymbolAsyncDispose(), PropertyNone);
+        library->AddMember(symbolConstructor, scriptContext->GetOrAddPropertyIdTracked(_u("metadata")), library->GetSymbolMetadata(), PropertyNone);
 
         library->AddMember(symbolConstructor, PropertyIds::species, library->GetSymbolSpecies(), PropertyNone);
 
@@ -6356,7 +6382,8 @@ namespace Js
     bool JavascriptLibrary::InitializeChakraLibraryObject(DynamicObject * chakraLibraryObject, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode)
     {
         JavascriptLibrary* library = chakraLibraryObject->GetLibrary();
-        typeHandler->Convert(chakraLibraryObject, mode, 8);
+        typeHandler->Convert(chakraLibraryObject, mode, 18);
+        ScriptContext* scriptContext = chakraLibraryObject->GetScriptContext();
 
         Field(JavascriptFunction*)* builtinFuncs = library->GetBuiltinFunctions();
         JavascriptFunction * func = nullptr;
@@ -6371,6 +6398,17 @@ namespace Js
         library->AddFunctionToLibraryObject(chakraLibraryObject, PropertyIds::arrayCreateDataPropertyOrThrow, &JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_ArrayCreateDataPropertyOrThrow, 3);
         func = library->AddFunctionToLibraryObject(chakraLibraryObject, PropertyIds::builtInCallInstanceFunction, &EngineInterfaceObject::EntryInfo::CallInstanceFunction, 1);
         builtinFuncs[BuiltinFunction::EngineInterfaceObject_CallInstanceFunction] = func;
+
+        library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("__decPack")), &DecoratorRuntime::EntryInfo::DecPack, 0);
+        library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("__decAppend")), &DecoratorRuntime::EntryInfo::DecAppend, 1);
+        library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("__decCreateState")), &DecoratorRuntime::EntryInfo::DecCreateState, 1);
+        library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("__decAddElement")), &DecoratorRuntime::EntryInfo::DecAddElement, 7);
+        library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("__decApplyElements")), &DecoratorRuntime::EntryInfo::DecApplyElements, 3);
+        library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("__decApplyClass")), &DecoratorRuntime::EntryInfo::DecApplyClass, 4);
+        library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("__decRunInits")), &DecoratorRuntime::EntryInfo::DecRunInits, 3);
+        library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("__decRunFieldInits")), &DecoratorRuntime::EntryInfo::DecRunFieldInits, 4);
+        library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("__decInitAutoAccessor")), &DecoratorRuntime::EntryInfo::DecInitAutoAccessor, 3);
+        library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("__decCreateAutoAccessor")), &DecoratorRuntime::EntryInfo::DecCreateAutoAccessor, 5);
 
         return true;
     }
@@ -7508,6 +7546,34 @@ namespace Js
             capability,
             promiseCapability,
             isReject);
+    }
+
+    DecoratorHelperFunction* JavascriptLibrary::CreateDecoratorHelperFunction(
+        Var slot1,
+        DecoratorHelperKind kind,
+        uint length,
+        JavascriptString* nameStr)
+    {
+        JavascriptMethod entryPoint = DecoratorHelperFunction::EntryInfo::Call.GetOriginalEntryPoint();
+        DynamicType* type = DynamicType::New(
+            scriptContext,
+            TypeIds_Function,
+            functionPrototype,
+            entryPoint,
+            &SharedFunctionWithLengthAndNameTypeHandler);
+
+        DecoratorHelperFunction* fn = RecyclerNewEnumClass(
+            this->GetRecycler(),
+            EnumFunctionClass,
+            DecoratorHelperFunction,
+            type,
+            &DecoratorHelperFunction::EntryInfo::Call,
+            slot1,
+            kind);
+        fn->SetPropertyWithAttributes(PropertyIds::length, TaggedInt::ToVarUnchecked(length), PropertyConfigurable, nullptr);
+        fn->SetFunctionNameId(nameStr);
+        fn->SetPropertyWithAttributes(PropertyIds::name, nameStr, PropertyConfigurable, nullptr);
+        return fn;
     }
 
     JavascriptShadowRealm* JavascriptLibrary::CreateShadowRealm(JavascriptLibrary* realmLibrary)
@@ -9869,4 +9935,901 @@ namespace Js
         return hr;
     }
 #endif /* IR_VIEWER */
+
+    FunctionInfo DecoratorHelperFunction::EntryInfo::Call(
+        FORCE_NO_WRITE_BARRIER_TAG(DecoratorHelperFunction::EntryCall),
+        (FunctionInfo::Attributes)(FunctionInfo::ErrorOnNew | FunctionInfo::DoNotProfile));
+
+    FunctionInfo DecoratorRuntime::EntryInfo::DecPack(
+        FORCE_NO_WRITE_BARRIER_TAG(DecoratorRuntime::EntryDecPack), FunctionInfo::Attributes::ErrorOnNew);
+    FunctionInfo DecoratorRuntime::EntryInfo::DecAppend(
+        FORCE_NO_WRITE_BARRIER_TAG(DecoratorRuntime::EntryDecAppend), FunctionInfo::Attributes::ErrorOnNew);
+    FunctionInfo DecoratorRuntime::EntryInfo::DecCreateState(
+        FORCE_NO_WRITE_BARRIER_TAG(DecoratorRuntime::EntryDecCreateState), FunctionInfo::Attributes::ErrorOnNew);
+    FunctionInfo DecoratorRuntime::EntryInfo::DecAddElement(
+        FORCE_NO_WRITE_BARRIER_TAG(DecoratorRuntime::EntryDecAddElement), FunctionInfo::Attributes::ErrorOnNew);
+    FunctionInfo DecoratorRuntime::EntryInfo::DecApplyElements(
+        FORCE_NO_WRITE_BARRIER_TAG(DecoratorRuntime::EntryDecApplyElements), FunctionInfo::Attributes::ErrorOnNew);
+    FunctionInfo DecoratorRuntime::EntryInfo::DecApplyClass(
+        FORCE_NO_WRITE_BARRIER_TAG(DecoratorRuntime::EntryDecApplyClass), FunctionInfo::Attributes::ErrorOnNew);
+    FunctionInfo DecoratorRuntime::EntryInfo::DecRunInits(
+        FORCE_NO_WRITE_BARRIER_TAG(DecoratorRuntime::EntryDecRunInits), FunctionInfo::Attributes::ErrorOnNew);
+    FunctionInfo DecoratorRuntime::EntryInfo::DecRunFieldInits(
+        FORCE_NO_WRITE_BARRIER_TAG(DecoratorRuntime::EntryDecRunFieldInits), FunctionInfo::Attributes::ErrorOnNew);
+    FunctionInfo DecoratorRuntime::EntryInfo::DecInitAutoAccessor(
+        FORCE_NO_WRITE_BARRIER_TAG(DecoratorRuntime::EntryDecInitAutoAccessor), FunctionInfo::Attributes::ErrorOnNew);
+    FunctionInfo DecoratorRuntime::EntryInfo::DecCreateAutoAccessor(
+        FORCE_NO_WRITE_BARRIER_TAG(DecoratorRuntime::EntryDecCreateAutoAccessor), FunctionInfo::Attributes::ErrorOnNew);
+
+    template <> bool VarIsImpl<DecoratorHelperFunction>(RecyclableObject* obj)
+    {
+        if (VarIs<JavascriptFunction>(obj))
+        {
+            return VirtualTableInfo<DecoratorHelperFunction>::HasVirtualTable(obj)
+                || VirtualTableInfo<CrossSiteObject<DecoratorHelperFunction>>::HasVirtualTable(obj);
+        }
+        return false;
+    }
+
+    template <> bool VarIsImpl<DecoratorClassState>(RecyclableObject* obj)
+    {
+        return VirtualTableInfo<DecoratorClassState>::HasVirtualTable(obj);
+    }
+
+    namespace
+    {
+        struct ScopedFinishAddInitializer
+        {
+            DecoratorHelperFunction* fn;
+            ~ScopedFinishAddInitializer()
+            {
+                if (fn != nullptr)
+                {
+                    fn->SetFinished(true);
+                }
+            }
+        };
+
+        Var CallDecoratorCallable(Var callable, uint argCount, Var* args, ScriptContext* scriptContext)
+        {
+            RecyclableObject* recCallable = VarTo<RecyclableObject>(CrossSite::MarshalVar(scriptContext, callable));
+            Var result = nullptr;
+            BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
+            {
+                result = JavascriptFunction::CallFunction<true>(
+                    recCallable,
+                    recCallable->GetEntryPoint(),
+                    Arguments(CallInfo(CallFlags_Value, argCount), args));
+            }
+            END_SAFE_REENTRANT_CALL
+            return result;
+        }
+
+        JavascriptString* FormatAccessorFunctionName(
+            const char16* prefix,
+            size_t prefixLen,
+            Var keyOrName,
+            ScriptContext* scriptContext)
+        {
+            JavascriptLibrary* library = scriptContext->GetLibrary();
+            CompoundString* str = CompoundString::NewWithCharCapacity(32, library);
+            str->AppendChars(prefix, static_cast<charcount_t>(prefixLen));
+
+            if (VarIs<JavascriptSymbol>(keyOrName))
+            {
+                const PropertyRecord* rec = UnsafeVarTo<JavascriptSymbol>(keyOrName)->GetValue();
+                str->AppendChars(_u("["), 1);
+                if (!rec->HasNoDescription() && rec->GetLength() > 0)
+                {
+                    str->AppendChars(rec->GetBuffer(), rec->GetLength());
+                }
+                str->AppendChars(_u("]"), 1);
+            }
+            else
+            {
+                JavascriptString* nameStr = JavascriptConversion::ToString(keyOrName, scriptContext);
+                str->Append(nameStr);
+            }
+            return str;
+        }
+
+        DynamicObject* CreateAccessObject(
+            uint8 elemKind,
+            bool isPrivate,
+            Var keyOrName,
+            Var brand,
+            JavascriptLibrary* library,
+            ScriptContext* scriptContext)
+        {
+            DynamicObject* accessObj = library->CreateObject();
+            Var targetSlot = isPrivate ? brand : keyOrName;
+
+            DecoratorHelperFunction* hasFn = library->CreateDecoratorHelperFunction(
+                targetSlot,
+                isPrivate ? DecoratorHelperKind::PrivateHas : DecoratorHelperKind::PublicHas,
+                1,
+                library->CreateStringFromCppLiteral(_u("has")));
+            JavascriptOperators::InitProperty(accessObj, scriptContext->GetOrAddPropertyIdTracked(_u("has")), hasFn);
+
+            if (elemKind != 2) // not setter-only
+            {
+                DecoratorHelperKind getKind = DecoratorHelperKind::PublicGet;
+                if (isPrivate)
+                {
+                    if (elemKind == 0)
+                    {
+                        getKind = DecoratorHelperKind::PrivateGetMethod;
+                    }
+                    else if (elemKind == 3)
+                    {
+                        getKind = DecoratorHelperKind::PrivateGetField;
+                    }
+                    else
+                    {
+                        getKind = DecoratorHelperKind::PrivateGetAccessor;
+                    }
+                }
+                DecoratorHelperFunction* getFn = library->CreateDecoratorHelperFunction(
+                    targetSlot,
+                    getKind,
+                    1,
+                    library->CreateStringFromCppLiteral(_u("get")));
+                JavascriptOperators::InitProperty(accessObj, PropertyIds::get, getFn);
+            }
+
+            if (elemKind >= 2) // setter, field, accessor
+            {
+                DecoratorHelperKind setKind = DecoratorHelperKind::PublicSet;
+                if (isPrivate)
+                {
+                    setKind = (elemKind == 3)
+                        ? DecoratorHelperKind::PrivateSetField
+                        : DecoratorHelperKind::PrivateSetAccessor;
+                }
+                DecoratorHelperFunction* setFn = library->CreateDecoratorHelperFunction(
+                    targetSlot,
+                    setKind,
+                    2,
+                    library->CreateStringFromCppLiteral(_u("set")));
+                JavascriptOperators::InitProperty(accessObj, PropertyIds::set, setFn);
+            }
+
+            return accessObj;
+        }
+
+        DynamicObject* CreateDecoratorContextObject(
+            const char16* kindCStr,
+            Var nameVar,
+            bool isElement,
+            bool isStatic,
+            bool isPrivate,
+            DynamicObject* accessObj,
+            DecoratorHelperFunction* addInitFn,
+            DynamicObject* metadataObj,
+            JavascriptLibrary* library,
+            ScriptContext* scriptContext)
+        {
+            DynamicObject* ctx = library->CreateObject();
+            JavascriptOperators::InitProperty(
+                ctx,
+                scriptContext->GetOrAddPropertyIdTracked(_u("kind")),
+                JavascriptString::NewCopySz(kindCStr, scriptContext));
+            JavascriptOperators::InitProperty(ctx, PropertyIds::name, nameVar);
+            if (isElement)
+            {
+                JavascriptOperators::InitProperty(
+                    ctx,
+                    scriptContext->GetOrAddPropertyIdTracked(_u("static")),
+                    library->GetTrueOrFalse(isStatic));
+                JavascriptOperators::InitProperty(
+                    ctx,
+                    scriptContext->GetOrAddPropertyIdTracked(_u("private")),
+                    library->GetTrueOrFalse(isPrivate));
+                JavascriptOperators::InitProperty(
+                    ctx,
+                    scriptContext->GetOrAddPropertyIdTracked(_u("access")),
+                    accessObj);
+            }
+            JavascriptOperators::InitProperty(
+                ctx,
+                scriptContext->GetOrAddPropertyIdTracked(_u("addInitializer")),
+                addInitFn);
+            JavascriptOperators::InitProperty(
+                ctx,
+                scriptContext->GetOrAddPropertyIdTracked(_u("metadata")),
+                metadataObj);
+            return ctx;
+        }
+
+        void InstallDecoratedElement(
+            DecoratorElementRecord* elem,
+            Var targetObj,
+            Var finalVal,
+            Var finalGet,
+            Var finalSet,
+            ScriptContext* scriptContext)
+        {
+            if (elem->isPrivate)
+            {
+                if (elem->elemKind == 0)
+                {
+                    JavascriptOperators::OP_SetPrivateDefinition(elem->brand, finalVal, 0, scriptContext);
+                }
+                else if (elem->elemKind == 1)
+                {
+                    JavascriptOperators::OP_SetPrivateDefinition(elem->brand, finalVal, 1, scriptContext);
+                }
+                else if (elem->elemKind == 2)
+                {
+                    JavascriptOperators::OP_SetPrivateDefinition(elem->brand, finalVal, 2, scriptContext);
+                }
+                else if (elem->elemKind == 4)
+                {
+                    JavascriptOperators::OP_SetPrivateDefinition(elem->brand, finalGet, 1, scriptContext);
+                    JavascriptOperators::OP_SetPrivateDefinition(elem->brand, finalSet, 2, scriptContext);
+                }
+                return;
+            }
+
+            if (elem->elemKind == 0)
+            {
+                JavascriptOperators::OP_InitClassMemberComputedName(
+                    targetObj, elem->keyOrName, finalVal, scriptContext, PropertyOperation_None);
+            }
+            else if (elem->elemKind == 1)
+            {
+                JavascriptOperators::OP_InitClassMemberGetComputedName(
+                    targetObj, elem->keyOrName, finalVal, scriptContext, PropertyOperation_None);
+            }
+            else if (elem->elemKind == 2)
+            {
+                JavascriptOperators::OP_InitClassMemberSetComputedName(
+                    targetObj, elem->keyOrName, finalVal, scriptContext, PropertyOperation_None);
+            }
+            else if (elem->elemKind == 4)
+            {
+                JavascriptOperators::OP_InitClassMemberGetComputedName(
+                    targetObj, elem->keyOrName, finalGet, scriptContext, PropertyOperation_None);
+                JavascriptOperators::OP_InitClassMemberSetComputedName(
+                    targetObj, elem->keyOrName, finalSet, scriptContext, PropertyOperation_None);
+            }
+        }
+    } // namespace
+
+    Var DecoratorHelperFunction::EntryCall(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        JavascriptLibrary* library = scriptContext->GetLibrary();
+
+        if (callInfo.Flags & CallFlags_New)
+        {
+            JavascriptError::ThrowTypeError(scriptContext, JSERR_ErrorOnNew, _u("decorator helper"));
+        }
+
+        DecoratorHelperFunction* helper = VarTo<DecoratorHelperFunction>(function);
+        Var undefinedVar = library->GetUndefined();
+
+        switch (helper->GetKind())
+        {
+        case DecoratorHelperKind::AddInitializer:
+        {
+            if (helper->IsFinished())
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_Invalid, _u("addInitializer"));
+            }
+            if (args.Info.Count < 2 || !JavascriptConversion::IsCallable(args[1]))
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedFunction, _u("addInitializer"));
+            }
+            JavascriptArray* list = VarTo<JavascriptArray>(helper->GetSlot1());
+            list->DirectSetItemAt(list->GetLength(), args[1]);
+            return undefinedVar;
+        }
+        case DecoratorHelperKind::PublicHas:
+        {
+            if (args.Info.Count < 2 || !JavascriptOperators::IsObject(args[1]))
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedObject, _u("has"));
+            }
+            return library->GetTrueOrFalse(JavascriptOperators::OP_HasItem(args[1], helper->GetSlot1(), scriptContext));
+        }
+        case DecoratorHelperKind::PublicGet:
+        {
+            if (args.Info.Count < 2 || !JavascriptOperators::IsObject(args[1]))
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedObject, _u("get"));
+            }
+            return JavascriptOperators::GetElementIHelper(
+                VarTo<RecyclableObject>(args[1]), helper->GetSlot1(), args[1], scriptContext);
+        }
+        case DecoratorHelperKind::PublicSet:
+        {
+            if (args.Info.Count < 2 || !JavascriptOperators::IsObject(args[1]))
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedObject, _u("set"));
+            }
+            Var val = args.Info.Count > 2 ? args[2] : undefinedVar;
+            if (!JavascriptOperators::OP_SetElementI(
+                    args[1], helper->GetSlot1(), val, scriptContext, PropertyOperation_StrictMode))
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_CantAssignToReadOnly);
+            }
+            return undefinedVar;
+        }
+        case DecoratorHelperKind::PrivateHas:
+        {
+            Var target = args.Info.Count > 1 ? args[1] : undefinedVar;
+            return JavascriptOperators::OP_HasPrivateFieldVar(target, helper->GetSlot1(), scriptContext);
+        }
+        case DecoratorHelperKind::PrivateGetField:
+        {
+            Var target = args.Info.Count > 1 ? args[1] : undefinedVar;
+            return JavascriptOperators::OP_LdPrivateField(target, helper->GetSlot1(), scriptContext);
+        }
+        case DecoratorHelperKind::PrivateSetField:
+        {
+            Var target = args.Info.Count > 1 ? args[1] : undefinedVar;
+            Var val = args.Info.Count > 2 ? args[2] : undefinedVar;
+            JavascriptOperators::OP_StPrivateField(target, helper->GetSlot1(), val, scriptContext);
+            return undefinedVar;
+        }
+        case DecoratorHelperKind::PrivateGetMethod:
+        {
+            Var target = args.Info.Count > 1 ? args[1] : undefinedVar;
+            return JavascriptOperators::OP_LdPrivateMethod(target, helper->GetSlot1(), scriptContext);
+        }
+        case DecoratorHelperKind::PrivateGetAccessor:
+        {
+            Var target = args.Info.Count > 1 ? args[1] : undefinedVar;
+            return JavascriptOperators::OP_LdPrivateAccessor(target, helper->GetSlot1(), scriptContext);
+        }
+        case DecoratorHelperKind::PrivateSetAccessor:
+        {
+            Var target = args.Info.Count > 1 ? args[1] : undefinedVar;
+            Var val = args.Info.Count > 2 ? args[2] : undefinedVar;
+            JavascriptOperators::OP_StPrivateAccessor(target, helper->GetSlot1(), val, scriptContext);
+            return undefinedVar;
+        }
+        case DecoratorHelperKind::AutoAccessorGet:
+        {
+            return JavascriptOperators::OP_LdPrivateField(args[0], helper->GetSlot1(), scriptContext);
+        }
+        case DecoratorHelperKind::AutoAccessorSet:
+        {
+            Var val = args.Info.Count > 1 ? args[1] : undefinedVar;
+            JavascriptOperators::OP_StPrivateField(args[0], helper->GetSlot1(), val, scriptContext);
+            return undefinedVar;
+        }
+        default:
+            Assert(false);
+            return undefinedVar;
+        }
+    }
+
+    Var DecoratorRuntime::EntryDecPack(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        JavascriptLibrary* library = function->GetScriptContext()->GetLibrary();
+        uint32 count = args.Info.Count > 1 ? static_cast<uint32>(args.Info.Count - 1) : 0;
+        JavascriptArray* arr = library->CreateArray(count);
+        for (uint32 i = 0; i < count; i++)
+        {
+            arr->DirectSetItemAt(i, args[i + 1]);
+        }
+        return arr;
+    }
+
+    Var DecoratorRuntime::EntryDecAppend(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        Assert(args.Info.Count >= 2);
+        JavascriptArray* arr = VarTo<JavascriptArray>(args[1]);
+        uint32 base = arr->GetLength();
+        uint32 count = static_cast<uint32>(args.Info.Count - 2);
+        for (uint32 i = 0; i < count; i++)
+        {
+            arr->DirectSetItemAt(base + i, args[i + 2]);
+        }
+        return arr;
+    }
+
+    Var DecoratorRuntime::EntryDecCreateState(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        JavascriptLibrary* library = scriptContext->GetLibrary();
+
+        RecyclableObject* parentMetadata = library->GetNull();
+        if (args.Info.Count > 1 && !JavascriptOperators::IsUndefinedOrNull(args[1]))
+        {
+            Var superClass = args[1];
+            if (JavascriptOperators::IsObject(superClass))
+            {
+                Var pm = JavascriptOperators::GetProperty(
+                    UnsafeVarTo<RecyclableObject>(superClass),
+                    library->GetSymbolMetadataPropertyId(),
+                    scriptContext);
+                if (!JavascriptOperators::IsUndefinedOrNull(pm))
+                {
+                    if (!JavascriptOperators::IsObject(pm))
+                    {
+                        JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NotObjectOrNull, _u("Symbol.metadata"));
+                    }
+                    parentMetadata = UnsafeVarTo<RecyclableObject>(pm);
+                }
+            }
+        }
+
+        DynamicObject* metadata = library->CreateObject(parentMetadata);
+        return RecyclerNew(
+            library->GetRecycler(),
+            DecoratorClassState,
+            library->GetNullPrototypeObjectType(),
+            metadata,
+            library->CreateArray(0),
+            library->CreateArray(0),
+            library->CreateArray(0),
+            library->CreateArray(0),
+            library->CreateArray(0));
+    }
+
+    Var DecoratorRuntime::EntryDecAddElement(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        JavascriptLibrary* library = scriptContext->GetLibrary();
+        Assert(args.Info.Count >= 8);
+
+        DecoratorClassState* state = VarTo<DecoratorClassState>(args[1]);
+        uint32 flags = static_cast<uint32>(TaggedInt::ToInt32(args[2]));
+        uint8 elemKind = static_cast<uint8>(flags & 0xF);
+        bool isStatic = (flags & 0x10) != 0;
+        bool isPrivate = (flags & 0x20) != 0;
+        Var keyOrName = args[3];
+        Var value = args[4];
+        Var brand = args[5];
+        Var decs = args[6];
+        int32 decFieldIndex = TaggedInt::Is(args[7]) ? TaggedInt::ToInt32(args[7]) : -1;
+        if (isPrivate && VarIs<JavascriptString>(keyOrName))
+        {
+            JavascriptString* rawStr = UnsafeVarTo<JavascriptString>(keyOrName);
+            if (rawStr->GetLength() == 0 || rawStr->GetString()[0] != _u('#'))
+            {
+                CompoundString* prefixed = CompoundString::NewWithCharCapacity(rawStr->GetLength() + 1, library);
+                prefixed->AppendChars(_u("#"), 1);
+                prefixed->Append(rawStr);
+                keyOrName = prefixed;
+            }
+        }
+
+        DecoratorElementRecord* rec = RecyclerNew(
+            library->GetRecycler(),
+            DecoratorElementRecord,
+            library->GetNullPrototypeObjectType(),
+            elemKind,
+            isStatic,
+            isPrivate,
+            decFieldIndex,
+            keyOrName,
+            value,
+            brand,
+            decs);
+        state->elements->DirectSetItemAt(state->elements->GetLength(), rec);
+        return library->GetUndefined();
+    }
+
+    Var DecoratorRuntime::EntryDecApplyElements(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        JavascriptLibrary* library = scriptContext->GetLibrary();
+        Assert(args.Info.Count >= 4);
+
+        DecoratorClassState* state = VarTo<DecoratorClassState>(args[1]);
+        Var origF = args[2];
+        Var proto = args[3];
+        Var undefinedVar = library->GetUndefined();
+
+        static const char16* const kindNames[5] = {
+            _u("method"),
+            _u("getter"),
+            _u("setter"),
+            _u("field"),
+            _u("accessor"),
+        };
+
+        uint32 elemCount = state->elements->GetLength();
+        for (uint32 i = 0; i < elemCount; i++)
+        {
+            Var recVar = nullptr;
+            if (!state->elements->DirectGetItemAt(i, &recVar))
+            {
+                continue;
+            }
+            DecoratorElementRecord* elem = static_cast<DecoratorElementRecord*>(UnsafeVarTo<RecyclableObject>(recVar));
+            Var targetObj = elem->isStatic ? origF : proto;
+
+            Var currentVal = elem->value;
+            Var currentGet = nullptr;
+            Var currentSet = nullptr;
+
+            if (elem->elemKind == 4)
+            {
+                // Auto-accessor: value holds the backing WeakMap slot.
+                Var accSlot = elem->value;
+                JavascriptString* getName = FormatAccessorFunctionName(_u("get "), 4, elem->keyOrName, scriptContext);
+                JavascriptString* setName = FormatAccessorFunctionName(_u("set "), 4, elem->keyOrName, scriptContext);
+                currentGet = library->CreateDecoratorHelperFunction(
+                    accSlot, DecoratorHelperKind::AutoAccessorGet, 0, getName);
+                currentSet = library->CreateDecoratorHelperFunction(
+                    accSlot, DecoratorHelperKind::AutoAccessorSet, 1, setName);
+            }
+
+            if (VarIs<JavascriptArray>(elem->decs))
+            {
+                JavascriptArray* decs = UnsafeVarTo<JavascriptArray>(elem->decs);
+                uint32 decLen = decs->GetLength();
+                DynamicObject* accessObj = CreateAccessObject(
+                    elem->elemKind, elem->isPrivate, elem->keyOrName, elem->brand, library, scriptContext);
+                JavascriptArray* extraInits = elem->isStatic ? state->staticExtraInits : state->protoExtraInits;
+                JavascriptArray* fieldInits = (elem->elemKind == 3 || elem->elemKind == 4)
+                    ? library->CreateArray(0)
+                    : nullptr;
+
+                for (uint32 j = decLen; j > 0; j--)
+                {
+                    Var dec = nullptr;
+                    decs->DirectGetItemAt(j - 1, &dec);
+                    if (!JavascriptConversion::IsCallable(dec))
+                    {
+                        JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedFunction, _u("decorator"));
+                    }
+
+                    if (elem->elemKind == 4)
+                    {
+                        DynamicObject* valObj = library->CreateObject();
+                        JavascriptOperators::InitProperty(valObj, PropertyIds::get, currentGet);
+                        JavascriptOperators::InitProperty(valObj, PropertyIds::set, currentSet);
+                        currentVal = valObj;
+                    }
+
+                    DecoratorHelperFunction* addInitFn = library->CreateDecoratorHelperFunction(
+                        extraInits,
+                        DecoratorHelperKind::AddInitializer,
+                        1,
+                        library->CreateStringFromCppLiteral(_u("addInitializer")));
+                    DynamicObject* ctx = CreateDecoratorContextObject(
+                        kindNames[elem->elemKind],
+                        elem->keyOrName,
+                        true,
+                        elem->isStatic,
+                        elem->isPrivate,
+                        accessObj,
+                        addInitFn,
+                        state->metadata,
+                        library,
+                        scriptContext);
+
+                    Var res = nullptr;
+                    {
+                        ScopedFinishAddInitializer finishGuard{ addInitFn };
+                        Var callArgs[3] = { undefinedVar, currentVal, ctx };
+                        res = CallDecoratorCallable(dec, 3, callArgs, scriptContext);
+                    }
+
+                    if (!JavascriptOperators::IsUndefined(res))
+                    {
+                        if (elem->elemKind <= 2)
+                        {
+                            if (!JavascriptConversion::IsCallable(res))
+                            {
+                                JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedFunction, _u("decorator"));
+                            }
+                            currentVal = res;
+                        }
+                        else if (elem->elemKind == 3)
+                        {
+                            if (!JavascriptConversion::IsCallable(res))
+                            {
+                                JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedFunction, _u("decorator"));
+                            }
+                            fieldInits->DirectSetItemAt(fieldInits->GetLength(), res);
+                        }
+                        else // elemKind == 4 (accessor)
+                        {
+                            if (!JavascriptOperators::IsObject(res))
+                            {
+                                JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedObject, _u("decorator"));
+                            }
+                            RecyclableObject* resObj = UnsafeVarTo<RecyclableObject>(res);
+                            Var newGet = JavascriptOperators::GetProperty(resObj, PropertyIds::get, scriptContext);
+                            if (!JavascriptOperators::IsUndefined(newGet))
+                            {
+                                if (!JavascriptConversion::IsCallable(newGet))
+                                {
+                                    JavascriptError::ThrowTypeError(scriptContext, JSERR_Property_NeedFunction, _u("get"));
+                                }
+                                currentGet = newGet;
+                            }
+                            Var newSet = JavascriptOperators::GetProperty(resObj, PropertyIds::set, scriptContext);
+                            if (!JavascriptOperators::IsUndefined(newSet))
+                            {
+                                if (!JavascriptConversion::IsCallable(newSet))
+                                {
+                                    JavascriptError::ThrowTypeError(scriptContext, JSERR_Property_NeedFunction, _u("set"));
+                                }
+                                currentSet = newSet;
+                            }
+                            Var newInit = JavascriptOperators::GetProperty(
+                                resObj, scriptContext->GetOrAddPropertyIdTracked(_u("init")), scriptContext);
+                            if (!JavascriptOperators::IsUndefined(newInit))
+                            {
+                                if (!JavascriptConversion::IsCallable(newInit))
+                                {
+                                    JavascriptError::ThrowTypeError(scriptContext, JSERR_Property_NeedFunction, _u("init"));
+                                }
+                                fieldInits->DirectSetItemAt(fieldInits->GetLength(), newInit);
+                            }
+                        }
+                    }
+                }
+
+                if (fieldInits != nullptr && fieldInits->GetLength() > 0 && elem->decFieldIndex >= 0)
+                {
+                    state->fieldInits->DirectSetItemAt(static_cast<uint32>(elem->decFieldIndex), fieldInits);
+                }
+            }
+
+            InstallDecoratedElement(elem, targetObj, currentVal, currentGet, currentSet, scriptContext);
+        }
+
+        return state->protoExtraInits;
+    }
+
+    Var DecoratorRuntime::EntryDecApplyClass(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        JavascriptLibrary* library = scriptContext->GetLibrary();
+        Assert(args.Info.Count >= 5);
+
+        DecoratorClassState* state = VarTo<DecoratorClassState>(args[1]);
+        Var currentF = args[2];
+        Var className = JavascriptOperators::IsNull(args[3])
+            ? JavascriptString::NewCopySz(_u("default"), scriptContext)
+            : args[3];
+        Var classDecsVar = args[4];
+        Var undefinedVar = library->GetUndefined();
+
+        if (VarIs<JavascriptArray>(classDecsVar))
+        {
+            JavascriptArray* decs = UnsafeVarTo<JavascriptArray>(classDecsVar);
+            uint32 decLen = decs->GetLength();
+            for (uint32 j = decLen; j > 0; j--)
+            {
+                Var dec = nullptr;
+                decs->DirectGetItemAt(j - 1, &dec);
+                if (!JavascriptConversion::IsCallable(dec))
+                {
+                    JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedFunction, _u("decorator"));
+                }
+
+                DecoratorHelperFunction* addInitFn = library->CreateDecoratorHelperFunction(
+                    state->classExtraInits,
+                    DecoratorHelperKind::AddInitializer,
+                    1,
+                    library->CreateStringFromCppLiteral(_u("addInitializer")));
+                DynamicObject* ctx = CreateDecoratorContextObject(
+                    _u("class"),
+                    className,
+                    false,
+                    false,
+                    false,
+                    nullptr,
+                    addInitFn,
+                    state->metadata,
+                    library,
+                    scriptContext);
+
+                Var res = nullptr;
+                {
+                    ScopedFinishAddInitializer finishGuard{ addInitFn };
+                    Var callArgs[3] = { undefinedVar, currentF, ctx };
+                    res = CallDecoratorCallable(dec, 3, callArgs, scriptContext);
+                }
+
+                if (!JavascriptOperators::IsUndefined(res))
+                {
+                    if (!JavascriptConversion::IsCallable(res))
+                    {
+                        JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedFunction, _u("decorator"));
+                    }
+                    currentF = res;
+                }
+            }
+        }
+
+        PropertyDescriptor desc;
+        desc.SetValue(state->metadata);
+        desc.SetWritable(true);
+        desc.SetEnumerable(false);
+        desc.SetConfigurable(true);
+        JavascriptOperators::DefineOwnPropertyDescriptor(
+            VarTo<RecyclableObject>(currentF),
+            library->GetSymbolMetadataPropertyId(),
+            desc,
+            true,
+            scriptContext);
+
+        return currentF;
+    }
+
+    Var DecoratorRuntime::EntryDecRunInits(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        JavascriptLibrary* library = scriptContext->GetLibrary();
+        Assert(args.Info.Count >= 4);
+
+        Var thisVal = args[1];
+        Var initsOrState = args[2];
+        int32 kindFlag = TaggedInt::ToInt32(args[3]);
+        JavascriptArray* inits = nullptr;
+        Var retVal = library->GetUndefined();
+
+        if (kindFlag == 0)
+        {
+            if (VarIs<JavascriptArray>(initsOrState))
+            {
+                inits = UnsafeVarTo<JavascriptArray>(initsOrState);
+            }
+        }
+        else
+        {
+            DecoratorClassState* state = VarTo<DecoratorClassState>(initsOrState);
+            inits = (kindFlag == 1) ? state->staticExtraInits : state->classExtraInits;
+            if (kindFlag == 1)
+            {
+                retVal = state->fieldInits;
+            }
+        }
+
+        if (inits != nullptr)
+        {
+            uint32 len = inits->GetLength();
+            for (uint32 i = 0; i < len; i++)
+            {
+                Var initFn = nullptr;
+                if (inits->DirectGetItemAt(i, &initFn) && !JavascriptOperators::IsUndefined(initFn))
+                {
+                    Var callArgs[1] = { thisVal };
+                    CallDecoratorCallable(initFn, 1, callArgs, scriptContext);
+                }
+            }
+        }
+
+        return retVal;
+    }
+
+    Var DecoratorRuntime::EntryDecRunFieldInits(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        Assert(args.Info.Count >= 5);
+
+        Var thisVal = args[1];
+        Var fieldInitsArrVar = args[2];
+        int32 decFieldIndex = TaggedInt::ToInt32(args[3]);
+        Var val = args[4];
+
+        if (decFieldIndex < 0 || !VarIs<JavascriptArray>(fieldInitsArrVar))
+        {
+            return val;
+        }
+
+        JavascriptArray* fieldInitsArr = UnsafeVarTo<JavascriptArray>(fieldInitsArrVar);
+        Var perFieldVar = nullptr;
+        if (!fieldInitsArr->DirectGetItemAt(static_cast<uint32>(decFieldIndex), &perFieldVar) ||
+            !VarIs<JavascriptArray>(perFieldVar))
+        {
+            return val;
+        }
+
+        JavascriptArray* perField = UnsafeVarTo<JavascriptArray>(perFieldVar);
+        uint32 len = perField->GetLength();
+        for (uint32 i = 0; i < len; i++)
+        {
+            Var initFn = nullptr;
+            if (perField->DirectGetItemAt(i, &initFn) && !JavascriptOperators::IsUndefined(initFn))
+            {
+                Var callArgs[2] = { thisVal, val };
+                val = CallDecoratorCallable(initFn, 2, callArgs, scriptContext);
+            }
+        }
+
+        return val;
+    }
+
+    Var DecoratorRuntime::EntryDecInitAutoAccessor(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        Assert(args.Info.Count >= 4);
+
+        Var thisVal = args[1];
+        Var accSlot = args[2];
+        Var val = args[3];
+
+        if (!JavascriptOperators::IsObject(thisVal))
+        {
+            JavascriptError::ThrowTypeError(scriptContext, JSERR_PrivateFieldBrandCheck);
+        }
+        RecyclableObject* obj = UnsafeVarTo<RecyclableObject>(thisVal);
+        JavascriptWeakMap* slotMap = VarTo<JavascriptWeakMap>(accSlot);
+        if (slotMap->Has(obj))
+        {
+            JavascriptError::ThrowTypeError(scriptContext, JSERR_PrivateFieldBrandCheck);
+        }
+        slotMap->Set(obj, val);
+        return val;
+    }
+
+    Var DecoratorRuntime::EntryDecCreateAutoAccessor(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        JavascriptLibrary* library = scriptContext->GetLibrary();
+        Assert(args.Info.Count >= 6);
+
+        Var targetObj = args[1];
+        bool isPrivate = TaggedInt::ToInt32(args[2]) != 0;
+        Var keyOrName = args[3];
+        Var accSlot = args[4];
+        Var brand = args[5];
+        if (isPrivate && VarIs<JavascriptString>(keyOrName))
+        {
+            JavascriptString* rawStr = UnsafeVarTo<JavascriptString>(keyOrName);
+            if (rawStr->GetLength() == 0 || rawStr->GetString()[0] != _u('#'))
+            {
+                CompoundString* prefixed = CompoundString::NewWithCharCapacity(rawStr->GetLength() + 1, library);
+                prefixed->AppendChars(_u("#"), 1);
+                prefixed->Append(rawStr);
+                keyOrName = prefixed;
+            }
+        }
+
+        JavascriptString* getName = FormatAccessorFunctionName(_u("get "), 4, keyOrName, scriptContext);
+        JavascriptString* setName = FormatAccessorFunctionName(_u("set "), 4, keyOrName, scriptContext);
+        DecoratorHelperFunction* getFn = library->CreateDecoratorHelperFunction(
+            accSlot, DecoratorHelperKind::AutoAccessorGet, 0, getName);
+        DecoratorHelperFunction* setFn = library->CreateDecoratorHelperFunction(
+            accSlot, DecoratorHelperKind::AutoAccessorSet, 1, setName);
+
+        if (isPrivate)
+        {
+            JavascriptOperators::OP_SetPrivateDefinition(brand, getFn, 1, scriptContext);
+            JavascriptOperators::OP_SetPrivateDefinition(brand, setFn, 2, scriptContext);
+        }
+        else
+        {
+            JavascriptOperators::OP_InitClassMemberGetComputedName(
+                targetObj, keyOrName, getFn, scriptContext, PropertyOperation_None);
+            JavascriptOperators::OP_InitClassMemberSetComputedName(
+                targetObj, keyOrName, setFn, scriptContext, PropertyOperation_None);
+        }
+
+        return library->GetUndefined();
+    }
 }

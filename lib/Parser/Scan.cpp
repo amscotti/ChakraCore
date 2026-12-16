@@ -2048,6 +2048,11 @@ LIdentifier:
             token = tkColon;
             break;
 
+        case '@':
+            Assert(chType == _C_AT);
+            token = tkAt;
+            break;
+
         case '=':
             token = tkAsg;
             switch (this->PeekFirst(p, last))

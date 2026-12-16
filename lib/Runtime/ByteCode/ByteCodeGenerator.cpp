@@ -340,16 +340,27 @@ void Visit(ParseNode *pnode, ByteCodeGenerator* byteCodeGenerator, PrefixFn pref
     }
     case knopClassDecl:
     {
-        Visit(pnode->AsParseNodeClass()->pnodeDeclName, byteCodeGenerator, prefix, postfix);
+        ParseNodeClass * pnodeClass = pnode->AsParseNodeClass();
+        Visit(pnodeClass->pnodeDeclName, byteCodeGenerator, prefix, postfix);
+        if (pnodeClass->pnodeDecorators != nullptr)
+        {
+            Visit(pnodeClass->pnodeDecorators, byteCodeGenerator, prefix, postfix);
+        }
         // Now visit the class name and methods.
-        BeginVisitBlock(pnode->AsParseNodeClass()->pnodeBlock, byteCodeGenerator);
+        BeginVisitBlock(pnodeClass->pnodeBlock, byteCodeGenerator);
         // The extends clause is bound to the scope which contains the class name
         // (and the class name identifier is in a TDZ when the extends clause is evaluated).
         // See ES 2017 14.5.13 Runtime Semantics: ClassDefinitionEvaluation.
-        Visit(pnode->AsParseNodeClass()->pnodeExtends, byteCodeGenerator, prefix, postfix);
-        Visit(pnode->AsParseNodeClass()->pnodeName, byteCodeGenerator, prefix, postfix);
-        Visit(pnode->AsParseNodeClass()->pnodeConstructor, byteCodeGenerator, prefix, postfix);
-        Visit(pnode->AsParseNodeClass()->pnodeMembers, byteCodeGenerator, prefix, postfix);
+        Visit(pnodeClass->pnodeExtends, byteCodeGenerator, prefix, postfix);
+        Visit(pnodeClass->pnodeName, byteCodeGenerator, prefix, postfix);
+        Visit(pnodeClass->pnodeConstructor, byteCodeGenerator, prefix, postfix);
+        Visit(pnodeClass->pnodeMembers, byteCodeGenerator, prefix, postfix);
+        for (ClassElementDecoratorInfo * decInfo = pnodeClass->pElementDecorators;
+             decInfo != nullptr;
+             decInfo = decInfo->next)
+        {
+            Visit(decInfo->pnodeDecorators, byteCodeGenerator, prefix, postfix);
+        }
         // Static field and static-block entries stay in the member list
         // (textual order with static methods), but unlike method members
         // their initializer/helper calls are not reached by the
@@ -392,9 +403,135 @@ void Visit(ParseNode *pnode, ByteCodeGenerator* byteCodeGenerator, PrefixFn pref
                     byteCodeGenerator->SetCurrentTopStatement(pnodeFieldName);
                     Visit(pnodeFieldName->AsParseNodeBin()->pnode1, byteCodeGenerator, prefix, postfix);
                 }
+                else if ((pnodeClass->hasDecorators || pnodeClass->hasAutoAccessors) && pnodeFieldName != nullptr && pnodeFieldName->nop == knopStr)
+                {
+                    byteCodeGenerator->AssignPropertyId(pnodeFieldName->AsParseNodeStr()->pid);
+                    byteCodeGenerator->EnregisterStringConstant(pnodeFieldName->AsParseNodeStr()->pid);
+                }
+                else if ((pnodeClass->hasDecorators || pnodeClass->hasAutoAccessors) &&
+                         pnodeFieldName != nullptr && pnodeFieldName->nop == knopName &&
+                         pnodeFieldName->AsParseNodeName()->IsPrivateName())
+                {
+                    byteCodeGenerator->EnregisterStringConstant(pnodeFieldName->AsParseNodeName()->pid);
+                }
             }
         }
-        EndVisitBlock(pnode->AsParseNodeClass()->pnodeBlock, byteCodeGenerator);
+        if (pnodeClass->hasDecorators || pnodeClass->hasAutoAccessors)
+        {
+            byteCodeGenerator->EnregisterConstant(0);
+            if (pnodeClass->hasAutoAccessors)
+            {
+                byteCodeGenerator->EnregisterConstant(1);
+                for (ParseNodePtr pnodeMemberList = pnodeClass->pnodeMembers;
+                     pnodeMemberList != nullptr;
+                     pnodeMemberList = pnodeMemberList->nop == knopList ? pnodeMemberList->AsParseNodeBin()->pnode2 : nullptr)
+                {
+                    ParseNodePtr pnodeMember = pnodeMemberList->nop == knopList
+                        ? pnodeMemberList->AsParseNodeBin()->pnode1
+                        : pnodeMemberList;
+                    if ((pnodeMember->grfpn & fpnClassFieldEx) == 0)
+                    {
+                        continue;
+                    }
+                    ParseNodePtr pnodeMemberName = pnodeMember->AsParseNodeBin()->pnode1;
+                    if (pnodeMemberName != nullptr && pnodeMemberName->nop == knopName && pnodeMemberName->AsParseNodeName()->IsPrivateName())
+                    {
+                        byteCodeGenerator->EnregisterStringConstant(pnodeMemberName->AsParseNodeName()->pid);
+                    }
+                    else if (pnodeMemberName != nullptr && pnodeMemberName->nop == knopStr)
+                    {
+                        byteCodeGenerator->AssignPropertyId(pnodeMemberName->AsParseNodeStr()->pid);
+                        byteCodeGenerator->EnregisterStringConstant(pnodeMemberName->AsParseNodeStr()->pid);
+                    }
+                }
+            }
+            if (pnodeClass->hasDecorators)
+            {
+                byteCodeGenerator->EnregisterConstant(1);
+                byteCodeGenerator->EnregisterConstant(2);
+                if (pnodeClass->pnodeName != nullptr)
+                {
+                    byteCodeGenerator->EnregisterStringConstant(pnodeClass->pnodeName->pid);
+                }
+                for (ParseNodePtr pnodeMemberList = pnodeClass->pnodeMembers;
+                     pnodeMemberList != nullptr;
+                     pnodeMemberList = pnodeMemberList->nop == knopList ? pnodeMemberList->AsParseNodeBin()->pnode2 : nullptr)
+                {
+                    ParseNodePtr pnodeMember = pnodeMemberList->nop == knopList
+                        ? pnodeMemberList->AsParseNodeBin()->pnode1
+                        : pnodeMemberList;
+                    ParseNodePtr pnodeMemberName = pnodeMember->AsParseNodeBin()->pnode1;
+                    ParseNodePtr pnodeMemberVal = pnodeMember->AsParseNodeBin()->pnode2;
+                    if (pnodeMemberName == nullptr && pnodeMemberVal != nullptr && pnodeMemberVal->nop == knopCall)
+                    {
+                        continue; // static block
+                    }
+                    bool isPriv = false;
+                    if (pnodeMemberName != nullptr && pnodeMemberName->nop == knopName && pnodeMemberName->AsParseNodeName()->IsPrivateName())
+                    {
+                        isPriv = true;
+                        byteCodeGenerator->EnregisterStringConstant(pnodeMemberName->AsParseNodeName()->pid);
+                    }
+                    else if (pnodeMemberName != nullptr && pnodeMemberName->nop == knopStr)
+                    {
+                        byteCodeGenerator->EnregisterStringConstant(pnodeMemberName->AsParseNodeStr()->pid);
+                    }
+                    bool isField = (pnodeMemberVal == nullptr || pnodeMemberVal->nop == knopCall);
+                    bool isStatic = false;
+                    uint8 elemKind = 0;
+                    if (isField)
+                    {
+                        isStatic = true;
+                        bool isAutoAcc = (pnodeMember->grfpn & fpnClassFieldEx) != 0 &&
+                            static_cast<ParseNodeClassField *>(pnodeMember)->isAutoAccessor;
+                        elemKind = isAutoAcc ? 4 : 3;
+                        if (pnodeMember->grfpn & fpnClassFieldEx)
+                        {
+                            int32 decIdx = static_cast<ParseNodeClassField *>(pnodeMember)->decFieldIndex;
+                            if (decIdx >= 0)
+                            {
+                                byteCodeGenerator->EnregisterConstant(static_cast<uint>(decIdx));
+                            }
+                        }
+                    }
+                    else
+                    {
+                        Assert(pnodeMemberVal != nullptr && pnodeMemberVal->nop == knopFncDecl);
+                        isStatic = pnodeMemberVal->AsParseNodeFnc()->IsStaticMember();
+                        elemKind = (pnodeMember->nop == knopGetMember) ? 1 : (pnodeMember->nop == knopSetMember ? 2 : 0);
+                    }
+                    uint flags = static_cast<uint>(elemKind) | (isStatic ? 0x10u : 0u) | (isPriv ? 0x20u : 0u);
+                    byteCodeGenerator->EnregisterConstant(flags);
+                }
+                if (pnodeClass->pnodeConstructor != nullptr && pnodeClass->pnodeConstructor->pnodeClassFields != nullptr)
+                {
+                    for (ParseNodePtr pnodeFields = pnodeClass->pnodeConstructor->pnodeClassFields;
+                         pnodeFields != nullptr;
+                         pnodeFields = pnodeFields->nop == knopList ? pnodeFields->AsParseNodeBin()->pnode2 : nullptr)
+                    {
+                        ParseNodePtr pnodeField = pnodeFields->nop == knopList
+                            ? pnodeFields->AsParseNodeBin()->pnode1
+                            : pnodeFields;
+                        ParseNodePtr pnodeFieldName = pnodeField->AsParseNodeBin()->pnode1;
+                        bool isPriv = pnodeFieldName != nullptr && pnodeFieldName->nop == knopName && pnodeFieldName->AsParseNodeName()->IsPrivateName();
+                        bool isAutoAcc = (pnodeField->grfpn & fpnClassFieldEx) != 0 &&
+                            static_cast<ParseNodeClassField *>(pnodeField)->isAutoAccessor;
+                        uint8 elemKind = isAutoAcc ? 4 : 3;
+                        if (pnodeField->grfpn & fpnClassFieldEx)
+                        {
+                            int32 decIdx = static_cast<ParseNodeClassField *>(pnodeField)->decFieldIndex;
+                            if (decIdx >= 0)
+                            {
+                                byteCodeGenerator->EnregisterConstant(static_cast<uint>(decIdx));
+                            }
+                        }
+                        uint flags = static_cast<uint>(elemKind) | (isPriv ? 0x20u : 0u);
+                        byteCodeGenerator->EnregisterConstant(flags);
+                    }
+                }
+            }
+        }
+        EndVisitBlock(pnodeClass->pnodeBlock, byteCodeGenerator);
         break;
     }
     case knopStrTemplate:
@@ -3805,12 +3942,26 @@ void VisitNestedScopes(ParseNode* pnodeScopeList, ParseNode* pnodeParent, ByteCo
                             Visit(pnodeFieldCall, byteCodeGenerator, prefix, postfix);
                         }
 
+                        if ((pnodeField->grfpn & fpnClassFieldEx) != 0)
+                        {
+                            int32 decIdx = static_cast<ParseNodeClassField *>(pnodeField)->decFieldIndex;
+                            if (decIdx >= 0)
+                            {
+                                byteCodeGenerator->EnregisterConstant(static_cast<uint>(decIdx));
+                            }
+                        }
+
                         if (pnodeFields->nop != knopList)
                         {
                             break;
                         }
                         pnodeFields = pnodeFields->AsParseNodeBin()->pnode2;
                     }
+                }
+
+                if (pnodeFnc->pnodeClassProtoInits != nullptr)
+                {
+                    byteCodeGenerator->EnregisterConstant(0);
                 }
 
                 if (pnodeFnc->pnodeBodyScope != nullptr && pnodeFnc->pnodeBodyScope->HasDisposableResources())

@@ -29,6 +29,7 @@ enum tokens
     tkRegExp,    // regular expression literal
     tkBigIntCon, // bigint literal
     tkPrivateName, // #IdentifierName (private class name)
+    tkAt,         // @ (decorator)
 
     tkLim
 };

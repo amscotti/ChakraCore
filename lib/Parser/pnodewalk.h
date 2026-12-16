@@ -414,12 +414,27 @@ private:
         // First walk the class node itself
         ResultType result = WalkNode(pnode, context);
         if (!ContinueWalk(result)) return result;
+        // Walk class decorators
+        if (pnode->pnodeDecorators != nullptr)
+        {
+            result = WalkList(pnode, pnode->pnodeDecorators, context);
+            if (!ContinueWalk(result)) return result;
+        }
         // Walk extends expr
         result = WalkFirstChild(pnode->pnodeExtends, context);
         if (!ContinueWalk(result)) return result;
         // Walk the constructor
         result = WalkNthChild(pnode, pnode->pnodeConstructor, context);
         if (!ContinueWalk(result)) return result;
+        // Walk element decorators
+        for (ClassElementDecoratorInfo * info = pnode->pElementDecorators; info != nullptr; info = info->next)
+        {
+            if (info->pnodeDecorators != nullptr)
+            {
+                result = WalkList(pnode, info->pnodeDecorators, context);
+                if (!ContinueWalk(result)) return result;
+            }
+        }
         // Walk all non-static members
         result = WalkList(pnode, pnode->pnodeMembers, context);
         return result;

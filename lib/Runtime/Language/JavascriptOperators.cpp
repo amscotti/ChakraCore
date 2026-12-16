@@ -3810,7 +3810,7 @@ CommonNumber:
         DynamicObject * record = UnsafeVarTo<DynamicObject>(recordValue);
         Var getter;
         if (!JavascriptOperators::GetOwnProperty(record, Js::PropertyIds::get, &getter, scriptContext, nullptr) ||
-            getter == nullptr || !VarIs<JavascriptFunction>(getter))
+            getter == nullptr || !JavascriptConversion::IsCallable(getter))
         {
             JavascriptError::ThrowTypeError(scriptContext, JSERR_PrivateAccessorMissingGetter);
         }
@@ -3838,7 +3838,7 @@ CommonNumber:
         DynamicObject * record = UnsafeVarTo<DynamicObject>(recordValue);
         Var setter;
         if (!JavascriptOperators::GetOwnProperty(record, Js::PropertyIds::set, &setter, scriptContext, nullptr) ||
-            setter == nullptr || !VarIs<JavascriptFunction>(setter))
+            setter == nullptr || !JavascriptConversion::IsCallable(setter))
         {
             JavascriptError::ThrowTypeError(scriptContext, JSERR_PrivateAccessorMissingSetter);
         }
@@ -3889,14 +3889,14 @@ CommonNumber:
             }
             return value;
         }
-        if (VarIs<JavascriptFunction>(definition))
+        if (JavascriptConversion::IsCallable(definition))
         {
             return definition;
         }
         DynamicObject * record = UnsafeVarTo<DynamicObject>(definition);
         Var getter;
         if (!JavascriptOperators::GetOwnProperty(record, Js::PropertyIds::get, &getter, scriptContext, nullptr) ||
-            getter == nullptr || !VarIs<JavascriptFunction>(getter))
+            getter == nullptr || !JavascriptConversion::IsCallable(getter))
         {
             JavascriptError::ThrowTypeError(scriptContext, JSERR_PrivateAccessorMissingGetter);
         }
@@ -3924,14 +3924,14 @@ CommonNumber:
             brandMap->Set(object, newValue);
             return newValue;
         }
-        if (VarIs<JavascriptFunction>(definition))
+        if (JavascriptConversion::IsCallable(definition))
         {
             JavascriptError::ThrowTypeError(scriptContext, JSERR_PrivateMethodNotWritable);
         }
         DynamicObject * record = UnsafeVarTo<DynamicObject>(definition);
         Var setter;
         if (!JavascriptOperators::GetOwnProperty(record, Js::PropertyIds::set, &setter, scriptContext, nullptr) ||
-            setter == nullptr || !VarIs<JavascriptFunction>(setter))
+            setter == nullptr || !JavascriptConversion::IsCallable(setter))
         {
             JavascriptError::ThrowTypeError(scriptContext, JSERR_PrivateAccessorMissingSetter);
         }

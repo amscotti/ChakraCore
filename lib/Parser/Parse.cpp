@@ -416,6 +416,7 @@ LPCWSTR Parser::GetTokenString(tokens token)
     case tkLParen: return _u("(");
     case tkLBrack: return _u("[");
     case tkDot: return _u(".");
+    case tkAt: return _u("@");
 
     default:
         return _u("unknown token");
@@ -3891,11 +3892,25 @@ IdentPtr Parser::ParseImportOrExportFromClause(bool throwIfNotFound, ModuleAttri
 }
 
 template<bool buildAST>
-ParseNodePtr Parser::ParseDefaultExportClause(bool *needTerminator)
+ParseNodePtr Parser::ParseDefaultExportClause(bool *needTerminator, ParseNodePtr pnodeClassDecorators, bool hasClassDecorators)
 {
     Assert(m_token.tk == tkDEFAULT);
 
     this->GetScanner()->Scan();
+    if (hasClassDecorators && m_token.tk != tkCLASS)
+    {
+        Error(ERRsyntax);
+    }
+    if (!hasClassDecorators && m_token.tk == tkAt)
+    {
+        pnodeClassDecorators = ParseDecoratorList<buildAST>(false);
+        hasClassDecorators = true;
+        if (m_token.tk != tkCLASS)
+        {
+            Error(ERRsyntax);
+        }
+    }
+
     ParseNodePtr pnode = nullptr;
     ushort flags = fFncNoFlgs;
     IdentPtr localName = wellKnownPropertyPids._default;
@@ -3931,7 +3946,9 @@ ParseNodePtr Parser::ParseDefaultExportClause(bool *needTerminator)
         pnode = pnodeClass = ParseClassDecl<buildAST>(
             classHasName, classNameHint,
             classHasName ? nullptr : &classNameHintLength,
-            classHasName ? nullptr : &classNameHintOffset);
+            classHasName ? nullptr : &classNameHintOffset,
+            pnodeClassDecorators,
+            hasClassDecorators);
 
         if (buildAST)
         {
@@ -4086,7 +4103,7 @@ ParseNodePtr Parser::ParseDefaultExportClause(bool *needTerminator)
 }
 
 template<bool buildAST>
-ParseNodePtr Parser::ParseExportDeclaration(bool *needTerminator, bool isLabelled)
+ParseNodePtr Parser::ParseExportDeclaration(bool *needTerminator, bool isLabelled, ParseNodePtr pnodeClassDecorators, bool hasClassDecorators)
 {
     Assert(m_scriptContext->GetConfig()->IsES6ModuleEnabled());
     Assert(m_token.tk == tkEXPORT);
@@ -4102,8 +4119,12 @@ ParseNodePtr Parser::ParseExportDeclaration(bool *needTerminator, bool isLabelle
         *needTerminator = false;
     }
 
-    // We just parsed an export token. Next valid tokens are *, {, var, let, const, async, function, class, default.
+    // We just parsed an export token. Next valid tokens are *, {, var, let, const, async, function, class, default, @.
     this->GetScanner()->Scan();
+    if (hasClassDecorators && m_token.tk != tkCLASS && m_token.tk != tkDEFAULT)
+    {
+        Error(ERRsyntax);
+    }
 
     switch (m_token.tk)
     {
@@ -4276,11 +4297,29 @@ ParseNodePtr Parser::ParseExportDeclaration(bool *needTerminator, bool isLabelle
     }
     break;
 
+    case tkAt:
+    {
+        pnodeClassDecorators = ParseDecoratorList<buildAST>(false);
+        hasClassDecorators = true;
+        if (m_token.tk != tkCLASS)
+        {
+            Error(ERRsyntax);
+        }
+        // fall through to decorated class declaration
+    }
     case tkFUNCTION:
     case tkCLASS:
     {
-    ParseFunctionDecl:
-        pnode = ParseStatement<buildAST>();
+        if (hasClassDecorators)
+        {
+            Assert(m_token.tk == tkCLASS);
+            pnode = ParseClassDecl<buildAST>(TRUE, nullptr, nullptr, nullptr, pnodeClassDecorators, true);
+        }
+        else
+        {
+        ParseFunctionDecl:
+            pnode = ParseStatement<buildAST>();
+        }
 
         if (buildAST)
         {
@@ -4308,7 +4347,7 @@ ParseNodePtr Parser::ParseExportDeclaration(bool *needTerminator, bool isLabelle
 
     case tkDEFAULT:
     {
-        pnode = ParseDefaultExportClause<buildAST>(needTerminator);
+        pnode = ParseDefaultExportClause<buildAST>(needTerminator, pnodeClassDecorators, hasClassDecorators);
     }
     break;
 
@@ -4833,6 +4872,18 @@ ParseNodePtr Parser::ParseTerm(BOOL fAllowCall,
             pnode->AsParseNodeFnc()->cbStringMin = iecpMin;
             pnode->AsParseNodeFnc()->cbStringLim = pnode->AsParseNodeFnc()->cbLim;
         }
+        fCanAssign = FALSE;
+        break;
+    }
+
+    case tkAt:
+    {
+        ParseNodePtr pnodeDecorators = ParseDecoratorList<buildAST>(false);
+        if (m_token.tk != tkCLASS)
+        {
+            Error(ERRsyntax);
+        }
+        pnode = ParseClassDecl<buildAST>(FALSE, pNameHint, pHintLength, pShortNameOffset, pnodeDecorators, true);
         fCanAssign = FALSE;
         break;
     }
@@ -9752,6 +9803,12 @@ bool Parser::ClassBodyHasFieldSyntax()
                 // constructor must stay eager too.
                 sawField = true;
             }
+            if (token == tkID && m_token.GetIdentifier(this->GetHashTbl()) == wellKnownPropertyPids.accessor)
+            {
+                // Contextual auto-accessor declarations emit class/instance slot
+                // initializers that require an eager constructor.
+                sawField = true;
+            }
         }
 
         switch (token)
@@ -9787,6 +9844,9 @@ bool Parser::ClassBodyHasFieldSyntax()
                 bracketDepth--;
             }
             break;
+        case tkAt:
+            sawField = true;
+            goto Done;
         case tkStrTmplBegin:
         case tkStrTmplMid:
         case tkStrTmplEnd:
@@ -10520,7 +10580,24 @@ void Parser::AttachClassFieldsToLambda(ParseNodeFnc * pnodeLambda, ParseNode * p
         {
             pnodeClonedName = CreateStrNode(fieldPid);
         }
-        ParseNodeBin * pnodeClonedField = CreateBinNode(knopMember, pnodeClonedName, pnodeCall);
+        ParseNodeBin * pnodeClonedField;
+        if (pnodeField->grfpn & fpnClassFieldEx)
+        {
+            ParseNodeClassField * pnodeFieldEx = static_cast<ParseNodeClassField *>(pnodeField);
+            ParseNodeClassField * pnodeClonedEx = Anew(&m_nodeAllocator, ParseNodeClassField,
+                knopMember, pnodeClonedName->ichMin, pnodeFieldEx->ichLim, pnodeClonedName, pnodeCall);
+            pnodeClonedEx->grfpn = fpnClassFieldEx;
+            pnodeClonedEx->pnodeAccSlot = pnodeFieldEx->pnodeAccSlot;
+            pnodeClonedEx->pnodeDecInits = pnodeFieldEx->pnodeDecInits;
+            pnodeClonedEx->decFieldIndex = pnodeFieldEx->decFieldIndex;
+            pnodeClonedEx->isAutoAccessor = pnodeFieldEx->isAutoAccessor;
+            AddAstSize(sizeof(ParseNodeClassField));
+            pnodeClonedField = pnodeClonedEx;
+        }
+        else
+        {
+            pnodeClonedField = CreateBinNode(knopMember, pnodeClonedName, pnodeCall);
+        }
         AddToNodeList(&pnodeClonedFields, &lastClonedField, pnodeClonedField);
 
         if (pnodeFieldsWalker->nop != knopList)
@@ -10598,7 +10675,180 @@ ParseNodeFnc * Parser::CreateClassFieldInitializerFastScanStub()
 }
 
 template<bool buildAST>
-ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint, uint32 *pHintLength, uint32 *pShortNameOffset)
+ParseNodePtr Parser::ParseDecorator(bool isClassElement)
+{
+    Assert(m_token.tk == tkAt);
+
+    charcount_t ichMin = this->GetScanner()->IchMinTok();
+    this->GetScanner()->Scan();
+
+    ParseNodePtr pnode = nullptr;
+    if (m_token.tk == tkLParen)
+    {
+        this->GetScanner()->Scan();
+        pnode = ParseExpr<buildAST>(koplNo, nullptr, TRUE);
+        ChkCurTokNoScan(tkRParen, ERRnoRparen);
+        if (isClassElement)
+        {
+            this->GetScanner()->ScanForcingPid();
+        }
+        else
+        {
+            this->GetScanner()->Scan();
+        }
+        return pnode;
+    }
+
+    if (m_token.tk != tkID)
+    {
+        IdentifierExpectedError(m_token);
+    }
+
+    IdentPtr basePid = m_token.GetIdentifier(this->GetHashTbl());
+    charcount_t baseIchMin = this->GetScanner()->IchMinTok();
+    charcount_t baseIchLim = this->GetScanner()->IchLimTok();
+    CheckArgumentsUse(basePid, GetCurrentFunctionNode());
+    if (m_inClassFieldInitializer && basePid == wellKnownPropertyPids.arguments)
+    {
+        m_classFieldInitializerUsesArguments = true;
+    }
+
+    PidRefStack * ref = this->PushPidRef(basePid);
+    if (buildAST)
+    {
+        pnode = CreateNameNode(basePid, ref, baseIchMin, baseIchLim);
+    }
+
+    if (isClassElement)
+    {
+        this->GetScanner()->ScanForcingPid();
+    }
+    else
+    {
+        this->GetScanner()->Scan();
+    }
+
+    bool hadDot = false;
+    while (m_token.tk == tkDot)
+    {
+        hadDot = true;
+        this->GetScanner()->Scan();
+        if (m_token.tk == tkPrivateName)
+        {
+            charcount_t privIchMin = this->GetScanner()->IchMinTok();
+            charcount_t privIchLim = this->GetScanner()->IchLimTok();
+            IdentPtr privName = m_token.GetIdentifier(this->GetHashTbl());
+            ParseNodePtr privRef = CreatePrivateNameReference(privName, privIchMin, privIchLim, buildAST);
+            if (buildAST)
+            {
+                pnode = CreateBinNode(knopDot, pnode, privRef);
+            }
+        }
+        else if (m_token.IsIdentifier() || m_token.IsReservedWord())
+        {
+            IdentPtr propPid = m_token.GetIdentifier(this->GetHashTbl());
+            OpCode opCode = knopDot;
+            if (buildAST && Parser::IsNaNOrInfinityLiteral<false>(propPid->Psz()))
+            {
+                opCode = knopIndex;
+            }
+            if (buildAST)
+            {
+                ParseNodePtr name = (opCode == knopDot)
+                    ? static_cast<ParseNodePtr>(CreateNameNode(propPid))
+                    : static_cast<ParseNodePtr>(CreateStrNode(propPid));
+                pnode = CreateBinNode(opCode, pnode, name);
+            }
+        }
+        else
+        {
+            IdentifierExpectedError(m_token);
+        }
+
+        if (isClassElement)
+        {
+            this->GetScanner()->ScanForcingPid();
+        }
+        else
+        {
+            this->GetScanner()->Scan();
+        }
+    }
+
+    if (m_token.tk == tkLParen)
+    {
+        bool callOfConstants = true;
+        uint16 spreadArgCount = 0;
+        uint16 count = 0;
+        m_hasDestructuringPattern = false;
+        ParseNodePtr pnodeArgs = ParseArgList<buildAST>(&callOfConstants, &spreadArgCount, &count);
+        ChkCurTokNoScan(tkRParen, ERRnoRparen);
+
+        if (buildAST)
+        {
+            bool fCallIsEval = false;
+            pnode = CreateCallNode(knopCall, pnode, pnodeArgs);
+            Assert(pnode);
+            if (count > 0 && this->NodeIsEvalName(pnode->AsParseNodeCall()->pnodeTarget))
+            {
+                this->MarkEvalCaller();
+                fCallIsEval = true;
+                ReferenceSpecialName(wellKnownPropertyPids._this);
+                ReferenceSpecialName(wellKnownPropertyPids._newTarget);
+                ReferenceSpecialName(wellKnownPropertyPids._super);
+                ReferenceSpecialName(wellKnownPropertyPids._superConstructor);
+                ReferenceSpecialName(wellKnownPropertyPids.arguments);
+            }
+            pnode->AsParseNodeCall()->callOfConstants = callOfConstants;
+            pnode->AsParseNodeCall()->spreadArgCount = spreadArgCount;
+            pnode->AsParseNodeCall()->isApplyCall = false;
+            pnode->AsParseNodeCall()->isEvalCall = fCallIsEval;
+            pnode->AsParseNodeCall()->hasDestructuring = m_hasDestructuringPattern;
+            pnode->AsParseNodeCall()->argCount = count;
+            pnode->ichMin = ichMin;
+            pnode->ichLim = this->GetScanner()->IchLimTok();
+        }
+        else if (!hadDot && basePid == wellKnownPropertyPids.eval && count > 0)
+        {
+            this->MarkEvalCaller();
+            ReferenceSpecialName(wellKnownPropertyPids._this);
+            ReferenceSpecialName(wellKnownPropertyPids._newTarget);
+            ReferenceSpecialName(wellKnownPropertyPids._super);
+            ReferenceSpecialName(wellKnownPropertyPids._superConstructor);
+            ReferenceSpecialName(wellKnownPropertyPids.arguments);
+        }
+
+        if (isClassElement)
+        {
+            this->GetScanner()->ScanForcingPid();
+        }
+        else
+        {
+            this->GetScanner()->Scan();
+        }
+    }
+
+    return pnode;
+}
+
+template<bool buildAST>
+ParseNodePtr Parser::ParseDecoratorList(bool isClassElement)
+{
+    ParseNodePtr pnodeList = nullptr;
+    ParseNodePtr * lastNodeRef = nullptr;
+    while (m_token.tk == tkAt)
+    {
+        ParseNodePtr pnodeDec = ParseDecorator<buildAST>(isClassElement);
+        if (buildAST && pnodeDec != nullptr)
+        {
+            AddToNodeList(&pnodeList, &lastNodeRef, pnodeDec);
+        }
+    }
+    return pnodeList;
+}
+
+template<bool buildAST>
+ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint, uint32 *pHintLength, uint32 *pShortNameOffset, ParseNodePtr pnodeClassDecorators, bool hasClassDecorators)
 {
     bool hasConstructor = false;
     bool hasExtends = false;
@@ -10620,6 +10870,71 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
     // on both lists.
     ParseNodePtr pnodeStaticPrivateMethods = nullptr;
     ParseNodePtr *lastStaticPrivateMethodNodeRef = nullptr;
+    bool thisClassHasDecorators = hasClassDecorators;
+    bool thisClassHasAutoAccessors = false;
+    ClassElementDecoratorInfo * pElementDecorators = nullptr;
+    ClassElementDecoratorInfo ** ppElementDecoratorsLast = &pElementDecorators;
+    ParseNodePtr pnodeAccSlots = nullptr;
+    ParseNodePtr * lastAccSlotNodeRef = nullptr;
+    uint32 accSlotCount = 0;
+    ParseNodeVar * pnodeProtoExtraInits = nullptr;
+    ParseNodeVar * pnodeFieldInits = nullptr;
+    int32 decFieldCount = 0;
+
+    auto EnsureProtoExtraInits = [&]() -> ParseNodeVar *
+    {
+        if (!buildAST || pnodeProtoExtraInits != nullptr)
+        {
+            return pnodeProtoExtraInits;
+        }
+        IdentPtr pid = this->GetHashTbl()->PidHashNameLen(_u("*s1pinits*"), 10);
+        pnodeProtoExtraInits = CreateBlockScopedDeclNode(pid, knopLetDecl);
+        Assert(pnodeProtoExtraInits != nullptr && pnodeProtoExtraInits->sym != nullptr);
+        pnodeProtoExtraInits->grfpn |= fpnHidden;
+        pnodeProtoExtraInits->sym->SetHasNonLocalReference();
+        pnodeProtoExtraInits->sym->SetNeedDeclaration(false);
+        return pnodeProtoExtraInits;
+    };
+
+    auto EnsureFieldInits = [&]() -> ParseNodeVar *
+    {
+        if (!buildAST || pnodeFieldInits != nullptr)
+        {
+            return pnodeFieldInits;
+        }
+        IdentPtr pid = this->GetHashTbl()->PidHashNameLen(_u("*s1finits*"), 10);
+        pnodeFieldInits = CreateBlockScopedDeclNode(pid, knopLetDecl);
+        Assert(pnodeFieldInits != nullptr && pnodeFieldInits->sym != nullptr);
+        pnodeFieldInits->grfpn |= fpnHidden;
+        pnodeFieldInits->sym->SetHasNonLocalReference();
+        pnodeFieldInits->sym->SetNeedDeclaration(false);
+        return pnodeFieldInits;
+    };
+
+    auto CreateAccSlot = [&]() -> ParseNodeVar *
+    {
+        char16 accName[48];
+        int accLen = swprintf_s(accName, 48, _u("*s1acc%u*"), accSlotCount++);
+        Assert(accLen > 0);
+        IdentPtr accPid = this->GetHashTbl()->PidHashNameLen(accName, static_cast<uint32>(accLen));
+        ParseNodeVar * pnodeAccDecl = CreateBlockScopedDeclNode(accPid, knopLetDecl);
+        Assert(pnodeAccDecl != nullptr && pnodeAccDecl->sym != nullptr);
+        pnodeAccDecl->grfpn |= fpnHidden;
+        pnodeAccDecl->sym->SetHasNonLocalReference();
+        pnodeAccDecl->sym->SetNeedDeclaration(false);
+        AddToNodeList(&pnodeAccSlots, &lastAccSlotNodeRef, pnodeAccDecl);
+        return pnodeAccDecl;
+    };
+
+    auto RecordElementDecorators = [&](ParseNodePtr pnodeMember, ParseNodePtr pnodeDecs)
+    {
+        ClassElementDecoratorInfo * info = Anew(&m_nodeAllocator, ClassElementDecoratorInfo);
+        info->pnodeMember = pnodeMember;
+        info->pnodeDecorators = pnodeDecs;
+        info->next = nullptr;
+        *ppElementDecoratorsLast = info;
+        ppElementDecoratorsLast = &info->next;
+    };
 
     auto AddPrivateMethodInit = [&](PrivateNameEntry * entry)
     {
@@ -10735,9 +11050,10 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
     bool thisClassHasPrivate = ClassBodyHasPrivateSyntax();
     m_currentClassHasPrivate = previousClassHasPrivate || thisClassHasPrivate;
     // A class without fields may leave its constructor deferred only when it
-    // also has no private syntax. Private constructors stay eager like field
-    // constructors so the field-call metadata is built at class parse time.
-    m_currentClassHasFields = (this->IsCreatingStateCache() ? ClassBodyHasFieldSyntax() : true) || thisClassHasPrivate;
+    // also has no private syntax or decorators. Private/decorated constructors
+    // stay eager like field constructors so the field-call metadata is built at
+    // class parse time.
+    m_currentClassHasFields = (this->IsCreatingStateCache() ? ClassBodyHasFieldSyntax() : true) || thisClassHasPrivate || hasClassDecorators;
 
     OUTPUT_TRACE_DEBUGONLY(Js::ES6VerboseFlag, _u("Parsing class (%s) : %s\n"), GetParseType(), name ? name->Psz() : _u("anonymous class"));
 
@@ -10761,6 +11077,20 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
         if (m_token.tk == tkRCurly)
         {
             break;
+        }
+
+        charcount_t elemIchMin = this->GetScanner()->IchMinTok();
+        ParseNodePtr pnodeElementDecorators = nullptr;
+        bool hasElementDecorators = false;
+        if (m_token.tk == tkAt)
+        {
+            hasElementDecorators = true;
+            thisClassHasDecorators = true;
+            pnodeElementDecorators = ParseDecoratorList<buildAST>(true);
+            if (m_token.tk == tkSColon || m_token.tk == tkRCurly)
+            {
+                Error(ERRsyntax);
+            }
         }
 
         bool isStatic = false;
@@ -10800,6 +11130,10 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
 
             if (isStatic && m_token.tk == tkLCurly)
             {
+                if (hasElementDecorators)
+                {
+                    Error(ERRsyntax);
+                }
                 // S1 static blocks: `static { ... }` evaluates its body with
                 // the constructor as `this` at its textual position among the
                 // static fields. The body is parsed into a hidden helper (or
@@ -10934,11 +11268,36 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
         bool isComputedName = false;
         bool isAsyncMethod = false;
         bool isPrivateField = false;
+        bool isAutoAccessor = false;
         bool privateScanned = false;
         PrivateNameEntry * privateEntry = nullptr;
         IdentPtr privateSource = nullptr;
         RestorePoint privateNameStart;
         bool privateNameStartCaptured = false;
+
+        if (m_token.tk == tkID &&
+            !this->GetScanner()->LastIdentifierHasEscape() &&
+            m_token.GetIdentifier(this->GetHashTbl()) == wellKnownPropertyPids.accessor)
+        {
+            RestorePoint parsedAccessor;
+            this->GetScanner()->Capture(&parsedAccessor);
+            this->GetScanner()->ScanForcingPid();
+            if (this->GetScanner()->FHadNewLine() ||
+                m_token.tk == tkLParen ||
+                m_token.tk == tkAsg ||
+                m_token.tk == tkSColon ||
+                m_token.tk == tkRCurly)
+            {
+                this->GetScanner()->SeekTo(parsedAccessor);
+            }
+            else
+            {
+                isAutoAccessor = true;
+                thisClassHasAutoAccessors = true;
+                ichMin = this->GetScanner()->IchMinTok();
+                iecpMin = this->GetScanner()->IecpMinTok();
+            }
+        }
 
         // The `async` and `*` modifiers precede both public and private
         // names (`async #m(){}`, `*#m(){}`, `async *#m(){}`), so recognize
@@ -10950,7 +11309,7 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
         // `#x\n*gen(){}` still splits into a field plus a generator via the
         // ASI field rule, while `#x *gen(){}` without a newline stays a
         // syntax error through the method grammar.
-        if (CheckContextualKeyword(wellKnownPropertyPids.async) && m_scriptContext->GetConfig()->IsES7AsyncAndAwaitEnabled())
+        if (!isAutoAccessor && CheckContextualKeyword(wellKnownPropertyPids.async) && m_scriptContext->GetConfig()->IsES7AsyncAndAwaitEnabled())
         {
             RestorePoint parsedAsync;
             this->GetScanner()->Capture(&parsedAsync);
@@ -10971,7 +11330,7 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
             }
         }
 
-        bool isGenerator = m_scriptContext->GetConfig()->IsES6GeneratorsEnabled() &&
+        bool isGenerator = !isAutoAccessor && m_scriptContext->GetConfig()->IsES6GeneratorsEnabled() &&
             m_token.tk == tkStar;
         if (isGenerator)
         {
@@ -11058,22 +11417,42 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
 
         // get/set remain accessor prefixes when followed by a property name,
         // even across a line terminator; they are fields only when terminated
-        // ('get;', 'get = x', 'get }').
-        bool isGetOrSetName = memberPid == wellKnownPropertyPids.get || memberPid == wellKnownPropertyPids.set;
+        // ('get;', 'get = x', 'get }'). For auto-accessor declarations (`accessor
+        // get = 1`), get/set are plain property names and method syntax is invalid.
+        bool isGetOrSetName = !isAutoAccessor && (memberPid == wellKnownPropertyPids.get || memberPid == wellKnownPropertyPids.set);
         bool fieldTerminator = m_token.tk == tkAsg || m_token.tk == tkSColon || m_token.tk == tkRCurly;
         bool getSetGeneratorAsi = isGetOrSetName && m_token.tk == tkStar && this->GetScanner()->FHadNewLine();
         bool isFieldDefinition = !isGenerator &&
             (fieldTerminator || getSetGeneratorAsi ||
                 (!isGetOrSetName && this->GetScanner()->FHadNewLine() && m_token.tk != tkLParen));
 
+        if (isAutoAccessor && !isFieldDefinition)
+        {
+            Error(ERRsyntax);
+        }
+
         if (isPrivateField)
         {
             if (isFieldDefinition)
             {
-                privateEntry->kind = PrivateNameKind::Field;
-                if (buildAST)
+                if (isAutoAccessor)
                 {
-                    pnodeMemberName->AsParseNodeName()->SetPrivateKind(PrivateNameKind::Field);
+                    privateEntry->kind = PrivateNameKind::Accessor;
+                    privateEntry->hasGetter = true;
+                    privateEntry->hasSetter = true;
+                    if (buildAST)
+                    {
+                        pnodeMemberName->AsParseNodeName()->SetPrivateKind(PrivateNameKind::Accessor);
+                    }
+                    AddPrivateMethodInit(privateEntry);
+                }
+                else
+                {
+                    privateEntry->kind = PrivateNameKind::Field;
+                    if (buildAST)
+                    {
+                        pnodeMemberName->AsParseNodeName()->SetPrivateKind(PrivateNameKind::Field);
+                    }
                 }
             }
             else
@@ -11370,7 +11749,32 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
                     pnodeMemberName = CreateBinNode(knopMember, pnodeMemberName, pnodeKeyDecl);
                 }
 
-                ParseNodeBin * pnodeField = CreateBinNode(knopMember, pnodeMemberName, pnodeCall);
+                ParseNodeBin * pnodeField = nullptr;
+                if (isAutoAccessor || hasElementDecorators)
+                {
+                    ParseNodeClassField * pnodeFieldEx = Anew(&m_nodeAllocator, ParseNodeClassField,
+                        knopMember, elemIchMin, pnodeCall != nullptr ? pnodeCall->ichLim : pnodeMemberName->ichLim,
+                        pnodeMemberName, pnodeCall);
+                    pnodeFieldEx->grfpn = fpnClassFieldEx;
+                    pnodeFieldEx->isAutoAccessor = isAutoAccessor;
+                    if (isAutoAccessor)
+                    {
+                        pnodeFieldEx->pnodeAccSlot = CreateAccSlot();
+                    }
+                    if (hasElementDecorators)
+                    {
+                        pnodeFieldEx->decFieldIndex = decFieldCount++;
+                        pnodeFieldEx->pnodeDecInits = EnsureFieldInits();
+                        EnsureProtoExtraInits();
+                        RecordElementDecorators(pnodeFieldEx, pnodeElementDecorators);
+                    }
+                    AddAstSize(sizeof(ParseNodeClassField));
+                    pnodeField = pnodeFieldEx;
+                }
+                else
+                {
+                    pnodeField = CreateBinNode(knopMember, pnodeMemberName, pnodeCall);
+                }
 
                 if (isStatic)
                 {
@@ -11391,7 +11795,7 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
 
         if (!isStatic && memberPid == wellKnownPropertyPids.constructor)
         {
-            if (hasConstructor || isAsyncMethod)
+            if (hasConstructor || isAsyncMethod || hasElementDecorators)
             {
                 Error(ERRsyntax);
             }
@@ -11516,6 +11920,12 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
                     pnodeFnc->hintOffset = 0;
                     ParseNodePtr pnodeMemberAccessor = CreateBinNode(
                         isGetter ? knopGetMember : knopSetMember, pnodeMemberName, pnodeFnc);
+                    if (hasElementDecorators)
+                    {
+                        pnodeMemberAccessor->ichMin = elemIchMin;
+                        EnsureProtoExtraInits();
+                        RecordElementDecorators(pnodeMemberAccessor, pnodeElementDecorators);
+                    }
                     AddToNodeList(&pnodeMembers, &lastMemberNodeRef, pnodeMemberAccessor);
                 }
                 continue;
@@ -11620,6 +12030,13 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
                 pnodeMember->AsParseNodeBin()->pnode2->AsParseNodeFnc()->hintOffset = memberNameOffset;
                 pnodeMember->AsParseNodeBin()->pnode2->AsParseNodeFnc()->pid = memberPid; // Short name
 
+                if (hasElementDecorators)
+                {
+                    pnodeMember->ichMin = elemIchMin;
+                    EnsureProtoExtraInits();
+                    RecordElementDecorators(pnodeMember, pnodeElementDecorators);
+                }
+
                 AddToNodeList(&pnodeMembers, &lastMemberNodeRef, pnodeMember);
             }
         }
@@ -11714,32 +12131,59 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
                 }
                 pnodeFields = pnodeFields->AsParseNodeBin()->pnode2;
             }
-
-            ParseNodePtr pnodeSuperLambdas = pnodeConstructor->pnodeClassSuperLambdas;
-            while (pnodeSuperLambdas != nullptr)
-            {
-                ParseNodePtr pnodeEntry = pnodeSuperLambdas->nop == knopList
-                    ? pnodeSuperLambdas->AsParseNodeBin()->pnode1
-                    : pnodeSuperLambdas;
-                AttachClassFieldsToLambda(pnodeEntry->AsParseNodeFnc(), pnodeInstanceFields, thisSym);
-
-                if (pnodeSuperLambdas->nop != knopList)
-                {
-                    break;
-                }
-                pnodeSuperLambdas = pnodeSuperLambdas->AsParseNodeBin()->pnode2;
-            }
         }
 
-        if (pnodePrivateMethods != nullptr && pnodeConstructor->pnodeClassSuperLambdas != nullptr)
+        auto MakeHiddenVarRef = [&](ParseNodeVar * pnodeVar) -> ParseNodeName *
         {
+            PidRefStack * hiddenRef = Anew(&m_nodeAllocator, PidRefStack);
+            hiddenRef->SetSym(pnodeVar->sym);
+            ParseNodeName * pnodeRef = CreateNameNode(pnodeVar->pid, hiddenRef, pnodeVar->ichMin, pnodeVar->ichLim);
+            pnodeRef->sym = pnodeVar->sym;
+            return pnodeRef;
+        };
+
+        if (pnodeProtoExtraInits != nullptr)
+        {
+            pnodeConstructor->pnodeClassProtoInits = MakeHiddenVarRef(pnodeProtoExtraInits);
+        }
+
+        if (pnodeConstructor->pnodeClassSuperLambdas != nullptr &&
+            (pnodeInstanceFields != nullptr || pnodePrivateMethods != nullptr || pnodeProtoExtraInits != nullptr))
+        {
+            Symbol * thisSym = nullptr;
+            if (pnodeInstanceFields != nullptr)
+            {
+                for (ParseNodePtr pnodeVar = pnodeConstructor->pnodeVars; pnodeVar != nullptr;
+                     pnodeVar = pnodeVar->AsParseNodeVar()->pnodeNext)
+                {
+                    Symbol * sym = pnodeVar->AsParseNodeVar()->sym;
+                    if (sym != nullptr && sym->IsThis())
+                    {
+                        thisSym = sym;
+                        break;
+                    }
+                }
+                Assert(thisSym != nullptr);
+            }
             ParseNodePtr pnodeSuperLambdas = pnodeConstructor->pnodeClassSuperLambdas;
             while (pnodeSuperLambdas != nullptr)
             {
                 ParseNodePtr pnodeEntry = pnodeSuperLambdas->nop == knopList
                     ? pnodeSuperLambdas->AsParseNodeBin()->pnode1
                     : pnodeSuperLambdas;
-                AttachClassPrivateMethodsToLambda(pnodeEntry->AsParseNodeFnc(), pnodePrivateMethods);
+                ParseNodeFnc * pnodeLambda = pnodeEntry->AsParseNodeFnc();
+                if (pnodeInstanceFields != nullptr)
+                {
+                    AttachClassFieldsToLambda(pnodeLambda, pnodeInstanceFields, thisSym);
+                }
+                if (pnodePrivateMethods != nullptr)
+                {
+                    AttachClassPrivateMethodsToLambda(pnodeLambda, pnodePrivateMethods);
+                }
+                if (pnodeProtoExtraInits != nullptr)
+                {
+                    pnodeLambda->pnodeClassProtoInits = MakeHiddenVarRef(pnodeProtoExtraInits);
+                }
 
                 if (pnodeSuperLambdas->nop != knopList)
                 {
@@ -11759,6 +12203,14 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
         pnodeClass->pnodePrivateNames = classPrivateScope != nullptr ? classPrivateScope->pnodeDecls : nullptr;
         pnodeClass->pnodeClassStaticPrivateMethods = pnodeStaticPrivateMethods;
         pnodeClass->pnodeInstanceHome = m_currentClassHome;
+        pnodeClass->pnodeDecorators = pnodeClassDecorators;
+        pnodeClass->pElementDecorators = pElementDecorators;
+        pnodeClass->pnodeAccSlots = pnodeAccSlots;
+        pnodeClass->pnodeProtoExtraInits = pnodeProtoExtraInits;
+        pnodeClass->pnodeFieldInits = pnodeFieldInits;
+        pnodeClass->decFieldCount = decFieldCount;
+        pnodeClass->hasDecorators = thisClassHasDecorators;
+        pnodeClass->hasAutoAccessors = thisClassHasAutoAccessors;
         pnodeClass->isDefaultModuleExport = false;
     }
     FinishParseBlock(pnodeBlock);
@@ -13992,6 +14444,36 @@ LRestart:
         break;
     }
 
+    case tkAt:
+    {
+        ParseNodePtr pnodeDecorators = ParseDecoratorList<buildAST>(false);
+        if (m_token.tk == tkCLASS)
+        {
+            if (labelledStatement)
+            {
+                Error(ERRLabelBeforeClassDeclaration);
+            }
+            else
+            {
+                pnode = ParseClassDecl<buildAST>(TRUE, nullptr, nullptr, nullptr, pnodeDecorators, true);
+            }
+        }
+        else if (m_token.tk == tkEXPORT && (m_grfscr & fscrIsModuleCode))
+        {
+            bool needTerminator = false;
+            pnode = ParseExportDeclaration<buildAST>(&needTerminator, labelledStatement, pnodeDecorators, true);
+            if (needTerminator)
+            {
+                goto LNeedTerminator;
+            }
+        }
+        else
+        {
+            Error(ERRsyntax);
+        }
+        break;
+    }
+
     case tkCLASS:
         if (labelledStatement)
         {
@@ -15875,6 +16357,7 @@ void Parser::InitPids()
     wellKnownPropertyPids.from = this->GetHashTbl()->PidHashNameLen(_u("from"), sizeof("from") - 1);
     wellKnownPropertyPids._using = this->GetHashTbl()->PidHashNameLen(_u("using"), sizeof("using") - 1);
     wellKnownPropertyPids._default = this->GetHashTbl()->PidHashNameLen(_u("default"), sizeof("default") - 1);
+    wellKnownPropertyPids.accessor = this->GetHashTbl()->PidHashNameLen(_u("accessor"), sizeof("accessor") - 1);
     wellKnownPropertyPids._this = this->GetHashTbl()->PidHashNameLen(_u("*this*"), sizeof("*this*") - 1);
     wellKnownPropertyPids._newTarget = this->GetHashTbl()->PidHashNameLen(_u("*new.target*"), sizeof("*new.target*") - 1);
     wellKnownPropertyPids._super = this->GetHashTbl()->PidHashNameLen(_u("*super*"), sizeof("*super*") - 1);

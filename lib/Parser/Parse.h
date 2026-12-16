@@ -560,6 +560,7 @@ private:
         IdentPtr defer;
         IdentPtr source;
         IdentPtr _using;
+        IdentPtr accessor;
         IdentPtr _default;
         IdentPtr _this; // Special 'this' identifier
         IdentPtr _newTarget; // Special new.target identifier
@@ -1004,7 +1005,9 @@ private:
     void AttachClassFieldsToLambda(ParseNodeFnc * pnodeLambda, ParseNode * pnodeFields, Symbol * thisSym);
     void AttachClassPrivateMethodsToLambda(ParseNodeFnc * pnodeLambda, ParseNode * pnodePrivateMethods);
     ParseNodeFnc * CreateClassFieldInitializerFastScanStub();
-    template<bool buildAST> ParseNodeClass * ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint, uint32 *pHintLength, uint32 *pShortNameOffset);
+    template<bool buildAST> ParseNodePtr ParseDecorator(bool isClassElement);
+    template<bool buildAST> ParseNodePtr ParseDecoratorList(bool isClassElement);
+    template<bool buildAST> ParseNodeClass * ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint, uint32 *pHintLength, uint32 *pShortNameOffset, ParseNodePtr pnodeClassDecorators = nullptr, bool hasClassDecorators = false);
 
     template<bool buildAST> ParseNodePtr ParseStringTemplateDecl(ParseNodePtr pnodeTagFnc, bool isTagged = false);
 
@@ -1092,8 +1095,8 @@ private:
     template<bool buildAST> void ParseImportClause(ModuleImportOrExportEntryList* importEntryList, bool parsingAfterComma = false, ModuleImportPhase* importPhaseOut = nullptr);
     template<bool buildAST> ParseNodePtr ParseImportCall(charcount_t ichMin, ModuleImportPhase importPhase = ModuleImportPhase::Evaluation);
 
-    template<bool buildAST> ParseNodePtr ParseExportDeclaration(bool *needTerminator = nullptr, bool isLabelled = false);
-    template<bool buildAST> ParseNodePtr ParseDefaultExportClause(bool *needTerminator = nullptr);
+    template<bool buildAST> ParseNodePtr ParseExportDeclaration(bool *needTerminator = nullptr, bool isLabelled = false, ParseNodePtr pnodeClassDecorators = nullptr, bool hasClassDecorators = false);
+    template<bool buildAST> ParseNodePtr ParseDefaultExportClause(bool *needTerminator = nullptr, ParseNodePtr pnodeClassDecorators = nullptr, bool hasClassDecorators = false);
 
     template<bool buildAST> void ParseNamedImportOrExportClause(ModuleImportOrExportEntryList* importOrExportEntryList, bool isExportClause);
     template<bool buildAST> IdentPtr ParseImportOrExportFromClause(bool throwIfNotFound, ModuleAttributeList** attributes = nullptr);

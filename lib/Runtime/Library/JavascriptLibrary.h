@@ -187,6 +187,180 @@ namespace Js
     };
 #endif
 
+    enum class DecoratorHelperKind : uint8
+    {
+        AddInitializer = 0,
+        PublicHas = 1,
+        PublicGet = 2,
+        PublicSet = 3,
+        PrivateHas = 4,
+        PrivateGetField = 5,
+        PrivateSetField = 6,
+        PrivateGetMethod = 7,
+        PrivateGetAccessor = 8,
+        PrivateSetAccessor = 9,
+        AutoAccessorGet = 10,
+        AutoAccessorSet = 11,
+    };
+
+    // Ownership & GC lifetime record (doc/memory-management.md):
+    // - DecoratorHelperFunction, DecoratorElementRecord, and DecoratorClassState
+    //   are all Recycler-allocated GC objects (RuntimeFunction / RecyclableObject /
+    //   DynamicObject). All retained GC pointers/Vars use Field(...) write barriers.
+    // - Owner & transfer: DecoratorClassState is held on the class evaluation frame
+    //   register until element/class decoration completes; its initializer lists are
+    //   transferred to hidden class-block closure slots (pnodeClassProtoInits /
+    //   pnodeClassFieldInits) and individual DecoratorHelperFunctions are owned by
+    //   JS user objects (C.prototype, C, context.access, context.addInitializer, or
+    //   private brand WeakMaps).
+    // - Reentrancy & invalidation: AddInitializer closures capture `targetList` and
+    //   track `finished`; `finished` transitions to true in an RAII guard on both
+    //   normal return and exception unwind from the decorator call, preventing late
+    //   mutation. All JS calls/property operations reacquire state from Field slots.
+    // - Thread/context: bound to a single ScriptContext/ThreadContext; marshaled
+    //   at cross-site boundaries via CrossSiteObject<DecoratorHelperFunction>.
+    class DecoratorHelperFunction : public RuntimeFunction
+    {
+    protected:
+        DEFINE_VTABLE_CTOR(DecoratorHelperFunction, RuntimeFunction);
+        DEFINE_MARSHAL_OBJECT_TO_SCRIPT_CONTEXT(DecoratorHelperFunction);
+
+    public:
+        DecoratorHelperFunction(
+            DynamicType* type,
+            FunctionInfo* functionInfo,
+            Var slot1,
+            DecoratorHelperKind kind)
+            : RuntimeFunction(type, functionInfo)
+            , slot1(slot1)
+            , kind(kind)
+            , finished(false)
+        {
+        }
+
+        Var GetSlot1() const { return slot1; }
+        DecoratorHelperKind GetKind() const { return kind; }
+        bool IsFinished() const { return finished; }
+        void SetFinished(bool value) { finished = value; }
+
+        class EntryInfo
+        {
+        public:
+            static FunctionInfo Call;
+        };
+
+        static Var EntryCall(RecyclableObject* function, CallInfo callInfo, ...);
+
+    private:
+        Field(Var) slot1;
+        DecoratorHelperKind kind;
+        bool finished;
+    };
+
+    template <> bool VarIsImpl<DecoratorHelperFunction>(RecyclableObject* obj);
+    class DecoratorClassState;
+    template <> bool VarIsImpl<DecoratorClassState>(RecyclableObject* obj);
+
+    class DecoratorElementRecord : public DynamicObject
+    {
+    protected:
+        DEFINE_VTABLE_CTOR(DecoratorElementRecord, DynamicObject);
+
+    public:
+        DecoratorElementRecord(
+            DynamicType* type,
+            uint8 elemKind,
+            bool isStatic,
+            bool isPrivate,
+            int32 decFieldIndex,
+            Var keyOrName,
+            Var value,
+            Var brand,
+            Var decs)
+            : DynamicObject(type)
+            , keyOrName(keyOrName)
+            , value(value)
+            , brand(brand)
+            , decs(decs)
+            , decFieldIndex(decFieldIndex)
+            , elemKind(elemKind)
+            , isStatic(isStatic)
+            , isPrivate(isPrivate)
+        {
+        }
+
+        Field(Var) keyOrName;
+        Field(Var) value;
+        Field(Var) brand;
+        Field(Var) decs;
+        int32 decFieldIndex;
+        uint8 elemKind; // 0=method, 1=getter, 2=setter, 3=field, 4=accessor
+        bool isStatic;
+        bool isPrivate;
+    };
+
+    class DecoratorClassState : public DynamicObject
+    {
+    protected:
+        DEFINE_VTABLE_CTOR(DecoratorClassState, DynamicObject);
+
+    public:
+        DecoratorClassState(
+            DynamicType* type,
+            DynamicObject* metadata,
+            JavascriptArray* elements,
+            JavascriptArray* protoExtraInits,
+            JavascriptArray* staticExtraInits,
+            JavascriptArray* classExtraInits,
+            JavascriptArray* fieldInits)
+            : DynamicObject(type)
+            , metadata(metadata)
+            , elements(elements)
+            , protoExtraInits(protoExtraInits)
+            , staticExtraInits(staticExtraInits)
+            , classExtraInits(classExtraInits)
+            , fieldInits(fieldInits)
+        {
+        }
+
+        Field(DynamicObject*) metadata;
+        Field(JavascriptArray*) elements;
+        Field(JavascriptArray*) protoExtraInits;
+        Field(JavascriptArray*) staticExtraInits;
+        Field(JavascriptArray*) classExtraInits;
+        Field(JavascriptArray*) fieldInits;
+    };
+
+    class DecoratorRuntime
+    {
+    public:
+        class EntryInfo
+        {
+        public:
+            static FunctionInfo DecPack;
+            static FunctionInfo DecAppend;
+            static FunctionInfo DecCreateState;
+            static FunctionInfo DecAddElement;
+            static FunctionInfo DecApplyElements;
+            static FunctionInfo DecApplyClass;
+            static FunctionInfo DecRunInits;
+            static FunctionInfo DecRunFieldInits;
+            static FunctionInfo DecInitAutoAccessor;
+            static FunctionInfo DecCreateAutoAccessor;
+        };
+
+        static Var EntryDecPack(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryDecAppend(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryDecCreateState(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryDecAddElement(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryDecApplyElements(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryDecApplyClass(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryDecRunInits(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryDecRunFieldInits(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryDecInitAutoAccessor(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryDecCreateAutoAccessor(RecyclableObject* function, CallInfo callInfo, ...);
+    };
+
     class JavascriptLibrary : public JavascriptLibraryBase
     {
         friend class EditAndContinue;
@@ -1108,6 +1282,7 @@ namespace Js
         void CancelDelayedTask(Var taskVar);
         JavascriptFinalizationRegistryCleanupTaskFunction* CreateFinalizationRegistryCleanupTaskFunction(JavascriptFinalizationRegistry* registry);
         JavascriptAsyncDisposableStackStepFunction* CreateAsyncDisposableStackStepFunction(DisposeCapability* capability, JavascriptPromiseCapability* promiseCapability, bool isReject);
+        DecoratorHelperFunction* CreateDecoratorHelperFunction(Var slot1, DecoratorHelperKind kind, uint length, JavascriptString* nameStr);
         ShadowRealmImportValueStepFunction* CreateShadowRealmImportValueStepFunction(JavascriptPromise* targetPromise, JavascriptString* exportName, bool isReject);
         ShadowRealmPromiseTaskFunction* CreateShadowRealmPromiseTaskFunction(RecyclableObject* innerTask);
         JavascriptWrappedFunction* CreateWrappedFunction(RecyclableObject* target);

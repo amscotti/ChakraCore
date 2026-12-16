@@ -461,6 +461,8 @@ ParseNodeFnc::ParseNodeFnc(OpCode nop, charcount_t ichMin, charcount_t ichLim)
     this->pnodeRest = nullptr;
     this->pnodeClassFields = nullptr;
     this->pnodeClassPrivateMethods = nullptr;
+    this->pnodeClassProtoInits = nullptr;
+    this->pnodeClassFieldInits = nullptr;
     
     this->funcInfo = nullptr;
     this->scope = nullptr;
@@ -490,6 +492,14 @@ ParseNodeClass::ParseNodeClass(OpCode nop, charcount_t ichMin, charcount_t ichLi
     this->pnodePrivateNames = nullptr;
     this->pnodeClassStaticPrivateMethods = nullptr;
     this->pnodeInstanceHome = nullptr;
+    this->pnodeDecorators = nullptr;
+    this->pElementDecorators = nullptr;
+    this->pnodeAccSlots = nullptr;
+    this->pnodeProtoExtraInits = nullptr;
+    this->pnodeFieldInits = nullptr;
+    this->decFieldCount = 0;
+    this->hasDecorators = false;
+    this->hasAutoAccessors = false;
 }
 
 ParseNodeExportDefault::ParseNodeExportDefault(OpCode nop, charcount_t ichMin, charcount_t ichLim)

@@ -56,6 +56,7 @@ enum PNodeFlags : ushort
 
     // Unary/Binary nodes
     fpnCanFlattenConcatExpr                  = 0x1000, // the result of the binary operation can participate in concat N
+    fpnClassFieldEx                          = 0x1000, // knopMember node is a ParseNodeClassField with auto-accessor/decorator metadata
 
     // Potentially overlapping traversal flags
     // These flags are set and cleared during a single node traversal and their values can be used in other node traversals.
@@ -552,6 +553,8 @@ public:
     // InitializeInstanceElements. Each item is a private knopName bound to the
     // class-block brand const.
     ParseNodePtr pnodeClassPrivateMethods;
+    ParseNodeName * pnodeClassProtoInits;
+    ParseNodeVar * pnodeClassFieldInits;
 
     FuncInfo *funcInfo; // function information gathered during byte code generation
     Scope *scope;
@@ -776,6 +779,31 @@ public:
     DISABLE_SELF_CAST(ParseNodeFnc);
 };
 
+struct ClassElementDecoratorInfo
+{
+    ParseNodePtr pnodeMember;
+    ParseNodePtr pnodeDecorators;
+    ClassElementDecoratorInfo * next;
+};
+
+class ParseNodeClassField : public ParseNodeBin
+{
+public:
+    ParseNodeClassField(OpCode nop, charcount_t ichMin, charcount_t ichLim, ParseNode * pnode1, ParseNode * pnode2)
+        : ParseNodeBin(nop, ichMin, ichLim, pnode1, pnode2)
+        , pnodeAccSlot(nullptr)
+        , pnodeDecInits(nullptr)
+        , decFieldIndex(-1)
+        , isAutoAccessor(false)
+    {
+    }
+
+    ParseNodeVar * pnodeAccSlot;
+    ParseNodeVar * pnodeDecInits;
+    int32 decFieldIndex;
+    bool isAutoAccessor;
+};
+
 // class declaration
 class ParseNodeClass : public ParseNode
 {
@@ -802,6 +830,28 @@ public:
     // first initialized instance field; null for classes without initialized
     // instance fields.
     ParseNodeVar * pnodeInstanceHome;
+
+    // Stage 3 Decorators & auto-accessor support
+    ParseNodePtr pnodeDecorators;
+    ClassElementDecoratorInfo * pElementDecorators;
+    ParseNodePtr pnodeAccSlots;
+    ParseNodeVar * pnodeProtoExtraInits;
+    ParseNodeVar * pnodeFieldInits;
+    int32 decFieldCount;
+    bool hasDecorators;
+    bool hasAutoAccessors;
+
+    ParseNodePtr GetElementDecorators(ParseNodePtr pnodeMember) const
+    {
+        for (ClassElementDecoratorInfo * info = pElementDecorators; info != nullptr; info = info->next)
+        {
+            if (info->pnodeMember == pnodeMember)
+            {
+                return info->pnodeDecorators;
+            }
+        }
+        return nullptr;
+    }
 
     bool isDefaultModuleExport;
 

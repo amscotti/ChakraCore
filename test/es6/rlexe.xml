@@ -1674,4 +1674,21 @@
     <compile-flags>-args summary -endargs</compile-flags>
   </default>
 </test>
+<test>
+  <default>
+    <files>decorators_spec.js</files>
+  </default>
+</test>
+<test>
+  <default>
+    <files>decorators_spec.js</files>
+    <compile-flags>-force:deferparse</compile-flags>
+  </default>
+</test>
+<test>
+  <default>
+    <files>decorators_spec.js</files>
+    <compile-flags>-CollectGarbage</compile-flags>
+  </default>
+</test>
 </regress-exe>

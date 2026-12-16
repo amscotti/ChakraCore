@@ -47,8 +47,10 @@ namespace Js
         JavascriptSymbol* GetSymbolUnscopables() { return symbolUnscopables; }
         JavascriptSymbol* GetSymbolDispose() { return symbolDispose; }
         JavascriptSymbol* GetSymbolAsyncDispose() { return symbolAsyncDispose; }
+        JavascriptSymbol* GetSymbolMetadata() { return symbolMetadata; }
         PropertyId GetSymbolDisposePropertyId();
         PropertyId GetSymbolAsyncDisposePropertyId();
+        PropertyId GetSymbolMetadataPropertyId();
 
         JavascriptFunction* GetObjectConstructor() { return objectConstructor; }
         JavascriptFunction* GetArrayConstructor() { return arrayConstructor; }
@@ -379,6 +381,7 @@ namespace Js
         Field(JavascriptSymbol*) symbolUnscopables;
         Field(JavascriptSymbol*) symbolDispose;
         Field(JavascriptSymbol*) symbolAsyncDispose;
+        Field(JavascriptSymbol*) symbolMetadata;
 
     public:
         typedef void (CALLBACK *HostPromiseRejectionTrackerCallback)(Var promise, Var reason, bool handled, void *callbackState);
