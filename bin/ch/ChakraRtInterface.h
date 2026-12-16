@@ -38,6 +38,8 @@ struct JsAPIHooks
     typedef JsErrorCode (WINAPI *JsrtHasPropertyPtr)(JsValueRef object, JsPropertyIdRef property, bool *hasProperty);
     typedef JsErrorCode (WINAPI *JsrtGetOwnPropertyNamesPtr)(JsValueRef object, JsValueRef *propertyNames);
     typedef JsErrorCode (WINAPI *JsInitializeModuleRecordPtr)(JsModuleRecord referencingModule, JsValueRef normalizedSpecifier, JsModuleRecord* moduleRecord);
+    typedef JsErrorCode (WINAPI *JsCreateSyntheticModuleRecordPtr)(JsValueRef specifier, const JsValueRef* exportNames, size_t exportNameCount, JsSyntheticModuleEvaluationCallback evaluateCallback, void* callbackState, JsModuleRecord* moduleRecord);
+    typedef JsErrorCode (WINAPI *JsSetSyntheticModuleExportPtr)(JsModuleRecord moduleRecord, JsValueRef exportName, JsValueRef exportValue);
     typedef JsErrorCode (WINAPI *JsParseModuleSourcePtr)(JsModuleRecord requestModule, JsSourceContext sourceContext, byte* sourceText, unsigned int sourceLength, JsParseModuleSourceFlags sourceFlag, JsValueRef* exceptionValueRef);
     typedef JsErrorCode (WINAPI *JsModuleEvaluationPtr)(JsModuleRecord requestModule, JsValueRef* result);
     typedef JsErrorCode (WINAPI *JsGetModuleNamespacePtr)(JsModuleRecord requestModule, JsValueRef *moduleNamespace);
@@ -53,6 +55,7 @@ struct JsAPIHooks
     typedef JsErrorCode(WINAPI *JsrtCloneObjectPtr)(JsValueRef object, JsValueRef *newObject);
     typedef JsErrorCode (WINAPI *JsrtCreateArrayPtr)(unsigned int length, JsValueRef *result);
     typedef JsErrorCode (WINAPI *JsrtCreateArrayBufferPtr)(unsigned int byteLength, JsValueRef *result);
+    typedef JsErrorCode (WINAPI *JsrtCreateTypedArrayPtr)(JsTypedArrayType arrayType, JsValueRef baseArray, unsigned int byteOffset, unsigned int elementLength, JsValueRef *result);
     typedef JsErrorCode (WINAPI *JsrtCreateSharedArrayBufferWithSharedContentPtr)(JsSharedArrayBufferContentHandle sharedContent, JsValueRef *result);
     typedef JsErrorCode (WINAPI *JsrtGetSharedArrayBufferContentPtr)(JsValueRef sharedArrayBuffer, JsSharedArrayBufferContentHandle *sharedContents);
     typedef JsErrorCode (WINAPI *JsrtReleaseSharedArrayBufferContentHandlePtr)(JsSharedArrayBufferContentHandle sharedContent);
@@ -182,6 +185,8 @@ struct JsAPIHooks
     JsrtHasPropertyPtr pfJsrtHasProperty;
     JsParseModuleSourcePtr pfJsrtParseModuleSource;
     JsInitializeModuleRecordPtr pfJsrtInitializeModuleRecord;
+    JsCreateSyntheticModuleRecordPtr pfJsrtCreateSyntheticModuleRecord;
+    JsSetSyntheticModuleExportPtr pfJsrtSetSyntheticModuleExport;
     JsModuleEvaluationPtr pfJsrtModuleEvaluation;
     JsGetModuleNamespacePtr pfJsrtGetModuleNamespace;
     JsSetModuleHostInfoPtr pfJsrtSetModuleHostInfo;
@@ -196,6 +201,7 @@ struct JsAPIHooks
     JsrtCloneObjectPtr pfJsrtCloneObject;
     JsrtCreateArrayPtr pfJsrtCreateArray;
     JsrtCreateArrayBufferPtr pfJsrtCreateArrayBuffer;
+    JsrtCreateTypedArrayPtr pfJsrtCreateTypedArray;
     JsrtCreateSharedArrayBufferWithSharedContentPtr pfJsrtCreateSharedArrayBufferWithSharedContent;
     JsrtGetSharedArrayBufferContentPtr pfJsrtGetSharedArrayBufferContent;    
     JsrtReleaseSharedArrayBufferContentHandlePtr pfJsrtReleaseSharedArrayBufferContentHandle;
@@ -430,6 +436,7 @@ public:
     static JsErrorCode WINAPI JsCloneObject(JsValueRef object, JsValueRef *data) { return HOOK_JS_API(CloneObject(object, data)); }
     static JsErrorCode WINAPI JsCreateArray(unsigned int length, JsValueRef *result) { return HOOK_JS_API(CreateArray(length, result)); }
     static JsErrorCode WINAPI JsCreateArrayBuffer(unsigned int byteLength, JsValueRef *result) { return HOOK_JS_API(CreateArrayBuffer(byteLength, result)); }
+    static JsErrorCode WINAPI JsCreateTypedArray(JsTypedArrayType arrayType, JsValueRef baseArray, unsigned int byteOffset, unsigned int elementLength, JsValueRef *result) { return HOOK_JS_API(CreateTypedArray(arrayType, baseArray, byteOffset, elementLength, result)); }
     static JsErrorCode WINAPI JsCreateSharedArrayBufferWithSharedContent(JsSharedArrayBufferContentHandle sharedContent, JsValueRef *result) { return HOOK_JS_API(CreateSharedArrayBufferWithSharedContent(sharedContent, result)); }
     static JsErrorCode WINAPI JsGetSharedArrayBufferContent(JsValueRef sharedArrayBuffer, JsSharedArrayBufferContentHandle *sharedContents) { return HOOK_JS_API(GetSharedArrayBufferContent(sharedArrayBuffer, sharedContents)); }
     static JsErrorCode WINAPI JsReleaseSharedArrayBufferContentHandle(JsSharedArrayBufferContentHandle sharedContent) { return HOOK_JS_API(ReleaseSharedArrayBufferContentHandle(sharedContent)); }
@@ -474,6 +481,12 @@ public:
     static JsErrorCode WINAPI JsGetModuleNamespace(JsModuleRecord requestModule, JsValueRef *moduleNamespace) { return HOOK_JS_API(GetModuleNamespace(requestModule, moduleNamespace)); }
     static JsErrorCode WINAPI JsInitializeModuleRecord(JsModuleRecord referencingModule, JsValueRef normalizedSpecifier, JsModuleRecord* moduleRecord) {
         return HOOK_JS_API(InitializeModuleRecord(referencingModule, normalizedSpecifier, moduleRecord));
+    }
+    static JsErrorCode WINAPI JsCreateSyntheticModuleRecord(JsValueRef specifier, const JsValueRef* exportNames, size_t exportNameCount, JsSyntheticModuleEvaluationCallback evaluateCallback, void* callbackState, JsModuleRecord* moduleRecord) {
+        return HOOK_JS_API(CreateSyntheticModuleRecord(specifier, exportNames, exportNameCount, evaluateCallback, callbackState, moduleRecord));
+    }
+    static JsErrorCode WINAPI JsSetSyntheticModuleExport(JsModuleRecord moduleRecord, JsValueRef exportName, JsValueRef exportValue) {
+        return HOOK_JS_API(SetSyntheticModuleExport(moduleRecord, exportName, exportValue));
     }
     static JsErrorCode WINAPI JsSetModuleHostInfo(JsModuleRecord requestModule, JsModuleHostInfoKind moduleHostInfo, void* hostInfo) { return HOOK_JS_API(SetModuleHostInfo(requestModule, moduleHostInfo, hostInfo)); }
     static JsErrorCode WINAPI JsGetModuleHostInfo(JsModuleRecord requestModule, JsModuleHostInfoKind moduleHostInfo, void** hostInfo) { return HOOK_JS_API(GetModuleHostInfo(requestModule, moduleHostInfo, hostInfo)); }

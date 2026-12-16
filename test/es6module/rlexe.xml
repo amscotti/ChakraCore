@@ -243,4 +243,10 @@
       <compile-flags>-MuteHostErrorMsg -ES6Module -ESDynamicImport</compile-flags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>import_text_and_bytes.js</files>
+      <compile-flags>-MuteHostErrorMsg -ES6Module -ESDynamicImport -module</compile-flags>
+    </default>
+  </test>
 </regress-exe>

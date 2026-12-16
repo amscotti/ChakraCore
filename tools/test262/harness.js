@@ -10,6 +10,11 @@ const ChakraAgent = require('eshost/lib/agents/chakra');
 ChakraAgent.runtime = ChakraAgent.runtime.replace(/Date\.now\(\)/g, 'WScript.monotonicNow()') + `
 delete $262.IsHTMLDDA;
 $262.detachArrayBuffer = function(buffer) {
+    // Already-detached buffers have no backing block to transfer; return
+    // cleanly per Test262 $DETACHBUFFER expectations (e.g. after transferToImmutable).
+    if (buffer && buffer.detached) {
+        return;
+    }
     // SerializeObject performs JsDetachArrayBuffer; Deserialize claims/releases
     // the transferred storage (bin/ch/WScriptJsrt.cpp:308-405,443-485).
     WScript.Deserialize(WScript.SerializeObject(buffer, [buffer]));
@@ -42,13 +47,58 @@ ChakraAgent.prototype.createChildProcess = async function(...args) {
 // (getDependencies/rawSource.get) entirely within its synchronous prefix,
 // before its first await, so no other agent can interleave between the
 // clear and the reads. Cost is re-reading dependency files per scenario.
+const fs = require('fs');
+const path = require('path');
 const { rawSource } = require('eshost/lib/dependencies');
 const evaluate = ChakraAgent.prototype.evalScript;
-ChakraAgent.prototype.evalScript = async function(...args) {
+ChakraAgent.prototype.evalScript = async function(code, ...rest) {
     rawSource.clear();
-    const result = await evaluate.apply(this, args);
-    result.exitStatus = this.exitStatus;
-    return result;
+    const copiedFixtures = [];
+    if (this.out && code && typeof code === 'object' && code.contents && code.file) {
+        // eshost's dependencies.js only discovers .js/.mjs/.json specifiers and
+        // reads them as UTF-8 strings. Copy referenced non-JS/JSON fixture files
+        // (e.g. .txt, .png, .bin, extensionless _FIXTURE) byte-for-byte into the
+        // agent's temp directory, then remove them after evaluation.
+        const srcDir = path.resolve(path.dirname(code.file));
+        const outDir = path.resolve(this.out);
+        const testBase = path.basename(code.file);
+        const seen = new Set();
+        const specRe = /['"](\.\/[^'"\r\n]+)['"]/g;
+        let match;
+        while ((match = specRe.exec(code.contents)) !== null) {
+            const rel = match[1].slice(2);
+            if (!rel || /\.(?:js|mjs|json)$/.test(rel) || seen.has(rel)) {
+                continue;
+            }
+            seen.add(rel);
+            const srcPath = path.resolve(srcDir, rel);
+            if (!srcPath.startsWith(srcDir + path.sep)) {
+                continue;
+            }
+            const destPath = path.resolve(outDir, rel);
+            if (!destPath.startsWith(outDir + path.sep) || path.basename(destPath) === testBase) {
+                continue;
+            }
+            try {
+                if (fs.statSync(srcPath).isFile()) {
+                    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+                    fs.copyFileSync(srcPath, destPath);
+                    copiedFixtures.push(destPath);
+                }
+            } catch (_) {
+                // Ignore missing or non-file specifiers (tests that expect load failure).
+            }
+        }
+    }
+    try {
+        const result = await evaluate.call(this, code, ...rest);
+        result.exitStatus = this.exitStatus;
+        return result;
+    } finally {
+        for (const destPath of copiedFixtures) {
+            try { fs.unlinkSync(destPath); } catch (_) {}
+        }
+    }
 };
 
 // The agent pool shares one --temp-dir across all agents, and eshost writes
@@ -59,8 +109,6 @@ ChakraAgent.prototype.evalScript = async function(...args) {
 // (measured in doc/c1-triage.md). Give every agent its own subdirectory of
 // the per-run temp dir; run.py still removes the whole tree afterwards.
 const eshost = require('eshost');
-const fs = require('fs');
-const path = require('path');
 const createAgent = eshost.createAgent;
 let agentSequence = 0;
 eshost.createAgent = function(type, options) {

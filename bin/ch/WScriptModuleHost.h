@@ -4,8 +4,15 @@
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #pragma once
+#include <limits.h>
+#include <vector>
 
-static JsErrorCode ReadModuleAttributes(JsValueRef attributes, bool* hasAttributes, std::string* canonicalOut, std::string* typeOut);
+static JsErrorCode ReadModuleAttributes(JsValueRef attributes, bool* hasAttributes, bool* hasType, std::string* canonicalOut, std::string* typeOut);
+static JsErrorCode CHAKRA_CALLBACK SyntheticDefaultModuleEvalCallback(JsModuleRecord moduleRecord, void* callbackState);
+static HRESULT ReadModuleRawBytes(LPCSTR specifier, LPCSTR fullPath, std::vector<uint8_t>* outBytes);
+static bool DecodeWhatwgUtf8ToUtf16(const uint8_t* bytes, size_t byteLen, std::vector<uint16_t>* outUtf16);
+static JsErrorCode CreateTextModuleDefaultValue(const std::vector<uint8_t>& rawBytes, JsValueRef* outValue);
+static JsErrorCode CreateBytesModuleDefaultValue(const std::vector<uint8_t>& rawBytes, JsValueRef* outValue);
 static char* WrapJsonModuleSource(LPCSTR jsonText);
 static char* BuildJsonParseSource(LPCSTR jsonText, const char* prefix, const char* suffix);
 static bool ValidateJsonModuleSource(JsModuleRecord moduleRecord, LPCSTR jsonParseSource);
@@ -419,9 +426,10 @@ JsErrorCode WScriptJsrt::ReportModuleCompletionCallback(JsModuleRecord module, J
     return JsNoError;
 }
 
-static JsErrorCode ReadModuleAttributes(JsValueRef attributes, bool* hasAttributes, std::string* canonicalOut, std::string* typeOut)
+static JsErrorCode ReadModuleAttributes(JsValueRef attributes, bool* hasAttributes, bool* hasType, std::string* canonicalOut, std::string* typeOut)
 {
     *hasAttributes = false;
+    *hasType = false;
     canonicalOut->clear();
     typeOut->clear();
 
@@ -481,8 +489,9 @@ static JsErrorCode ReadModuleAttributes(JsValueRef attributes, bool* hasAttribut
         escape(keyString.GetString(), canonicalOut);
         canonicalOut->push_back('=');
         escape(valueString.GetString(), canonicalOut);
-        if (strcmp(keyString.GetString(), "type") == 0 && typeOut->empty())
+        if (strcmp(keyString.GetString(), "type") == 0 && !*hasType)
         {
+            *hasType = true;
             *typeOut = valueString.GetString();
         }
     }
@@ -569,6 +578,267 @@ static char* BuildJsonParseSource(LPCSTR jsonText, const char* prefix, const cha
     return out;
 }
 
+static JsErrorCode CHAKRA_CALLBACK SyntheticDefaultModuleEvalCallback(JsModuleRecord /*moduleRecord*/, void* /*callbackState*/)
+{
+    return JsNoError;
+}
+
+static HRESULT ReadModuleRawBytes(LPCSTR specifier, LPCSTR fullPath, std::vector<uint8_t>* outBytes)
+{
+    outBytes->clear();
+    try
+    {
+        AutoString* data = nullptr;
+        if ((specifier != nullptr && SourceMap::Find(specifier, strlen(specifier), &data)) ||
+            SourceMap::Find(fullPath, strlen(fullPath), &data))
+        {
+            size_t len = data->GetLength();
+            if (len > UINT_MAX)
+            {
+                return E_OUTOFMEMORY;
+            }
+            const uint8_t* ptr = reinterpret_cast<const uint8_t*>(data->GetString());
+            outBytes->assign(ptr, ptr + len);
+            return S_OK;
+        }
+
+        FILE* file = nullptr;
+        if (fopen_s(&file, fullPath, "rb") != 0 || file == nullptr)
+        {
+            return E_FAIL;
+        }
+        if (fseek(file, 0, SEEK_END) != 0)
+        {
+            fclose(file);
+            return E_FAIL;
+        }
+        long fileSize = ftell(file);
+        if (fileSize < 0 || static_cast<unsigned long>(fileSize) > UINT_MAX)
+        {
+            fclose(file);
+            return E_FAIL;
+        }
+        if (fseek(file, 0, SEEK_SET) != 0)
+        {
+            fclose(file);
+            return E_FAIL;
+        }
+        size_t len = static_cast<size_t>(fileSize);
+        outBytes->resize(len);
+        if (len > 0 && fread(outBytes->data(), 1, len, file) != len)
+        {
+            fclose(file);
+            outBytes->clear();
+            return E_FAIL;
+        }
+        fclose(file);
+        return S_OK;
+    }
+    catch (const std::bad_alloc&)
+    {
+        outBytes->clear();
+        return E_OUTOFMEMORY;
+    }
+}
+
+// WHATWG Encoding Standard UTF-8 decode with BOM stripping and U+FFFD replacement.
+static bool DecodeWhatwgUtf8ToUtf16(const uint8_t* bytes, size_t byteLen, std::vector<uint16_t>* outUtf16)
+{
+    outUtf16->clear();
+    try
+    {
+        size_t i = 0;
+        if (byteLen >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        {
+            i = 3;
+        }
+        outUtf16->reserve(byteLen - i);
+
+        uint32_t codePoint = 0;
+        int bytesSeen = 0;
+        int bytesNeeded = 0;
+        uint8_t lowerBoundary = 0x80;
+        uint8_t upperBoundary = 0xBF;
+
+        auto emitCodePoint = [outUtf16](uint32_t cp) {
+            if (cp <= 0xFFFF)
+            {
+                outUtf16->push_back(static_cast<uint16_t>(cp));
+            }
+            else
+            {
+                cp -= 0x10000;
+                outUtf16->push_back(static_cast<uint16_t>(0xD800 + (cp >> 10)));
+                outUtf16->push_back(static_cast<uint16_t>(0xDC00 + (cp & 0x3FF)));
+            }
+        };
+
+        for (; i < byteLen; ++i)
+        {
+            uint8_t b = bytes[i];
+            if (bytesNeeded == 0)
+            {
+                if (b <= 0x7F)
+                {
+                    outUtf16->push_back(static_cast<uint16_t>(b));
+                }
+                else if (b >= 0xC2 && b <= 0xDF)
+                {
+                    bytesNeeded = 1;
+                    codePoint = b & 0x1F;
+                }
+                else if (b >= 0xE0 && b <= 0xEF)
+                {
+                    if (b == 0xE0)
+                    {
+                        lowerBoundary = 0xA0;
+                    }
+                    else if (b == 0xED)
+                    {
+                        upperBoundary = 0x9F;
+                    }
+                    bytesNeeded = 2;
+                    codePoint = b & 0x0F;
+                }
+                else if (b >= 0xF0 && b <= 0xF4)
+                {
+                    if (b == 0xF0)
+                    {
+                        lowerBoundary = 0x90;
+                    }
+                    else if (b == 0xF4)
+                    {
+                        upperBoundary = 0x8F;
+                    }
+                    bytesNeeded = 3;
+                    codePoint = b & 0x07;
+                }
+                else
+                {
+                    outUtf16->push_back(0xFFFD);
+                }
+            }
+            else
+            {
+                if (b < lowerBoundary || b > upperBoundary)
+                {
+                    codePoint = 0;
+                    bytesNeeded = 0;
+                    bytesSeen = 0;
+                    lowerBoundary = 0x80;
+                    upperBoundary = 0xBF;
+                    outUtf16->push_back(0xFFFD);
+                    --i;
+                }
+                else
+                {
+                    lowerBoundary = 0x80;
+                    upperBoundary = 0xBF;
+                    codePoint = (codePoint << 6) | (b & 0x3F);
+                    ++bytesSeen;
+                    if (bytesSeen == bytesNeeded)
+                    {
+                        uint32_t cp = codePoint;
+                        codePoint = 0;
+                        bytesNeeded = 0;
+                        bytesSeen = 0;
+                        emitCodePoint(cp);
+                    }
+                }
+            }
+        }
+        if (bytesNeeded != 0)
+        {
+            outUtf16->push_back(0xFFFD);
+        }
+        return true;
+    }
+    catch (const std::bad_alloc&)
+    {
+        outUtf16->clear();
+        return false;
+    }
+}
+
+static JsErrorCode CreateTextModuleDefaultValue(const std::vector<uint8_t>& rawBytes, JsValueRef* outValue)
+{
+    *outValue = JS_INVALID_REFERENCE;
+    std::vector<uint16_t> utf16;
+    if (!DecodeWhatwgUtf8ToUtf16(rawBytes.data(), rawBytes.size(), &utf16))
+    {
+        return JsErrorOutOfMemory;
+    }
+    if (utf16.size() > static_cast<size_t>(INT_MAX))
+    {
+        return JsErrorOutOfMemory;
+    }
+    static const uint16_t emptyUnit = 0;
+    const uint16_t* ptr = utf16.empty() ? &emptyUnit : utf16.data();
+    return ChakraRTInterface::JsCreateStringUtf16(ptr, utf16.size(), outValue);
+}
+
+static JsErrorCode CreateBytesModuleDefaultValue(const std::vector<uint8_t>& rawBytes, JsValueRef* outValue)
+{
+    *outValue = JS_INVALID_REFERENCE;
+    if (rawBytes.size() > static_cast<size_t>(UINT_MAX))
+    {
+        return JsErrorOutOfMemory;
+    }
+    unsigned int byteLength = static_cast<unsigned int>(rawBytes.size());
+
+    JsValueRef arrayBuffer = JS_INVALID_REFERENCE;
+    JsErrorCode err = ChakraRTInterface::JsCreateArrayBuffer(byteLength, &arrayBuffer);
+    if (err != JsNoError)
+    {
+        return err;
+    }
+    if (byteLength > 0)
+    {
+        BYTE* storage = nullptr;
+        unsigned int storageLength = 0;
+        err = ChakraRTInterface::JsGetArrayBufferStorage(arrayBuffer, &storage, &storageLength);
+        if (err != JsNoError)
+        {
+            return err;
+        }
+        if (storage == nullptr || storageLength < byteLength)
+        {
+            return JsErrorOutOfMemory;
+        }
+        memcpy(storage, rawBytes.data(), byteLength);
+    }
+
+    JsPropertyIdRef transferPropId = nullptr;
+    err = ChakraRTInterface::JsCreatePropertyId("transferToImmutable", 19, &transferPropId);
+    if (err != JsNoError)
+    {
+        return err;
+    }
+    JsValueRef transferFn = JS_INVALID_REFERENCE;
+    err = ChakraRTInterface::JsGetProperty(arrayBuffer, transferPropId, &transferFn);
+    if (err != JsNoError)
+    {
+        return err;
+    }
+    JsValueRef immutableAb = JS_INVALID_REFERENCE;
+    err = ChakraRTInterface::JsCallFunction(transferFn, &arrayBuffer, 1, &immutableAb);
+    if (err != JsNoError)
+    {
+        return err;
+    }
+    JsValueType immType = JsUndefined;
+    err = ChakraRTInterface::JsGetValueType(immutableAb, &immType);
+    if (err != JsNoError)
+    {
+        return err;
+    }
+    if (immType != JsArrayBuffer)
+    {
+        return JsErrorInvalidArgument;
+    }
+    return ChakraRTInterface::JsCreateTypedArray(JsArrayTypeUint8, immutableAb, 0, byteLength, outValue);
+}
+
 JsErrorCode WScriptJsrt::FetchImportedModuleHelperWithAttributes(JsModuleRecord referencingModule,
     JsValueRef specifier, JsValueRef attributes, _Out_ JsModuleRecord* dependentModuleRecord, LPCSTR refdir)
 {
@@ -601,9 +871,10 @@ JsErrorCode WScriptJsrt::FetchImportedModuleHelperWithAttributes(JsModuleRecord 
     }
 
     bool hasAttributes = false;
+    bool hasType = false;
     std::string canonicalAttributes;
     std::string attributeType;
-    JsErrorCode attributesError = ReadModuleAttributes(attributes, &hasAttributes, &canonicalAttributes, &attributeType);
+    JsErrorCode attributesError = ReadModuleAttributes(attributes, &hasAttributes, &hasType, &canonicalAttributes, &attributeType);
     if (attributesError != JsNoError)
     {
         noteStaticGraphFailure();
@@ -626,6 +897,94 @@ JsErrorCode WScriptJsrt::FetchImportedModuleHelperWithAttributes(JsModuleRecord 
         moduleKey += canonicalAttributes;
     }
 
+    const bool isJsonModule = (hasType && attributeType == "json");
+    const bool isTextModule = (hasType && attributeType == "text");
+    const bool isBytesModule = (hasType && attributeType == "bytes");
+    if (hasType && !isJsonModule && !isTextModule && !isBytesModule)
+    {
+        noteStaticGraphFailure();
+        return JsErrorInvalidArgument;
+    }
+
+    if (isTextModule || isBytesModule)
+    {
+        {
+            HostGlobalsLock lock;
+            auto moduleEntry = moduleRecordMap.find(moduleKey);
+            if (moduleEntry != moduleRecordMap.end())
+            {
+                *dependentModuleRecord = moduleEntry->second;
+                return JsNoError;
+            }
+        }
+
+        std::vector<uint8_t> rawBytes;
+        HRESULT readHr = ReadModuleRawBytes(*specifierStr, fullPath, &rawBytes);
+        if (FAILED(readHr))
+        {
+            noteStaticGraphFailure();
+            return (readHr == E_OUTOFMEMORY) ? JsErrorOutOfMemory : JsErrorInvalidArgument;
+        }
+
+        // Ownership record (doc/memory-management.md s3): defaultName and
+        // defaultValue are Recycler values kept alive on this scanned C++
+        // stack frame until JsSetSyntheticModuleExport writes defaultValue into
+        // moduleRecord->localExportSlots[0] (Field(Var) traced by Recycler).
+        // moduleRecord is owned by ScriptContext::EnsureModuleRecordList() and
+        // published to moduleRecordMap only after export initialization
+        // succeeds. callbackState is null, so no host allocation or JsAddRef
+        // root is retained across evaluation, failure, or disposal.
+        JsValueRef defaultValue = JS_INVALID_REFERENCE;
+        JsErrorCode valueError = isTextModule
+            ? CreateTextModuleDefaultValue(rawBytes, &defaultValue)
+            : CreateBytesModuleDefaultValue(rawBytes, &defaultValue);
+        if (valueError != JsNoError)
+        {
+            noteStaticGraphFailure();
+            return valueError;
+        }
+
+        JsValueRef defaultName = JS_INVALID_REFERENCE;
+        JsErrorCode nameError = ChakraRTInterface::JsCreateString("default", 7, &defaultName);
+        if (nameError != JsNoError)
+        {
+            noteStaticGraphFailure();
+            return nameError;
+        }
+
+        JsErrorCode synthError = ChakraRTInterface::JsCreateSyntheticModuleRecord(
+            specifier, &defaultName, 1, SyntheticDefaultModuleEvalCallback, nullptr, &moduleRecord);
+        if (synthError != JsNoError)
+        {
+            noteStaticGraphFailure();
+            return synthError;
+        }
+
+        JsErrorCode exportError = ChakraRTInterface::JsSetSyntheticModuleExport(
+            moduleRecord, defaultName, defaultValue);
+        if (exportError != JsNoError)
+        {
+            noteStaticGraphFailure();
+            return exportError;
+        }
+
+        {
+            HostGlobalsLock lock;
+            auto moduleEntry = moduleRecordMap.find(moduleKey);
+            if (moduleEntry != moduleRecordMap.end())
+            {
+                *dependentModuleRecord = moduleEntry->second;
+                return JsNoError;
+            }
+            GetDir(fullPath, &moduleDirMap[moduleRecord]);
+            moduleRecordMap[moduleKey] = moduleRecord;
+            moduleErrMap[moduleRecord] = isDynamicImport ? DynamicImportModule : ImportedModule;
+        }
+
+        *dependentModuleRecord = moduleRecord;
+        return JsNoError;
+    }
+
     {
         HostGlobalsLock lock;
         auto moduleEntry = moduleRecordMap.find(moduleKey);
@@ -633,13 +992,6 @@ JsErrorCode WScriptJsrt::FetchImportedModuleHelperWithAttributes(JsModuleRecord 
         {
             *dependentModuleRecord = moduleEntry->second;
             return JsNoError;
-        }
-
-        bool isJsonModule = (attributeType == "json");
-        if (hasAttributes && !attributeType.empty() && !isJsonModule)
-        {
-            noteStaticGraphFailure();
-            return JsErrorInvalidArgument;
         }
 
         JsErrorCode errorCode = ChakraRTInterface::JsInitializeModuleRecord(referencingModule, specifier, &moduleRecord);
@@ -657,7 +1009,6 @@ JsErrorCode WScriptJsrt::FetchImportedModuleHelperWithAttributes(JsModuleRecord 
         }
     }
 
-    bool isJsonModule = (attributeType == "json");
     std::string pathKey = moduleKey;
     std::string filePathKey(fullPath);
     ModuleMessage* moduleMessage = WScriptJsrt::ModuleMessage::CreateWithAttributes(moduleRecord, specifier, &filePathKey, &pathKey, isJsonModule);
