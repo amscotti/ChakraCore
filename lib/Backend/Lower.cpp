@@ -1108,7 +1108,8 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
             if (instr->HasBailOutInfo())
             {
                 const auto bailOutKind = instr->GetBailOutKind();
-                if (bailOutKind & (IR::BailOutOnResultConditions | IR::BailOutOnDivSrcConditions) ||
+                if ((bailOutKind & IR::BailOutOnResultConditions) ||
+                    (instr->m_opcode == Js::OpCode::Rem_I4 && (bailOutKind & IR::BailOutOnDivSrcConditions)) ||
                     bailOutKind == IR::BailOutOnFailedHoistedLoopCountBasedBoundCheck)
                 {
                     const auto nonBailOutInstr = SplitBailOnResultCondition(instr);
@@ -14485,7 +14486,8 @@ Lowerer::SplitBailOnResultCondition(IR::Instr *const instr) const
     Assert(instr);
     Assert(!instr->IsLowered());
     Assert(
-        instr->GetBailOutKind() & (IR::BailOutOnResultConditions | IR::BailOutOnDivSrcConditions) ||
+        (instr->GetBailOutKind() & IR::BailOutOnResultConditions) ||
+        (instr->m_opcode == Js::OpCode::Rem_I4 && (instr->GetBailOutKind() & IR::BailOutOnDivSrcConditions)) ||
         instr->GetBailOutKind() == IR::BailOutOnFailedHoistedLoopCountBasedBoundCheck);
 
     const auto nonBailOutInstr = IR::Instr::New(instr->m_opcode, instr->m_func);
@@ -14502,7 +14504,8 @@ Lowerer::LowerBailOnResultCondition(
 {
     Assert(instr);
     Assert(
-        instr->GetBailOutKind() & (IR::BailOutOnResultConditions | IR::BailOutOnDivSrcConditions) ||
+        (instr->GetBailOutKind() & IR::BailOutOnResultConditions) ||
+        (instr->m_opcode == Js::OpCode::Rem_I4 && (instr->GetBailOutKind() & IR::BailOutOnDivSrcConditions)) ||
         instr->GetBailOutKind() == IR::BailOutOnFailedHoistedLoopCountBasedBoundCheck);
     Assert(bailOutLabel);
     Assert(skipBailOutLabel);
@@ -14574,7 +14577,10 @@ Lowerer::LowerInstrWithBailOnResultCondition(
     Assert(instr);
     Assert(!instr->IsLowered());
     Assert(!instr->HasBailOutInfo());
-    Assert(bailOutKind & (IR::BailOutOnResultConditions | IR::BailOutOnDivSrcConditions) || bailOutKind == IR::BailOutOnFailedHoistedLoopCountBasedBoundCheck);
+    Assert(
+        (bailOutKind & IR::BailOutOnResultConditions) ||
+        (instr->m_opcode == Js::OpCode::Rem_I4 && (bailOutKind & IR::BailOutOnDivSrcConditions)) ||
+        bailOutKind == IR::BailOutOnFailedHoistedLoopCountBasedBoundCheck);
     Assert(bailOutLabel);
     Assert(instr->m_next == bailOutLabel);
     Assert(skipBailOutLabel);

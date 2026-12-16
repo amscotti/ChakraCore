@@ -77,10 +77,21 @@ JsrtCallbackState::~JsrtCallbackState()
     }
     else
     {
-        bool isSet = ThreadContextTLSEntry::TrySetThreadContext(originalThreadContext);
-        if (!isSet)
+        if (JsrtContext::GetCurrent() != nullptr)
         {
-            Js::Throw::FatalInternalError();
+            // Clear s_tlvSlot and release its Recycler root before restoring originalThreadContext.
+            if (!JsrtContext::TrySetCurrent(nullptr))
+            {
+                Js::Throw::FatalInternalError();
+            }
+        }
+        if (originalThreadContext != nullptr)
+        {
+            bool isSet = ThreadContextTLSEntry::TrySetThreadContext(originalThreadContext);
+            if (!isSet)
+            {
+                Js::Throw::FatalInternalError();
+            }
         }
     }
 }

@@ -300,13 +300,17 @@ namespace JsrtH1S4HardeningTests
         JSRT_H1_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));
         ScrubTestStack();
         JSRT_H1_CHECK_EC(JsCollectGarbage(rt));
-        JSRT_H1_CHECK(noCtxObjState.callCount == 1 && noCtxObjState.reentrantJsSucceeded,
+        JsContextRef afterNoCtxGcCtx = ctx2;
+        JSRT_H1_CHECK_EC(JsGetCurrentContext(&afterNoCtxGcCtx));
+        JSRT_H1_CHECK(afterNoCtxGcCtx == JS_INVALID_REFERENCE,
+            "JsrtCallbackState must clear s_tlvSlot back to JS_INVALID_REFERENCE when originalJsrtContext is nullptr");
+        JSRT_H1_CHECK(noCtxObjState.callCount == 1 && noCtxObjState.ctxMatchedOnEntry && noCtxObjState.reentrantJsSucceeded,
             "no-context GC external object Dispose must run reentrant JS cleanly");
-        JSRT_H1_CHECK(noCtxInlineState.callCount == 1 && noCtxInlineState.reentrantJsSucceeded,
+        JSRT_H1_CHECK(noCtxInlineState.callCount == 1 && noCtxInlineState.ctxMatchedOnEntry && noCtxInlineState.reentrantJsSucceeded,
             "no-context GC inline external object Dispose must run reentrant JS cleanly");
-        JSRT_H1_CHECK(noCtxAbState.callCount == 1 && noCtxAbState.reentrantJsSucceeded,
+        JSRT_H1_CHECK(noCtxAbState.callCount == 1 && noCtxAbState.ctxMatchedOnEntry && noCtxAbState.reentrantJsSucceeded,
             "no-context GC external ArrayBuffer Dispose must run reentrant JS cleanly");
-        JSRT_H1_CHECK(noCtxDetachedAbState.callCount == 1 && noCtxDetachedAbState.reentrantJsSucceeded,
+        JSRT_H1_CHECK(noCtxDetachedAbState.callCount == 1 && noCtxDetachedAbState.ctxMatchedOnEntry && noCtxDetachedAbState.reentrantJsSucceeded,
             "no-context GC detached ArrayBuffer Dispose must run reentrant JS cleanly");
 
         JSRT_H1_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));

@@ -121,6 +121,7 @@ LOCAL_LABEL(AsmJsJitCallCopy):
     ret
 NESTED_END AsmJsJitCall, _TEXT
 
+#if defined(ENABLE_WASM) || defined(WASM_ARM64_PORT)
 ;;============================================================================================================
 ; WasmMultiCallInterpreterStub: bridge from JIT internal multi-value WASM call
 ; (I_CallMulti -> AsmJsCallI) to C++ interpreter fallback when the callee is
@@ -138,3 +139,4 @@ NESTED_ENTRY WasmMultiCallInterpreterStub, _TEXT, NoHandler
     EPILOG_RESTORE_REG_PAIR_INDEXED  fp, lr, 16
     ret
 NESTED_END WasmMultiCallInterpreterStub, _TEXT
+#endif

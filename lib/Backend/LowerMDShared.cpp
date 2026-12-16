@@ -6399,7 +6399,7 @@ LowererMD::LowerInt4RemWithBailOut(
     Assert(instr);
     Assert(instr->m_opcode == Js::OpCode::Rem_I4);
     Assert(!instr->HasBailOutInfo());
-    Assert(bailOutKind & IR::BailOutOnNegativeZero);
+    Assert(bailOutKind & (IR::BailOutOnNegativeZero | IR::BailOutOnDivSrcConditions));
     Assert(bailOutLabel);
     Assert(instr->m_next == bailOutLabel);
     Assert(skipBailOutLabel);
@@ -6407,6 +6407,79 @@ LowererMD::LowerInt4RemWithBailOut(
     instr->ReplaceDst(instr->GetDst()->UseWithNewType(TyInt32, instr->m_func));
     instr->ReplaceSrc1(instr->GetSrc1()->UseWithNewType(TyInt32, instr->m_func));
     instr->ReplaceSrc2(instr->GetSrc2()->UseWithNewType(TyInt32, instr->m_func));
+
+    IR::Opnd *dst = instr->GetDst(), *src1 = instr->GetSrc1(), *src2 = instr->GetSrc2();
+    Assert(dst->IsRegOpnd());
+
+    if (bailOutKind & IR::BailOutOnDivByZero)
+    {
+        if (src2->IsIntConstOpnd())
+        {
+            if (src2->AsIntConstOpnd()->AsInt32() == 0)
+            {
+                m_lowerer->InsertBranch(LowererMD::MDUncondBranchOpcode, bailOutLabel, instr);
+            }
+        }
+        else
+        {
+            m_lowerer->InsertTestBranch(src2, src2, Js::OpCode::BrEq_A, bailOutLabel, instr);
+        }
+    }
+
+    if (bailOutKind & IR::BailOutOnDivOfMinInt)
+    {
+        if (src1->IsIntConstOpnd())
+        {
+            if (src1->AsIntConstOpnd()->AsInt32() == INT32_MIN)
+            {
+                if (src2->IsIntConstOpnd())
+                {
+                    if (src2->AsIntConstOpnd()->AsInt32() == -1)
+                    {
+                        m_lowerer->InsertBranch(LowererMD::MDUncondBranchOpcode, bailOutLabel, instr);
+                    }
+                }
+                else
+                {
+                    m_lowerer->InsertCompareBranch(
+                        src2,
+                        IR::IntConstOpnd::New(-1, TyInt32, instr->m_func, true),
+                        Js::OpCode::BrEq_A,
+                        bailOutLabel,
+                        instr);
+                }
+            }
+        }
+        else if (src2->IsIntConstOpnd())
+        {
+            if (src2->AsIntConstOpnd()->AsInt32() == -1)
+            {
+                m_lowerer->InsertCompareBranch(
+                    src1,
+                    IR::IntConstOpnd::New(INT32_MIN, TyInt32, instr->m_func, true),
+                    Js::OpCode::BrEq_A,
+                    bailOutLabel,
+                    instr);
+            }
+        }
+        else
+        {
+            IR::LabelInstr *notMinIntLabel = IR::LabelInstr::New(Js::OpCode::Label, instr->m_func);
+            m_lowerer->InsertCompareBranch(
+                src1,
+                IR::IntConstOpnd::New(INT32_MIN, TyInt32, instr->m_func, true),
+                Js::OpCode::BrNeq_A,
+                notMinIntLabel,
+                instr);
+            m_lowerer->InsertCompareBranch(
+                src2,
+                IR::IntConstOpnd::New(-1, TyInt32, instr->m_func, true),
+                Js::OpCode::BrEq_A,
+                bailOutLabel,
+                instr);
+            instr->InsertBefore(notMinIntLabel);
+        }
+    }
 
     bool fastPath = m_lowerer->GenerateSimplifiedInt4Rem(instr, skipBailOutLabel);
 
@@ -6424,25 +6497,39 @@ LowererMD::LowerInt4RemWithBailOut(
     //     jns  $skipBailOutLabel
     //   (fall through to bail out)
 
-    IR::Opnd *dst = instr->GetDst(), *src1 = instr->GetSrc1();
-    Assert(dst->IsRegOpnd());
-
-    IR::Instr * newInstr = IR::Instr::New(Js::OpCode::TEST, instr->m_func);
-    newInstr->SetSrc1(dst);
-    newInstr->SetSrc2(dst);
-    bailOutLabel->InsertBefore(newInstr);
-
-    bailOutLabel->InsertBefore(IR::BranchInstr::New(Js::OpCode::JNE, skipBailOutLabel, instr->m_func));
-
-    // Fast path already checks if s1 >= 0
-    if (!fastPath)
+    if (bailOutKind & IR::BailOutOnNegativeZero)
     {
-        newInstr = IR::Instr::New(Js::OpCode::TEST, instr->m_func);
-        newInstr->SetSrc1(src1);
-        newInstr->SetSrc2(src1);
+        IR::Instr * newInstr = IR::Instr::New(Js::OpCode::TEST, instr->m_func);
+        newInstr->SetSrc1(dst);
+        newInstr->SetSrc2(dst);
         bailOutLabel->InsertBefore(newInstr);
 
-        bailOutLabel->InsertBefore(IR::BranchInstr::New(Js::OpCode::JNSB, skipBailOutLabel, instr->m_func));
+        bailOutLabel->InsertBefore(IR::BranchInstr::New(Js::OpCode::JNE, skipBailOutLabel, instr->m_func));
+
+        // Fast path already checks if s1 >= 0
+        if (!fastPath)
+        {
+            if (src1->IsIntConstOpnd())
+            {
+                if (src1->AsIntConstOpnd()->AsInt32() >= 0)
+                {
+                    bailOutLabel->InsertBefore(IR::BranchInstr::New(LowererMD::MDUncondBranchOpcode, skipBailOutLabel, instr->m_func));
+                }
+            }
+            else
+            {
+                newInstr = IR::Instr::New(Js::OpCode::TEST, instr->m_func);
+                newInstr->SetSrc1(src1);
+                newInstr->SetSrc2(src1);
+                bailOutLabel->InsertBefore(newInstr);
+
+                bailOutLabel->InsertBefore(IR::BranchInstr::New(Js::OpCode::JNSB, skipBailOutLabel, instr->m_func));
+            }
+        }
+    }
+    else
+    {
+        bailOutLabel->InsertBefore(IR::BranchInstr::New(LowererMD::MDUncondBranchOpcode, skipBailOutLabel, instr->m_func));
     }
     // Fall through to bailOutLabel
 
