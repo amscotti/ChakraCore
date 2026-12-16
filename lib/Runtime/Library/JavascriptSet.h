@@ -7,13 +7,16 @@
 
 namespace Js
 {
+    template <bool isComplex>
+    class FlatSetTable;
+
     class JavascriptSet : public DynamicObject
     {
     public:
         typedef MapOrSetDataNode<Var> SetDataNode;
         typedef MapOrSetDataList<Var> SetDataList;
-        typedef JsUtil::BaseDictionary<Var, SetDataNode*, Recycler, PowerOf2SizePolicy, SameValueZeroComparer> ComplexVarDataSet;
-        typedef JsUtil::BaseDictionary<Var, SetDataNode*, Recycler> SimpleVarDataSet;
+        typedef FlatSetTable<true> ComplexVarDataSet;
+        typedef FlatSetTable<false> SimpleVarDataSet;
 
     private:
         enum class SetKind : uint8

@@ -127,27 +127,40 @@ namespace Js
 
             DynamicObject* promiseProto = library->GetPromisePrototype();
             JavascriptFunction* defaultConstructor = library->GetPromiseConstructor();
-            if (!promiseProto->HasOwnProperty(PropertyIds::constructor))
+
+            if (promiseProto->GetTypeHandler()->GetHasOnlyWritableDataProperties())
             {
-                return false;
+                Var ctor = nullptr;
+                if (!JavascriptOperators::GetOwnProperty(promiseProto, PropertyIds::constructor, &ctor, scriptContext, nullptr) ||
+                    ctor != defaultConstructor)
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                if (!promiseProto->HasOwnProperty(PropertyIds::constructor))
+                {
+                    return false;
+                }
+
+                Var getter = nullptr;
+                Var setter = nullptr;
+                if (promiseProto->GetAccessors(PropertyIds::constructor, &getter, &setter, scriptContext))
+                {
+                    return false;
+                }
+
+                Var ctor = nullptr;
+                if (!promiseProto->GetProperty(promiseProto, PropertyIds::constructor, &ctor, nullptr, scriptContext) ||
+                    ctor != defaultConstructor)
+                {
+                    return false;
+                }
             }
 
             Var getter = nullptr;
             Var setter = nullptr;
-            if (promiseProto->GetAccessors(PropertyIds::constructor, &getter, &setter, scriptContext))
-            {
-                return false;
-            }
-
-            Var ctor = nullptr;
-            if (!promiseProto->GetProperty(promiseProto, PropertyIds::constructor, &ctor, nullptr, scriptContext) ||
-                ctor != defaultConstructor)
-            {
-                return false;
-            }
-
-            getter = nullptr;
-            setter = nullptr;
             if (!defaultConstructor->GetAccessors(PropertyIds::_symbolSpecies, &getter, &setter, scriptContext) ||
                 getter == nullptr ||
                 !VarIs<JavascriptFunction>(getter) ||
@@ -1165,18 +1178,34 @@ namespace Js
         RecyclableObject* rejectionHandler;
         RecyclableObject* fulfillmentHandler;
 
-        if (args.Info.Count > 1 && JavascriptConversion::IsCallable(args[1]))
+        if (args.Info.Count > 1)
         {
-            fulfillmentHandler = VarTo<RecyclableObject>(args[1]);
+            Var arg1 = args[1];
+            if (VarIs<RecyclableObject>(arg1) && UnsafeVarTo<RecyclableObject>(arg1)->GetEntryPoint() != RecyclableObject::DefaultEntryPoint)
+            {
+                fulfillmentHandler = UnsafeVarTo<RecyclableObject>(arg1);
+            }
+            else
+            {
+                fulfillmentHandler = library->GetIdentityFunction();
+            }
         }
         else
         {
             fulfillmentHandler = library->GetIdentityFunction();
         }
 
-        if (args.Info.Count > 2 && JavascriptConversion::IsCallable(args[2]))
+        if (args.Info.Count > 2)
         {
-            rejectionHandler = VarTo<RecyclableObject>(args[2]);
+            Var arg2 = args[2];
+            if (VarIs<RecyclableObject>(arg2) && UnsafeVarTo<RecyclableObject>(arg2)->GetEntryPoint() != RecyclableObject::DefaultEntryPoint)
+            {
+                rejectionHandler = UnsafeVarTo<RecyclableObject>(arg2);
+            }
+            else
+            {
+                rejectionHandler = library->GetThrowerFunction();
+            }
         }
         else
         {

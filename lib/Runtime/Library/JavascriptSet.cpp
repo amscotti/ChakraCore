@@ -7,6 +7,459 @@
 
 namespace Js
 {
+    namespace
+    {
+        static_assert(sizeof(char16) == 2, "char16 must be 2 bytes");
+
+        inline uint32 MixSimpleSetVarHash(Var key)
+        {
+            if (TaggedInt::Is(key))
+            {
+                uint32 v = static_cast<uint32>(TaggedInt::ToInt32(key)) * 0x9e3779b1u;
+                return v ^ (v >> 16);
+            }
+            return static_cast<uint32>(reinterpret_cast<uintptr_t>(key) >> 4);
+        }
+
+        inline uint32 HashSetDoubleSameValueZero(double d)
+        {
+            if (JavascriptNumber::IsNan(d))
+            {
+                return 0x517cc1b7u;
+            }
+            if (d == 0.0)
+            {
+                d = 0.0;
+            }
+            uint64 v = 0;
+            memcpy(&v, &d, sizeof(v));
+            v ^= v >> 33;
+            v *= 0xff51afd7ed558ccdULL;
+            return static_cast<uint32>(v ^ (v >> 32));
+        }
+
+        inline uint32 HashSetChar16(const char16* s, charcount_t len)
+        {
+            if (len == 0)
+            {
+                return 0x9e3779b9u;
+            }
+            if (len == 1)
+            {
+                uint32 h = static_cast<uint32>(s[0]) * 0x9e3779b1u;
+                return h ^ (h >> 16);
+            }
+            if (len == 2)
+            {
+                uint32 v = 0;
+                memcpy(&v, s, sizeof(uint32));
+                uint32 h = v * 0x9e3779b1u;
+                return h ^ (h >> 16);
+            }
+            if (len == 3)
+            {
+                uint32 v = 0;
+                memcpy(&v, s, sizeof(uint32));
+                uint64 k = static_cast<uint64>(v) | (static_cast<uint64>(s[2]) << 32);
+                k *= 0x9e3779b185ebca87ULL;
+                return static_cast<uint32>(k ^ (k >> 32));
+            }
+            if (len <= 8)
+            {
+                uint64 lo = 0, hi = 0;
+                memcpy(&lo, s, sizeof(uint64));
+                memcpy(&hi, s + len - 4, sizeof(uint64));
+                uint64 h = (lo * 0x9e3779b185ebca87ULL) ^ (hi * 0xc2b2ae3d27d4eb4fULL) ^ (static_cast<uint64>(len) << 32);
+                h ^= h >> 33;
+                h *= 0xff51afd7ed558ccdULL;
+                return static_cast<uint32>(h ^ (h >> 32));
+            }
+
+            uint64 h = static_cast<uint64>(len) * 0x9e3779b185ebca87ULL;
+            const char16* p = s;
+            const char16* end = s + len - 4;
+            while (p < end)
+            {
+                uint64 w = 0;
+                memcpy(&w, p, sizeof(uint64));
+                h = (h ^ w) * 0xc2b2ae3d27d4eb4fULL;
+                h ^= h >> 29;
+                p += 4;
+            }
+            uint64 tail = 0;
+            memcpy(&tail, end, sizeof(uint64));
+            h = (h ^ tail) * 0x9e3779b185ebca87ULL;
+            h ^= h >> 33;
+            h *= 0xff51afd7ed558ccdULL;
+            return static_cast<uint32>(h ^ (h >> 32));
+        }
+
+        inline uint32 ComputeComplexSetVarHash(Var key, TypeId* outTypeId)
+        {
+            if (TaggedInt::Is(key))
+            {
+                *outTypeId = TypeIds_Integer;
+                return HashSetDoubleSameValueZero(static_cast<double>(TaggedInt::ToInt32(key)));
+            }
+
+            TypeId typeId = JavascriptOperators::GetTypeId(key);
+            *outTypeId = typeId;
+            switch (typeId)
+            {
+            case TypeIds_String:
+            {
+                JavascriptString* str = UnsafeVarTo<JavascriptString>(key);
+                const char16* buf = str->GetString();
+                charcount_t len = str->GetLength();
+                return HashSetChar16(buf, len);
+            }
+            case TypeIds_Number:
+                return HashSetDoubleSameValueZero(JavascriptNumber::GetValue(key));
+            case TypeIds_Int64Number:
+            {
+                int64 v = UnsafeVarTo<JavascriptInt64Number>(key)->GetValue();
+                double d = static_cast<double>(v);
+                if (v != static_cast<int64>(d))
+                {
+                    uint64 uv = static_cast<uint64>(v);
+                    uv ^= uv >> 33;
+                    uv *= 0xff51afd7ed558ccdULL;
+                    return static_cast<uint32>(uv ^ (uv >> 32));
+                }
+                return HashSetDoubleSameValueZero(d);
+            }
+            case TypeIds_UInt64Number:
+            {
+                uint64 v = UnsafeVarTo<JavascriptUInt64Number>(key)->GetValue();
+                double d = static_cast<double>(v);
+                if (v != static_cast<uint64>(d))
+                {
+                    uint64 uv = v;
+                    uv ^= uv >> 33;
+                    uv *= 0xff51afd7ed558ccdULL;
+                    return static_cast<uint32>(uv ^ (uv >> 32));
+                }
+                return HashSetDoubleSameValueZero(d);
+            }
+            case TypeIds_BigInt:
+                return UnsafeVarTo<JavascriptBigInt>(key)->GetHashCode();
+            default:
+                return MixSimpleSetVarHash(key);
+            }
+        }
+
+        inline bool ComplexSetVarEquals(Var existingKey, Var lookupKey, TypeId lookupTypeId)
+        {
+            if (existingKey == lookupKey)
+            {
+                return true;
+            }
+            if (existingKey == nullptr)
+            {
+                return false;
+            }
+            if (lookupTypeId == TypeIds_String)
+            {
+                if (JavascriptOperators::GetTypeId(existingKey) != TypeIds_String)
+                {
+                    return false;
+                }
+                JavascriptString* a = UnsafeVarTo<JavascriptString>(existingKey);
+                JavascriptString* b = UnsafeVarTo<JavascriptString>(lookupKey);
+                const charcount_t len = b->GetLength();
+                if (a->GetLength() != len)
+                {
+                    return false;
+                }
+                const char16* pa = a->GetString();
+                const char16* pb = b->GetString();
+                return pa == pb || wmemcmp(pa, pb, len) == 0;
+            }
+            return JavascriptConversion::SameValueZero(existingKey, lookupKey);
+        }
+    }
+
+    /*
+     * Ownership record (doc/memory-management.md section 3) for FlatSetTable<isComplex>:
+     * - Resource / creation call: FlatSetTable (RecyclerNew) and backing FlatSetSlot[]
+     *   (RecyclerNewArrayZ) created by JavascriptSet::{AddToEmptySet, CreateVarSetFromList}.
+     * - Domain / allocator: ScriptContext Recycler GC heap; FlatSetSlot holds Field(Var) key,
+     *   Field(SetDataNode*) node (write-barriered, GC-scanned) and uintptr_t state
+     *   (0=empty, 1=tombstone, (hash<<2)|3=occupied; bit 0 set when non-zero so
+     *   conservative GC never treats hash state as a heap pointer).
+     * - Owner / transfer / aliases: Solely owned by parent JavascriptSet via u.simpleVarSet
+     *   or u.complexVarSet; SetDataNode lifetime remains managed by SetDataList for
+     *   JavascriptSetIterator.
+     * - Borrow invalidation: Rehash() allocates newSlots before mutating slots/capacity;
+     *   hash computation (including JavascriptString::GetString()) completes before probing
+     *   so the probe loop never allocates or invokes user code.
+     * - Failure / cleanup: Delete clears key/node to nullptr (no stale retention); OOM
+     *   during Rehash or list.Append leaves existing table intact; Recycler sweeps
+     *   unreachable tables and old slot arrays.
+     */
+    struct FlatSetSlot
+    {
+        Field(Var) key;
+        Field(JavascriptSet::SetDataNode*) node;
+        uintptr_t state;
+    };
+
+    template <bool isComplex>
+    class FlatSetTable
+    {
+    private:
+        static const uint32 kMinCapacity = 8;
+        static const uint32 kMaxCapacity = 1u << 28;
+        static const uint32 kInvalidIndex = static_cast<uint32>(-1);
+
+        Field(FlatSetSlot*) slots;
+        Field(uint32) capacity;
+        Field(uint32) count;
+        Field(uint32) tombstones;
+        FieldNoBarrier(Recycler*) recycler;
+
+        static uint32 ComputeCapacityFor(uint32 minEntries)
+        {
+            uint32 cap = kMinCapacity;
+            while (cap < kMaxCapacity && static_cast<uint64>(minEntries) * 9 >= static_cast<uint64>(cap) * 7)
+            {
+                cap <<= 1;
+            }
+            if (static_cast<uint64>(minEntries) * 9 >= static_cast<uint64>(cap) * 7)
+            {
+                Throw::OutOfMemory();
+            }
+            return cap;
+        }
+
+        static inline uintptr_t MakeState(uint32 rawHash)
+        {
+            return (static_cast<uintptr_t>(rawHash) << 2) | static_cast<uintptr_t>(3);
+        }
+
+        static inline uint32 ComputeHash(Var key, TypeId* outTypeId)
+        {
+            if (isComplex)
+            {
+                return ComputeComplexSetVarHash(key, outTypeId);
+            }
+            *outTypeId = TypeIds_Limit;
+            return MixSimpleSetVarHash(key);
+        }
+
+        void Rehash(uint32 newCapacity)
+        {
+            FlatSetSlot* newSlots = RecyclerNewArrayZ(this->recycler, FlatSetSlot, newCapacity);
+            const uint32 newMask = newCapacity - 1;
+            FlatSetSlot* oldSlots = this->slots;
+            const uint32 oldCap = this->capacity;
+
+            for (uint32 i = 0; i < oldCap; i++)
+            {
+                const FlatSetSlot& oldSlot = oldSlots[i];
+                if (oldSlot.state >= 3)
+                {
+                    uint32 idx = static_cast<uint32>(oldSlot.state >> 2) & newMask;
+                    while (newSlots[idx].state != 0)
+                    {
+                        idx = (idx + 1) & newMask;
+                    }
+                    newSlots[idx].key = oldSlot.key;
+                    newSlots[idx].node = oldSlot.node;
+                    newSlots[idx].state = oldSlot.state;
+                }
+            }
+
+            this->slots = newSlots;
+            this->capacity = newCapacity;
+            this->tombstones = 0;
+        }
+
+    public:
+        FlatSetTable(Recycler* recycler, uint32 initialEntries = 0)
+            : capacity(ComputeCapacityFor(initialEntries)),
+              count(0),
+              tombstones(0),
+              recycler(recycler)
+        {
+            this->slots = RecyclerNewArrayZ(recycler, FlatSetSlot, this->capacity);
+        }
+
+        uint32 Count() const { return this->count; }
+
+        void Clear()
+        {
+            this->count = 0;
+            this->tombstones = 0;
+            if (this->capacity > 64)
+            {
+                this->slots = RecyclerNewArrayZ(this->recycler, FlatSetSlot, kMinCapacity);
+                this->capacity = kMinCapacity;
+            }
+            else
+            {
+                FlatSetSlot* localSlots = this->slots;
+                const uint32 cap = this->capacity;
+                for (uint32 i = 0; i < cap; i++)
+                {
+                    localSlots[i].key = nullptr;
+                    localSlots[i].node = nullptr;
+                    localSlots[i].state = 0;
+                }
+            }
+        }
+
+        bool ContainsKey(Var key) const
+        {
+            TypeId lookupType = TypeIds_Limit;
+            const uint32 rawHash = ComputeHash(key, &lookupType);
+            const uintptr_t tag = MakeState(rawHash);
+            const uint32 mask = this->capacity - 1;
+            const FlatSetSlot* localSlots = this->slots;
+            uint32 idx = rawHash & mask;
+
+            for (;;)
+            {
+                const FlatSetSlot& s = localSlots[idx];
+                if (s.key == key)
+                {
+                    return true;
+                }
+                if (isComplex && s.state == tag && ComplexSetVarEquals(s.key, key, lookupType))
+                {
+                    return true;
+                }
+                if (s.state == 0)
+                {
+                    return false;
+                }
+                idx = (idx + 1) & mask;
+            }
+        }
+
+        bool TryRemove(Var key, JavascriptSet::SetDataNode** nodeOut)
+        {
+            TypeId lookupType = TypeIds_Limit;
+            const uint32 rawHash = ComputeHash(key, &lookupType);
+            const uintptr_t tag = MakeState(rawHash);
+            const uint32 mask = this->capacity - 1;
+            FlatSetSlot* localSlots = this->slots;
+            uint32 idx = rawHash & mask;
+
+            for (;;)
+            {
+                FlatSetSlot& s = localSlots[idx];
+                if (s.key == key || (isComplex && s.state == tag && ComplexSetVarEquals(s.key, key, lookupType)))
+                {
+                    *nodeOut = s.node;
+                    s.key = nullptr;
+                    s.node = nullptr;
+                    s.state = 1;
+                    this->count--;
+                    this->tombstones++;
+                    return true;
+                }
+                if (s.state == 0)
+                {
+                    return false;
+                }
+                idx = (idx + 1) & mask;
+            }
+        }
+
+        void Add(Var key, JavascriptSet::SetDataList& list)
+        {
+            TypeId lookupType = TypeIds_Limit;
+            const uint32 rawHash = ComputeHash(key, &lookupType);
+            const uintptr_t tag = MakeState(rawHash);
+            uint32 mask = this->capacity - 1;
+            FlatSetSlot* localSlots = this->slots;
+            uint32 idx = rawHash & mask;
+            uint32 firstTombstone = kInvalidIndex;
+
+            for (;;)
+            {
+                const FlatSetSlot& s = localSlots[idx];
+                if (s.key == key || (isComplex && s.state == tag && ComplexSetVarEquals(s.key, key, lookupType)))
+                {
+                    return;
+                }
+                if (s.state == 0)
+                {
+                    break;
+                }
+                if (s.state == 1 && firstTombstone == kInvalidIndex)
+                {
+                    firstTombstone = idx;
+                }
+                idx = (idx + 1) & mask;
+            }
+
+            uint32 insertIdx = firstTombstone;
+            bool reusingTombstone = (insertIdx != kInvalidIndex);
+            if (!reusingTombstone)
+            {
+                if (static_cast<uint64>(this->count + this->tombstones + 1) * 9 >= static_cast<uint64>(this->capacity) * 7)
+                {
+                    uint32 newCap = this->capacity;
+                    if (static_cast<uint64>(this->count + 1) * 9 >= static_cast<uint64>(this->capacity) * 5)
+                    {
+                        if (newCap >= kMaxCapacity)
+                        {
+                            Throw::OutOfMemory();
+                        }
+                        newCap <<= 1;
+                    }
+                    this->Rehash(newCap);
+                    localSlots = this->slots;
+                    mask = this->capacity - 1;
+                }
+
+                insertIdx = rawHash & mask;
+                while (localSlots[insertIdx].state != 0)
+                {
+                    insertIdx = (insertIdx + 1) & mask;
+                }
+            }
+
+            JavascriptSet::SetDataNode* newNode = list.Append(key, this->recycler);
+            localSlots[insertIdx].key = key;
+            localSlots[insertIdx].node = newNode;
+            localSlots[insertIdx].state = tag;
+            if (reusingTombstone)
+            {
+                this->tombstones--;
+            }
+            this->count++;
+        }
+
+        void AddExistingNode(Var key, JavascriptSet::SetDataNode* node)
+        {
+            TypeId lookupType = TypeIds_Limit;
+            const uint32 rawHash = ComputeHash(key, &lookupType);
+            const uintptr_t tag = MakeState(rawHash);
+            if (static_cast<uint64>(this->count + this->tombstones + 1) * 9 >= static_cast<uint64>(this->capacity) * 7)
+            {
+                if (this->capacity >= kMaxCapacity)
+                {
+                    Throw::OutOfMemory();
+                }
+                this->Rehash(this->capacity << 1);
+            }
+
+            const uint32 mask = this->capacity - 1;
+            FlatSetSlot* localSlots = this->slots;
+            uint32 idx = rawHash & mask;
+            while (localSlots[idx].state != 0)
+            {
+                idx = (idx + 1) & mask;
+            }
+            localSlots[idx].key = key;
+            localSlots[idx].node = node;
+            localSlots[idx].state = tag;
+            this->count++;
+        }
+    };
 JavascriptSet::JavascriptSet(DynamicType* type)
     : DynamicObject(type)
 {
@@ -80,12 +533,27 @@ Var JavascriptSet::NewInstance(RecyclableObject* function, CallInfo callInfo, ..
 
     if (iter != nullptr)
     {
+        const bool isBuiltinAdd = VirtualTableInfo<RuntimeFunction>::HasVirtualTable(adder) &&
+            UnsafeVarTo<JavascriptFunction>(adder)->GetFunctionInfo() == &JavascriptSet::EntryInfo::Add &&
+            adder->GetScriptContext() == scriptContext;
+
         JavascriptOperators::DoIteratorStepAndValue(iter, scriptContext, [&](Var nextItem) {
-            BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
+            if (isBuiltinAdd)
             {
-                CALL_FUNCTION(scriptContext->GetThreadContext(), adder, CallInfo(CallFlags_Value, 2), setObject, nextItem);
+                if (!TaggedInt::Is(nextItem) && JavascriptNumber::Is(nextItem) && JavascriptNumber::IsNegZero(JavascriptNumber::GetValue(nextItem)))
+                {
+                    nextItem = JavascriptNumber::New(0.0, scriptContext);
+                }
+                setObject->Add(nextItem);
             }
-            END_SAFE_REENTRANT_CALL
+            else
+            {
+                BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
+                {
+                    CALL_FUNCTION(scriptContext->GetThreadContext(), adder, CallInfo(CallFlags_Value, 2), setObject, nextItem);
+                }
+                END_SAFE_REENTRANT_CALL
+            }
         });
     }
 
@@ -107,7 +575,7 @@ Var JavascriptSet::EntryAdd(RecyclableObject* function, CallInfo callInfo, ...)
 
     Var value = (args.Info.Count > 1) ? args[1] : scriptContext->GetLibrary()->GetUndefined();
 
-    if (JavascriptNumber::Is(value) && JavascriptNumber::IsNegZero(JavascriptNumber::GetValue(value)))
+    if (!TaggedInt::Is(value) && JavascriptNumber::Is(value) && JavascriptNumber::IsNegZero(JavascriptNumber::GetValue(value)))
     {
         // Normalize -0 to +0
         value = JavascriptNumber::New(0.0, scriptContext);
@@ -793,10 +1261,9 @@ JavascriptSet::CreateVarSetFromList(uint initialCapacity)
     T* varSet = RecyclerNew(this->GetRecycler(), T, this->GetRecycler(), initialCapacity);
 
     JavascriptSet::SetDataList::Iterator iter = this->list.GetIterator();
-    // TODO: we can use a more efficient Iterator, since we know there will be no side effects
     while (iter.Next())
     {
-        varSet->Add(iter.Current(), iter.CurrentNode());
+        varSet->AddExistingNode(iter.Current(), iter.CurrentNode());
     }
     return varSet;
 }
@@ -854,9 +1321,7 @@ JavascriptSet::AddToEmptySet(Var value)
     if (simpleVar)
     {
         SimpleVarDataSet* newSimpleSet = RecyclerNew(this->GetRecycler(), SimpleVarDataSet, this->GetRecycler());
-        SetDataNode* node = this->list.Append(simpleVar, this->GetRecycler());
-
-        newSimpleSet->Add(simpleVar, node);
+        newSimpleSet->Add(simpleVar, this->list);
 
         this->u.simpleVarSet = newSimpleSet;
         this->kind = SetKind::SimpleVarSet;
@@ -864,9 +1329,7 @@ JavascriptSet::AddToEmptySet(Var value)
     }
 
     ComplexVarDataSet* newComplexSet = RecyclerNew(this->GetRecycler(), ComplexVarDataSet, this->GetRecycler());
-    SetDataNode* node = this->list.Append(value, this->GetRecycler());
-
-    newComplexSet->Add(value, node);
+    newComplexSet->Add(value, this->list);
 
     this->u.complexVarSet = newComplexSet;
     this->kind = SetKind::ComplexVarSet;
@@ -900,12 +1363,7 @@ JavascriptSet::TryAddToSimpleVarSet(Var value)
         return false;
     }
 
-    if (!this->u.simpleVarSet->ContainsKey(simpleVar))
-    {
-        SetDataNode* node = this->list.Append(simpleVar, this->GetRecycler());
-        this->u.simpleVarSet->Add(simpleVar, node);
-    }
-
+    this->u.simpleVarSet->Add(simpleVar, this->list);
     return true;
 }
 
@@ -913,11 +1371,7 @@ void
 JavascriptSet::AddToComplexVarSet(Var value)
 {
     Assert(this->kind == SetKind::ComplexVarSet);
-    if (!this->u.complexVarSet->ContainsKey(value))
-    {
-        SetDataNode* node = this->list.Append(value, this->GetRecycler());
-        this->u.complexVarSet->Add(value, node);
-    }
+    this->u.complexVarSet->Add(value, this->list);
 }
 
 void
@@ -948,7 +1402,7 @@ JavascriptSet::Add(Var value)
         }
 
         this->PromoteToComplexVarSet();
-        this->Add(value);
+        this->AddToComplexVarSet(value);
         return;
     }
 
@@ -959,7 +1413,7 @@ JavascriptSet::Add(Var value)
         }
 
         this->PromoteToComplexVarSet();
-        this->Add(value);
+        this->AddToComplexVarSet(value);
         return;
 
     case SetKind::ComplexVarSet:
@@ -1013,8 +1467,8 @@ JavascriptSet::DeleteFromVarSet(Var value)
     Assert(this->kind == (isComplex ? SetKind::ComplexVarSet : SetKind::SimpleVarSet));
     SetDataNode * node = nullptr;
     if (isComplex
-        ? !this->u.complexVarSet->TryGetValueAndRemove(value, &node)
-        : !this->u.simpleVarSet->TryGetValueAndRemove(value, &node))
+        ? !this->u.complexVarSet->TryRemove(value, &node)
+        : !this->u.simpleVarSet->TryRemove(value, &node))
     {
         return false;
     }
@@ -1030,7 +1484,16 @@ JavascriptSet::DeleteFromSimpleVarSet(Var value)
     Var simpleVar = JavascriptConversion::TryCanonicalizeAsSimpleVar<true /* allowLossyConversion */>(value);
     if (!simpleVar)
     {
-        return false;
+#if FLOATVAR
+        if (!TaggedInt::Is(value) && JavascriptNumber::Is(value) && JavascriptNumber::IsNan(JavascriptNumber::GetValue(value)))
+        {
+            simpleVar = JavascriptNumber::ToVar(JavascriptNumber::NaN);
+        }
+        else
+#endif
+        {
+            return false;
+        }
     }
 
     return this->DeleteFromVarSet<false>(simpleVar);
@@ -1096,8 +1559,21 @@ bool JavascriptSet::Has(Var value)
         }
         // If the value isn't in the set, check if the canonical value is
         Var simpleVar = JavascriptConversion::TryCanonicalizeAsSimpleVar<true /* allowLossyConversion */>(value);
+        if (!simpleVar)
+        {
+#if FLOATVAR
+            if (!TaggedInt::Is(value) && JavascriptNumber::Is(value) && JavascriptNumber::IsNan(JavascriptNumber::GetValue(value)))
+            {
+                simpleVar = JavascriptNumber::ToVar(JavascriptNumber::NaN);
+            }
+            else
+#endif
+            {
+                return false;
+            }
+        }
         // If the simple value is the same as the original value, we know it isn't in the set
-        if (!simpleVar || simpleVar == value)
+        if (simpleVar == value)
         {
             return false;
         }
@@ -1124,9 +1600,9 @@ int JavascriptSet::Size()
     case SetKind::IntSet:
         return this->u.intSet->Count();
     case SetKind::SimpleVarSet:
-        return this->u.simpleVarSet->Count();
+        return static_cast<int>(this->u.simpleVarSet->Count());
     case SetKind::ComplexVarSet:
-        return this->u.complexVarSet->Count();
+        return static_cast<int>(this->u.complexVarSet->Count());
     default:
         Assume(UNREACHED);
         return 0;

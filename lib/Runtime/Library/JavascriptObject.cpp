@@ -704,9 +704,52 @@ Var JavascriptObject::EntryGetOwnPropertyDescriptor(RecyclableObject* function, 
 
 Var JavascriptObject::GetOwnPropertyDescriptorHelper(RecyclableObject* obj, Var propertyKey, ScriptContext* scriptContext)
 {
-    const PropertyRecord* propertyRecord;
-    JavascriptConversion::ToPropertyKey(propertyKey, scriptContext, &propertyRecord, nullptr);
+    const PropertyRecord* propertyRecord = nullptr;
+    if (!TaggedNumber::Is(propertyKey) && VirtualTableInfo<PropertyString>::HasVirtualTable(propertyKey))
+    {
+        UnsafeVarTo<PropertyString>(propertyKey)->GetPropertyRecord(&propertyRecord);
+    }
+    else
+    {
+        JavascriptConversion::ToPropertyKey(propertyKey, scriptContext, &propertyRecord, nullptr);
+    }
     PropertyId propertyId = propertyRecord->GetPropertyId();
+
+    DynamicObject* dynObj = DynamicObject::TryVarToBaseDynamicObject(obj);
+    if (dynObj != nullptr && !dynObj->IsExternal() && !propertyRecord->IsNumeric())
+    {
+        DynamicTypeHandler* handler = dynObj->GetTypeHandler();
+        if (handler->IsPathTypeHandler() &&
+            handler->GetHasOnlyWritableDataProperties() &&
+            !handler->GetHasSpecialProperties())
+        {
+            PropertyIndex index = handler->GetPropertyIndex(propertyRecord);
+            if (index == Constants::NoSlot)
+            {
+                return scriptContext->GetLibrary()->GetUndefined();
+            }
+
+            PropertyAttributes attributes = PropertyNone;
+            if (handler->GetAttributesWithPropertyIndex(dynObj, propertyId, index, &attributes) &&
+                !(attributes & PropertyDeleted))
+            {
+                Var value = dynObj->GetSlot(index);
+                if (value != nullptr)
+                {
+                    if (!TaggedNumber::Is(value) && UnsafeVarTo<RecyclableObject>(value)->GetScriptContext() != scriptContext)
+                    {
+                        value = CrossSite::MarshalVar(scriptContext, value);
+                    }
+                    PropertyDescriptor desc;
+                    desc.SetValue(value);
+                    desc.SetWritable(true);
+                    desc.SetEnumerable((attributes & PropertyEnumerable) != 0);
+                    desc.SetConfigurable((attributes & PropertyConfigurable) != 0);
+                    return JavascriptOperators::FromPropertyDescriptor(desc, scriptContext);
+                }
+            }
+        }
+    }
 
     PropertyDescriptor propertyDescriptor;
     BOOL isPropertyDescriptorDefined;
@@ -1514,11 +1557,12 @@ JavascriptArray* JavascriptObject::CreateKeysHelper(RecyclableObject* object, Sc
     const PropertyRecord* propertyRecord;
     JavascriptSymbol* symbol;
     JavascriptArray* newArrForSymbols = nullptr;
+    const bool needPropertyRecord = includeSymbolProperties || specialBeforeNonIndexStrings;
     while ((propertyName = enumerator.MoveAndGetNext(propertyId)) != NULL)
     {
         if (propertyName)
         {
-            propertyRecord = (propertyId != Constants::NoProperty) ? scriptContext->GetPropertyName(propertyId) : nullptr;
+            propertyRecord = (needPropertyRecord && propertyId != Constants::NoProperty) ? scriptContext->GetPropertyName(propertyId) : nullptr;
             if (includeSymbolProperties && propertyRecord != nullptr && propertyRecord->IsSymbol())
             {
                 symbol = scriptContext->GetSymbol(propertyRecord);
@@ -1545,7 +1589,10 @@ JavascriptArray* JavascriptObject::CreateKeysHelper(RecyclableObject* object, Sc
                         specialPropertiesEmitted = true;
                     }
                 }
-                newArr->DirectSetItemAt(propertyIndex++, CrossSite::MarshalVar(scriptContext, propertyName, propertyName->GetScriptContext()));
+                Var keyVar = (propertyName->GetScriptContext() == scriptContext)
+                    ? propertyName
+                    : CrossSite::MarshalVar(scriptContext, propertyName, propertyName->GetScriptContext());
+                newArr->DirectSetItemAt(propertyIndex++, keyVar);
             }
         }
     }
@@ -1601,8 +1648,15 @@ Var JavascriptObject::EntryDefineProperty(RecyclableObject* function, CallInfo c
     }
 
     Var propertyKey = args.Info.Count > 2 ? args[2] : obj->GetLibrary()->GetUndefined();
-    PropertyRecord const * propertyRecord;
-    JavascriptConversion::ToPropertyKey(propertyKey, scriptContext, &propertyRecord, nullptr);
+    PropertyRecord const * propertyRecord = nullptr;
+    if (!TaggedNumber::Is(propertyKey) && VirtualTableInfo<PropertyString>::HasVirtualTable(propertyKey))
+    {
+        UnsafeVarTo<PropertyString>(propertyKey)->GetPropertyRecord(&propertyRecord);
+    }
+    else
+    {
+        JavascriptConversion::ToPropertyKey(propertyKey, scriptContext, &propertyRecord, nullptr);
+    }
 
     Var descVar = args.Info.Count > 3 ? args[3] : obj->GetLibrary()->GetUndefined();
     PropertyDescriptor propertyDescriptor;
@@ -2482,10 +2536,53 @@ BOOL JavascriptObject::DefineOwnPropertyHelper(RecyclableObject* obj, PropertyId
         // TODO: implement DefineOwnProperty for other object built-in exotic types.
         else
         {
-            returnValue = JavascriptOperators::DefineOwnPropertyDescriptor(obj, propId, descriptor, throwOnError, scriptContext, Js::PropertyOperation_StrictMode);
-            if (propId == PropertyIds::__proto__)
+            bool fastDefined = false;
+            DynamicObject* dynObj = DynamicObject::TryVarToBaseDynamicObject(obj);
+            if (dynObj != nullptr &&
+                !dynObj->IsExternal() &&
+                dynObj->GetScriptContext() == scriptContext &&
+                propId != PropertyIds::__proto__ &&
+                (descriptor.IsGenericDescriptor() || descriptor.IsDataDescriptor()) &&
+                dynObj->IsExtensible())
             {
-                scriptContext->GetLibrary()->GetObjectPrototypeObject()->PostDefineOwnProperty__proto__(obj);
+                DynamicTypeHandler* handler = dynObj->GetTypeHandler();
+                if ((handler->IsPathTypeHandler() || handler->IsSimpleDictionaryTypeHandler()) &&
+                    !handler->IsDeferredTypeHandler() &&
+                    !handler->GetHasSpecialProperties())
+                {
+                    const PropertyRecord* propRecord = scriptContext->GetPropertyName(propId);
+                    if (propRecord != nullptr &&
+                        !propRecord->IsNumeric() &&
+                        handler->GetPropertyIndex(propRecord) == Constants::NoSlot)
+                    {
+                        Var val = descriptor.ValueSpecified()
+                            ? descriptor.GetValue()
+                            : scriptContext->GetLibrary()->GetUndefined();
+                        PropertyAttributes attrs = PropertyNone;
+                        if (descriptor.WritableSpecified() && descriptor.IsWritable())
+                        {
+                            attrs |= PropertyWritable;
+                        }
+                        if (descriptor.EnumerableSpecified() && descriptor.IsEnumerable())
+                        {
+                            attrs |= PropertyEnumerable;
+                        }
+                        if (descriptor.ConfigurableSpecified() && descriptor.IsConfigurable())
+                        {
+                            attrs |= PropertyConfigurable;
+                        }
+                        returnValue = dynObj->SetPropertyWithAttributes(propId, val, attrs, nullptr);
+                        fastDefined = true;
+                    }
+                }
+            }
+            if (!fastDefined)
+            {
+                returnValue = JavascriptOperators::DefineOwnPropertyDescriptor(obj, propId, descriptor, throwOnError, scriptContext, Js::PropertyOperation_StrictMode);
+                if (propId == PropertyIds::__proto__)
+                {
+                    scriptContext->GetLibrary()->GetObjectPrototypeObject()->PostDefineOwnProperty__proto__(obj);
+                }
             }
         }
     }

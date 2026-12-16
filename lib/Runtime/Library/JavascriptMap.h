@@ -7,14 +7,17 @@
 
 namespace Js
 {
+    template <bool isComplex>
+    class FlatMapTable;
+
     class JavascriptMap : public DynamicObject
     {
     public:
         typedef JsUtil::KeyValuePair<Field(Var), Field(Var)> MapDataKeyValuePair;
         typedef MapOrSetDataNode<MapDataKeyValuePair> MapDataNode;
         typedef MapOrSetDataList<MapDataKeyValuePair> MapDataList;
-        typedef JsUtil::BaseDictionary<Var, MapDataNode*, Recycler> SimpleVarDataMap;
-        typedef JsUtil::BaseDictionary<Var, MapDataNode*, Recycler, PowerOf2SizePolicy, SameValueZeroComparer> ComplexVarDataMap;
+        typedef FlatMapTable<false> SimpleVarDataMap;
+        typedef FlatMapTable<true> ComplexVarDataMap;
 
     private:
         enum class MapKind : uint8
