@@ -1379,7 +1379,17 @@ pub fn build(b: *std.Build) void {
         addSanitizeHostLinkPrefix(&ctx, link);
         if (!profile.isDebug()) link.addArg("-Wl,-stack_size,0x800000");
         for (gs_objs.items) |o| link.addFileArg(o);
-        link.addFileArg(static_archive.bin);
+        if (!is_static) {
+            // Sanitizer + JIT + WASM objects exceed Mach-O ar's 4 GiB memberOffset
+            // limit in a single archive; split GCStress's non-installed archive in two.
+            const mid = static_objs.items.len / 2;
+            const part1 = createLibtoolArchive(b, "ChakraCoreStatic1", static_objs.items[0..mid]);
+            const part2 = createLibtoolArchive(b, "ChakraCoreStatic2", static_objs.items[mid..]);
+            link.addFileArg(part1.bin);
+            link.addFileArg(part2.bin);
+        } else {
+            link.addFileArg(static_archive.bin);
+        }
         link.addArgs(&.{ "-framework", "CoreFoundation", "-framework", "Security" });
         link.addArg("-o");
         const out = link.addOutputFileArg("GCStress");
