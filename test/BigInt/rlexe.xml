@@ -72,4 +72,10 @@
       <compile-flags>-args summary -endargs -ESBigInt</compile-flags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>bigint_karatsuba_parity.js</files>
+      <compile-flags>-args summary -endargs -ESBigInt -CollectGarbage</compile-flags>
+    </default>
+  </test>
 </regress-exe>

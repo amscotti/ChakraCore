@@ -78,6 +78,348 @@ namespace Js
                 ? BigIntLimbMask()
                 : static_cast<digit_t>((static_cast<digit_t>(1) << topBits) - 1);
         }
+
+        // Tuned limb threshold and hard recursion cap for Karatsuba multiplication.
+        // Below KaratsubaThreshold, or if depth reaches MaxKaratsubaDepth,
+        // multiplication falls back to O(na * nb) schoolbook.
+        const size_t BigIntKaratsubaThreshold = 32;
+        const uint32 BigIntMaxKaratsubaDepth = 32;
+
+        inline size_t TrimLimbLength(const digit_t* digits, size_t len)
+        {
+            while (len > 0 && digits[len - 1] == 0)
+            {
+                len--;
+            }
+            return len;
+        }
+
+        size_t AddLimbs(digit_t* out, const digit_t* a, size_t na, const digit_t* b, size_t nb)
+        {
+            if (na < nb)
+            {
+                const digit_t* tmpPtr = a;
+                a = b;
+                b = tmpPtr;
+                size_t tmpLen = na;
+                na = nb;
+                nb = tmpLen;
+            }
+            digit_t carry = 0;
+            size_t i = 0;
+            for (; i < nb; i++)
+            {
+                digit_t sum = a[i] + b[i];
+                digit_t c1 = (sum < a[i]) ? 1 : 0;
+                digit_t sum2 = sum + carry;
+                digit_t c2 = (sum2 < sum) ? 1 : 0;
+                out[i] = sum2;
+                carry = c1 + c2;
+            }
+            for (; i < na; i++)
+            {
+                digit_t sum = a[i] + carry;
+                carry = (sum < a[i]) ? 1 : 0;
+                out[i] = sum;
+            }
+            if (carry != 0)
+            {
+                out[na] = carry;
+                return TrimLimbLength(out, na + 1);
+            }
+            return TrimLimbLength(out, na);
+        }
+
+        void AddLimbsInPlace(digit_t* dst, size_t dstLen, const digit_t* src, size_t srcLen)
+        {
+            Assert(dstLen >= srcLen);
+            digit_t carry = 0;
+            size_t i = 0;
+            for (; i < srcLen; i++)
+            {
+                digit_t sum = dst[i] + src[i];
+                digit_t c1 = (sum < dst[i]) ? 1 : 0;
+                digit_t sum2 = sum + carry;
+                digit_t c2 = (sum2 < sum) ? 1 : 0;
+                dst[i] = sum2;
+                carry = c1 + c2;
+            }
+            for (; i < dstLen && carry != 0; i++)
+            {
+                digit_t sum = dst[i] + carry;
+                carry = (sum < dst[i]) ? 1 : 0;
+                dst[i] = sum;
+            }
+            Assert(carry == 0);
+        }
+
+        void SubLimbsInPlace(digit_t* dst, size_t dstLen, const digit_t* src, size_t srcLen)
+        {
+            Assert(dstLen >= srcLen);
+            digit_t borrow = 0;
+            size_t i = 0;
+            for (; i < srcLen; i++)
+            {
+                digit_t diff1 = dst[i] - src[i];
+                digit_t b1 = (diff1 > dst[i]) ? 1 : 0;
+                digit_t diff2 = diff1 - borrow;
+                digit_t b2 = (diff2 > diff1) ? 1 : 0;
+                dst[i] = diff2;
+                borrow = b1 + b2;
+            }
+            for (; i < dstLen && borrow != 0; i++)
+            {
+                digit_t diff = dst[i] - borrow;
+                borrow = (diff > dst[i]) ? 1 : 0;
+                dst[i] = diff;
+            }
+            Assert(borrow == 0);
+        }
+
+        void SchoolbookMul(digit_t* out, const digit_t* a, size_t na, const digit_t* b, size_t nb)
+        {
+            if (na == 0 || nb == 0)
+            {
+                if (na + nb > 0)
+                {
+                    memset(out, 0, (na + nb) * sizeof(digit_t));
+                }
+                return;
+            }
+            if (na > nb)
+            {
+                const digit_t* tmpPtr = a;
+                a = b;
+                b = tmpPtr;
+                size_t tmpLen = na;
+                na = nb;
+                nb = tmpLen;
+            }
+
+#if defined(__SIZEOF_INT128__)
+            if (sizeof(digit_t) == 8)
+            {
+                __uint128_t carry = 0;
+                const digit_t a0 = a[0];
+                for (size_t j = 0; j < nb; j++)
+                {
+                    __uint128_t prod = static_cast<__uint128_t>(a0) * static_cast<__uint128_t>(b[j]) + carry;
+                    out[j] = static_cast<digit_t>(prod);
+                    carry = prod >> 64;
+                }
+                out[nb] = static_cast<digit_t>(carry);
+
+                for (size_t i = 1; i < na; i++)
+                {
+                    carry = 0;
+                    const digit_t ai = a[i];
+                    digit_t* outRow = out + i;
+                    for (size_t j = 0; j < nb; j++)
+                    {
+                        __uint128_t prod = static_cast<__uint128_t>(ai) * static_cast<__uint128_t>(b[j]) + outRow[j] + carry;
+                        outRow[j] = static_cast<digit_t>(prod);
+                        carry = prod >> 64;
+                    }
+                    outRow[nb] = static_cast<digit_t>(carry);
+                }
+                return;
+            }
+#endif
+            if (sizeof(digit_t) == 4)
+            {
+                uint64 carry = 0;
+                const digit_t a0 = a[0];
+                for (size_t j = 0; j < nb; j++)
+                {
+                    uint64 prod = static_cast<uint64>(a0) * static_cast<uint64>(b[j]) + carry;
+                    out[j] = static_cast<digit_t>(prod);
+                    carry = prod >> 32;
+                }
+                out[nb] = static_cast<digit_t>(carry);
+
+                for (size_t i = 1; i < na; i++)
+                {
+                    carry = 0;
+                    const digit_t ai = a[i];
+                    digit_t* outRow = out + i;
+                    for (size_t j = 0; j < nb; j++)
+                    {
+                        uint64 prod = static_cast<uint64>(ai) * static_cast<uint64>(b[j]) + outRow[j] + carry;
+                        outRow[j] = static_cast<digit_t>(prod);
+                        carry = prod >> 32;
+                    }
+                    outRow[nb] = static_cast<digit_t>(carry);
+                }
+                return;
+            }
+
+            // Portable fallback for 64-bit targets without __uint128_t (e.g. MSVC).
+            memset(out, 0, (na + nb) * sizeof(digit_t));
+            for (size_t i1 = 0; i1 < na; i1++)
+            {
+                digit_t carryDigit = 0;
+                const digit_t d1 = a[i1];
+                for (size_t i2 = 0; i2 < nb; i2++)
+                {
+                    const size_t i3 = i1 + i2;
+                    digit_t tempCarryDigit1 = 0;
+                    digit_t tempCarryDigit2 = 0;
+                    out[i3] = JavascriptBigInt::AddDigit(out[i3], carryDigit, &tempCarryDigit1);
+                    digit_t mulDigitResult = JavascriptBigInt::MulDigit(d1, b[i2], &carryDigit);
+                    out[i3] = JavascriptBigInt::AddDigit(out[i3], mulDigitResult, &tempCarryDigit2);
+                    digit_t overflow = 0;
+                    carryDigit = JavascriptBigInt::AddDigit(carryDigit, tempCarryDigit1, &overflow);
+                    Assert(overflow == 0);
+                    carryDigit = JavascriptBigInt::AddDigit(carryDigit, tempCarryDigit2, &overflow);
+                    Assert(overflow == 0);
+                }
+                if (carryDigit > 0)
+                {
+                    out[i1 + nb] = carryDigit;
+                }
+            }
+        }
+
+        size_t ComputeKaratsubaScratchLimbs(size_t na, size_t nb)
+        {
+            if (na > nb)
+            {
+                size_t tmp = na;
+                na = nb;
+                nb = tmp;
+            }
+            if (na < BigIntKaratsubaThreshold)
+            {
+                return 0;
+            }
+            size_t total = 0;
+            size_t s = nb;
+            if (nb >= 2 * na)
+            {
+                // Top-level asymmetric chunking uses 2 * na limbs for each chunk
+                // product and recurses on subproblems of size <= na.
+                total = 2 * na;
+                s = na;
+            }
+            uint32 depth = 0;
+            while (s >= BigIntKaratsubaThreshold && depth < BigIntMaxKaratsubaDepth)
+            {
+                size_t m = s / 2;
+                total += 4 * m + 8;
+                s = m + 2;
+                depth++;
+            }
+            return total;
+        }
+
+        void KaratsubaMul(
+            digit_t* out,
+            const digit_t* a, size_t na,
+            const digit_t* b, size_t nb,
+            digit_t* scratch, size_t scratchLimbs,
+            uint32 depth,
+            ScriptContext* scriptContext)
+        {
+            const size_t totalOut = na + nb;
+            na = TrimLimbLength(a, na);
+            nb = TrimLimbLength(b, nb);
+            if (na == 0 || nb == 0)
+            {
+                if (totalOut > 0)
+                {
+                    memset(out, 0, totalOut * sizeof(digit_t));
+                }
+                return;
+            }
+            const size_t usedOut = na + nb;
+            if (usedOut < totalOut)
+            {
+                memset(out + usedOut, 0, (totalOut - usedOut) * sizeof(digit_t));
+            }
+            if (na > nb)
+            {
+                const digit_t* tmpPtr = a;
+                a = b;
+                b = tmpPtr;
+                size_t tmpLen = na;
+                na = nb;
+                nb = tmpLen;
+            }
+
+            if (na < BigIntKaratsubaThreshold || depth >= BigIntMaxKaratsubaDepth)
+            {
+                SchoolbookMul(out, a, na, b, nb);
+                return;
+            }
+
+            PROBE_STACK_NO_DISPOSE(scriptContext, Js::Constants::MinStackDefault);
+
+            if (nb >= 2 * na)
+            {
+                const size_t tempLimbs = 2 * na;
+                if (scratchLimbs < tempLimbs)
+                {
+                    SchoolbookMul(out, a, na, b, nb);
+                    return;
+                }
+                digit_t* temp = scratch;
+                digit_t* subScratch = scratch + tempLimbs;
+                size_t subScratchLimbs = scratchLimbs - tempLimbs;
+
+                KaratsubaMul(out, a, na, b, na, subScratch, subScratchLimbs, depth + 1, scriptContext);
+                memset(out + tempLimbs, 0, (nb - na) * sizeof(digit_t));
+
+                for (size_t offset = na; offset < nb; offset += na)
+                {
+                    size_t chunkLen = (nb - offset < na) ? (nb - offset) : na;
+                    KaratsubaMul(temp, a, na, b + offset, chunkLen, subScratch, subScratchLimbs, depth + 1, scriptContext);
+                    AddLimbsInPlace(out + offset, na + chunkLen, temp, na + chunkLen);
+                }
+                return;
+            }
+
+            // Balanced Karatsuba: 1 <= na <= nb < 2 * na, m = nb / 2 < na.
+            const size_t m = nb / 2;
+            const size_t na1 = na - m;
+            const size_t nb1 = nb - m;
+            const size_t saCap = (na1 > m ? na1 : m) + 1;
+            const size_t sbCap = nb1 + 1;
+            const size_t pCap = saCap + sbCap;
+            const size_t neededScratch = saCap + sbCap + pCap;
+            if (scratchLimbs < neededScratch)
+            {
+                SchoolbookMul(out, a, na, b, nb);
+                return;
+            }
+
+            digit_t* sa = scratch;
+            digit_t* sb = sa + saCap;
+            digit_t* p = sb + sbCap;
+            digit_t* subScratch = p + pCap;
+            size_t subScratchLimbs = scratchLimbs - neededScratch;
+
+            // z0 = a0 * b0 placed directly in out[0 .. 2*m - 1]
+            KaratsubaMul(out, a, m, b, m, subScratch, subScratchLimbs, depth + 1, scriptContext);
+            // z2 = a1 * b1 placed directly in out[2*m .. na + nb - 1]
+            KaratsubaMul(out + 2 * m, a + m, na1, b + m, nb1, subScratch, subScratchLimbs, depth + 1, scriptContext);
+
+            size_t saLen = AddLimbs(sa, a, m, a + m, na1);
+            size_t sbLen = AddLimbs(sb, b, m, b + m, nb1);
+            size_t pLen = saLen + sbLen;
+            if (pLen > 0)
+            {
+                KaratsubaMul(p, sa, saLen, sb, sbLen, subScratch, subScratchLimbs, depth + 1, scriptContext);
+                size_t z0Len = TrimLimbLength(out, 2 * m);
+                size_t z2Len = TrimLimbLength(out + 2 * m, na1 + nb1);
+                SubLimbsInPlace(p, pLen, out, z0Len);
+                SubLimbsInPlace(p, pLen, out + 2 * m, z2Len);
+                size_t z1Len = TrimLimbLength(p, pLen);
+                if (z1Len > 0)
+                {
+                    AddLimbsInPlace(out + m, na + nb - m, p, z1Len);
+                }
+            }
+        }
     }
 
     JavascriptBigInt * JavascriptBigInt::Create(const char16 * content, charcount_t cchUseLength, bool isNegative, ScriptContext * scriptContext)
@@ -1708,6 +2050,21 @@ namespace Js
     // return low(a*b) and out high
     digit_t JavascriptBigInt::MulDigit(digit_t a, digit_t b, digit_t* resultHigh)
     {
+#if defined(__SIZEOF_INT128__)
+        if (sizeof(digit_t) == 8)
+        {
+            __uint128_t prod = static_cast<__uint128_t>(a) * static_cast<__uint128_t>(b);
+            *resultHigh = static_cast<digit_t>(prod >> 64);
+            return static_cast<digit_t>(prod);
+        }
+#endif
+        if (sizeof(digit_t) == 4)
+        {
+            uint64 prod = static_cast<uint64>(a) * static_cast<uint64>(b);
+            *resultHigh = static_cast<digit_t>(prod >> 32);
+            return static_cast<digit_t>(prod);
+        }
+
         // Multiply is performed in half chuck favor.
         // For inputs [AH AL]*[BH BL], the result is:
         //
@@ -2062,62 +2419,66 @@ namespace Js
     // return |pbi1| * |pbi2|
     JavascriptBigInt * JavascriptBigInt::MulAbsolute(JavascriptBigInt * pbi1, JavascriptBigInt * pbi2)
     {
+        ScriptContext * scriptContext = pbi1->GetScriptContext();
         uint64 bits1 = pbi1->GetMagnitudeBitLength();
         uint64 bits2 = pbi2->GetMagnitudeBitLength();
-        if (bits1 > 0 && bits2 > 0)
+        if (bits1 == 0 || bits2 == 0)
         {
-            uint64 minResultBits = (bits1 - 1) + (bits2 - 1) + 1;
-            if (minResultBits > BigIntMaxResultBitCount())
-            {
-                JavascriptError::ThrowRangeError(pbi1->GetScriptContext(), VBSERR_TypeMismatch, _u("Multiply BigInt"));
-            }
+            return JavascriptBigInt::CreateZero(scriptContext);
+        }
+
+        uint64 minResultBits = (bits1 - 1) + (bits2 - 1) + 1;
+        if (minResultBits > BigIntMaxResultBitCount())
+        {
+            JavascriptError::ThrowRangeError(scriptContext, VBSERR_TypeMismatch, _u("Multiply BigInt"));
+        }
+
+        if (pbi1->m_length > BigIntMaxResultLimbs || pbi2->m_length > BigIntMaxResultLimbs)
+        {
+            JavascriptError::ThrowRangeError(scriptContext, VBSERR_TypeMismatch, _u("Multiply BigInt"));
+        }
+
+        const size_t na = TrimLimbLength(pbi1->m_digits, pbi1->m_length);
+        const size_t nb = TrimLimbLength(pbi2->m_digits, pbi2->m_length);
+        if (na == 0 || nb == 0)
+        {
+            return JavascriptBigInt::CreateZero(scriptContext);
         }
 
         // Start with maximum length possible in pbi3
-        uint64 length64 = static_cast<uint64>(pbi1->m_length) + static_cast<uint64>(pbi2->m_length);
-        if (pbi1->m_length > BigIntMaxResultLimbs ||
-            pbi2->m_length > BigIntMaxResultLimbs ||
-            length64 > BigIntMaxResultLimbs + 1 ||
+        uint64 length64 = static_cast<uint64>(na) + static_cast<uint64>(nb);
+        if (length64 > BigIntMaxResultLimbs + 1 ||
             length64 > static_cast<uint64>(BigIntLimbMask()) ||
             length64 > SIZE_MAX / sizeof(digit_t)) // overflow
         {
-            JavascriptError::ThrowRangeError(pbi1->GetScriptContext(), VBSERR_TypeMismatch, _u("Multiply BigInt"));
+            JavascriptError::ThrowRangeError(scriptContext, VBSERR_TypeMismatch, _u("Multiply BigInt"));
         }
         digit_t length = static_cast<digit_t>(length64);
-        JavascriptBigInt * pbi3 = JavascriptBigInt::CreateZeroWithLength(length, pbi1->GetScriptContext());
+        JavascriptBigInt * pbi3 = JavascriptBigInt::CreateZeroWithLength(length, scriptContext);
 
-        // Compute pbi3 = pbi1 * pbi2 as follow:
-        // e.g. A1 A0 * B1 B0 = C3 C2 C1 C0
-        // C0 = A0 * B0 (take the digit and carry)
-        // C1 = carry + A0 * B1 + A1 * B0 (take the digit and carry)
-        // C2 = carry + A1 * B1 (take the digit and carry)
-        // C3 = carry
-        digit_t carryDigit = 0;
-        digit_t i3 = 0;
-
-        for (digit_t i1 = 0; i1 < pbi1->m_length; i1++)
+        const size_t minLen = (na < nb) ? na : nb;
+        if (minLen < BigIntKaratsubaThreshold)
         {
-            carryDigit = 0;
-            for (digit_t i2 = 0; i2 < pbi2->m_length; i2++)
-            {
-                i3 = i1 + i2;
-                digit_t tempCarryDigit1 = 0;
-                digit_t tempCarryDigit2 = 0;
-                pbi3->m_digits[i3] = JavascriptBigInt::AddDigit(pbi3->m_digits[i3], carryDigit, &tempCarryDigit1);
-                digit_t mulDigitResult = JavascriptBigInt::MulDigit(pbi1->m_digits[i1], pbi2->m_digits[i2], &carryDigit);
-                pbi3->m_digits[i3] = JavascriptBigInt::AddDigit(pbi3->m_digits[i3], mulDigitResult, &tempCarryDigit2);
-                digit_t overflow = 0;
-                carryDigit = JavascriptBigInt::AddDigit(carryDigit, tempCarryDigit1, &overflow);
-                Assert(overflow == 0); // [i1] * [i2] can not carry through [i1+i2+2]
-                carryDigit = JavascriptBigInt::AddDigit(carryDigit, tempCarryDigit2, &overflow);
-                Assert(overflow == 0); // [i1] * [i2] can not carry through [i1+i2+2]
-            }
-            if (carryDigit > 0)
-            {
-                pbi3->m_digits[i3 + 1] = carryDigit;
-            }
+            SchoolbookMul(pbi3->m_digits, pbi1->m_digits, na, pbi2->m_digits, nb);
         }
-        
+        else
+        {
+            const size_t scratchLimbs = ComputeKaratsubaScratchLimbs(na, nb);
+            if (scratchLimbs > SIZE_MAX / sizeof(digit_t))
+            {
+                JavascriptError::ThrowOutOfMemoryError(scriptContext);
+            }
+            digit_t * scratch = HeapNewNoThrowArray(digit_t, scratchLimbs);
+            if (scratch == nullptr)
+            {
+                JavascriptError::ThrowOutOfMemoryError(scriptContext);
+            }
+            // Ownership: RAII guard releases scratch via HeapDeleteArray on normal
+            // return, StackOverflowException (PROBE_STACK_NO_DISPOSE), or OOM/RangeError.
+            AutoArrayPtr<digit_t> scratchGuard(scratch, scratchLimbs);
+            KaratsubaMul(pbi3->m_digits, pbi1->m_digits, na, pbi2->m_digits, nb, scratch, scratchLimbs, 0, scriptContext);
+        }
+
         // adjust length
         while ((pbi3->m_length > 1) && (pbi3->m_digits[pbi3->m_length - 1] == 0))
         {
@@ -2125,7 +2486,7 @@ namespace Js
         }
         if (pbi3->m_length > BigIntMaxResultLimbs)
         {
-            JavascriptError::ThrowRangeError(pbi1->GetScriptContext(), VBSERR_TypeMismatch, _u("Multiply BigInt"));
+            JavascriptError::ThrowRangeError(scriptContext, VBSERR_TypeMismatch, _u("Multiply BigInt"));
         }
         Assert(pbi3->m_length > 0);
         return pbi3;
@@ -2138,7 +2499,7 @@ namespace Js
             return JavascriptBigInt::CreateZero(pbi1->GetScriptContext());
         }
         JavascriptBigInt * result = JavascriptBigInt::MulAbsolute(pbi1, pbi2);
-        if (pbi1->m_isNegative != pbi2->m_isNegative) 
+        if (pbi1->m_isNegative != pbi2->m_isNegative && !result->IsZeroValue())
         {
             result->m_isNegative = true;
         }
