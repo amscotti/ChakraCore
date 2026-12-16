@@ -558,6 +558,7 @@ private:
         IdentPtr as;
         IdentPtr meta;
         IdentPtr defer;
+        IdentPtr source;
         IdentPtr _using;
         IdentPtr _default;
         IdentPtr _this; // Special 'this' identifier
@@ -726,14 +727,14 @@ protected:
     ModuleImportOrExportEntryList* EnsureModuleIndirectExportEntryList();
     ModuleImportOrExportEntryList* EnsureModuleStarExportEntryList();
 
-    void AddModuleSpecifier(IdentPtr moduleRequest, ModuleAttributeList* attributes = nullptr, bool isDeferred = false);
+    void AddModuleSpecifier(IdentPtr moduleRequest, ModuleAttributeList* attributes = nullptr, ModuleImportPhase importPhase = ModuleImportPhase::Evaluation);
     static bool ModuleAttributesEqual(ModuleAttributeList* left, ModuleAttributeList* right);
     static int CompareModuleAttributeKeys(IdentPtr left, IdentPtr right);
     template<bool buildAST> ModuleAttributeList* ParseOptionalWithClause();
     template<bool buildAST> ModuleAttributeList* ParseWithClause();
     static bool IsStringWellFormedUnicode(LPCOLESTR psz, charcount_t cch);
     IdentPtr ParseModuleExportName();
-    ModuleImportOrExportEntry* AddModuleImportOrExportEntry(ModuleImportOrExportEntryList* importOrExportEntryList, IdentPtr importName, IdentPtr localName, IdentPtr exportName, IdentPtr moduleRequest, charcount_t offsetForError = 0, ModuleAttributeList* attributes = nullptr, bool isNamespaceStar = false, bool isLocalStringLiteral = false, bool isDeferred = false);
+    ModuleImportOrExportEntry* AddModuleImportOrExportEntry(ModuleImportOrExportEntryList* importOrExportEntryList, IdentPtr importName, IdentPtr localName, IdentPtr exportName, IdentPtr moduleRequest, charcount_t offsetForError = 0, ModuleAttributeList* attributes = nullptr, bool isNamespaceStar = false, bool isLocalStringLiteral = false, ModuleImportPhase importPhase = ModuleImportPhase::Evaluation);
     ModuleImportOrExportEntry* AddModuleImportOrExportEntry(ModuleImportOrExportEntryList* importOrExportEntryList, ModuleImportOrExportEntry* importOrExportEntry);
     void AddModuleLocalExportEntry(ParseNodePtr varDeclNode);
     void CheckForDuplicateExportEntry(IdentPtr exportName);
@@ -1088,8 +1089,8 @@ private:
     void MakeModuleAsync();
 
     template<bool buildAST> ParseNodePtr ParseImport(bool isLabelled = false);
-    template<bool buildAST> void ParseImportClause(ModuleImportOrExportEntryList* importEntryList, bool parsingAfterComma = false, bool* isDeferredOut = nullptr);
-    template<bool buildAST> ParseNodePtr ParseImportCall(charcount_t ichMin, bool isDefer = false);
+    template<bool buildAST> void ParseImportClause(ModuleImportOrExportEntryList* importEntryList, bool parsingAfterComma = false, ModuleImportPhase* importPhaseOut = nullptr);
+    template<bool buildAST> ParseNodePtr ParseImportCall(charcount_t ichMin, ModuleImportPhase importPhase = ModuleImportPhase::Evaluation);
 
     template<bool buildAST> ParseNodePtr ParseExportDeclaration(bool *needTerminator = nullptr, bool isLabelled = false);
     template<bool buildAST> ParseNodePtr ParseDefaultExportClause(bool *needTerminator = nullptr);

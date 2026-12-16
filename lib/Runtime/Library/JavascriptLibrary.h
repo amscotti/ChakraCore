@@ -117,6 +117,30 @@ namespace Js
         UndeclaredBlockVariable(Type* type) : RecyclableObject(type) { }
     };
 
+    class ModuleSourceObject : public DynamicObject
+    {
+    protected:
+        DEFINE_VTABLE_CTOR(ModuleSourceObject, DynamicObject);
+        DEFINE_MARSHAL_OBJECT_TO_SCRIPT_CONTEXT(ModuleSourceObject);
+
+    public:
+        ModuleSourceObject(DynamicType* type, JavascriptString* className)
+            : DynamicObject(type), moduleSourceClassName(className)
+        {
+        }
+
+        JavascriptString* GetModuleSourceClassName() const { return moduleSourceClassName; }
+
+    private:
+        Field(JavascriptString*) moduleSourceClassName;
+    };
+
+    template <> inline bool VarIsImpl<ModuleSourceObject>(RecyclableObject* obj)
+    {
+        return VirtualTableInfo<ModuleSourceObject>::HasVirtualTable(obj) ||
+            VirtualTableInfo<CrossSiteObject<ModuleSourceObject>>::HasVirtualTable(obj);
+    }
+
     class SourceTextModuleRecord;
     typedef JsUtil::List<SourceTextModuleRecord*> ModuleRecordList;
 
@@ -493,6 +517,11 @@ namespace Js
         Field(DynamicObject*) temporalZonedDateTimePrototype;
         Field(DynamicObject*) atomicsObject;
 
+        Field(DynamicObject*) abstractModuleSourcePrototype;
+        Field(RuntimeFunction*) abstractModuleSourceConstructor;
+        Field(DynamicObject*) hostModuleSourcePrototype;
+        Field(DynamicType*) hostModuleSourceType;
+
         Field(DynamicObject*) webAssemblyCompileErrorPrototype;
         Field(RuntimeFunction*) webAssemblyCompileErrorConstructor;
         Field(DynamicObject*) webAssemblyRuntimeErrorPrototype;
@@ -707,6 +736,10 @@ namespace Js
 #endif
             referencedPropertyRecords(nullptr),
             moduleRecordList(nullptr),
+            abstractModuleSourcePrototype(nullptr),
+            abstractModuleSourceConstructor(nullptr),
+            hostModuleSourcePrototype(nullptr),
+            hostModuleSourceType(nullptr),
             rootPath(nullptr),
             bindRefChunkBegin(nullptr),
             bindRefChunkCurrent(nullptr),
@@ -1191,6 +1224,12 @@ namespace Js
         DynamicObject* GetIteratorHelperPrototype() const { return iteratorHelperPrototype; }
         DynamicObject* GetWrapForValidIteratorPrototype() const { return wrapForValidIteratorPrototype; }
         DynamicObject* GetRegExpStringIteratorPrototype() const { return regExpStringIteratorPrototype; }
+        DynamicObject* GetAbstractModuleSourcePrototype() const { return abstractModuleSourcePrototype; }
+        RuntimeFunction* GetAbstractModuleSourceConstructor() const { return abstractModuleSourceConstructor; }
+        DynamicObject* GetHostModuleSourcePrototype() const { return hostModuleSourcePrototype; }
+        ModuleSourceObject* CreateHostModuleSourceObject(const char16* className);
+        static Var EntryAbstractModuleSourceNewInstance(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryGetterAbstractModuleSourceToStringTag(RecyclableObject* function, CallInfo callInfo, ...);
 #if defined(ENABLE_INTL_OBJECT) && defined(INTL_ICU)
         DynamicObject* GetIntlLocalePrototype() const { return intlLocalePrototype; }
         void SetIntlLocalePrototype(DynamicObject* proto) { intlLocalePrototype = proto; }
@@ -1551,6 +1590,7 @@ namespace Js
         STANDARD_INIT(GeneratorFunction);
         STANDARD_INIT(AsyncFunction);
         STANDARD_INIT(AsyncGeneratorFunction);
+        STANDARD_INIT(AbstractModuleSource);
         STANDARD_INIT(WebAssemblyCompileError);
         STANDARD_INIT(WebAssemblyRuntimeError);
         STANDARD_INIT(WebAssemblyLinkError);

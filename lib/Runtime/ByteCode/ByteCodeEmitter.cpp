@@ -445,13 +445,14 @@ void EmitInvoke(Js::RegSlot location, Js::RegSlot callObjLocation, Js::PropertyI
 // the S12 receipt).
 static void EmitImportCall(ParseNode *args, ParseNodeCall *callNode, ByteCodeGenerator *byteCodeGenerator, FuncInfo *funcInfo)
 {
-    if (callNode->isDeferImportCall)
+    if (callNode->isDeferImportCall || callNode->isSourceImportCall)
     {
-        // Encode import.defer(specifier [, options]) using the existing
-        // ImportCallWithOptions opcode with an internal AwaitObject wrapper
-        // holding options (or undefined) in its `value` slot, so neither a
-        // new opcode (which would shift JsBuiltIn bytecode counts) nor
-        // backend lowering changes are needed.
+        // Encode import.defer / import.source(specifier [, options]) using the
+        // existing ImportCallWithOptions opcode with an internal AwaitObject
+        // wrapper holding options (or undefined) in its `value` slot (and
+        // `done = true` when source-phase), so neither a new opcode (which
+        // would shift JsBuiltIn bytecode counts) nor backend lowering changes
+        // are needed.
         Js::RegSlot markerReg = funcInfo->AcquireTmpRegister();
         Js::RegSlot specifierLocation;
         if (args->nop != knopList)
@@ -464,7 +465,6 @@ static void EmitImportCall(ParseNode *args, ParseNodeCall *callNode, ByteCodeGen
             uint cacheId = funcInfo->FindOrAddInlineCacheId(markerReg, Js::PropertyIds::value, false, true);
             byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::StFld, optionsReg, markerReg, cacheId);
             funcInfo->ReleaseTmpRegister(optionsReg);
-            funcInfo->ReleaseLoc(args);
         }
         else
         {
@@ -476,8 +476,23 @@ static void EmitImportCall(ParseNode *args, ParseNodeCall *callNode, ByteCodeGen
             byteCodeGenerator->Writer()->Reg1(Js::OpCode::NewAwaitObject, markerReg);
             uint cacheId = funcInfo->FindOrAddInlineCacheId(markerReg, Js::PropertyIds::value, false, true);
             byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::StFld, optionsNode->location, markerReg, cacheId);
-            funcInfo->ReleaseLoc(optionsNode);
-            funcInfo->ReleaseLoc(specifierNode);
+        }
+        if (callNode->isSourceImportCall)
+        {
+            Js::RegSlot flagReg = funcInfo->AcquireTmpRegister();
+            byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdTrue, flagReg);
+            uint doneCacheId = funcInfo->FindOrAddInlineCacheId(markerReg, Js::PropertyIds::done, false, true);
+            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::StFld, flagReg, markerReg, doneCacheId);
+            funcInfo->ReleaseTmpRegister(flagReg);
+        }
+        if (args->nop != knopList)
+        {
+            funcInfo->ReleaseLoc(args);
+        }
+        else
+        {
+            funcInfo->ReleaseLoc(args->AsParseNodeBin()->pnode2);
+            funcInfo->ReleaseLoc(args->AsParseNodeBin()->pnode1);
         }
         funcInfo->ReleaseTmpRegister(markerReg);
         funcInfo->AcquireLoc(callNode);
@@ -4834,6 +4849,10 @@ bool ByteCodeGenerator::EnsureSymbolModuleSlots(Symbol* sym, FuncInfo* funcInfo)
         if (moduleNameRecord->bindingName == Js::ModuleRecordBase::DeferredNamespaceBindingPropertyId)
         {
             resolvedModuleRecord->EnsureDeferredNamespace();
+        }
+        else if (moduleNameRecord->bindingName == Js::ModuleRecordBase::SourceBindingPropertyId)
+        {
+            resolvedModuleRecord->EnsureModuleSource();
         }
 
         moduleIndex = resolvedModuleRecord->GetModuleId();

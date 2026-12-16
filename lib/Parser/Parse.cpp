@@ -3254,19 +3254,19 @@ ModuleImportOrExportEntryList* Parser::EnsureModuleStarExportEntryList()
     return m_currentNodeProg->AsParseNodeModule()->starExportEntries;
 }
 
-void Parser::AddModuleSpecifier(IdentPtr moduleRequest, ModuleAttributeList* attributes, bool isDeferred)
+void Parser::AddModuleSpecifier(IdentPtr moduleRequest, ModuleAttributeList* attributes, ModuleImportPhase importPhase)
 {
     ModuleRequestList* requestedModulesList = EnsureRequestedModulesList();
 
     // [[RequestedModules]] holds distinct ModuleRequest records: two requests
     // are the same only when the specifier, sorted attribute list, and phase
-    // (eager vs. defer) all match (a missing WithClause is equivalent to an
-    // empty one, so nullptr and an empty list compare equal here).
+    // (evaluation vs. defer vs. source) all match (a missing WithClause is
+    // equivalent to an empty one, so nullptr and an empty list compare equal here).
     ModuleRequestEntry* existing = requestedModulesList->Find([&](ModuleRequestEntry requestEntry)
     {
         return requestEntry.specifier == moduleRequest
             && ModuleAttributesEqual(requestEntry.attributes, attributes)
-            && requestEntry.isDeferred == isDeferred;
+            && requestEntry.importPhase == importPhase;
     });
 
     if (existing == nullptr)
@@ -3274,7 +3274,7 @@ void Parser::AddModuleSpecifier(IdentPtr moduleRequest, ModuleAttributeList* att
         ModuleRequestEntry requestEntry;
         requestEntry.specifier = moduleRequest;
         requestEntry.attributes = attributes;
-        requestEntry.isDeferred = isDeferred;
+        requestEntry.importPhase = importPhase;
         requestedModulesList->Prepend(requestEntry);
     }
 }
@@ -3339,7 +3339,7 @@ ModuleImportOrExportEntry* Parser::AddModuleImportOrExportEntry(ModuleImportOrEx
     return importOrExportEntry;
 }
 
-ModuleImportOrExportEntry* Parser::AddModuleImportOrExportEntry(ModuleImportOrExportEntryList* importOrExportEntryList, IdentPtr importName, IdentPtr localName, IdentPtr exportName, IdentPtr moduleRequest, charcount_t offsetForError, ModuleAttributeList* attributes, bool isNamespaceStar, bool isLocalStringLiteral, bool isDeferred)
+ModuleImportOrExportEntry* Parser::AddModuleImportOrExportEntry(ModuleImportOrExportEntryList* importOrExportEntryList, IdentPtr importName, IdentPtr localName, IdentPtr exportName, IdentPtr moduleRequest, charcount_t offsetForError, ModuleAttributeList* attributes, bool isNamespaceStar, bool isLocalStringLiteral, ModuleImportPhase importPhase)
 {
     ModuleImportOrExportEntry* importOrExportEntry = Anew(&m_nodeAllocator, ModuleImportOrExportEntry);
 
@@ -3355,7 +3355,7 @@ ModuleImportOrExportEntry* Parser::AddModuleImportOrExportEntry(ModuleImportOrEx
     importOrExportEntry->attributes = attributes;
     importOrExportEntry->isNamespaceStar = isNamespaceStar;
     importOrExportEntry->isLocalStringLiteral = isLocalStringLiteral;
-    importOrExportEntry->isDeferred = isDeferred;
+    importOrExportEntry->importPhase = importPhase;
 
     return AddModuleImportOrExportEntry(importOrExportEntryList, importOrExportEntry);
 }
@@ -3513,10 +3513,10 @@ ModuleAttributeList* Parser::ParseWithClause()
 }
 
 template<bool buildAST>
-void Parser::ParseImportClause(ModuleImportOrExportEntryList* importEntryList, bool parsingAfterComma, bool* isDeferredOut)
+void Parser::ParseImportClause(ModuleImportOrExportEntryList* importEntryList, bool parsingAfterComma, ModuleImportPhase* importPhaseOut)
 {
     bool parsedNamespaceOrNamedImport = false;
-    bool isDeferred = false;
+    ModuleImportPhase importPhase = ModuleImportPhase::Evaluation;
 
     if (!parsingAfterComma && CheckContextualKeyword(wellKnownPropertyPids.defer))
     {
@@ -3525,10 +3525,10 @@ void Parser::ParseImportClause(ModuleImportOrExportEntryList* importEntryList, b
         this->GetScanner()->Scan();
         if (m_token.tk == tkStar && !this->GetScanner()->FHadNewLine())
         {
-            isDeferred = true;
-            if (isDeferredOut != nullptr)
+            importPhase = ModuleImportPhase::Defer;
+            if (importPhaseOut != nullptr)
             {
-                *isDeferredOut = true;
+                *importPhaseOut = ModuleImportPhase::Defer;
             }
         }
         else if (m_token.tk == tkComma || CheckContextualKeyword(wellKnownPropertyPids.from))
@@ -3541,11 +3541,56 @@ void Parser::ParseImportClause(ModuleImportOrExportEntryList* importEntryList, b
             Error(ERRsyntax);
         }
     }
+    else if (!parsingAfterComma && CheckContextualKeyword(wellKnownPropertyPids.source))
+    {
+        RestorePoint afterSource;
+        this->GetScanner()->Capture(&afterSource);
+        this->GetScanner()->Scan();
+        if (m_token.tk == tkComma)
+        {
+            // `import source, ... from "..."`: `source` is a default binding identifier.
+            this->GetScanner()->SeekTo(afterSource);
+        }
+        else if (CheckContextualKeyword(wellKnownPropertyPids.from))
+        {
+            RestorePoint afterFrom;
+            this->GetScanner()->Capture(&afterFrom);
+            this->GetScanner()->Scan();
+            if (m_token.tk == tkStrCon)
+            {
+                // `import source from "..."`: `source` is a default binding identifier.
+                this->GetScanner()->SeekTo(afterSource);
+            }
+            else
+            {
+                // `import source from from "..."`: `source` is phase modifier, `from` is ImportedBinding.
+                this->GetScanner()->SeekTo(afterFrom);
+                importPhase = ModuleImportPhase::Source;
+                if (importPhaseOut != nullptr)
+                {
+                    *importPhaseOut = ModuleImportPhase::Source;
+                }
+            }
+        }
+        else if (m_token.tk == tkID)
+        {
+            // `import source x from "..."` (or `import source source from "..."`).
+            importPhase = ModuleImportPhase::Source;
+            if (importPhaseOut != nullptr)
+            {
+                *importPhaseOut = ModuleImportPhase::Source;
+            }
+        }
+        else
+        {
+            Error(ERRsyntax);
+        }
+    }
 
     switch (m_token.tk)
     {
     case tkID:
-        // This is the default binding identifier.
+        // This is the default binding identifier or source-phase ImportedBinding.
 
         // If we already saw a comma in the import clause, this is a syntax error.
         if (parsingAfterComma)
@@ -3556,10 +3601,10 @@ void Parser::ParseImportClause(ModuleImportOrExportEntryList* importEntryList, b
         if (buildAST)
         {
             IdentPtr localName = m_token.GetIdentifier(this->GetHashTbl());
-            IdentPtr importName = wellKnownPropertyPids._default;
+            IdentPtr importName = (importPhase == ModuleImportPhase::Source) ? nullptr : wellKnownPropertyPids._default;
 
             CreateModuleImportDeclNode(localName);
-            AddModuleImportOrExportEntry(importEntryList, importName, localName, nullptr, nullptr);
+            AddModuleImportOrExportEntry(importEntryList, importName, localName, nullptr, nullptr, 0, nullptr, /*isNamespaceStar=*/false, /*isLocalStringLiteral=*/false, importPhase);
         }
 
         break;
@@ -3591,7 +3636,7 @@ void Parser::ParseImportClause(ModuleImportOrExportEntryList* importEntryList, b
             IdentPtr localName = m_token.GetIdentifier(this->GetHashTbl());
 
             CreateModuleImportDeclNode(localName);
-            AddModuleImportOrExportEntry(importEntryList, nullptr, localName, nullptr, nullptr, 0, nullptr, /*isNamespaceStar=*/true, /*isLocalStringLiteral=*/false, isDeferred);
+            AddModuleImportOrExportEntry(importEntryList, nullptr, localName, nullptr, nullptr, 0, nullptr, /*isNamespaceStar=*/true, /*isLocalStringLiteral=*/false, importPhase);
         }
 
         parsedNamespaceOrNamedImport = true;
@@ -3605,9 +3650,9 @@ void Parser::ParseImportClause(ModuleImportOrExportEntryList* importEntryList, b
 
     if (m_token.tk == tkComma)
     {
-        // There cannot be more than one comma in a module import clause.
-        // There cannot be a namespace import or named imports list on the left of the comma in a module import clause.
-        if (parsingAfterComma || parsedNamespaceOrNamedImport)
+        // There cannot be more than one comma in a module import clause,
+        // a namespace/named import on the left of a comma, or a source-phase import.
+        if (parsingAfterComma || parsedNamespaceOrNamedImport || importPhase == ModuleImportPhase::Source)
         {
             Error(ERRTokenAfter, _u(","), GetTokenString(this->GetScanner()->GetPrevious()));
         }
@@ -3658,14 +3703,14 @@ void Parser::MakeModuleAsync()
     }
 }
 
-template<bool buildAST> ParseNodePtr Parser::ParseImportCall(charcount_t ichMin, bool isDefer)
+template<bool buildAST> ParseNodePtr Parser::ParseImportCall(charcount_t ichMin, ModuleImportPhase importPhase)
 {
     this->GetScanner()->Scan();
     ParseNodePtr specifier = ParseExpr<buildAST>(koplCma, nullptr, /* fAllowIn */TRUE, /* fAllowEllipsis */FALSE);
     ParseNodePtr args = specifier;
     if (m_token.tk == tkComma)
     {
-        // import() / import.defer() accept an optional second argument (the options
+        // import() / import.defer() / import.source() accept an optional second argument (the options
         // object carrying the "with" attributes) plus optional trailing commas:
         //   import ( AssignmentExpression ,? )
         //   import ( AssignmentExpression , AssignmentExpression ,? )
@@ -3697,7 +3742,8 @@ template<bool buildAST> ParseNodePtr Parser::ParseImportCall(charcount_t ichMin,
     ParseNodePtr importNode = CreateNodeForOpT<knopImport>(ichMin);
     importNode->ichLim = ichLim;
     ParseNodeCall* callNode = CreateCallNode(knopCall, importNode, args, ichMin, ichLim);
-    callNode->isDeferImportCall = isDefer;
+    callNode->isDeferImportCall = (importPhase == ModuleImportPhase::Defer);
+    callNode->isSourceImportCall = (importPhase == ModuleImportPhase::Source);
     return callNode;
 }
 
@@ -3728,7 +3774,8 @@ ParseNodePtr Parser::ParseImport(bool isLabelled)
     else if (m_token.tk == tkDot)
     {
         this->GetScanner()->Scan();
-        if (CheckContextualKeyword(wellKnownPropertyPids.defer))
+        if (CheckContextualKeyword(wellKnownPropertyPids.defer) ||
+            CheckContextualKeyword(wellKnownPropertyPids.source))
         {
             if (!m_scriptContext->GetConfig()->IsESDynamicImportEnabled())
             {
@@ -3778,10 +3825,10 @@ ParseNodePtr Parser::ParseImport(bool isLabelled)
     else
     {
         ModuleImportOrExportEntryList importEntryList(&m_nodeAllocator);
-        bool isDeferred = false;
+        ModuleImportPhase importPhase = ModuleImportPhase::Evaluation;
 
         // Parse the import clause (default binding can only exist before the comma).
-        ParseImportClause<buildAST>(&importEntryList, false, &isDeferred);
+        ParseImportClause<buildAST>(&importEntryList, false, &importPhase);
 
         // Token following import clause must be the identifier 'from'
         ModuleAttributeList* attributes = nullptr;
@@ -3791,7 +3838,7 @@ ParseNodePtr Parser::ParseImport(bool isLabelled)
         {
             Assert(moduleSpecifier != nullptr);
 
-            AddModuleSpecifier(moduleSpecifier, attributes, isDeferred);
+            AddModuleSpecifier(moduleSpecifier, attributes, importPhase);
 
             importEntryList.Map([this, moduleSpecifier, attributes](ModuleImportOrExportEntry& importEntry) {
                 importEntry.moduleRequest = moduleSpecifier;
@@ -4820,7 +4867,7 @@ ParseNodePtr Parser::ParseTerm(BOOL fAllowCall,
                 {
                     Error(ERRTokenAfter, _u("import"), _u("new"));
                 }
-                pnode = ParseImportCall<buildAST>(ichMin, /*isDefer=*/false);
+                pnode = ParseImportCall<buildAST>(ichMin, ModuleImportPhase::Evaluation);
                 // An ImportCall is an ~invalid~ assignment target in every
                 // mode (no Annex B.3.9 web-compat production covers it), so
                 // `import('') = 1`, `++import('')` and for-in/of heads over
@@ -4832,8 +4879,10 @@ ParseNodePtr Parser::ParseTerm(BOOL fAllowCall,
                 RestorePoint afterDot;
                 this->GetScanner()->Capture(&afterDot);
                 this->GetScanner()->Scan();
-                if (CheckContextualKeyword(wellKnownPropertyPids.defer))
+                if (CheckContextualKeyword(wellKnownPropertyPids.defer) ||
+                    CheckContextualKeyword(wellKnownPropertyPids.source))
                 {
+                    bool isSourceCall = CheckContextualKeyword(wellKnownPropertyPids.source);
                     if (!m_scriptContext->GetConfig()->IsESDynamicImportEnabled())
                     {
                         goto LUnknown;
@@ -4845,9 +4894,9 @@ ParseNodePtr Parser::ParseTerm(BOOL fAllowCall,
                     }
                     if (!fAllowCall)
                     {
-                        Error(ERRTokenAfter, _u("import.defer"), _u("new"));
+                        Error(ERRTokenAfter, isSourceCall ? _u("import.source") : _u("import.defer"), _u("new"));
                     }
-                    pnode = ParseImportCall<buildAST>(ichMin, /*isDefer=*/true);
+                    pnode = ParseImportCall<buildAST>(ichMin, isSourceCall ? ModuleImportPhase::Source : ModuleImportPhase::Defer);
                     fCanAssign = FALSE;
                     break;
                 }
@@ -15821,6 +15870,7 @@ void Parser::InitPids()
     wellKnownPropertyPids.target = this->GetHashTbl()->PidHashNameLen(_u("target"), sizeof("target") - 1);
     wellKnownPropertyPids.meta = this->GetHashTbl()->PidHashNameLen(_u("meta"), sizeof("meta") - 1);
     wellKnownPropertyPids.defer = this->GetHashTbl()->PidHashNameLen(_u("defer"), sizeof("defer") - 1);
+    wellKnownPropertyPids.source = this->GetHashTbl()->PidHashNameLen(_u("source"), sizeof("source") - 1);
     wellKnownPropertyPids.as = this->GetHashTbl()->PidHashNameLen(_u("as"), sizeof("as") - 1);
     wellKnownPropertyPids.from = this->GetHashTbl()->PidHashNameLen(_u("from"), sizeof("from") - 1);
     wellKnownPropertyPids._using = this->GetHashTbl()->PidHashNameLen(_u("using"), sizeof("using") - 1);

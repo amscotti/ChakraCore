@@ -481,6 +481,20 @@ namespace Js
                 }
                 Assert(moduleNameRecord.module->IsSourceTextModuleRecord());
                 SourceTextModuleRecord* targetModule = SourceTextModuleRecord::FromHost(moduleNameRecord.module);
+                if (moduleNameRecord.bindingName == ModuleRecordBase::SourceBindingPropertyId)
+                {
+                    Var moduleSourceObj = targetModule->EnsureModuleSource();
+                    if (moduleSourceObj == nullptr)
+                    {
+                        JavascriptError::ThrowReferenceError(requestContext, JSERR_ModuleResolveImport, requestContext->GetThreadContext()->GetPropertyName(propertyId)->GetBuffer());
+                    }
+                    *value = moduleSourceObj;
+                    if (targetModule->GetScriptContext() != requestContext)
+                    {
+                        *value = CrossSite::MarshalVar(requestContext, *value, targetModule->GetScriptContext());
+                    }
+                    return PropertyQueryFlags::Property_Found;
+                }
                 uint slotIndex = targetModule->GetLocalExportSlotIndexByLocalName(moduleNameRecord.bindingName);
                 ModuleNamespace* targetNs = ModuleNamespace::GetModuleNamespace(targetModule);
                 *value = targetNs->GetNSSlot(slotIndex);

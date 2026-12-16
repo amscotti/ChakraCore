@@ -44,6 +44,9 @@ namespace Js
         virtual ModuleNamespace* GetDeferredNamespace() override;
         virtual void SetDeferredNamespace(ModuleNamespace* moduleNamespace) override;
         ModuleNamespace* EnsureDeferredNamespace();
+        virtual Var GetModuleSource() override;
+        virtual void SetModuleSource(Var moduleSource) override;
+        Var EnsureModuleSource();
 
         bool HasTLA() const { return hasTLA; }
         bool IsModuleSCCEvaluated() const;
@@ -181,6 +184,7 @@ namespace Js
 
         ModuleNameRecord* GetNamespaceNameRecord() { return &namespaceRecord; }
         ModuleNameRecord* GetDeferredNamespaceNameRecord() { return &deferredNamespaceRecord; }
+        ModuleNameRecord* GetSourceNameRecord() { return &sourceRecord; }
 
         SourceTextModuleRecord* GetChildModuleRecord(LPCOLESTR specifier) const;
         SourceTextModuleRecord* GetChildModuleRecord(IdentPtr specifier, ModuleAttributeList* attributes) const;
@@ -200,7 +204,7 @@ namespace Js
         Var BuildModuleAttributesObject(ModuleAttributeList* attributes);
         Utf8SourceInfo* GetSourceInfo() { return this->pSourceInfo; }
         static Var ResolveOrRejectDynamicImportPromise(bool isResolve, Var value, ScriptContext *scriptContext, SourceTextModuleRecord *mr = nullptr, bool useReturn = true);
-        Var PostProcessDynamicModuleImport(bool isDeferred = false);
+        Var PostProcessDynamicModuleImport(bool isDeferred = false, bool isSource = false);
 
     private:
         const static uint InvalidModuleIndex = 0xffffffff;
@@ -264,9 +268,11 @@ namespace Js
 
         Field(ModuleNameRecord) namespaceRecord;
         Field(ModuleNameRecord) deferredNamespaceRecord;
+        Field(ModuleNameRecord) sourceRecord;
         Field(JavascriptPromise*) promise;
         Field(JavascriptPromise*) asyncEvaluationPromise;
         Field(ModulePromiseList*) pendingDeferredPromises;
+        Field(ModulePromiseList*) pendingSourcePromises;
 
         Field(Var) importMetaObject;
 
@@ -275,6 +281,10 @@ namespace Js
         void CompletePendingDeferredDynamicImports();
         void RejectPendingDeferredDynamicImports(Var reason);
         bool HasPendingDeferredDynamicImports() const;
+        Var CompleteSourceDynamicImport(JavascriptPromise* importPromise, bool wrapPassThrough);
+        void CompletePendingSourceDynamicImports();
+        void RejectPendingSourceDynamicImports(Var reason);
+        bool HasPendingSourceDynamicImports() const;
         void EnsureRequestedModulesOrder();
         uint InnerModuleEvaluation(ModuleRecordList* stack, uint index);
         void ExecuteSyncModule();

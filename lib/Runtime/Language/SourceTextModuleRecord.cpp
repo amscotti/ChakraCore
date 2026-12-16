@@ -46,6 +46,7 @@ namespace Js
         promise(nullptr),
         asyncEvaluationPromise(nullptr),
         pendingDeferredPromises(nullptr),
+        pendingSourcePromises(nullptr),
         importMetaObject(nullptr),
         localExportCount(0),
         awaitedModules(0),
@@ -60,6 +61,8 @@ namespace Js
         namespaceRecord.bindingName = ModuleRecordBase::NamespaceBindingPropertyId;
         deferredNamespaceRecord.module = this;
         deferredNamespaceRecord.bindingName = ModuleRecordBase::DeferredNamespaceBindingPropertyId;
+        sourceRecord.module = this;
+        sourceRecord.bindingName = ModuleRecordBase::SourceBindingPropertyId;
     }
 
     SourceTextModuleRecord* SourceTextModuleRecord::Create(ScriptContext* scriptContext)
@@ -122,15 +125,16 @@ namespace Js
         }
 
         Var undefValue = scriptContext->GetLibrary()->GetUndefined();
-        mod->localExportSlots = RecyclerNewArray(recycler, Field(Var), exportNameCount + 2);
+        mod->localExportSlots = RecyclerNewArray(recycler, Field(Var), exportNameCount + 3);
         for (uint i = 0; i < exportNameCount; ++i)
         {
             mod->localExportSlots[i] = undefValue;
         }
         mod->localExportSlots[exportNameCount] = nullptr;
         mod->localExportSlots[exportNameCount + 1] = nullptr;
+        mod->localExportSlots[exportNameCount + 2] = nullptr;
         mod->localExportCount = exportNameCount;
-        mod->localSlotCount = exportNameCount;
+        mod->localSlotCount = exportNameCount + 1;
 
 #if ENABLE_NATIVE_CODEGEN
         if (JITManager::GetJITManager()->IsOOPJITEnabled() && JITManager::GetJITManager()->IsConnected())
@@ -182,6 +186,7 @@ namespace Js
         cycleRoot = nullptr;
         asyncEvaluationPromise = nullptr;
         pendingDeferredPromises = nullptr;
+        pendingSourcePromises = nullptr;
         if (!isShutdown)
         {
             AdeleteUnlessNull(scriptContext->GeneralAllocator(), parser);
@@ -216,7 +221,7 @@ namespace Js
 
         // Mark module as root module if it currently has no parents
         // Note, if there are circular imports it may gain parents later
-        if (parentModuleList == nullptr && promise == nullptr && !HasPendingDeferredDynamicImports())
+        if (parentModuleList == nullptr && promise == nullptr && !HasPendingDeferredDynamicImports() && !HasPendingSourceDynamicImports())
         {
             SetIsRootModule();
         }
@@ -333,6 +338,7 @@ namespace Js
                 SourceTextModuleRecord::ResolveOrRejectDynamicImportPromise(false, this->errorObject, this->scriptContext, this, false);
             }
             RejectPendingDeferredDynamicImports(this->errorObject);
+            RejectPendingSourceDynamicImports(this->errorObject);
 
             // Notify host if current module is root module and the host hasn't been notified
             if (isRootModule && !hadNotifyHostReady)
@@ -413,6 +419,10 @@ namespace Js
         HRESULT hr = NOERROR;
         SetWasParsed();
         ImportModuleListsFromParser();
+        if (HasPendingSourceDynamicImports())
+        {
+            CompletePendingSourceDynamicImports();
+        }
         hr = ResolveExternalModuleDependencies();
 
         if (SUCCEEDED(hr))
@@ -428,10 +438,38 @@ namespace Js
         return hr;
     }
 
-    Var SourceTextModuleRecord::PostProcessDynamicModuleImport(bool isDeferred)
+    Var SourceTextModuleRecord::PostProcessDynamicModuleImport(bool isDeferred, bool isSource)
     {
         ScriptContext* scriptContext = GetScriptContext();
         AnalysisAssert(scriptContext != nullptr);
+
+        if (isSource)
+        {
+            JavascriptPromise* importPromise = JavascriptPromise::CreateEnginePromise(scriptContext);
+            if (this->WasParsed())
+            {
+                return CompleteSourceDynamicImport(importPromise, true);
+            }
+            if (this->errorObject != nullptr)
+            {
+                ENTER_SCRIPT_IF(scriptContext, true, false, false, !scriptContext->GetThreadContext()->IsScriptActive(),
+                {
+                    importPromise->Reject(this->errorObject, scriptContext);
+                });
+                return JavascriptPromise::CreatePassThroughPromise(importPromise, scriptContext);
+            }
+            if (!WasEvaluated() && !IsEvaluating() && !IsEvaluatingAsync() && !this->ParentsNotified())
+            {
+                SetIsRootModule(false);
+            }
+            if (this->pendingSourcePromises == nullptr)
+            {
+                Recycler* recycler = scriptContext->GetRecycler();
+                this->pendingSourcePromises = RecyclerNew(recycler, ModulePromiseList, recycler);
+            }
+            this->pendingSourcePromises->Add(importPromise);
+            return JavascriptPromise::CreatePassThroughPromise(importPromise, scriptContext);
+        }
 
         if (isDeferred)
         {
@@ -560,6 +598,7 @@ namespace Js
                     // Cleanup in case of error.
                     this->ReleaseParserResourcesForHierarchy();
                     RejectPendingDeferredDynamicImports(this->errorObject);
+                    RejectPendingSourceDynamicImports(this->errorObject);
                 }
 
                 if (!hadNotifyHostReady && !WasEvaluated())
@@ -600,6 +639,7 @@ namespace Js
                 SourceTextModuleRecord::ResolveOrRejectDynamicImportPromise(false, this->errorObject, this->scriptContext, this, false);
             }
             RejectPendingDeferredDynamicImports(this->errorObject);
+            RejectPendingSourceDynamicImports(this->errorObject);
 
             if (isRootModule && !hadNotifyHostReady)
             {
@@ -659,6 +699,48 @@ namespace Js
             ns = ModuleNamespace::GetModuleNamespace(this, true);
         });
         return ns;
+    }
+
+    Var SourceTextModuleRecord::GetModuleSource()
+    {
+        if (localExportSlots != nullptr)
+        {
+            Assert(localExportSlots[GetLocalExportSlotCount() - 1] == __super::GetModuleSource());
+            return localExportSlots[GetLocalExportSlotCount() - 1];
+        }
+        return __super::GetModuleSource();
+    }
+
+    void SourceTextModuleRecord::SetModuleSource(Var moduleSource)
+    {
+        __super::SetModuleSource(moduleSource);
+        if (localExportSlots != nullptr)
+        {
+            localExportSlots[GetLocalExportSlotCount() - 1] = moduleSource;
+        }
+    }
+
+    Var SourceTextModuleRecord::EnsureModuleSource()
+    {
+        Var ms = GetModuleSource();
+        if (ms != nullptr)
+        {
+            return ms;
+        }
+        if (this->isSynthetic && this->normalizedSpecifier != nullptr && VarIs<JavascriptString>(this->normalizedSpecifier))
+        {
+            JavascriptString* specStr = UnsafeVarTo<JavascriptString>(this->normalizedSpecifier);
+            if (wcscmp(specStr->GetSz(), _u("<module source>")) == 0)
+            {
+                ENTER_SCRIPT_IF(scriptContext, true, false, false, !scriptContext->GetThreadContext()->IsScriptActive(),
+                {
+                    ms = scriptContext->GetLibrary()->CreateHostModuleSourceObject(_u("ModuleSource"));
+                });
+                SetModuleSource(ms);
+                return ms;
+            }
+        }
+        return nullptr;
     }
 
 
@@ -775,9 +857,13 @@ namespace Js
             if (localNamePid == localName)
             {
                 SourceTextModuleRecord* childModule = this->GetChildModuleRecord(importEntry.moduleRequest, importEntry.attributes);
-                if (importEntry.isNamespaceStar)
+                if (importEntry.importPhase == ModuleImportPhase::Source)
                 {
-                    *importRecord = importEntry.isDeferred
+                    *importRecord = childModule->GetSourceNameRecord();
+                }
+                else if (importEntry.isNamespaceStar)
+                {
+                    *importRecord = (importEntry.importPhase == ModuleImportPhase::Defer)
                         ? childModule->GetDeferredNamespaceNameRecord()
                         : childModule->GetNamespaceNameRecord();
                 }
@@ -1285,6 +1371,7 @@ namespace Js
                 SourceTextModuleRecord::ResolveOrRejectDynamicImportPromise(false, this->errorObject, this->scriptContext, this, false);
             }
             RejectPendingDeferredDynamicImports(this->errorObject);
+            RejectPendingSourceDynamicImports(this->errorObject);
             if (this->promise != nullptr)
             {
                 return false;
@@ -1528,6 +1615,10 @@ namespace Js
             self->EnsureRequestedModulesOrder();
             bool ready = true;
             this->requestedModuleList->MapUntil([&](ModuleRequestEntry requestEntry) {
+                if (requestEntry.importPhase == ModuleImportPhase::Source)
+                {
+                    return false;
+                }
                 SourceTextModuleRecord* requiredModule = this->GetChildModuleRecord(requestEntry.specifier, requestEntry.attributes);
                 if (requiredModule != nullptr && !requiredModule->ReadyForSyncExecution(seen))
                 {
@@ -1574,6 +1665,10 @@ namespace Js
         {
             module->EnsureRequestedModulesOrder();
             module->requestedModuleList->Map([&](ModuleRequestEntry requestEntry) {
+                if (requestEntry.importPhase == ModuleImportPhase::Source)
+                {
+                    return;
+                }
                 SourceTextModuleRecord* requiredModule = module->GetChildModuleRecord(requestEntry.specifier, requestEntry.attributes);
                 if (requiredModule != nullptr)
                 {
@@ -1783,6 +1878,62 @@ namespace Js
         });
     }
 
+    bool SourceTextModuleRecord::HasPendingSourceDynamicImports() const
+    {
+        return this->pendingSourcePromises != nullptr && this->pendingSourcePromises->Count() > 0;
+    }
+
+    Var SourceTextModuleRecord::CompleteSourceDynamicImport(JavascriptPromise* importPromise, bool wrapPassThrough)
+    {
+        ScriptContext* scriptContext = this->scriptContext;
+        Var ms = EnsureModuleSource();
+        ENTER_SCRIPT_IF(scriptContext, true, false, false, !scriptContext->GetThreadContext()->IsScriptActive(),
+        {
+            if (ms != nullptr)
+            {
+                importPromise->Resolve(ms, scriptContext);
+            }
+            else
+            {
+                JavascriptError* syntaxErr = scriptContext->GetLibrary()->CreateSyntaxError();
+                JavascriptError::SetErrorMessage(syntaxErr, JSERR_ModuleResolveImport, GetSpecifierSz(), scriptContext);
+                importPromise->Reject(syntaxErr, scriptContext);
+            }
+        });
+        return wrapPassThrough ? JavascriptPromise::CreatePassThroughPromise(importPromise, scriptContext) : importPromise;
+    }
+
+    void SourceTextModuleRecord::CompletePendingSourceDynamicImports()
+    {
+        if (this->pendingSourcePromises == nullptr)
+        {
+            return;
+        }
+        ModulePromiseList* list = this->pendingSourcePromises;
+        this->pendingSourcePromises = nullptr;
+        for (int i = 0; i < list->Count(); ++i)
+        {
+            CompleteSourceDynamicImport(list->Item(i), false);
+        }
+    }
+
+    void SourceTextModuleRecord::RejectPendingSourceDynamicImports(Var reason)
+    {
+        if (this->pendingSourcePromises == nullptr)
+        {
+            return;
+        }
+        ModulePromiseList* list = this->pendingSourcePromises;
+        this->pendingSourcePromises = nullptr;
+        ENTER_SCRIPT_IF(scriptContext, true, false, false, !scriptContext->GetThreadContext()->IsScriptActive(),
+        {
+            for (int i = 0; i < list->Count(); ++i)
+            {
+                list->Item(i)->Reject(reason, scriptContext);
+            }
+        });
+    }
+
     void SourceTextModuleRecord::EvaluateModuleSync()
     {
         if (this->errorObject != nullptr)
@@ -1812,6 +1963,7 @@ namespace Js
                 ResolveOrRejectDynamicImportPromise(false, this->errorObject, scriptContext, this, false);
             }
             RejectPendingDeferredDynamicImports(this->errorObject);
+            RejectPendingSourceDynamicImports(this->errorObject);
             if (isRootModule && !ReportModuleCompletion(this, this->errorObject))
             {
                 JavascriptExceptionOperators::Throw(this->errorObject, scriptContext);
@@ -1972,11 +2124,15 @@ namespace Js
             ModuleRecordList* evaluationList = RecyclerNew(recycler, ModuleRecordList, recycler);
             ModuleRecordList* seen = nullptr;
             requestedModuleList->Map([&](ModuleRequestEntry requestEntry) {
+                if (requestEntry.importPhase == ModuleImportPhase::Source)
+                {
+                    return;
+                }
                 SourceTextModuleRecord* requiredModule = nullptr;
                 LPCOLESTR moduleRequestKey = SourceTextModuleRecord::GetModuleRequestKey(scriptContext->GeneralAllocator(), requestEntry.specifier, requestEntry.attributes);
                 AssertOrFailFast(childrenModuleSet->TryGetValue(moduleRequestKey, &requiredModule));
 
-                if (requestEntry.isDeferred)
+                if (requestEntry.importPhase == ModuleImportPhase::Defer)
                 {
                     if (seen == nullptr)
                     {
@@ -2287,6 +2443,7 @@ namespace Js
             SourceTextModuleRecord::ResolveOrRejectDynamicImportPromise(false, this->errorObject, this->scriptContext, this, false);
         }
         RejectPendingDeferredDynamicImports(this->errorObject);
+        RejectPendingSourceDynamicImports(this->errorObject);
         if (isRootModule && !hadNotifyHostReady)
         {
             LEAVE_SCRIPT_IF_ACTIVE(scriptContext,
@@ -2425,17 +2582,47 @@ namespace Js
             importRecordList->Map([&](ModuleImportOrExportEntry& importEntry) {
                 SourceTextModuleRecord* childModule = this->GetChildModuleRecord(importEntry.moduleRequest, importEntry.attributes);
                 ModuleNameRecord* importRecord = nullptr;
-                // We don't need to initialize anything for * import.
-                if (!importEntry.isNamespaceStar)
+                if (importEntry.importPhase == ModuleImportPhase::Source)
+                {
+                    if (childModule == nullptr || childModule->EnsureModuleSource() == nullptr)
+                    {
+                        if (this->errorObject == nullptr)
+                        {
+                            JavascriptError* errorObj = scriptContext->GetLibrary()->CreateSyntaxError();
+                            JavascriptError::SetErrorMessage(errorObj, JSERR_ModuleResolveImport, importEntry.localName->Psz(), scriptContext);
+                            this->errorObject = errorObj;
+                        }
+                        return;
+                    }
+                }
+                else if (!importEntry.isNamespaceStar)
                 {
                     Js::PropertyId importName = EnsurePropertyIdForIdentifier(importEntry.importName);
                     if (!childModule->ResolveExport(importName, nullptr, &importRecord)
                         || importRecord == nullptr)
                     {
-                        JavascriptError* errorObj = scriptContext->GetLibrary()->CreateSyntaxError();
-                        JavascriptError::SetErrorMessage(errorObj, JSERR_ModuleResolveImport, importEntry.importName->Psz(), scriptContext);
-                        this->errorObject = errorObj;
+                        if (this->errorObject == nullptr)
+                        {
+                            JavascriptError* errorObj = scriptContext->GetLibrary()->CreateSyntaxError();
+                            JavascriptError::SetErrorMessage(errorObj, JSERR_ModuleResolveImport, importEntry.importName->Psz(), scriptContext);
+                            this->errorObject = errorObj;
+                        }
                         return;
+                    }
+                    if (importRecord->bindingName == ModuleRecordBase::SourceBindingPropertyId)
+                    {
+                        Assert(importRecord->module != nullptr && importRecord->module->IsSourceTextModuleRecord());
+                        SourceTextModuleRecord* targetModule = SourceTextModuleRecord::FromHost(importRecord->module);
+                        if (targetModule->EnsureModuleSource() == nullptr)
+                        {
+                            if (this->errorObject == nullptr)
+                            {
+                                JavascriptError* errorObj = scriptContext->GetLibrary()->CreateSyntaxError();
+                                JavascriptError::SetErrorMessage(errorObj, JSERR_ModuleResolveImport, importEntry.importName->Psz(), scriptContext);
+                                this->errorObject = errorObj;
+                            }
+                            return;
+                        }
                     }
                 }
             });
@@ -2504,7 +2691,7 @@ namespace Js
                         localExportIndexList->Add(localNameId);
                         Assert(localExportIndexList->Item(currentSlotCount) == localNameId);
                         currentSlotCount++;
-                        if (currentSlotCount >= INT_MAX)
+                        if (currentSlotCount >= INT_MAX - 1)
                         {
                             this->ReleaseParserResourcesForHierarchy();
                             JavascriptError::ThrowRangeError(scriptContext, JSERR_TooManyImportExports);
@@ -2515,16 +2702,20 @@ namespace Js
 
                 });
             }
-            // Namespace objects (eager and deferred) will be added to the end of the array though invisible through namespace objects themselves.
-            localExportSlots = RecyclerNewArray(recycler, Field(Var), currentSlotCount + 2);
+            // Slot layout: [0..currentSlotCount-1] local exports,
+            // [currentSlotCount] moduleSource, [currentSlotCount+1] eager ns,
+            // [currentSlotCount+2] deferred ns (localSlotCount = currentSlotCount + 1
+            // so all slots satisfy slotIndex < localSlotCount + 2).
+            localExportSlots = RecyclerNewArray(recycler, Field(Var), currentSlotCount + 3);
             for (uint i = 0; i < currentSlotCount; i++)
             {
                 localExportSlots[i] = undeclValue;
             }
-            localExportSlots[currentSlotCount] = nullptr;
+            localExportSlots[currentSlotCount] = this->moduleSourceObject;
             localExportSlots[currentSlotCount + 1] = nullptr;
+            localExportSlots[currentSlotCount + 2] = nullptr;
 
-            localSlotCount = currentSlotCount;
+            localSlotCount = currentSlotCount + 1;
 
 #if ENABLE_NATIVE_CODEGEN
             if (JITManager::GetJITManager()->IsOOPJITEnabled() && JITManager::GetJITManager()->IsConnected())
@@ -2603,7 +2794,10 @@ namespace Js
 
     uint SourceTextModuleRecord::GetLocalExportSlotIndexByLocalName(PropertyId localNameId)
     {
-        Assert(localSlotCount != 0 || localNameId == ModuleRecordBase::NamespaceBindingPropertyId || localNameId == ModuleRecordBase::DeferredNamespaceBindingPropertyId);
+        Assert(localSlotCount != 0 ||
+            localNameId == ModuleRecordBase::NamespaceBindingPropertyId ||
+            localNameId == ModuleRecordBase::DeferredNamespaceBindingPropertyId ||
+            localNameId == ModuleRecordBase::SourceBindingPropertyId);
         Assert(localExportSlots != nullptr);
         uint slotIndex = InvalidSlotIndex;
         if (localNameId == ModuleRecordBase::NamespaceBindingPropertyId)
@@ -2613,6 +2807,11 @@ namespace Js
         else if (localNameId == ModuleRecordBase::DeferredNamespaceBindingPropertyId)
         {
             return localSlotCount + 1;  // deferred namespace is put on the last slot.
+        }
+        else if (localNameId == ModuleRecordBase::SourceBindingPropertyId)
+        {
+            Assert(localSlotCount > 0);
+            return localSlotCount - 1;  // module source sits immediately before namespace.
         }
         else if (!localExportMapByLocalName->TryGetValue(localNameId, &slotIndex))
         {

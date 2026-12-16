@@ -42,6 +42,13 @@ struct Ident;
 struct PidRefStack;
 typedef Ident *IdentPtr;
 
+enum class ModuleImportPhase : uint8
+{
+    Evaluation = 0,
+    Defer = 1,
+    Source = 2,
+};
+
 struct ModuleImportOrExportEntry
 {
     IdentPtr     moduleRequest;
@@ -53,7 +60,7 @@ struct ModuleImportOrExportEntry
     struct ModuleAttributeList* attributes;
     bool         isNamespaceStar;
     bool         isLocalStringLiteral;
-    bool         isDeferred;
+    ModuleImportPhase importPhase;
 };
 
 // A single `with { key: "value", ... }` entry. Both key and value are
@@ -79,7 +86,7 @@ struct ModuleRequestEntry
 {
     IdentPtr specifier;
     ModuleAttributeList* attributes;
-    bool isDeferred;
+    ModuleImportPhase importPhase;
 };
 
 typedef SList<ModuleImportOrExportEntry, ArenaAllocator> ModuleImportOrExportEntryList;

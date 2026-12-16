@@ -530,6 +530,7 @@ ParseNodeCall::ParseNodeCall(OpCode nop, charcount_t ichMin, charcount_t ichLim,
     this->isSuperCall = false;
     this->hasDestructuring = false;
     this->isDeferImportCall = false;
+    this->isSourceImportCall = false;
 }
 
 ParseNodeStmt::ParseNodeStmt(OpCode nop, charcount_t ichMin, charcount_t ichLim)

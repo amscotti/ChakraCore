@@ -27,6 +27,13 @@ $262.evalScript = function(code) {
     WScript.LoadScript(code);
     return { type: 'normal', value: undefined };
 };
+if (typeof WebAssembly === 'object' && typeof WebAssembly.Module === 'function') {
+    $262.AbstractModuleSource = Object.getPrototypeOf(WebAssembly.Module);
+} else if (typeof WScript === 'object' && typeof WScript.GetModuleNamespace === 'function') {
+    try {
+        $262.AbstractModuleSource = WScript.GetModuleNamespace('<AbstractModuleSource>');
+    } catch (_) {}
+}
 `;
 
 const spawn = ChakraAgent.prototype.createChildProcess;
@@ -106,7 +113,7 @@ ChakraAgent.prototype.evalScript = async function(code, ...rest) {
                 }
             }
         };
-        copyExtraFixtures(code.contents, /\bimport\s*\.\s*defer\s*\(/.test(code.contents));
+        copyExtraFixtures(code.contents, /\bimport\s*\.\s*(?:defer|source)\s*\(|\bimport\s+source\b/.test(code.contents));
 
         if (code.attrs && code.attrs.flags && code.attrs.flags.module && code.attrs.flags.async &&
             code.contents.includes('function $DONE(') && code.contents.includes('function asyncTest(')) {

@@ -11691,9 +11691,19 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
         ModuleRecordBase *moduleRecordBase = nullptr;
         SourceTextModuleRecord *moduleRecord = nullptr;
         bool isDeferred = false;
+        bool isSource = false;
         if (JavascriptOperators::GetTypeId(options) == TypeIds_AwaitObject)
         {
-            isDeferred = true;
+            Var isSourceFlag = nullptr;
+            if (JavascriptOperators::GetOwnProperty(VarTo<RecyclableObject>(options), PropertyIds::done, &isSourceFlag, scriptContext, nullptr) &&
+                isSourceFlag == scriptContext->GetLibrary()->GetTrue())
+            {
+                isSource = true;
+            }
+            else
+            {
+                isDeferred = true;
+            }
             Var unwrappedOptions = nullptr;
             if (JavascriptOperators::GetOwnProperty(VarTo<RecyclableObject>(options), PropertyIds::value, &unwrappedOptions, scriptContext, nullptr))
             {
@@ -11843,6 +11853,26 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
         }
 
         moduleRecord = SourceTextModuleRecord::FromHost(moduleRecordBase);
+
+        if (isSource)
+        {
+            if (moduleRecord->WasParsed())
+            {
+                Var moduleSource = moduleRecord->EnsureModuleSource();
+                if (moduleSource != nullptr)
+                {
+                    return SourceTextModuleRecord::ResolveOrRejectDynamicImportPromise(true, moduleSource, scriptContext);
+                }
+                JavascriptError* syntaxErr = scriptContext->GetLibrary()->CreateSyntaxError();
+                JavascriptError::SetErrorMessage(syntaxErr, JSERR_ModuleResolveImport, moduleName, scriptContext);
+                return SourceTextModuleRecord::ResolveOrRejectDynamicImportPromise(false, syntaxErr, scriptContext);
+            }
+            if (moduleRecord->GetErrorObject() != nullptr)
+            {
+                return SourceTextModuleRecord::ResolveOrRejectDynamicImportPromise(false, moduleRecord->GetErrorObject(), scriptContext);
+            }
+            return moduleRecord->PostProcessDynamicModuleImport(false, true);
+        }
 
         if (moduleRecord->GetErrorObject() != nullptr && (!isDeferred || !moduleRecord->WasEvaluated()))
         {

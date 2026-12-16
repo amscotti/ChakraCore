@@ -892,6 +892,7 @@ public:
     BYTE isSuperCall : 1;
     BYTE hasDestructuring : 1;
     BYTE isDeferImportCall : 1;
+    BYTE isSourceImportCall : 1;
 
     DISABLE_SELF_CAST(ParseNodeCall);
 };

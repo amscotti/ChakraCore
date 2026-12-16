@@ -472,6 +472,16 @@ namespace Js
             DynamicType::New(scriptContext, TypeIds_Object, iteratorPrototype, nullptr,
             DeferredTypeHandler<InitializeStringIteratorPrototype, DefaultDeferredTypeFilter, true>::GetDefaultInstance()));
 
+        // %AbstractModuleSource% is initialized unconditionally (even when
+        // -Dwasm=false) and is NOT attached to globalObject. Must precede
+        // webAssemblyModulePrototype which inherits from it.
+        abstractModuleSourcePrototype = DynamicObject::New(recycler,
+            DynamicType::New(scriptContext, TypeIds_Object, objectPrototype, nullptr,
+                DeferredTypeHandler<InitializeAbstractModuleSourcePrototype, DefaultDeferredTypeFilter, true>::GetDefaultInstance()));
+        hostModuleSourcePrototype = DynamicObject::New(recycler,
+            DynamicType::New(scriptContext, TypeIds_Object, abstractModuleSourcePrototype, nullptr,
+                NullTypeHandler<false>::GetDefaultInstance()));
+
 #ifdef ENABLE_WASM
         if (CONFIG_FLAG(Wasm) && PHASE_ENABLED1(WasmPhase))
         {
@@ -480,7 +490,7 @@ namespace Js
                     DeferredTypeHandler<InitializeWebAssemblyMemoryPrototype, DefaultDeferredTypeFilter, true>::GetDefaultInstance()));
 
             webAssemblyModulePrototype = DynamicObject::New(recycler,
-                DynamicType::New(scriptContext, TypeIds_Object, objectPrototype, nullptr,
+                DynamicType::New(scriptContext, TypeIds_Object, abstractModuleSourcePrototype, nullptr,
                     DeferredTypeHandler<InitializeWebAssemblyModulePrototype, DefaultDeferredTypeFilter, true>::GetDefaultInstance()));
 
             webAssemblyInstancePrototype = DynamicObject::New(recycler,
@@ -690,6 +700,7 @@ namespace Js
         }
 
         promiseType = DynamicType::New(scriptContext, TypeIds_Promise, promisePrototype, nullptr, NullTypeHandler<false>::GetDefaultInstance(), true, true);
+        hostModuleSourceType = DynamicType::New(scriptContext, TypeIds_Object, hostModuleSourcePrototype, nullptr, NullTypeHandler<false>::GetDefaultInstance(), true, true);
 
         if (config->IsES6ModuleEnabled())
         {
@@ -1994,6 +2005,13 @@ namespace Js
             // AsyncGeneratorFunction is not a global property by ES2018 spec so don't add it to the global object
         }
 
+        static FunctionInfo gAbstractModuleSourceNewInstanceInfo(
+            FORCE_NO_WRITE_BARRIER_TAG(&JavascriptLibrary::EntryAbstractModuleSourceNewInstance),
+            FunctionInfo::SkipDefaultNewObject);
+        abstractModuleSourceConstructor = CreateBuiltinConstructor(
+            &gAbstractModuleSourceNewInstanceInfo,
+            DeferredTypeHandler<InitializeAbstractModuleSourceConstructor>::GetDefaultInstance());
+
         errorConstructor = CreateBuiltinConstructor(&JavascriptError::EntryInfo::NewErrorInstance,
             DeferredTypeHandler<InitializeErrorConstructor>::GetDefaultInstance());
         AddFunction(globalObject, PropertyIds::Error, errorConstructor);
@@ -2073,7 +2091,7 @@ namespace Js
                 DeferredTypeHandler<InitializeWebAssemblyInstanceConstructor>::GetDefaultInstance(), webAssemblyInstancePrototype);
 
             webAssemblyModuleConstructor = CreateBuiltinConstructor(&WebAssemblyModule::EntryInfo::NewInstance,
-                DeferredTypeHandler<InitializeWebAssemblyModuleConstructor>::GetDefaultInstance(), webAssemblyModulePrototype);
+                DeferredTypeHandler<InitializeWebAssemblyModuleConstructor>::GetDefaultInstance(), abstractModuleSourceConstructor);
 
             webAssemblyMemoryConstructor = CreateBuiltinConstructor(&WebAssemblyMemory::EntryInfo::NewInstance,
                 DeferredTypeHandler<InitializeWebAssemblyMemoryConstructor>::GetDefaultInstance(), webAssemblyMemoryConstructor);
@@ -3738,6 +3756,90 @@ namespace Js
         mathObject->SetHasNoEnumerableProperties(true);
 
         return true;
+    }
+
+    bool JavascriptLibrary::InitializeAbstractModuleSourcePrototype(DynamicObject* prototype, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode)
+    {
+        typeHandler->Convert(prototype, mode, 2);
+
+        JavascriptLibrary* library = prototype->GetLibrary();
+        ScriptContext* scriptContext = prototype->GetScriptContext();
+
+        library->AddMember(prototype, PropertyIds::constructor, library->abstractModuleSourceConstructor);
+        if (scriptContext->GetConfig()->IsES6ToStringTagEnabled())
+        {
+            static FunctionInfo gAbstractModuleSourceToStringTagGetterInfo(
+                FORCE_NO_WRITE_BARRIER_TAG(&JavascriptLibrary::EntryGetterAbstractModuleSourceToStringTag),
+                FunctionInfo::ErrorOnNew);
+            library->AddAccessorsToLibraryObjectWithName(
+                prototype,
+                PropertyIds::_symbolToStringTag,
+                PropertyIds::_RuntimeFunctionNameId_toStringTag,
+                &gAbstractModuleSourceToStringTagGetterInfo,
+                nullptr);
+        }
+        prototype->SetHasNoEnumerableProperties(true);
+
+        return true;
+    }
+
+    bool JavascriptLibrary::InitializeAbstractModuleSourceConstructor(DynamicObject* constructor, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode)
+    {
+        typeHandler->Convert(constructor, mode, 3);
+        JavascriptLibrary* library = constructor->GetLibrary();
+
+        library->AddMember(constructor, PropertyIds::length, TaggedInt::ToVarUnchecked(0), PropertyConfigurable);
+        library->AddMember(constructor, PropertyIds::prototype, library->abstractModuleSourcePrototype, PropertyNone);
+        library->AddMember(constructor, PropertyIds::name, library->CreateStringFromCppLiteral(_u("AbstractModuleSource")), PropertyConfigurable);
+
+        constructor->SetHasNoEnumerableProperties(true);
+
+        return true;
+    }
+
+    Var JavascriptLibrary::EntryAbstractModuleSourceNewInstance(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        ScriptContext* scriptContext = function->GetScriptContext();
+        PROBE_STACK(scriptContext, Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        JavascriptError::ThrowTypeError(scriptContext, JSERR_NotAConstructor, _u("AbstractModuleSource"));
+    }
+
+    Var JavascriptLibrary::EntryGetterAbstractModuleSourceToStringTag(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        ScriptContext* scriptContext = function->GetScriptContext();
+        PROBE_STACK(scriptContext, Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+
+        Var thisArg = (args.Info.Count > 0) ? args[0] : scriptContext->GetLibrary()->GetUndefined();
+        if (!JavascriptOperators::IsObject(thisArg))
+        {
+            return scriptContext->GetLibrary()->GetUndefined();
+        }
+
+        RecyclableObject* obj = VarTo<RecyclableObject>(thisArg);
+#ifdef ENABLE_WASM
+        if (JavascriptOperators::GetTypeId(obj) == TypeIds_WebAssemblyModule)
+        {
+            return scriptContext->GetLibrary()->CreateStringFromCppLiteral(_u("WebAssembly.Module"));
+        }
+#endif
+        if (VarIs<ModuleSourceObject>(obj))
+        {
+            JavascriptString* className = VarTo<ModuleSourceObject>(obj)->GetModuleSourceClassName();
+            if (className->GetScriptContext() != scriptContext)
+            {
+                return CrossSite::MarshalVar(scriptContext, className, className->GetScriptContext());
+            }
+            return className;
+        }
+        return scriptContext->GetLibrary()->GetUndefined();
+    }
+
+    ModuleSourceObject* JavascriptLibrary::CreateHostModuleSourceObject(const char16* className)
+    {
+        JavascriptString* classNameStr = JavascriptString::NewCopySz(className, scriptContext);
+        return RecyclerNew(this->GetRecycler(), ModuleSourceObject, hostModuleSourceType, classNameStr);
     }
 
 #ifdef ENABLE_WASM

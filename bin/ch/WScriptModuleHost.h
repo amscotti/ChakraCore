@@ -17,6 +17,14 @@ static char* WrapJsonModuleSource(LPCSTR jsonText);
 static char* BuildJsonParseSource(LPCSTR jsonText, const char* prefix, const char* suffix);
 static bool ValidateJsonModuleSource(JsModuleRecord moduleRecord, LPCSTR jsonParseSource);
 
+static THREAD_LOCAL JsModuleRecord t_internalAmsHelperModule = JS_INVALID_REFERENCE;
+
+struct InternalAmsHelperScope
+{
+    explicit InternalAmsHelperScope(JsModuleRecord mod) { t_internalAmsHelperModule = mod; }
+    ~InternalAmsHelperScope() { t_internalAmsHelperModule = JS_INVALID_REFERENCE; }
+};
+
 static bool IsDynamicModuleState(ModuleState state)
 {
     return state == DynamicImportModule || state == EvaluatedModule;
@@ -141,7 +149,53 @@ JsValueRef __stdcall WScriptJsrt::GetModuleNamespace(JsValueRef callee, bool isC
         AutoString specifierStr(arguments[1]);
         errorCode = specifierStr.GetError();
 
-        if (errorCode == JsNoError)
+        if (errorCode == JsNoError && strcmp(specifierStr.GetString(), "<AbstractModuleSource>") == 0)
+        {
+            JsModuleRecord helperMod = JS_INVALID_REFERENCE;
+            errorCode = ChakraRTInterface::JsInitializeModuleRecord(nullptr, nullptr, &helperMod);
+            if (errorCode == JsNoError)
+            {
+                static const char kAmsHelperSource[] =
+                    "import source s from '<module source>';\n"
+                    "export const AbstractModuleSource = Object.getPrototypeOf(Object.getPrototypeOf(s)).constructor;\n";
+                JsValueRef errObj = JS_INVALID_REFERENCE;
+                InternalAmsHelperScope amsScope(helperMod);
+                {
+                    ModuleParseScope parseScope;
+                    errorCode = ChakraRTInterface::JsParseModuleSource(
+                        helperMod,
+                        WScriptJsrt::GetNextSourceContext(),
+                        (LPBYTE)kAmsHelperSource,
+                        (unsigned int)(sizeof(kAmsHelperSource) - 1),
+                        JsParseModuleSourceFlags_DataIsUTF8,
+                        &errObj);
+                }
+                if (errorCode == JsNoError)
+                {
+                    JsValueRef evalResult = JS_INVALID_REFERENCE;
+                    errorCode = ChakraRTInterface::JsModuleEvaluation(helperMod, &evalResult);
+                }
+                if (errorCode == JsNoError)
+                {
+                    JsValueRef ns = JS_INVALID_REFERENCE;
+                    errorCode = ChakraRTInterface::JsGetModuleNamespace(helperMod, &ns);
+                    if (errorCode == JsNoError)
+                    {
+                        JsPropertyIdRef propId = nullptr;
+                        errorCode = ChakraRTInterface::JsCreatePropertyId("AbstractModuleSource", 20, &propId);
+                        if (errorCode == JsNoError)
+                        {
+                            errorCode = ChakraRTInterface::JsGetProperty(ns, propId, &returnValue);
+                        }
+                    }
+                }
+            }
+            if (errorCode != JsNoError)
+            {
+                errorMessage = _u("Failed to retrieve AbstractModuleSource");
+            }
+        }
+        else if (errorCode == JsNoError)
         {
             if (_fullpath(fullPath, specifierStr.GetString(), _MAX_PATH) == nullptr)
             {
@@ -839,6 +893,75 @@ static JsErrorCode CreateBytesModuleDefaultValue(const std::vector<uint8_t>& raw
     return ChakraRTInterface::JsCreateTypedArray(JsArrayTypeUint8, immutableAb, 0, byteLength, outValue);
 }
 
+static JsErrorCode ResolveModuleSourceSentinel(
+    JsValueRef specifier,
+    void* srTag,
+    bool isDynamicImport,
+    bool hasAttributes,
+    const std::string& canonicalAttributes,
+    std::map<std::string, JsModuleRecord>& moduleRecordMap,
+    std::map<JsModuleRecord, ModuleState>& moduleErrMap,
+    _Out_ JsModuleRecord* dependentModuleRecord)
+{
+    *dependentModuleRecord = nullptr;
+    std::string moduleKey;
+    if (srTag != nullptr)
+    {
+        char srPrefix[32];
+        snprintf(srPrefix, sizeof(srPrefix), "__sr_%p\x1e", srTag);
+        moduleKey += srPrefix;
+    }
+    else
+    {
+        JsContextRef currentContext = nullptr;
+        if (ChakraRTInterface::JsGetCurrentContext(&currentContext) == JsNoError && currentContext != nullptr)
+        {
+            char ctxPrefix[32];
+            snprintf(ctxPrefix, sizeof(ctxPrefix), "__ctx_%p\x1e", currentContext);
+            moduleKey += ctxPrefix;
+        }
+    }
+    moduleKey += "<module source>";
+    if (hasAttributes)
+    {
+        moduleKey += '\x1e';
+        moduleKey += canonicalAttributes;
+    }
+
+    {
+        HostGlobalsLock lock;
+        auto moduleEntry = moduleRecordMap.find(moduleKey);
+        if (moduleEntry != moduleRecordMap.end())
+        {
+            *dependentModuleRecord = moduleEntry->second;
+            return JsNoError;
+        }
+    }
+
+    JsModuleRecord moduleRecord = JS_INVALID_REFERENCE;
+    JsErrorCode synthError = ChakraRTInterface::JsCreateSyntheticModuleRecord(
+        specifier, nullptr, 0, SyntheticDefaultModuleEvalCallback, nullptr, &moduleRecord);
+    if (synthError != JsNoError)
+    {
+        return synthError;
+    }
+
+    {
+        HostGlobalsLock lock;
+        auto moduleEntry = moduleRecordMap.find(moduleKey);
+        if (moduleEntry != moduleRecordMap.end())
+        {
+            *dependentModuleRecord = moduleEntry->second;
+            return JsNoError;
+        }
+        moduleRecordMap[moduleKey] = moduleRecord;
+        moduleErrMap[moduleRecord] = isDynamicImport ? DynamicImportModule : ImportedModule;
+    }
+
+    *dependentModuleRecord = moduleRecord;
+    return JsNoError;
+}
+
 JsErrorCode WScriptJsrt::FetchImportedModuleHelperWithAttributes(JsModuleRecord referencingModule,
     JsValueRef specifier, JsValueRef attributes, _Out_ JsModuleRecord* dependentModuleRecord, LPCSTR refdir)
 {
@@ -885,6 +1008,18 @@ JsErrorCode WScriptJsrt::FetchImportedModuleHelperWithAttributes(JsModuleRecord 
     {
         noteStaticGraphFailure();
         return attributesError;
+    }
+
+    if (strcmp(*specifierStr, "<module source>") == 0)
+    {
+        JsErrorCode sentinelError = ResolveModuleSourceSentinel(
+            specifier, srTag, isDynamicImport, hasAttributes, canonicalAttributes,
+            moduleRecordMap, moduleErrMap, dependentModuleRecord);
+        if (sentinelError != JsNoError)
+        {
+            noteStaticGraphFailure();
+        }
+        return sentinelError;
     }
 
     char fullPath[_MAX_PATH];
@@ -1073,6 +1208,19 @@ JsErrorCode WScriptJsrt::FetchImportedModuleHelper(JsModuleRecord referencingMod
         return specifierStr.GetError();
     }
 
+    if (strcmp(*specifierStr, "<module source>") == 0)
+    {
+        static const std::string kEmptyAttributes;
+        JsErrorCode sentinelError = ResolveModuleSourceSentinel(
+            specifier, srTag, isDynamicImport, false, kEmptyAttributes,
+            moduleRecordMap, moduleErrMap, dependentModuleRecord);
+        if (sentinelError != JsNoError)
+        {
+            noteStaticGraphFailure();
+        }
+        return sentinelError;
+    }
+
     char fullPath[_MAX_PATH];
     std::string specifierFullPath = (refdir != nullptr && !IsAbsolutePath(*specifierStr)) ? refdir : "";
     specifierFullPath += *specifierStr;
@@ -1216,6 +1364,10 @@ JsErrorCode WScriptJsrt::FetchImportedModuleFromScriptWithAttributes(_In_ JsSour
 
 JsErrorCode WScriptJsrt::NotifyModuleReadyCallback(_In_opt_ JsModuleRecord referencingModule, _In_opt_ JsValueRef exceptionVar)
 {
+    if (referencingModule != nullptr && referencingModule == t_internalAmsHelperModule)
+    {
+        return JsNoError;
+    }
     if (exceptionVar != nullptr)
     {
         bool isDynamicImport = false;

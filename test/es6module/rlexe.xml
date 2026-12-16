@@ -255,4 +255,10 @@
       <compile-flags>-MuteHostErrorMsg -ES6Module -ESDynamicImport -ESTopLevelAwait -Es6ToStringTag</compile-flags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>import_source_spec.js</files>
+      <compile-flags>-MuteHostErrorMsg -ES6Module -ESDynamicImport -ESTopLevelAwait -Es6ToStringTag</compile-flags>
+    </default>
+  </test>
 </regress-exe>
