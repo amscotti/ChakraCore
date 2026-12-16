@@ -126,6 +126,139 @@ pub fn zig_u8a_encode_hex(src: ?[*]const u8, src_len: usize, dst: ?[*]u16) callc
     }
 }
 
+fn decodeHexImpl(
+    comptime write_dst: bool,
+    s: [*]const u16,
+    dst: ?[*]u8,
+    max_pairs: usize,
+    out_read: *usize,
+    out_written: *usize,
+) u8 {
+    const d: [*]u8 = if (write_dst) dst.? else undefined;
+    var pair_idx: usize = 0;
+
+    const even_mask = [16]i32{
+        0, 2, 4, 6, 8, 10, 12, 14,
+        ~@as(i32, 0), ~@as(i32, 2), ~@as(i32, 4), ~@as(i32, 6), ~@as(i32, 8), ~@as(i32, 10), ~@as(i32, 12), ~@as(i32, 14),
+    };
+    const odd_mask = [16]i32{
+        1, 3, 5, 7, 9, 11, 13, 15,
+        ~@as(i32, 1), ~@as(i32, 3), ~@as(i32, 5), ~@as(i32, 7), ~@as(i32, 9), ~@as(i32, 11), ~@as(i32, 13), ~@as(i32, 15),
+    };
+    const splat_zero: @Vector(16, u8) = @splat('0');
+    const splat_9: @Vector(16, u8) = @splat(9);
+    const splat_20: @Vector(16, u8) = @splat(0x20);
+    const splat_a: @Vector(16, u8) = @splat('a');
+    const splat_5: @Vector(16, u8) = @splat(5);
+    const splat_10: @Vector(16, u8) = @splat(10);
+    const splat_4: @Vector(16, u3) = @splat(4);
+
+    // 32-pair (64 u16) SIMD loop: all reads strictly within [0, max_pairs * 2).
+    while (pair_idx + 32 <= max_pairs) {
+        const v0: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + pair_idx * 2)).*;
+        const v1: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + pair_idx * 2 + 16)).*;
+        const v2: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + pair_idx * 2 + 32)).*;
+        const v3: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + pair_idx * 2 + 48)).*;
+        if (@reduce(.Max, (v0 | v1) | (v2 | v3)) >= 256) break;
+
+        const b0: @Vector(16, u8) = @truncate(v0);
+        const b1: @Vector(16, u8) = @truncate(v1);
+        const b2: @Vector(16, u8) = @truncate(v2);
+        const b3: @Vector(16, u8) = @truncate(v3);
+
+        if (write_dst) {
+            const hi0 = @shuffle(u8, b0, b1, even_mask);
+            const lo0 = @shuffle(u8, b0, b1, odd_mask);
+            const hi1 = @shuffle(u8, b2, b3, even_mask);
+            const lo1 = @shuffle(u8, b2, b3, odd_mask);
+
+            const hi0_d = hi0 -% splat_zero;
+            const lo0_d = lo0 -% splat_zero;
+            const hi1_d = hi1 -% splat_zero;
+            const lo1_d = lo1 -% splat_zero;
+            const hi0_is_d = hi0_d <= splat_9;
+            const lo0_is_d = lo0_d <= splat_9;
+            const hi1_is_d = hi1_d <= splat_9;
+            const lo1_is_d = lo1_d <= splat_9;
+            const hi0_a = (hi0 | splat_20) -% splat_a;
+            const lo0_a = (lo0 | splat_20) -% splat_a;
+            const hi1_a = (hi1 | splat_20) -% splat_a;
+            const lo1_a = (lo1 | splat_20) -% splat_a;
+
+            const v_all = ((hi0_is_d | (hi0_a <= splat_5)) & (lo0_is_d | (lo0_a <= splat_5))) &
+                ((hi1_is_d | (hi1_a <= splat_5)) & (lo1_is_d | (lo1_a <= splat_5)));
+            if (!@reduce(.And, v_all)) break;
+
+            const dec0 = (@select(u8, hi0_is_d, hi0_d, hi0_a +% splat_10) << splat_4) |
+                @select(u8, lo0_is_d, lo0_d, lo0_a +% splat_10);
+            const dec1 = (@select(u8, hi1_is_d, hi1_d, hi1_a +% splat_10) << splat_4) |
+                @select(u8, lo1_is_d, lo1_d, lo1_a +% splat_10);
+            @as(*align(1) @Vector(16, u8), @ptrCast(d + pair_idx)).* = dec0;
+            @as(*align(1) @Vector(16, u8), @ptrCast(d + pair_idx + 16)).* = dec1;
+        } else {
+            var ok: @Vector(16, bool) = @splat(true);
+            inline for (.{ b0, b1, b2, b3 }) |b| {
+                const is_d = (b -% splat_zero) <= splat_9;
+                const is_a = ((b | splat_20) -% splat_a) <= splat_5;
+                ok = ok & (is_d | is_a);
+            }
+            if (!@reduce(.And, ok)) break;
+        }
+        pair_idx += 32;
+    }
+
+    // 16-pair (32 u16) SIMD loop for 16..31 tail or error-in-second-half recovery.
+    while (pair_idx + 16 <= max_pairs) {
+        const v0: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + pair_idx * 2)).*;
+        const v1: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + pair_idx * 2 + 16)).*;
+        if (@reduce(.Max, v0 | v1) >= 256) break;
+
+        const b0: @Vector(16, u8) = @truncate(v0);
+        const b1: @Vector(16, u8) = @truncate(v1);
+        const hi_c = @shuffle(u8, b0, b1, even_mask);
+        const lo_c = @shuffle(u8, b0, b1, odd_mask);
+
+        const hi_d = hi_c -% splat_zero;
+        const lo_d = lo_c -% splat_zero;
+        const hi_is_d = hi_d <= splat_9;
+        const lo_is_d = lo_d <= splat_9;
+
+        const hi_a = (hi_c | splat_20) -% splat_a;
+        const lo_a = (lo_c | splat_20) -% splat_a;
+        const hi_is_a = hi_a <= splat_5;
+        const lo_is_a = lo_a <= splat_5;
+
+        const valid = (hi_is_d | hi_is_a) & (lo_is_d | lo_is_a);
+        if (!@reduce(.And, valid)) break;
+
+        if (write_dst) {
+            const hi_nib = @select(u8, hi_is_d, hi_d, hi_a +% splat_10);
+            const lo_nib = @select(u8, lo_is_d, lo_d, lo_a +% splat_10);
+            const decoded: @Vector(16, u8) = (hi_nib << splat_4) | lo_nib;
+            @as(*align(1) @Vector(16, u8), @ptrCast(d + pair_idx)).* = decoded;
+        }
+        pair_idx += 16;
+    }
+
+    while (pair_idx < max_pairs) : (pair_idx += 1) {
+        const n0 = hexNibble(s[pair_idx * 2]) orelse {
+            out_read.* = pair_idx * 2;
+            out_written.* = pair_idx;
+            return @intFromEnum(Status.syntax_error);
+        };
+        const n1 = hexNibble(s[pair_idx * 2 + 1]) orelse {
+            out_read.* = pair_idx * 2;
+            out_written.* = pair_idx;
+            return @intFromEnum(Status.syntax_error);
+        };
+        if (write_dst) d[pair_idx] = (n0 << 4) | n1;
+    }
+
+    out_read.* = pair_idx * 2;
+    out_written.* = pair_idx;
+    return @intFromEnum(Status.ok);
+}
+
 pub fn zig_u8a_decode_hex(
     src: ?[*]const u16,
     src_len: usize,
@@ -147,73 +280,10 @@ pub fn zig_u8a_decode_hex(
 
     const s = src orelse return @intFromEnum(Status.syntax_error);
     const max_pairs = @min(src_len / 2, dst_cap);
-    var pair_idx: usize = 0;
-
-    const even_mask = [16]i32{
-        0, 2, 4, 6, 8, 10, 12, 14,
-        ~@as(i32, 0), ~@as(i32, 2), ~@as(i32, 4), ~@as(i32, 6), ~@as(i32, 8), ~@as(i32, 10), ~@as(i32, 12), ~@as(i32, 14),
-    };
-    const odd_mask = [16]i32{
-        1, 3, 5, 7, 9, 11, 13, 15,
-        ~@as(i32, 1), ~@as(i32, 3), ~@as(i32, 5), ~@as(i32, 7), ~@as(i32, 9), ~@as(i32, 11), ~@as(i32, 13), ~@as(i32, 15),
-    };
-    const splat_zero: @Vector(16, u8) = @splat('0');
-    const splat_9: @Vector(16, u8) = @splat(9);
-    const splat_20: @Vector(16, u8) = @splat(0x20);
-    const splat_a: @Vector(16, u8) = @splat('a');
-    const splat_5: @Vector(16, u8) = @splat(5);
-    const splat_10: @Vector(16, u8) = @splat(10);
-    const splat_4: @Vector(16, u3) = @splat(4);
-
-    while (pair_idx + 16 <= max_pairs) {
-        const v0: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + pair_idx * 2)).*;
-        const v1: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + pair_idx * 2 + 16)).*;
-        if (@reduce(.Or, v0 | v1) >= 256) break;
-
-        const b0: @Vector(16, u8) = @truncate(v0);
-        const b1: @Vector(16, u8) = @truncate(v1);
-        const hi_c = @shuffle(u8, b0, b1, even_mask);
-        const lo_c = @shuffle(u8, b0, b1, odd_mask);
-
-        const hi_d = hi_c -% splat_zero;
-        const lo_d = lo_c -% splat_zero;
-        const hi_is_d = hi_d <= splat_9;
-        const lo_is_d = lo_d <= splat_9;
-
-        const hi_a = (hi_c | splat_20) -% splat_a;
-        const lo_a = (lo_c | splat_20) -% splat_a;
-        const hi_is_a = hi_a <= splat_5;
-        const lo_is_a = lo_a <= splat_5;
-
-        const valid = (hi_is_d | hi_is_a) & (lo_is_d | lo_is_a);
-        if (!@reduce(.And, valid)) break;
-
-        const hi_nib = @select(u8, hi_is_d, hi_d, hi_a +% splat_10);
-        const lo_nib = @select(u8, lo_is_d, lo_d, lo_a +% splat_10);
-        const decoded: @Vector(16, u8) = (hi_nib << splat_4) | lo_nib;
-        if (dst) |d| {
-            @as(*align(1) @Vector(16, u8), @ptrCast(d + pair_idx)).* = decoded;
-        }
-        pair_idx += 16;
+    if (dst != null) {
+        return decodeHexImpl(true, s, dst, max_pairs, out_read, out_written);
     }
-
-    while (pair_idx < max_pairs) : (pair_idx += 1) {
-        const n0 = hexNibble(s[pair_idx * 2]) orelse {
-            out_read.* = pair_idx * 2;
-            out_written.* = pair_idx;
-            return @intFromEnum(Status.syntax_error);
-        };
-        const n1 = hexNibble(s[pair_idx * 2 + 1]) orelse {
-            out_read.* = pair_idx * 2;
-            out_written.* = pair_idx;
-            return @intFromEnum(Status.syntax_error);
-        };
-        writeByte(dst, pair_idx, (n0 << 4) | n1);
-    }
-
-    out_read.* = pair_idx * 2;
-    out_written.* = pair_idx;
-    return @intFromEnum(Status.ok);
+    return decodeHexImpl(false, s, null, max_pairs, out_read, out_written);
 }
 
 pub fn zig_u8a_encode_base64_len(src_len: usize, omit_padding: u8) callconv(.c) usize {
@@ -222,6 +292,25 @@ pub fn zig_u8a_encode_base64_len(src_len: usize, omit_padding: u8) callconv(.c) 
     const tail: usize = if (rem == 0) 0 else if (omit_padding != 0) rem + 1 else 4;
     const q4 = std.math.mul(usize, q, 4) catch return std.math.maxInt(usize);
     return std.math.add(usize, q4, tail) catch return std.math.maxInt(usize);
+}
+
+inline fn sextetsToAscii(sextets: @Vector(16, u8), c62: u8, c63: u8) @Vector(16, u8) {
+    const splat_26: @Vector(16, u8) = @splat(26);
+    const splat_52: @Vector(16, u8) = @splat(52);
+    const splat_62: @Vector(16, u8) = @splat(62);
+    const splat_63: @Vector(16, u8) = @splat(63);
+    const splat_upper: @Vector(16, u8) = @splat('A');
+    const splat_lower: @Vector(16, u8) = @splat('a' - 26);
+    const splat_digit: @Vector(16, u8) = @splat(@as(u8, 256 - 52 + '0'));
+    const splat_c62: @Vector(16, u8) = @splat(c62);
+    const splat_c63: @Vector(16, u8) = @splat(c63);
+
+    var off = @select(u8, sextets < splat_26, splat_upper, splat_lower);
+    off = @select(u8, sextets >= splat_52, splat_digit, off);
+    var ascii = sextets +% off;
+    ascii = @select(u8, sextets == splat_62, splat_c62, ascii);
+    ascii = @select(u8, sextets == splat_63, splat_c63, ascii);
+    return ascii;
 }
 
 pub fn zig_u8a_encode_base64(
@@ -239,6 +328,18 @@ pub fn zig_u8a_encode_base64(
     const c62: u8 = if (url_alphabet != 0) '-' else '+';
     const c63: u8 = if (url_alphabet != 0) '_' else '/';
 
+    const splat_03: @Vector(16, u8) = @splat(0x03);
+    const splat_0f: @Vector(16, u8) = @splat(0x0F);
+    const splat_3f: @Vector(16, u8) = @splat(0x3F);
+    const splat_sh2: @Vector(16, u3) = @splat(2);
+    const splat_sh4: @Vector(16, u3) = @splat(4);
+    const splat_sh6: @Vector(16, u3) = @splat(6);
+
+    const lo_mask = [16]i32{ 0, ~@as(i32, 0), 1, ~@as(i32, 1), 2, ~@as(i32, 2), 3, ~@as(i32, 3), 4, ~@as(i32, 4), 5, ~@as(i32, 5), 6, ~@as(i32, 6), 7, ~@as(i32, 7) };
+    const hi_mask = [16]i32{ 8, ~@as(i32, 8), 9, ~@as(i32, 9), 10, ~@as(i32, 10), 11, ~@as(i32, 11), 12, ~@as(i32, 12), 13, ~@as(i32, 13), 14, ~@as(i32, 14), 15, ~@as(i32, 15) };
+    const lo_u16_mask = [8]i32{ 0, ~@as(i32, 0), 1, ~@as(i32, 1), 2, ~@as(i32, 2), 3, ~@as(i32, 3) };
+    const hi_u16_mask = [8]i32{ 4, ~@as(i32, 4), 5, ~@as(i32, 5), 6, ~@as(i32, 6), 7, ~@as(i32, 7) };
+
     const mask_a_idx = [16]i32{ 0, 0, 1, 2, 3, 3, 4, 5, 6, 6, 7, 8, 9, 9, 10, 11 };
     const mask_b_idx = [16]i32{ 0, 1, 2, 2, 3, 4, 5, 5, 6, 7, 8, 8, 9, 10, 11, 11 };
     const mask_a = @Vector(16, u8){ 0x00, 0x03, 0x0F, 0x3F, 0x00, 0x03, 0x0F, 0x3F, 0x00, 0x03, 0x0F, 0x3F, 0x00, 0x03, 0x0F, 0x3F };
@@ -246,18 +347,44 @@ pub fn zig_u8a_encode_base64(
     const shift_a = @Vector(16, u3){ 0, 4, 2, 0, 0, 4, 2, 0, 0, 4, 2, 0, 0, 4, 2, 0 };
     const shift_b = @Vector(16, u3){ 2, 4, 6, 0, 2, 4, 6, 0, 2, 4, 6, 0, 2, 4, 6, 0 };
 
-    const splat_26: @Vector(16, u8) = @splat(26);
-    const splat_52: @Vector(16, u8) = @splat(52);
-    const splat_62: @Vector(16, u8) = @splat(62);
-    const splat_63: @Vector(16, u8) = @splat(63);
-    const splat_upper: @Vector(16, u8) = @splat('A');
-    const splat_lower: @Vector(16, u8) = @splat('a' - 26);
-    const splat_digit: @Vector(16, u8) = @splat(@as(u8, 256 - 52 + '0'));
-    const splat_c62: @Vector(16, u8) = @splat(c62);
-    const splat_c63: @Vector(16, u8) = @splat(c63);
-
     var i: usize = 0;
     var o: usize = 0;
+
+    // 48-byte -> 64 UTF-16 code unit loop; strictly within [0, src_len).
+    while (i + 48 <= src_len) {
+        const v48: @Vector(48, u8) = @as(*align(1) const @Vector(48, u8), @ptrCast(s + i)).*;
+        const parts = std.simd.deinterlace(3, v48);
+        const b0 = parts[0];
+        const b1 = parts[1];
+        const b2 = parts[2];
+
+        const s0 = b0 >> splat_sh2;
+        const s1 = ((b0 & splat_03) << splat_sh4) | (b1 >> splat_sh4);
+        const s2 = ((b1 & splat_0f) << splat_sh2) | (b2 >> splat_sh6);
+        const s3 = b2 & splat_3f;
+
+        const a0 = sextetsToAscii(s0, c62, c63);
+        const a1 = sextetsToAscii(s1, c62, c63);
+        const a2 = sextetsToAscii(s2, c62, c63);
+        const a3 = sextetsToAscii(s3, c62, c63);
+
+        const p01_lo: @Vector(8, u16) = @bitCast(@shuffle(u8, a0, a1, lo_mask));
+        const p01_hi: @Vector(8, u16) = @bitCast(@shuffle(u8, a0, a1, hi_mask));
+        const p23_lo: @Vector(8, u16) = @bitCast(@shuffle(u8, a2, a3, lo_mask));
+        const p23_hi: @Vector(8, u16) = @bitCast(@shuffle(u8, a2, a3, hi_mask));
+
+        const g0: @Vector(16, u8) = @bitCast(@shuffle(u16, p01_lo, p23_lo, lo_u16_mask));
+        const g1: @Vector(16, u8) = @bitCast(@shuffle(u16, p01_lo, p23_lo, hi_u16_mask));
+        const g2: @Vector(16, u8) = @bitCast(@shuffle(u16, p01_hi, p23_hi, lo_u16_mask));
+        const g3: @Vector(16, u8) = @bitCast(@shuffle(u16, p01_hi, p23_hi, hi_u16_mask));
+
+        @as(*align(1) @Vector(16, u16), @ptrCast(d + o)).* = @as(@Vector(16, u16), g0);
+        @as(*align(1) @Vector(16, u16), @ptrCast(d + o + 16)).* = @as(@Vector(16, u16), g1);
+        @as(*align(1) @Vector(16, u16), @ptrCast(d + o + 32)).* = @as(@Vector(16, u16), g2);
+        @as(*align(1) @Vector(16, u16), @ptrCast(d + o + 48)).* = @as(@Vector(16, u16), g3);
+        i += 48;
+        o += 64;
+    }
 
     // Require 16 readable bytes so the 16-byte load never reads past src_len.
     while (i + 16 <= src_len) {
@@ -266,13 +393,7 @@ pub fn zig_u8a_encode_base64(
         const b = @shuffle(u8, v, undefined, mask_b_idx);
         const sextets: @Vector(16, u8) = ((a & mask_a) << shift_a) | ((b >> shift_b) & mask_b);
 
-        const is_upper = sextets < splat_26;
-        const is_digit = (sextets >= splat_52) & (sextets < splat_62);
-        var ascii = @select(u8, is_upper, sextets +% splat_upper, sextets +% splat_lower);
-        ascii = @select(u8, is_digit, sextets +% splat_digit, ascii);
-        ascii = @select(u8, sextets == splat_62, splat_c62, ascii);
-        ascii = @select(u8, sextets == splat_63, splat_c63, ascii);
-
+        const ascii = sextetsToAscii(sextets, c62, c63);
         const out16: @Vector(16, u16) = ascii;
         @as(*align(1) @Vector(16, u16), @ptrCast(d + o)).* = out16;
         i += 12;
@@ -435,6 +556,29 @@ inline fn tryDecodeBase64Simd16(
     return .{ .chars = good_groups * 4, .bytes = n_bytes, .first_bad = first_bad };
 }
 
+inline fn pack12FromAscii(c: @Vector(16, u8), c62: u8, c63: u8) @Vector(16, u8) {
+    const a_idx = [16]i32{ 0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 0, 0, 0, 0 };
+    const b_idx = [16]i32{ 1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15, 0, 0, 0, 0 };
+    const shift_l = @Vector(16, u3){ 2, 4, 6, 2, 4, 6, 2, 4, 6, 2, 4, 6, 0, 0, 0, 0 };
+    const shift_r = @Vector(16, u3){ 4, 2, 0, 4, 2, 0, 4, 2, 0, 4, 2, 0, 0, 0, 0, 0 };
+    const splat_a: @Vector(16, u8) = @splat('a');
+    const splat_0: @Vector(16, u8) = @splat('0');
+    const splat_9: @Vector(16, u8) = @splat(9);
+    const splat_c62: @Vector(16, u8) = @splat(c62);
+    const splat_c63: @Vector(16, u8) = @splat(c63);
+
+    const is_digit = (c -% splat_0) <= splat_9;
+    var off = @select(u8, c >= splat_a, @as(@Vector(16, u8), @splat(185)), @as(@Vector(16, u8), @splat(191)));
+    off = @select(u8, is_digit, @as(@Vector(16, u8), @splat(4)), off);
+    var vals = c +% off;
+    vals = @select(u8, c == splat_c62, @as(@Vector(16, u8), @splat(62)), vals);
+    vals = @select(u8, c == splat_c63, @as(@Vector(16, u8), @splat(63)), vals);
+
+    const va = @shuffle(u8, vals, @as(@Vector(16, u8), undefined), a_idx);
+    const vb = @shuffle(u8, vals, @as(@Vector(16, u8), undefined), b_idx);
+    return (va << shift_l) | (vb >> shift_r);
+}
+
 fn decodeBase64Impl(
     comptime write_dst: bool,
     s: [*]const u16,
@@ -454,9 +598,71 @@ fn decodeBase64Impl(
     var chunk_len: u8 = 0;
     var simd_resume_at: usize = 0;
 
+    const c62: u8 = if (is_url) '-' else '+';
+    const c63: u8 = if (is_url) '_' else '/';
+    const splat_a: @Vector(16, u8) = @splat('a');
+    const splat_25: @Vector(16, u8) = @splat(25);
+    const splat_0: @Vector(16, u8) = @splat('0');
+    const splat_9: @Vector(16, u8) = @splat(9);
+    const splat_20: @Vector(16, u8) = @splat(0x20);
+    const splat_c62: @Vector(16, u8) = @splat(c62);
+    const splat_c63: @Vector(16, u8) = @splat(c63);
+    const splat_zero_u8: @Vector(16, u8) = @splat(0);
+    const hi_byte_mask = if (comptime is_little_endian)
+        [16]i32{ 1, 3, 5, 7, 9, 11, 13, 15, ~@as(i32, 1), ~@as(i32, 3), ~@as(i32, 5), ~@as(i32, 7), ~@as(i32, 9), ~@as(i32, 11), ~@as(i32, 13), ~@as(i32, 15) }
+    else
+        [16]i32{ 0, 2, 4, 6, 8, 10, 12, 14, ~@as(i32, 0), ~@as(i32, 2), ~@as(i32, 4), ~@as(i32, 6), ~@as(i32, 8), ~@as(i32, 10), ~@as(i32, 12), ~@as(i32, 14) };
+
     while (true) {
         while (index < src_len and isAsciiWhitespace(s[index])) : (index += 1) {}
         if (chunk_len == 0 and index >= simd_resume_at) {
+            // Fast 64-char (48-byte) SIMD loop for clean Base64 stretches.
+            // Never reads past index + 64 <= src_len and never writes past written + 48 <= dst_cap.
+            while (index + 64 <= src_len and dst_cap - written >= 48) {
+                const v0: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + index)).*;
+                const v1: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + index + 16)).*;
+                const v2: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + index + 32)).*;
+                const v3: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + index + 48)).*;
+
+                const u_or: [2]@Vector(16, u8) = @bitCast((v0 | v1) | (v2 | v3));
+                var all_ok = @shuffle(u8, u_or[0], u_or[1], hi_byte_mask) == splat_zero_u8;
+
+                const c0: @Vector(16, u8) = @truncate(v0);
+                const c1: @Vector(16, u8) = @truncate(v1);
+                const c2: @Vector(16, u8) = @truncate(v2);
+                const c3: @Vector(16, u8) = @truncate(v3);
+
+                inline for (.{ c0, c1, c2, c3 }) |c| {
+                    const is_alpha = ((c | splat_20) -% splat_a) <= splat_25;
+                    const is_digit = (c -% splat_0) <= splat_9;
+                    const is_sym = (c == splat_c62) | (c == splat_c63);
+                    all_ok = all_ok & (is_alpha | is_digit | is_sym);
+                }
+                if (!@reduce(.And, all_ok)) break;
+
+                if (write_dst) {
+                    const p0 = pack12FromAscii(c0, c62, c63);
+                    const p1 = pack12FromAscii(c1, c62, c63);
+                    const p2 = pack12FromAscii(c2, c62, c63);
+                    const p3 = pack12FromAscii(c3, c62, c63);
+
+                    @as(*align(1) @Vector(16, u8), @ptrCast(d + written)).* = p0;
+                    @as(*align(1) @Vector(16, u8), @ptrCast(d + written + 12)).* = p1;
+                    @as(*align(1) @Vector(16, u8), @ptrCast(d + written + 24)).* = p2;
+                    const b3: [16]u8 = p3;
+                    @as(*align(1) [12]u8, @ptrCast(d + written + 36)).* = b3[0..12].*;
+                }
+
+                index += 64;
+                read = index;
+                written += 48;
+            }
+            if (written == dst_cap) {
+                out_read.* = read;
+                out_written.* = written;
+                return @intFromEnum(Status.ok);
+            }
+
             // Tight inner SIMD loop: stays hot across 16-char chunks AND across
             // 4-char-aligned PEM newlines ('\n' / '\r\n') without re-entering scalar!
             while (index + 16 <= src_len and dst_cap - written >= 12) {
@@ -1145,5 +1351,213 @@ test "Wave R2: PEM multiline Base64 whitespace, mid-group spaces, and partial-SI
         const expected_groups = bad_pos / 4;
         try std.testing.expectEqual(expected_groups * 4, rd);
         try std.testing.expectEqual(expected_groups * 3, wr);
+    }
+}
+
+test "SIMD 64-lane sweep: alignment offsets, invalid/>0x7F/>0xFF at every lane 0..64, whitespace, and truncated dst_cap" {
+    const alloc = std.testing.allocator;
+    var prng = std.Random.DefaultPrng.init(0xC0DE_C0DE_513D_0001);
+    const rand = prng.random();
+
+    // 1. Alignment offsets 0..15 across lengths 0..65 (plus 72, 96, 128, 129) for encode & decode
+    var lengths: [69]usize = undefined;
+    for (0..66) |i| lengths[i] = i;
+    lengths[66] = 72;
+    lengths[67] = 96;
+    lengths[68] = 129;
+
+    var raw_backing: [160]u8 = undefined;
+    var u16_backing: [360]u16 = undefined;
+    var dec_backing: [160]u8 = undefined;
+
+    for (lengths) |len| {
+        for (0..16) |off| {
+            const raw = raw_backing[off .. off + len];
+            rand.bytes(raw);
+
+            // Hex encode & decode with unaligned src & dst offsets
+            const hex_dst = u16_backing[off .. off + len * 2];
+            @memset(u16_backing[0 .. off], 0xDEAD);
+            @memset(u16_backing[off + len * 2 ..], 0xBEEF);
+            zig_u8a_encode_hex(if (len == 0) null else raw.ptr, len, if (len == 0) null else hex_dst.ptr);
+
+            @memset(dec_backing[0..], 0xA5);
+            const hex_out = dec_backing[off .. off + len];
+            var hr: usize = 999;
+            var hw: usize = 999;
+            const hst = zig_u8a_decode_hex(
+                if (len == 0) null else hex_dst.ptr,
+                hex_dst.len,
+                if (len == 0) null else hex_out.ptr,
+                len,
+                &hr,
+                &hw,
+            );
+            try std.testing.expectEqual(@intFromEnum(Status.ok), hst);
+            try std.testing.expectEqual(hex_dst.len, hr);
+            try std.testing.expectEqual(len, hw);
+            try std.testing.expectEqualSlices(u8, raw, hex_out);
+            for (dec_backing[0..off]) |b| try std.testing.expectEqual(@as(u8, 0xA5), b);
+            for (dec_backing[off + len ..]) |b| try std.testing.expectEqual(@as(u8, 0xA5), b);
+
+            // Base64 std & url encode & decode with unaligned src & dst offsets
+            for ([_]bool{ false, true }) |is_url| {
+                for ([_]bool{ false, true }) |omit_pad| {
+                    const enc_len = zig_u8a_encode_base64_len(len, @intFromBool(omit_pad));
+                    const b64_dst = u16_backing[off .. off + enc_len];
+                    const wrote = zig_u8a_encode_base64(
+                        if (len == 0) null else raw.ptr,
+                        len,
+                        if (enc_len == 0) null else b64_dst.ptr,
+                        @intFromBool(is_url),
+                        @intFromBool(omit_pad),
+                    );
+                    try std.testing.expectEqual(enc_len, wrote);
+
+                    @memset(dec_backing[0..], 0x5A);
+                    const b64_out = dec_backing[off .. off + len];
+                    var br: usize = 999;
+                    var bw: usize = 999;
+                    const mode: LastChunkHandling = if (omit_pad) .loose else .strict;
+                    const bst = zig_u8a_decode_base64(
+                        if (enc_len == 0) null else b64_dst.ptr,
+                        enc_len,
+                        if (len == 0) null else b64_out.ptr,
+                        len,
+                        @intFromBool(is_url),
+                        @intFromEnum(mode),
+                        &br,
+                        &bw,
+                    );
+                    try std.testing.expectEqual(@intFromEnum(Status.ok), bst);
+                    try std.testing.expectEqual(enc_len, br);
+                    try std.testing.expectEqual(len, bw);
+                    try std.testing.expectEqualSlices(u8, raw, b64_out);
+                    for (dec_backing[0..off]) |b| try std.testing.expectEqual(@as(u8, 0x5A), b);
+                    for (dec_backing[off + len ..]) |b| try std.testing.expectEqual(@as(u8, 0x5A), b);
+                }
+            }
+        }
+    }
+
+    // 2. Base64: invalid / >0x7F / >0xFF / '=' / whitespace at every lane 0..64 in 68-char buffer
+    const bad_cus = [_]u16{ '#', 0x000B, 0x007F, 0x0080, 0x00A0, 0x00FF, 0x0141, 0xD800, 0xFFFF };
+    for (0..65) |pos| {
+        for (bad_cus) |bad| {
+            for ([_]bool{ false, true }) |is_url| {
+                var buf: [68]u16 = @splat(if (is_url) '-' else '+');
+                buf[pos] = bad;
+                var out: [64]u8 = @splat(0xCC);
+                var rd: usize = 999;
+                var wr: usize = 999;
+                const st = zig_u8a_decode_base64(&buf, buf.len, &out, out.len, @intFromBool(is_url), 0, &rd, &wr);
+                try std.testing.expectEqual(@intFromEnum(Status.syntax_error), st);
+                const expected_groups = pos / 4;
+                try std.testing.expectEqual(expected_groups * 4, rd);
+                try std.testing.expectEqual(expected_groups * 3, wr);
+                for (out[wr..]) |b| try std.testing.expectEqual(@as(u8, 0xCC), b);
+
+                // Count-only mode (dst == null) must return exact same status, read, written
+                var cr: usize = 999;
+                var cw: usize = 999;
+                const cst = zig_u8a_decode_base64(&buf, buf.len, null, std.math.maxInt(usize), @intFromBool(is_url), 0, &cr, &cw);
+                try std.testing.expectEqual(@intFromEnum(Status.syntax_error), cst);
+                try std.testing.expectEqual(rd, cr);
+                try std.testing.expectEqual(wr, cw);
+            }
+        }
+
+        // Cross-alphabet rejection ('-'/'_' in std, '+'/'/' in url) at every lane 0..64
+        {
+            const zeros: [48]u8 = @splat(0);
+            var buf_std: [68]u16 = @splat('A');
+            buf_std[pos] = '-';
+            try expectDecodeBase64(&buf_std, 64, false, .loose, .syntax_error, (pos / 4) * 4, zeros[0 .. (pos / 4) * 3]);
+
+            var buf_url: [68]u16 = @splat('A');
+            buf_url[pos] = '+';
+            try expectDecodeBase64(&buf_url, 64, true, .loose, .syntax_error, (pos / 4) * 4, zeros[0 .. (pos / 4) * 3]);
+        }
+
+        // Whitespace at every lane 0..64 inside a 68-char valid Base64 input
+        for ([_]u16{ 0x09, 0x0A, 0x0C, 0x0D, 0x20 }) |ws| {
+            var buf: [69]u16 = @splat('A');
+            buf[pos] = ws;
+            var out: [64]u8 = @splat(0xDD);
+            var rd: usize = 999;
+            var wr: usize = 999;
+            const st = zig_u8a_decode_base64(&buf, buf.len, &out, out.len, 0, @intFromEnum(LastChunkHandling.strict), &rd, &wr);
+            try std.testing.expectEqual(@intFromEnum(Status.ok), st);
+            try std.testing.expectEqual(buf.len, rd);
+            try std.testing.expectEqual(@as(usize, 51), wr); // 68 'A' chars = 17 * 3 = 51 zero bytes
+            for (out[0..51]) |b| try std.testing.expectEqual(@as(u8, 0), b);
+            for (out[51..]) |b| try std.testing.expectEqual(@as(u8, 0xDD), b);
+        }
+    }
+
+    // 3. Base64 truncated dst_cap around 64-char SIMD boundaries (48, 49, 50, 51, 52) with trailing '#'
+    {
+        var b_bytes: [48]u8 = undefined;
+        for (0..16) |g| {
+            b_bytes[g * 3] = 0x04;
+            b_bytes[g * 3 + 1] = 0x10;
+            b_bytes[g * 3 + 2] = 0x41;
+        }
+        var buf: [68]u16 = @splat('B');
+        buf[64] = '#'; // Invalid char right after 64-char SIMD block
+        // dst_cap == 48 stops cleanly after 64 chars without inspecting '#'
+        try expectDecodeBase64(&buf, 48, false, .strict, .ok, 64, &b_bytes);
+        // dst_cap == 52 (48 + 4) inspects '#', returns syntax_error at 64/48, and MUST NOT clobber dst[48..52]
+        try expectDecodeBase64(&buf, 52, false, .strict, .syntax_error, 64, &b_bytes);
+        // dst_cap == 49 stops on 48 (remaining == 1 cannot fit 4-char non-padded chunk -> syntax_error at 64/48)
+        try expectDecodeBase64(&buf, 49, false, .strict, .syntax_error, 64, &b_bytes);
+    }
+    {
+        // Truncated dst_cap on valid 80-char Base64 ("AAAA..." = 60 bytes) across caps 0..62
+        const src = try alloc.alloc(u16, 80);
+        defer alloc.free(src);
+        @memset(src, 'A');
+        for (0..63) |cap| {
+            const expected_groups: usize = @min(@as(usize, 20), cap / 3);
+            const expected_bytes = expected_groups * 3;
+            const expected_read = expected_groups * 4;
+            const out = try alloc.alloc(u8, cap);
+            defer alloc.free(out);
+            @memset(out, 0xEE);
+            var rd: usize = 999;
+            var wr: usize = 999;
+            const st = zig_u8a_decode_base64(src.ptr, src.len, if (cap == 0) null else out.ptr, cap, 0, @intFromEnum(LastChunkHandling.strict), &rd, &wr);
+            try std.testing.expectEqual(@intFromEnum(Status.ok), st);
+            try std.testing.expectEqual(expected_read, rd);
+            try std.testing.expectEqual(expected_bytes, wr);
+            for (out[0..wr]) |b| try std.testing.expectEqual(@as(u8, 0), b);
+            for (out[wr..]) |b| try std.testing.expectEqual(@as(u8, 0xEE), b);
+        }
+    }
+
+    // 4. Hex: invalid / whitespace / >0x7F / >0xFF at every lane 0..67 in 68-char buffer (both write and count-only)
+    const hex_bad = [_]u16{ ' ', '\t', '\n', '\r', 0x0C, 'g', 'G', '/', ':', '@', '`', 0x80, 0xFF, 0x0100, 0xD800, 0xFFFF };
+    for (0..68) |pos| {
+        for (hex_bad) |bad| {
+            var buf: [68]u16 = @splat('a');
+            buf[pos] = bad;
+            var out: [34]u8 = @splat(0xEE);
+            var rd: usize = 999;
+            var wr: usize = 999;
+            const st = zig_u8a_decode_hex(&buf, buf.len, &out, out.len, &rd, &wr);
+            try std.testing.expectEqual(@intFromEnum(Status.syntax_error), st);
+            const expected_pairs = pos / 2;
+            try std.testing.expectEqual(expected_pairs * 2, rd);
+            try std.testing.expectEqual(expected_pairs, wr);
+            for (out[0..wr]) |b| try std.testing.expectEqual(@as(u8, 0xAA), b);
+            for (out[wr..]) |b| try std.testing.expectEqual(@as(u8, 0xEE), b);
+
+            var cr: usize = 999;
+            var cw: usize = 999;
+            const cst = zig_u8a_decode_hex(&buf, buf.len, null, std.math.maxInt(usize), &cr, &cw);
+            try std.testing.expectEqual(@intFromEnum(Status.syntax_error), cst);
+            try std.testing.expectEqual(rd, cr);
+            try std.testing.expectEqual(wr, cw);
+        }
     }
 }
