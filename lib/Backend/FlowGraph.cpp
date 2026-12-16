@@ -5039,7 +5039,7 @@ BasicBlock::MergePredBlocksValueMaps(GlobOpt* globOpt)
             if (blockData.symToValueMap == nullptr)
             {
                 // Only one edge?
-                if (pred->GetSuccList()->HasOne() && this->GetPredList()->HasOne() && this->loop == nullptr)
+                if (pred->GetSuccList()->HasOne() && this->GetPredList()->HasOne() && globOpt->GetImplicitCallsLoop(this) == nullptr)
                 {
                     blockData.ReuseBlockData(&pred->globOptData);
 

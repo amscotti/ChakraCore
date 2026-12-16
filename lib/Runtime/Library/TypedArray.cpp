@@ -3709,19 +3709,20 @@ namespace Js
             // Sort the copied data
             typedArrayBase->SortHelper(list, length, compareFn, scriptContext, scratch.alloc);
 
-            // A comparison callback may have detached the buffer (throw)
-            // or shrunk it. Write only the indices that are still valid;
-            // an OOB fixed view leaves its retained bytes unchanged.
-            if (compareFn != nullptr && typedArrayBase->IsDetachedBuffer())
+            // Per ES2025 section 23.2.3.29 (SortIndexedProperties), detaching or
+            // shrinking/OOB inside compareFn must not throw TypeError.
+            // Re-check attachment and bounds, and reacquire the live buffer
+            // pointer in case a resizable ArrayBuffer reallocated.
+            if (!typedArrayBase->IsDetachedBuffer() && !typedArrayBase->IsOutOfBounds())
             {
-                JavascriptError::ThrowTypeError(scriptContext, JSERR_DetachedTypedArray, _u("[TypedArray].prototype.sort"));
-            }
-
-            uint32 currentLength = compareFn != nullptr ? typedArrayBase->GetLength() : length;
-            if (currentLength > 0)
-            {
+                uint32 currentLength = typedArrayBase->GetLength();
                 uint32 copyLength = min(length, currentLength);
-                memcpy(buffer, list, copyLength * elementSize);
+                if (copyLength > 0)
+                {
+                    byte* liveBuffer = typedArrayBase->GetByteBuffer();
+                    Assert(liveBuffer != nullptr);
+                    memcpy(liveBuffer, list, static_cast<size_t>(copyLength) * elementSize);
+                }
             }
         }
         else

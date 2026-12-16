@@ -124,35 +124,35 @@ const tests = [
     {
         name: "Comparator detaching or shrinking a resizable ArrayBuffer during sort",
         body() {
-            // Detach during small and MergeSort comparator calls throws TypeError and releases arena.
+            // Detach during small and MergeSort comparator calls returns receiver without throwing (ES2025) and releases arena.
             const taSmall = new Uint8Array([3, 1, 2, 0]);
             let detachedSmall = false;
-            assert.throws(() => {
-                taSmall.sort((a, b) => {
-                    if (!detachedSmall) {
-                        detachedSmall = true;
-                        ArrayBuffer.detach(taSmall.buffer);
-                    }
-                    return a - b;
-                });
-            }, TypeError, "detach during small sort throws TypeError");
+            const retSmall = taSmall.sort((a, b) => {
+                if (!detachedSmall) {
+                    detachedSmall = true;
+                    ArrayBuffer.detach(taSmall.buffer);
+                }
+                return a - b;
+            });
+            assert.isTrue(retSmall === taSmall, "detach during small sort returns receiver without throwing");
             assert.areEqual(0, taSmall.length, "detached small view has length 0");
+            assert.throws(() => { taSmall.sort((a, b) => a - b); }, TypeError, "already-detached small view throws TypeError");
 
             for (let iter = 0; iter < 8; iter++) {
                 const taLarge = new Uint8Array(1024);
                 taLarge[0] = 9;
                 taLarge[1] = 2;
                 let detachedLarge = false;
-                assert.throws(() => {
-                    taLarge.sort((a, b) => {
-                        if (!detachedLarge) {
-                            detachedLarge = true;
-                            ArrayBuffer.detach(taLarge.buffer);
-                        }
-                        return a - b;
-                    });
-                }, TypeError, "detach during mergesort throws TypeError");
+                const retLarge = taLarge.sort((a, b) => {
+                    if (!detachedLarge) {
+                        detachedLarge = true;
+                        ArrayBuffer.detach(taLarge.buffer);
+                    }
+                    return a - b;
+                });
+                assert.isTrue(retLarge === taLarge, "detach during mergesort returns receiver without throwing");
                 assert.areEqual(0, taLarge.length, "detached large view has length 0");
+                assert.throws(() => { taLarge.sort((a, b) => a - b); }, TypeError, "already-detached large view throws TypeError");
             }
 
             // Length-tracking view shrunk mid-sort writes only surviving indices.

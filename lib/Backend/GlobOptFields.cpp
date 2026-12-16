@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #include "Backend.h"
@@ -2157,10 +2158,7 @@ GlobOpt::UpdateObjPtrValueType(IR::Opnd * opnd, IR::Instr * instr)
         case Js::TypeIds_Array:
             // Because array can change type id, we can only make it definite if we are doing array check hoist
             // so that implicit call will be installed between the array checks.
-            if (!DoArrayCheckHoist() ||
-                (currentBlock->loop
-                ? !this->ImplicitCallFlagsAllowOpts(currentBlock->loop)
-                : !this->ImplicitCallFlagsAllowOpts(this->func)))
+            if (!DoArrayCheckHoist(ValueType::GetObject(ObjectType::Array), GetImplicitCallsLoop(currentBlock)))
             {
                 break;
             }

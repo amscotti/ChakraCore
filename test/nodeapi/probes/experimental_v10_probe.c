@@ -68,26 +68,36 @@ static JsValueRef to_js(napi_value v) { return (JsValueRef)v; }
 #if defined(__clang__)
 #define PROBE_OPTNONE __attribute__((noinline, optnone))
 #define PROBE_NO_ASAN __attribute__((no_sanitize("address")))
+#define PROBE_NO_UBSAN __attribute__((no_sanitize("undefined")))
 #elif defined(__GNUC__)
 #define PROBE_OPTNONE __attribute__((noinline, optimize("O0")))
 #define PROBE_NO_ASAN __attribute__((no_sanitize_address))
+#define PROBE_NO_UBSAN __attribute__((no_sanitize_undefined))
 #else
 #define PROBE_OPTNONE
 #define PROBE_NO_ASAN
+#define PROBE_NO_UBSAN
 #endif
 
-static void clear_dead_value(volatile napi_value* slot) {
+static inline void clear_dead_value(volatile napi_value* slot) {
   *slot = NULL;
+#if defined(__clang__) || defined(__GNUC__)
+  __asm__ volatile("" : : "r"(slot) : "memory");
+#endif
 }
 
-PROBE_OPTNONE PROBE_NO_ASAN static void clear_stack(void) {
-  volatile char buf[65536];
+PROBE_OPTNONE PROBE_NO_ASAN PROBE_NO_UBSAN static void clear_stack(void) {
+  volatile void* buf[8192];
+  volatile unsigned char* bp = (volatile unsigned char*)buf;
   for (size_t i = 0; i < sizeof(buf); ++i) {
-    buf[i] = 0;
+    bp[i] = 0;
   }
+#if defined(__clang__) || defined(__GNUC__)
+  __asm__ volatile("" : : "r"(buf) : "memory");
+#endif
 }
 
-static void force_gc(JsRuntimeHandle rt) {
+PROBE_OPTNONE static void force_gc(JsRuntimeHandle rt) {
   for (int i = 0; i < 8; ++i) {
     clear_stack();
     if (JsCollectGarbage(rt) != JsNoError) break;
@@ -174,7 +184,7 @@ static void drain_loop_all(TestLoop* loop) {
 
 /* ---- Test 1: node_api_set_prototype ---- */
 
-static void test_set_prototype(napi_env env) {
+PROBE_OPTNONE static void test_set_prototype(napi_env env) {
   napi_handle_scope scope = NULL;
   check_status(napi_open_handle_scope(env, &scope), napi_ok,
                "set_proto: open scope");
@@ -291,7 +301,7 @@ static void test_set_prototype(napi_env env) {
 
 /* ---- Test 2: node_api_create_object_with_properties ---- */
 
-static void test_create_object_with_properties(napi_env env) {
+PROBE_OPTNONE static void test_create_object_with_properties(napi_env env) {
   napi_handle_scope scope = NULL;
   check_status(napi_open_handle_scope(env, &scope), napi_ok,
                "create_obj_props: open scope");
@@ -603,11 +613,12 @@ PROBE_OPTNONE static void create_collectible_finalizer_target(
                "post_fin: create target");
   check_status(napi_add_finalizer(env, obj, st, fin_cb, NULL, NULL), napi_ok,
                "post_fin: add_finalizer");
+  clear_dead_value(&obj);
   check_status(napi_close_handle_scope(env, inner), napi_ok,
                "post_fin: close inner scope");
 }
 
-static void test_post_finalizer(JsRuntimeHandle rt, JsContextRef ctx) {
+PROBE_OPTNONE static void test_post_finalizer(JsRuntimeHandle rt, JsContextRef ctx) {
   TestLoop loop;
   memset(&loop, 0, sizeof(loop));
   chakra_nodeapi_host_services svcs;
@@ -709,7 +720,7 @@ static void test_post_finalizer(JsRuntimeHandle rt, JsContextRef ctx) {
 
 /* ---- Test 4 & 5: node_api_is_sharedarraybuffer & node_api_create_sharedarraybuffer ---- */
 
-static void test_sharedarraybuffer(JsRuntimeHandle rt, JsContextRef ctx) {
+PROBE_OPTNONE static void test_sharedarraybuffer(JsRuntimeHandle rt, JsContextRef ctx) {
   napi_env env = chakra_nodeapi_create_env(rt, ctx, "sab.js", NULL, NULL);
   check(env != NULL, "sab: create_env");
   check_status(chakra_nodeapi_set_module_api_version(env, 10), napi_ok,
@@ -900,6 +911,7 @@ PROBE_OPTNONE static void create_ext_sab_and_share(
   check(JsGetSharedArrayBufferContent(to_js(sab1), out_handle) == JsNoError &&
             *out_handle != NULL,
         "ext_sab: JsGetSharedArrayBufferContent");
+  clear_dead_value(&sab1);
   check_status(napi_close_handle_scope(env1, scope), napi_ok,
                "ext_sab: close scope1");
 }
@@ -957,6 +969,7 @@ PROBE_OPTNONE static void create_ext_sab0(napi_env env1, ExtSabTracker* tr0) {
                napi_ok, "ext_sab0: 0-byte NULL data ok");
   check(tr0->finalize_count == 0,
         "ext_sab0: finalizer does not fire eagerly on creation");
+  clear_dead_value(&sab0);
   check_status(napi_close_handle_scope(env1, s0), napi_ok,
                "ext_sab0: close scope");
 }
@@ -996,7 +1009,7 @@ PROBE_OPTNONE static void verify_sab2_and_clear(JsContextRef ctx2,
   (void)eval_js("sab2 = null;");
 }
 
-static void test_external_sharedarraybuffer(void) {
+PROBE_OPTNONE static void test_external_sharedarraybuffer(void) {
   /* 1. Cross-runtime SharedContents ref-counting: rt1 -> rt2 */
   JsRuntimeHandle rt1 = JS_INVALID_RUNTIME_HANDLE;
   JsContextRef ctx1 = JS_INVALID_REFERENCE;
@@ -1145,6 +1158,7 @@ int main(void) {
 
   (void)JsSetCurrentContext(JS_INVALID_REFERENCE);
   (void)JsDisposeRuntime(rt);
+  clear_stack();
 
   test_external_sharedarraybuffer();
 

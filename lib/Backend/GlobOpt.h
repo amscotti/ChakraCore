@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft Corporation and contributors. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 class BackwardPass;
@@ -677,6 +678,7 @@ private:
     bool                    AreValueInfosCompatible(const ValueInfo *const v0, const ValueInfo *const v1) const;
 
 private:
+    Loop *                  GetImplicitCallsLoop(BasicBlock const * const block) const;
 #if DBG
     void                    VerifyArrayValueInfoForTracking(const ValueInfo *const valueInfo, const bool isJsArray, const BasicBlock *const block, const bool ignoreKnownImplicitCalls = false) const;
 #endif

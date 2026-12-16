@@ -1723,10 +1723,15 @@ namespace Js
                                     JavascriptFunction* fn = VarTo<JavascriptFunction>(fnVar);
                                     JavascriptString* tagStr = CreateAsciiString(bcp47NoExt, tagLen, scriptContext);
                                     Var callArgs[] = { platformObj, tagStr };
-                                    Var res = JavascriptFunction::CallFunction<true>(
-                                        fn,
-                                        fn->GetEntryPoint(),
-                                        Arguments(CallInfo(CallFlags_Value, _countof(callArgs)), callArgs));
+                                    Var res = nullptr;
+                                    BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
+                                    {
+                                        res = JavascriptFunction::CallFunction<true>(
+                                            fn,
+                                            fn->GetEntryPoint(),
+                                            Arguments(CallInfo(CallFlags_Value, _countof(callArgs)), callArgs));
+                                    }
+                                    END_SAFE_REENTRANT_CALL
                                     return JavascriptConversion::ToBoolean(res, scriptContext) != FALSE;
                                 }
                             }
@@ -3246,10 +3251,15 @@ namespace Js
                         {
                             JavascriptFunction* fn = VarTo<JavascriptFunction>(fnVar);
                             Var callArgs[] = { platformObj };
-                            Var res = JavascriptFunction::CallFunction<true>(
-                                fn,
-                                fn->GetEntryPoint(),
-                                Arguments(CallInfo(CallFlags_Value, _countof(callArgs)), callArgs));
+                            Var res = nullptr;
+                            BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
+                            {
+                                res = JavascriptFunction::CallFunction<true>(
+                                    fn,
+                                    fn->GetEntryPoint(),
+                                    Arguments(CallInfo(CallFlags_Value, _countof(callArgs)), callArgs));
+                            }
+                            END_SAFE_REENTRANT_CALL
                             if (VarIs<JavascriptString>(res))
                             {
                                 JavascriptString* defStr = UnsafeVarTo<JavascriptString>(res);

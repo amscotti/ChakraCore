@@ -13004,6 +13004,22 @@ GlobOpt::AreValueInfosCompatible(const ValueInfo *const v0, const ValueInfo *con
         (!likelyIntValueinfo->IsLikelyTaggedInt() || !Js::TaggedInt::IsOverflow(int32Value));
 }
 
+Loop *
+GlobOpt::GetImplicitCallsLoop(BasicBlock const * const block) const
+{
+    Assert(block);
+    if (block->next && !block->next->isDeleted && block->next->isLoopHeader)
+    {
+        // Since a loop's landing pad does not have user code, determine whether disabling implicit calls is allowed in the
+        // landing pad based on the loop for which this block is the landing pad.
+        Loop *const implicitCallsLoop = block->next->loop;
+        Assert(implicitCallsLoop);
+        Assert(implicitCallsLoop->landingPad == block);
+        return implicitCallsLoop;
+    }
+    return block->loop;
+}
+
 #if DBG
 void
 GlobOpt::VerifyArrayValueInfoForTracking(
@@ -13018,26 +13034,15 @@ GlobOpt::VerifyArrayValueInfoForTracking(
     Assert(!isJsArray == valueInfo->IsOptimizedTypedArray());
     Assert(block);
 
-    Loop *implicitCallsLoop;
-    if(block->next && !block->next->isDeleted && block->next->isLoopHeader)
-    {
-        // Since a loop's landing pad does not have user code, determine whether disabling implicit calls is allowed in the
-        // landing pad based on the loop for which this block is the landing pad.
-        implicitCallsLoop = block->next->loop;
-        Assert(implicitCallsLoop);
-        Assert(implicitCallsLoop->landingPad == block);
-    }
-    else
-    {
-        implicitCallsLoop = block->loop;
-    }
+    Loop *const implicitCallsLoop = GetImplicitCallsLoop(block);
 
     Assert(
         !isJsArray ||
         DoArrayCheckHoist(valueInfo->Type(), implicitCallsLoop) ||
         (
             ignoreKnownImplicitCalls &&
-            !(implicitCallsLoop ? ImplicitCallFlagsAllowOpts(implicitCallsLoop) : ImplicitCallFlagsAllowOpts(func))
+            DoArrayCheckHoist() &&
+            !DoArrayCheckHoist(valueInfo->Type(), implicitCallsLoop)
         ));
     Assert(!(isJsArray && valueInfo->HasNoMissingValues() && !DoArrayMissingValueCheckHoist()));
     Assert(
@@ -13102,19 +13107,7 @@ GlobOpt::DoTrackNewValueForKills(Value *const value)
 
     const bool isVirtualTypedArray = valueInfo->IsOptimizedVirtualTypedArray();
 
-    Loop *implicitCallsLoop;
-    if(currentBlock->next && !currentBlock->next->isDeleted && currentBlock->next->isLoopHeader)
-    {
-        // Since a loop's landing pad does not have user code, determine whether disabling implicit calls is allowed in the
-        // landing pad based on the loop for which this block is the landing pad.
-        implicitCallsLoop = currentBlock->next->loop;
-        Assert(implicitCallsLoop);
-        Assert(implicitCallsLoop->landingPad == currentBlock);
-    }
-    else
-    {
-        implicitCallsLoop = currentBlock->loop;
-    }
+    Loop *const implicitCallsLoop = GetImplicitCallsLoop(currentBlock);
 
     if(isJsArray || isVirtualTypedArray)
     {
@@ -13484,16 +13477,22 @@ GlobOpt::ProcessValueKills(BasicBlock *const block, GlobOptBlockData *const bloc
         return;
     }
 
+    Loop *const implicitCallsLoop = GetImplicitCallsLoop(block);
+
     // If the current block or loop has implicit calls, kill all definitely-array value types, as using that info will cause
     // implicit calls to be disabled, resulting in unnecessary bailouts
     const bool killValuesOnImplicitCalls =
-        (block->loop ? !this->ImplicitCallFlagsAllowOpts(block->loop) : !this->ImplicitCallFlagsAllowOpts(func));
-    if (!killValuesOnImplicitCalls)
+        (implicitCallsLoop ? !this->ImplicitCallFlagsAllowOpts(implicitCallsLoop) : !this->ImplicitCallFlagsAllowOpts(func));
+    const bool disableArrayCheckHoistInLoop =
+        implicitCallsLoop != nullptr &&
+        func->HasProfileInfo() &&
+        func->GetReadOnlyProfileInfo()->IsArrayCheckHoistDisabled(true);
+    if (!killValuesOnImplicitCalls && !disableArrayCheckHoistInLoop)
     {
         return;
     }
 
-    if(IsLoopPrePass() && block->loop == rootLoopPrePass)
+    if(killValuesOnImplicitCalls && IsLoopPrePass() && block->loop == rootLoopPrePass)
     {
         AnalysisAssert(rootLoopPrePass);
 
@@ -13509,7 +13508,34 @@ GlobOpt::ProcessValueKills(BasicBlock *const block, GlobOptBlockData *const bloc
         }
     }
 
-    for(auto it = valuesToKillOnCalls->GetIterator(); it.IsValid(); it.MoveNext())
+    if (killValuesOnImplicitCalls)
+    {
+        for(auto it = valuesToKillOnCalls->GetIterator(); it.IsValid(); it.MoveNext())
+        {
+            Value *const value = it.CurrentValue();
+            ValueInfo *const valueInfo = value->GetValueInfo();
+            Assert(
+                valueInfo->IsArrayOrObjectWithArray() ||
+                valueInfo->IsOptimizedVirtualTypedArray() ||
+                valueInfo->IsOptimizedTypedArray() && valueInfo->AsArrayValueInfo()->HeadSegmentLengthSym());
+            if(valueInfo->IsArrayOrObjectWithArray() || valueInfo->IsOptimizedVirtualTypedArray())
+            {
+                ChangeValueType(nullptr, value, valueInfo->Type().ToLikely(), false);
+                continue;
+            }
+            ChangeValueInfo(
+                nullptr,
+                value,
+                valueInfo->AsArrayValueInfo()->Copy(alloc, true, false /* copyHeadSegmentLength */, true));
+        }
+        valuesToKillOnCalls->Clear();
+        return;
+    }
+
+    // Profile info disabled array check hoisting for loops (Flags_disableArrayCheckHoist_jitLoopBody)
+    // while implicit calls remain enabled. Downgrade JS arrays and virtual typed arrays on loop entry
+    // without disturbing non-virtual TypedArray HeadSegmentLengthSym hoisting.
+    for(auto it = valuesToKillOnCalls->GetIteratorWithRemovalSupport(); it.IsValid(); it.MoveNext())
     {
         Value *const value = it.CurrentValue();
         ValueInfo *const valueInfo = value->GetValueInfo();
@@ -13520,14 +13546,9 @@ GlobOpt::ProcessValueKills(BasicBlock *const block, GlobOptBlockData *const bloc
         if(valueInfo->IsArrayOrObjectWithArray() || valueInfo->IsOptimizedVirtualTypedArray())
         {
             ChangeValueType(nullptr, value, valueInfo->Type().ToLikely(), false);
-            continue;
+            it.RemoveCurrent();
         }
-        ChangeValueInfo(
-            nullptr,
-            value,
-            valueInfo->AsArrayValueInfo()->Copy(alloc, true, false /* copyHeadSegmentLength */, true));
     }
-    valuesToKillOnCalls->Clear();
 }
 
 void

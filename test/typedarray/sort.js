@@ -98,7 +98,9 @@ const tests = [
             assert.areEqual(10, xyz, "Float32Array.sort calls compare function if there is > 1 defined element");
             const arr = Uint8Array.from([1, 0]);
             assert.areEqual(Uint8Array.from([0, 1]), arr.sort((a, b) => {arr[0] = 5; return a - b;}), "Uint8Array.sort protects array from compare function side effects");
-            assert.throws(function (){arr.sort(() => {ArrayBuffer.detach(arr.buffer); return -1;})}, TypeError, "Uint8Array.sort throws if compare function detaches buffer");
+            assert.areEqual(arr, arr.sort(() => {ArrayBuffer.detach(arr.buffer); return -1;}), "Uint8Array.sort does not throw if compare function detaches buffer (ES2025)");
+            assert.areEqual(0, arr.length, "detached TypedArray view has length 0 after sort");
+            assert.throws(() => { arr.sort((a, b) => a - b); }, TypeError, "Uint8Array.sort still throws if buffer is already detached");
         }
     },
     {
