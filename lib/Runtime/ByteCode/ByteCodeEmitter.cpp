@@ -445,6 +445,46 @@ void EmitInvoke(Js::RegSlot location, Js::RegSlot callObjLocation, Js::PropertyI
 // the S12 receipt).
 static void EmitImportCall(ParseNode *args, ParseNodeCall *callNode, ByteCodeGenerator *byteCodeGenerator, FuncInfo *funcInfo)
 {
+    if (callNode->isDeferImportCall)
+    {
+        // Encode import.defer(specifier [, options]) using the existing
+        // ImportCallWithOptions opcode with an internal AwaitObject wrapper
+        // holding options (or undefined) in its `value` slot, so neither a
+        // new opcode (which would shift JsBuiltIn bytecode counts) nor
+        // backend lowering changes are needed.
+        Js::RegSlot markerReg = funcInfo->AcquireTmpRegister();
+        Js::RegSlot specifierLocation;
+        if (args->nop != knopList)
+        {
+            Emit(args, byteCodeGenerator, funcInfo, false);
+            specifierLocation = args->location;
+            Js::RegSlot optionsReg = funcInfo->AcquireTmpRegister();
+            byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef, optionsReg);
+            byteCodeGenerator->Writer()->Reg1(Js::OpCode::NewAwaitObject, markerReg);
+            uint cacheId = funcInfo->FindOrAddInlineCacheId(markerReg, Js::PropertyIds::value, false, true);
+            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::StFld, optionsReg, markerReg, cacheId);
+            funcInfo->ReleaseTmpRegister(optionsReg);
+            funcInfo->ReleaseLoc(args);
+        }
+        else
+        {
+            ParseNode *specifierNode = args->AsParseNodeBin()->pnode1;
+            ParseNode *optionsNode = args->AsParseNodeBin()->pnode2;
+            Emit(specifierNode, byteCodeGenerator, funcInfo, false);
+            Emit(optionsNode, byteCodeGenerator, funcInfo, false);
+            specifierLocation = specifierNode->location;
+            byteCodeGenerator->Writer()->Reg1(Js::OpCode::NewAwaitObject, markerReg);
+            uint cacheId = funcInfo->FindOrAddInlineCacheId(markerReg, Js::PropertyIds::value, false, true);
+            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::StFld, optionsNode->location, markerReg, cacheId);
+            funcInfo->ReleaseLoc(optionsNode);
+            funcInfo->ReleaseLoc(specifierNode);
+        }
+        funcInfo->ReleaseTmpRegister(markerReg);
+        funcInfo->AcquireLoc(callNode);
+        byteCodeGenerator->Writer()->Reg3(Js::OpCode::ImportCallWithOptions, callNode->location, specifierLocation, markerReg);
+        return;
+    }
+
     if (args->nop != knopList)
     {
         Emit(args, byteCodeGenerator, funcInfo, false);
@@ -4791,6 +4831,11 @@ bool ByteCodeGenerator::EnsureSymbolModuleSlots(Symbol* sym, FuncInfo* funcInfo)
         Js::SourceTextModuleRecord* resolvedModuleRecord =
             (Js::SourceTextModuleRecord*)PointerValue(moduleNameRecord->module);
 
+        if (moduleNameRecord->bindingName == Js::ModuleRecordBase::DeferredNamespaceBindingPropertyId)
+        {
+            resolvedModuleRecord->EnsureDeferredNamespace();
+        }
+
         moduleIndex = resolvedModuleRecord->GetModuleId();
         moduleSlotIndex = resolvedModuleRecord->GetLocalExportSlotIndexByLocalName(moduleNameRecord->bindingName);
     }
@@ -7259,7 +7304,7 @@ void EmitSuperPropertyReferenceOperands(ParseNodeBin *pnodeIndex, ByteCodeGenera
         // the shared home-object symbol value that later super references
         // in the same function reload through.
         ParseNodeSpecialName *pnodeThisCarrier = pnodeIndex->AsParseNodeSuperReference()->pnodeThis;
-        funcInfo->AcquireLoc(pnodeThisCarrier);
+        pnodeThisCarrier->location = funcInfo->AcquireTmpRegister();
         byteCodeGenerator->Writer()->Reg2(
             Js::OpCode::LdHomeObjProto, pnodeThisCarrier->location, pnodeIndex->pnode1->location);
     }
@@ -8888,9 +8933,31 @@ void EmitAssignment(
             ? convertedKeyLocation
             : lhs->AsParseNodeBin()->pnode2->location;
 
-        byteCodeGenerator->Writer()->Element(
-            ByteCodeGenerator::GetStElemIOpCode(funcInfo),
-            rhsLocation, targetLocation, keyLocation);
+        if (ByteCodeGenerator::IsSuper(lhs->AsParseNodeBin()->pnode1))
+        {
+            // Wrap (GetSuperBase, GetThisBinding) in an internal AwaitObject so
+            // OP_SetElementI preserves the Receiver (`this`) across super[expr] = val
+            // without adding a new bytecode opcode.
+            Js::RegSlot receiverReg = funcInfo->AcquireTmpRegister();
+            byteCodeGenerator->EmitPropLoadThis(receiverReg, lhs->AsParseNodeSuperReference()->pnodeThis, funcInfo, true);
+            Js::RegSlot wrapperReg = funcInfo->AcquireTmpRegister();
+            byteCodeGenerator->Writer()->Reg1(Js::OpCode::NewAwaitObject, wrapperReg);
+            uint baseCacheId = funcInfo->FindOrAddInlineCacheId(wrapperReg, Js::PropertyIds::value, false, true);
+            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::StFld, targetLocation, wrapperReg, baseCacheId);
+            uint recvCacheId = funcInfo->FindOrAddInlineCacheId(wrapperReg, Js::PropertyIds::done, false, true);
+            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::StFld, receiverReg, wrapperReg, recvCacheId);
+            byteCodeGenerator->Writer()->Element(
+                ByteCodeGenerator::GetStElemIOpCode(funcInfo),
+                rhsLocation, wrapperReg, keyLocation);
+            funcInfo->ReleaseTmpRegister(wrapperReg);
+            funcInfo->ReleaseTmpRegister(receiverReg);
+        }
+        else
+        {
+            byteCodeGenerator->Writer()->Element(
+                ByteCodeGenerator::GetStElemIOpCode(funcInfo),
+                rhsLocation, targetLocation, keyLocation);
+        }
 
         // The captured-base carriage (pnodeThis node location, acquired in
         // EmitSuperPropertyReferenceOperands before the key expression) sits

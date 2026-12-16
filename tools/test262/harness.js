@@ -55,39 +55,71 @@ ChakraAgent.prototype.evalScript = async function(code, ...rest) {
     rawSource.clear();
     const copiedFixtures = [];
     if (this.out && code && typeof code === 'object' && code.contents && code.file) {
-        // eshost's dependencies.js only discovers .js/.mjs/.json specifiers and
-        // reads them as UTF-8 strings. Copy referenced non-JS/JSON fixture files
-        // (e.g. .txt, .png, .bin, extensionless _FIXTURE) byte-for-byte into the
-        // agent's temp directory, then remove them after evaluation.
+        // eshost's dependencies.js only discovers static import / dynamic import(...)
+        // .js/.mjs/.json specifiers and reads them as UTF-8 strings. Copy referenced
+        // non-JS/JSON fixture files byte-for-byte, plus .js/.mjs/.json specifiers
+        // referenced via import.defer(...) (and their transitive relative imports),
+        // into the agent's temp directory, then remove them after evaluation.
         const srcDir = path.resolve(path.dirname(code.file));
         const outDir = path.resolve(this.out);
         const testBase = path.basename(code.file);
         const seen = new Set();
-        const specRe = /['"](\.\/[^'"\r\n]+)['"]/g;
-        let match;
-        while ((match = specRe.exec(code.contents)) !== null) {
-            const rel = match[1].slice(2);
-            if (!rel || /\.(?:js|mjs|json)$/.test(rel) || seen.has(rel)) {
-                continue;
+        const isValidDest = (rel) => {
+            if (!rel || seen.has(rel)) {
+                return null;
             }
-            seen.add(rel);
             const srcPath = path.resolve(srcDir, rel);
             if (!srcPath.startsWith(srcDir + path.sep)) {
-                continue;
+                return null;
             }
             const destPath = path.resolve(outDir, rel);
             if (!destPath.startsWith(outDir + path.sep) || path.basename(destPath) === testBase) {
-                continue;
+                return null;
             }
-            try {
-                if (fs.statSync(srcPath).isFile()) {
-                    fs.mkdirSync(path.dirname(destPath), { recursive: true });
-                    fs.copyFileSync(srcPath, destPath);
-                    copiedFixtures.push(destPath);
+            return { srcPath, destPath };
+        };
+        const copyExtraFixtures = (sourceText, includeJsJson) => {
+            const specRe = /['"](\.\/[^'"\r\n]+)['"]/g;
+            let match;
+            while ((match = specRe.exec(sourceText)) !== null) {
+                const rel = match[1].slice(2);
+                const isJsJson = /\.(?:js|mjs|json)$/.test(rel);
+                if (isJsJson && !includeJsJson) {
+                    continue;
                 }
-            } catch (_) {
-                // Ignore missing or non-file specifiers (tests that expect load failure).
+                const paths = isValidDest(rel);
+                if (!paths) {
+                    continue;
+                }
+                seen.add(rel);
+                try {
+                    if (fs.statSync(paths.srcPath).isFile() && !fs.existsSync(paths.destPath)) {
+                        fs.mkdirSync(path.dirname(paths.destPath), { recursive: true });
+                        fs.copyFileSync(paths.srcPath, paths.destPath);
+                        copiedFixtures.push(paths.destPath);
+                        if (/\.(?:js|mjs)$/.test(rel)) {
+                            copyExtraFixtures(fs.readFileSync(paths.srcPath, 'utf8'), true);
+                        }
+                    }
+                } catch (_) {
+                    // Ignore missing or non-file specifiers (tests that expect load failure).
+                }
             }
+        };
+        copyExtraFixtures(code.contents, /\bimport\s*\.\s*defer\s*\(/.test(code.contents));
+
+        if (code.attrs && code.attrs.flags && code.attrs.flags.module && code.attrs.flags.async &&
+            code.contents.includes('function $DONE(') && code.contents.includes('function asyncTest(')) {
+            // In -module runs, doneprintHandle.js defines `function $DONE` in module
+            // scope rather than globalThis, while asyncHelpers.js requires an own
+            // `globalThis.$DONE` property. Mirror it before asyncTest runs.
+            code = {
+                ...code,
+                contents: code.contents.replace(
+                    'function asyncTest(',
+                    'if (typeof globalThis === "object" && !Object.prototype.hasOwnProperty.call(globalThis, "$DONE") && typeof $DONE === "function") { globalThis.$DONE = $DONE; }\nfunction asyncTest('
+                )
+            };
         }
     }
     try {

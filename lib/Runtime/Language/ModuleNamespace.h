@@ -20,16 +20,19 @@ namespace Js
         DEFINE_MARSHAL_OBJECT_TO_SCRIPT_CONTEXT(ModuleNamespace);
 
     protected:
-        ModuleNamespace(ModuleRecordBase* moduleRecord, DynamicType * type);
-        static ModuleNamespace* New(ModuleRecordBase* moduleRecord);
+        ModuleNamespace(ModuleRecordBase* moduleRecord, DynamicType * type, bool isDeferred = false);
+        static ModuleNamespace* New(ModuleRecordBase* moduleRecord, bool isDeferred = false);
     public:
 
         class EntryInfo
         {
         };
 
-        static ModuleNamespace* GetModuleNamespace(ModuleRecordBase* moduleRecord);
+        static ModuleNamespace* GetModuleNamespace(ModuleRecordBase* moduleRecord, bool isDeferred = false);
         void Initialize();
+        bool IsDeferred() const { return isDeferred; }
+        bool IsSymbolLikeNamespaceKey(const PropertyRecord* propertyRecord) const;
+        void EnsureDeferredNamespaceEvaluation();
         ListForListIterator* GetSortedExportedNames() { return this->sortedExportedNames; }
 
         virtual PropertyId GetPropertyId(BigPropertyIndex index) override;
@@ -42,8 +45,9 @@ namespace Js
         virtual BOOL SetProperty(PropertyId propertyId, Var value, PropertyOperationFlags flags, PropertyValueInfo* info) override;
         virtual BOOL SetProperty(JavascriptString* propertyNameString, Var value, PropertyOperationFlags flags, PropertyValueInfo* info) override;
         virtual BOOL SetInternalProperty(PropertyId internalPropertyId, Var value, PropertyOperationFlags flags, PropertyValueInfo* info) override { return FALSE; }
-        virtual DescriptorFlags GetSetter(PropertyId propertyId, Var *setterValue, PropertyValueInfo* info, ScriptContext* requestContext) override { return DescriptorFlags::None; }
-        virtual DescriptorFlags GetSetter(JavascriptString* propertyNameString, Var *setterValue, PropertyValueInfo* info, ScriptContext* requestContext) override { return DescriptorFlags::None; }
+        virtual bool HasReadOnlyPropertiesInvisibleToTypeHandler() override { return true; }
+        virtual DescriptorFlags GetSetter(PropertyId propertyId, Var *setterValue, PropertyValueInfo* info, ScriptContext* requestContext) override { *setterValue = nullptr; return DescriptorFlags::Data; }
+        virtual DescriptorFlags GetSetter(JavascriptString* propertyNameString, Var *setterValue, PropertyValueInfo* info, ScriptContext* requestContext) override { *setterValue = nullptr; return DescriptorFlags::Data; }
         virtual BOOL InitProperty(PropertyId propertyId, Var value, PropertyOperationFlags flags = PropertyOperation_None, PropertyValueInfo* info = nullptr) override { Assert(false); return FALSE; }
         virtual BOOL SetPropertyWithAttributes(PropertyId propertyId, Var value, PropertyAttributes attributes, PropertyValueInfo* info, PropertyOperationFlags flags = PropertyOperation_None, SideEffects possibleSideEffects = SideEffects_Any) override { return false; }
         virtual BOOL DeleteProperty(PropertyId propertyId, PropertyOperationFlags flags) override;
@@ -55,7 +59,7 @@ namespace Js
         virtual BOOL HasOwnItem(uint32 index) override;
         virtual PropertyQueryFlags GetItemQuery(Var originalInstance, uint32 index, Var* value, ScriptContext * requestContext) override;
         virtual PropertyQueryFlags GetItemReferenceQuery(Var originalInstance, uint32 index, Var* value, ScriptContext * requestContext) override;
-        virtual DescriptorFlags GetItemSetter(uint32 index, Var* setterValue, ScriptContext* requestContext) override { *setterValue = nullptr; return DescriptorFlags::None; }
+        virtual DescriptorFlags GetItemSetter(uint32 index, Var* setterValue, ScriptContext* requestContext) override { *setterValue = nullptr; return DescriptorFlags::Data; }
         virtual BOOL SetItem(uint32 index, Var value, PropertyOperationFlags flags) override;
         virtual BOOL DeleteItem(uint32 index, PropertyOperationFlags flags) override;
         virtual BOOL GetEnumerator(JavascriptStaticEnumerator * enumerator, EnumeratorFlags flags, ScriptContext* requestContext, EnumeratorCache * enumeratorCache = nullptr);
@@ -89,6 +93,7 @@ namespace Js
         Field(SimplePropertyDescriptorMap*) propertyMap;   // local exports.
         Field(ListForListIterator*) sortedExportedNames;   // sorted exported names for both local and indirect exports; excludes symbols.
         Field(Field(Var)*) nsSlots;
+        Field(bool) isDeferred;
 
         void SetNSSlotsForModuleNS(Field(Var)* nsSlot) { this->nsSlots = nsSlot; }
         Var GetNSSlot(BigPropertyIndex propertyIndex);

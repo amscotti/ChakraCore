@@ -867,6 +867,7 @@ public:
     ModuleImportOrExportEntryList* starExportEntries;
     ModuleImportOrExportEntryList* importEntries;
     ModuleRequestList* requestedModules;
+    bool hasTopLevelAwait;
 
     DISABLE_SELF_CAST(ParseNodeModule);
 };
@@ -890,6 +891,7 @@ public:
     BYTE isEvalCall : 1;
     BYTE isSuperCall : 1;
     BYTE hasDestructuring : 1;
+    BYTE isDeferImportCall : 1;
 
     DISABLE_SELF_CAST(ParseNodeCall);
 };

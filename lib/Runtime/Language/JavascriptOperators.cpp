@@ -3070,7 +3070,7 @@ CommonNumber:
         DescriptorFlags flags = None;
         bool receiverNonWritable = false;
 
-        if (receiver != object && !isRoot)
+        if (receiver != object && !isRoot && !VarIs<ModuleNamespace>(receiver))
         {
             Var receiverSetter = nullptr;
             PropertyValueInfo receiverInfo;
@@ -3163,6 +3163,12 @@ CommonNumber:
         }
 
         Assert(!TaggedNumber::Is(receiver));
+
+        if (VarIs<ModuleNamespace>(object))
+        {
+            JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, requestContext);
+            return FALSE;
+        }
 
         // Reflect.set/ordinary assignment can target an immutable typed array
         // through a distinct receiver. Canonical numeric [[Set]] must report
@@ -4344,6 +4350,12 @@ CommonNumber:
         BOOL typedArrayResult = FALSE;
         Assert(!TaggedNumber::Is(receiver));
 
+        if (VarIs<ModuleNamespace>(object))
+        {
+            JavascriptError::ThrowCantAssignIfStrictMode(propertyOperationFlags, scriptContext);
+            return FALSE;
+        }
+
         // Integer-indexed [[Set]] is false before OrdinarySet for any
         // immutable view, even when the receiver is a distinct object.
         if (VarIs<TypedArrayBase>(object) &&
@@ -5485,6 +5497,22 @@ CommonNumber:
 #endif
 
         TypeId instanceType = JavascriptOperators::GetTypeId(instance);
+        if (instanceType == TypeIds_AwaitObject)
+        {
+            Var baseObj = nullptr;
+            Var receiver = nullptr;
+            RecyclableObject* wrapper = UnsafeVarTo<RecyclableObject>(instance);
+            if (JavascriptOperators::GetOwnProperty(wrapper, PropertyIds::value, &baseObj, scriptContext, nullptr) &&
+                JavascriptOperators::GetOwnProperty(wrapper, PropertyIds::done, &receiver, scriptContext, nullptr))
+            {
+                RecyclableObject* object = nullptr;
+                if (!GetPropertyObjectForSetElementI(baseObj, index, scriptContext, &object))
+                {
+                    return FALSE;
+                }
+                return JavascriptOperators::SetElementIHelper(receiver, object, index, value, scriptContext, flags);
+            }
+        }
 
         bool isTypedArray = (instanceType >= TypeIds_Int8Array && instanceType <= TypeIds_Float64Array)
             || instanceType == TypeIds_Int64Array
@@ -11662,6 +11690,20 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
     {
         ModuleRecordBase *moduleRecordBase = nullptr;
         SourceTextModuleRecord *moduleRecord = nullptr;
+        bool isDeferred = false;
+        if (JavascriptOperators::GetTypeId(options) == TypeIds_AwaitObject)
+        {
+            isDeferred = true;
+            Var unwrappedOptions = nullptr;
+            if (JavascriptOperators::GetOwnProperty(VarTo<RecyclableObject>(options), PropertyIds::value, &unwrappedOptions, scriptContext, nullptr))
+            {
+                options = unwrappedOptions;
+            }
+            else
+            {
+                options = scriptContext->GetLibrary()->GetUndefined();
+            }
+        }
 
         FunctionBody* parentFuncBody = function->GetFunctionBody();
         JavascriptString *specifierString = nullptr;
@@ -11802,16 +11844,17 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
 
         moduleRecord = SourceTextModuleRecord::FromHost(moduleRecordBase);
 
-        if (moduleRecord->GetErrorObject() != nullptr)
+        if (moduleRecord->GetErrorObject() != nullptr && (!isDeferred || !moduleRecord->WasEvaluated()))
         {
             return SourceTextModuleRecord::ResolveOrRejectDynamicImportPromise(false, moduleRecord->GetErrorObject(), scriptContext, moduleRecord);
         }
-        else if (moduleRecord->WasEvaluated())
+        else if (moduleRecord->WasEvaluated() && moduleRecord->IsModuleSCCEvaluated())
         {
-            return SourceTextModuleRecord::ResolveOrRejectDynamicImportPromise(true, moduleRecord->GetNamespace(), scriptContext, moduleRecord);
+            ModuleNamespace* ns = isDeferred ? moduleRecord->EnsureDeferredNamespace() : moduleRecord->GetNamespace();
+            return SourceTextModuleRecord::ResolveOrRejectDynamicImportPromise(true, ns, scriptContext, moduleRecord);
         }
 
-        return moduleRecord->PostProcessDynamicModuleImport();
+        return moduleRecord->PostProcessDynamicModuleImport(isDeferred);
     }
 
     Var JavascriptOperators::OP_ImportCall(_In_ JavascriptFunction *function, _In_ Var specifier, _In_ ScriptContext* scriptContext)

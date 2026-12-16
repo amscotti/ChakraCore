@@ -13,6 +13,7 @@ namespace Js
     typedef JsUtil::BaseDictionary<PropertyId, uint, ArenaAllocator, PowerOf2SizePolicy> LocalExportMap;
     typedef JsUtil::BaseDictionary<PropertyId, ModuleNameRecord, ArenaAllocator, PowerOf2SizePolicy> ResolvedExportMap;
     typedef JsUtil::List<PropertyId, ArenaAllocator> LocalExportIndexList;
+    typedef JsUtil::List<JavascriptPromise*> ModulePromiseList;
 
     class SourceTextModuleRecord : public ModuleRecordBase
     {
@@ -38,8 +39,23 @@ namespace Js
         Var ModuleEvaluation() override;
         bool ModuleEvaluationPrepass();
         void PropogateRejection(Var reason);
-        virtual ModuleNamespace* GetNamespace();
-        virtual void SetNamespace(ModuleNamespace* moduleNamespace);
+        virtual ModuleNamespace* GetNamespace() override;
+        virtual void SetNamespace(ModuleNamespace* moduleNamespace) override;
+        virtual ModuleNamespace* GetDeferredNamespace() override;
+        virtual void SetDeferredNamespace(ModuleNamespace* moduleNamespace) override;
+        ModuleNamespace* EnsureDeferredNamespace();
+
+        bool HasTLA() const { return hasTLA; }
+        bool IsModuleSCCEvaluated() const;
+        bool ReadyForSyncExecution() const;
+        bool ReadyForSyncExecution(ModuleRecordList* seen) const;
+        void EvaluateModuleSync();
+        JavascriptPromise* EvaluateAndGetPromise();
+        JavascriptPromise* EnsureAsyncEvaluationPromise();
+        static void GatherAsynchronousTransitiveDependencies(
+            SourceTextModuleRecord* module,
+            ModuleRecordList* seen,
+            ModuleRecordList* result);
 
         void Finalize(bool isShutdown) override;
         void Dispose(bool isShutdown) override { return; }
@@ -86,7 +102,7 @@ namespace Js
         SourceTextModuleRecord* GetCycleRoot() const { return cycleRoot; }
         bool WasDeclarationInitialized() const { return wasDeclarationInitialized; }
         void SetWasDeclarationInitialized() { wasDeclarationInitialized = true; }
-        void SetIsRootModule() { isRootModule = true; }
+        void SetIsRootModule(bool value = true) { isRootModule = value; }
         bool GetIsRootModule() { return isRootModule; }
         JavascriptPromise *GetPromise() { return this->promise; }
         void SetPromise(JavascriptPromise *value) { this->promise = value; }
@@ -148,6 +164,14 @@ namespace Js
             RecyclableObject* function,
             CallInfo callInfo, ...);
 
+        static Var EntryDeferredImportFulfilled(
+            RecyclableObject* function,
+            CallInfo callInfo, ...);
+
+        static Var EntryDeferredImportRejected(
+            RecyclableObject* function,
+            CallInfo callInfo, ...);
+
         uint GetLocalExportSlotIndexByExportName(PropertyId exportNameId);
         uint GetLocalExportSlotIndexByLocalName(PropertyId localNameId);
         Field(Var)* GetLocalExportSlots() const { return localExportSlots; }
@@ -156,6 +180,7 @@ namespace Js
         uint GetLocalExportCount() const { return localExportCount; }
 
         ModuleNameRecord* GetNamespaceNameRecord() { return &namespaceRecord; }
+        ModuleNameRecord* GetDeferredNamespaceNameRecord() { return &deferredNamespaceRecord; }
 
         SourceTextModuleRecord* GetChildModuleRecord(LPCOLESTR specifier) const;
         SourceTextModuleRecord* GetChildModuleRecord(IdentPtr specifier, ModuleAttributeList* attributes) const;
@@ -175,7 +200,7 @@ namespace Js
         Var BuildModuleAttributesObject(ModuleAttributeList* attributes);
         Utf8SourceInfo* GetSourceInfo() { return this->pSourceInfo; }
         static Var ResolveOrRejectDynamicImportPromise(bool isResolve, Var value, ScriptContext *scriptContext, SourceTextModuleRecord *mr = nullptr, bool useReturn = true);
-        Var PostProcessDynamicModuleImport();
+        Var PostProcessDynamicModuleImport(bool isDeferred = false);
 
     private:
         const static uint InvalidModuleIndex = 0xffffffff;
@@ -194,6 +219,7 @@ namespace Js
         Field(bool) evaluatingAsync = false;
         Field(bool) requestedModulesReversed = false;
         Field(bool) isSynthetic = false;
+        Field(bool) hasTLA = false;
         FieldNoBarrier(SyntheticModuleEvalTrampoline) syntheticEvalTrampoline;
         FieldNoBarrier(void*) syntheticEvalCallbackFn;
         FieldNoBarrier(void*) syntheticCallbackState;
@@ -237,10 +263,19 @@ namespace Js
         Field(uint64) asyncEvaluationOrder;
 
         Field(ModuleNameRecord) namespaceRecord;
+        Field(ModuleNameRecord) deferredNamespaceRecord;
         Field(JavascriptPromise*) promise;
+        Field(JavascriptPromise*) asyncEvaluationPromise;
+        Field(ModulePromiseList*) pendingDeferredPromises;
 
         Field(Var) importMetaObject;
 
+        Var ModuleEvaluationInternal(bool throwOnError, bool allowReportCompletion);
+        Var CompleteDeferredDynamicImport(JavascriptPromise* importPromise, bool wrapPassThrough);
+        void CompletePendingDeferredDynamicImports();
+        void RejectPendingDeferredDynamicImports(Var reason);
+        bool HasPendingDeferredDynamicImports() const;
+        void EnsureRequestedModulesOrder();
         uint InnerModuleEvaluation(ModuleRecordList* stack, uint index);
         void ExecuteSyncModule();
         void ExecuteAsyncModule();
@@ -294,5 +329,36 @@ namespace Js
 
     template<>
     bool VarIsImpl<AsyncModuleCallbackFunction>(RecyclableObject* obj);
+
+    struct DeferredImportJoinState
+    {
+        Field(SourceTextModuleRecord*) targetModule;
+        Field(JavascriptPromise*) resultPromise;
+        Field(uint32) remaining;
+        Field(bool) settled;
+    };
+
+    class DeferredImportCallbackFunction : public RuntimeFunction
+    {
+    protected:
+        DEFINE_VTABLE_CTOR(DeferredImportCallbackFunction, RuntimeFunction);
+        DEFINE_MARSHAL_OBJECT_TO_SCRIPT_CONTEXT(DeferredImportCallbackFunction);
+
+    public:
+        DeferredImportCallbackFunction(
+            DynamicType* type,
+            FunctionInfo* functionInfo,
+            DeferredImportJoinState* state,
+            bool isRejection) :
+                RuntimeFunction(type, functionInfo),
+                state(state),
+                isRejection(isRejection) {}
+
+        Field(DeferredImportJoinState*) state;
+        Field(bool) isRejection;
+    };
+
+    template<>
+    bool VarIsImpl<DeferredImportCallbackFunction>(RecyclableObject* obj);
 
 }

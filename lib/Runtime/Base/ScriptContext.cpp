@@ -6986,7 +6986,7 @@ ScriptContext::GetJitFuncRangeCache()
         Assert(moduleRecord != nullptr);
 
         // Require caller to also provide the intended access slot so we can do bounds check now.
-        if (moduleRecord->GetLocalExportCount() + 1 <= slotIndex)
+        if (moduleRecord->GetLocalExportSlotCount() + 2 <= slotIndex)
         {
             Js::Throw::FatalInternalError();
         }

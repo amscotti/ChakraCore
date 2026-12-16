@@ -364,7 +364,7 @@ using namespace Js;
         PropertyRecordUsageCache* propertyRecordUsageCache;
         TypeId instanceType = JavascriptOperators::GetTypeId(base);
         bool isTypedArray = TypedArrayBase::Is(instanceType);
-        if (!isTypedArray && JavascriptOperators::GetPropertyRecordUsageCache(varIndex, scriptContext, &propertyRecordUsageCache, &cacheOwner))
+        if (instanceType != TypeIds_AwaitObject && !isTypedArray && JavascriptOperators::GetPropertyRecordUsageCache(varIndex, scriptContext, &propertyRecordUsageCache, &cacheOwner))
         {
             RecyclableObject* object = nullptr;
             bool result = JavascriptOperators::GetPropertyObjectForSetElementI(base, cacheOwner, scriptContext, &object);

@@ -13,18 +13,18 @@
 
 namespace Js
 {
-    ModuleNamespace::ModuleNamespace(ModuleRecordBase* moduleRecord, DynamicType* type) :
+    ModuleNamespace::ModuleNamespace(ModuleRecordBase* moduleRecord, DynamicType* type, bool isDeferred) :
         moduleRecord(moduleRecord), DynamicObject(type), unambiguousNonLocalExports(nullptr),
-        sortedExportedNames(nullptr), nsSlots(nullptr)
+        sortedExportedNames(nullptr), nsSlots(nullptr), isDeferred(isDeferred)
     {
 
     }
 
-    ModuleNamespace* ModuleNamespace::GetModuleNamespace(ModuleRecordBase* requestModule)
+    ModuleNamespace* ModuleNamespace::GetModuleNamespace(ModuleRecordBase* requestModule, bool isDeferred)
     {
         Assert(requestModule->IsSourceTextModuleRecord());
         SourceTextModuleRecord* moduleRecord = SourceTextModuleRecord::FromHost(requestModule);
-        ModuleNamespace* nsObject = moduleRecord->GetNamespace();
+        ModuleNamespace* nsObject = isDeferred ? moduleRecord->GetDeferredNamespace() : moduleRecord->GetNamespace();
         if (nsObject != nullptr)
         {
             return nsObject;
@@ -32,10 +32,17 @@ namespace Js
         ScriptContext* scriptContext = moduleRecord->GetRealm()->GetScriptContext();
         Recycler* recycler = scriptContext->GetRecycler();
 
-        nsObject = RecyclerNew(recycler, ModuleNamespace, moduleRecord, scriptContext->GetLibrary()->GetModuleNamespaceType());
+        nsObject = RecyclerNew(recycler, ModuleNamespace, moduleRecord, scriptContext->GetLibrary()->GetModuleNamespaceType(), isDeferred);
         nsObject->Initialize();
 
-        moduleRecord->SetNamespace(nsObject);
+        if (isDeferred)
+        {
+            moduleRecord->SetDeferredNamespace(nsObject);
+        }
+        else
+        {
+            moduleRecord->SetNamespace(nsObject);
+        }
         return nsObject;
     }
 
@@ -49,7 +56,10 @@ namespace Js
 
         if (scriptContext->GetConfig()->IsES6ToStringTagEnabled())
         {
-            DynamicObject::SetPropertyWithAttributes(PropertyIds::_symbolToStringTag, library->GetModuleTypeDisplayString(),
+            JavascriptString* toStringTag = this->isDeferred
+                ? library->CreateStringFromCppLiteral(_u("Deferred Module"))
+                : library->GetModuleTypeDisplayString();
+            DynamicObject::SetPropertyWithAttributes(PropertyIds::_symbolToStringTag, toStringTag,
                 PropertyNone, nullptr);
         }
 
@@ -161,14 +171,53 @@ namespace Js
         unambiguousNonLocalExports->AddNew(propertyId, *nonLocalExportNameRecord);
     }
 
+    bool ModuleNamespace::IsSymbolLikeNamespaceKey(const PropertyRecord* propertyRecord) const
+    {
+        Assert(propertyRecord != nullptr);
+        return propertyRecord->IsSymbol() || (this->isDeferred && propertyRecord->GetPropertyId() == PropertyIds::then);
+    }
+
+    void ModuleNamespace::EnsureDeferredNamespaceEvaluation()
+    {
+        if (!this->isDeferred)
+        {
+            return;
+        }
+        Assert(this->moduleRecord->IsSourceTextModuleRecord());
+        SourceTextModuleRecord* sourceModule = SourceTextModuleRecord::FromHost(this->moduleRecord);
+        if (sourceModule->IsSyntheticModule())
+        {
+            if (!sourceModule->WasEvaluated())
+            {
+                sourceModule->ModuleEvaluation();
+            }
+            return;
+        }
+        if (!sourceModule->IsModuleSCCEvaluated())
+        {
+            if (!sourceModule->ReadyForSyncExecution())
+            {
+                JavascriptError::ThrowTypeError(GetScriptContext(), JSERR_CannotResolveModule, sourceModule->GetSpecifierSz());
+            }
+            sourceModule->EvaluateModuleSync();
+        }
+        else if (sourceModule->GetErrorObject() != nullptr)
+        {
+            JavascriptExceptionOperators::Throw(sourceModule->GetErrorObject(), GetScriptContext());
+        }
+    }
+
     PropertyQueryFlags ModuleNamespace::HasPropertyQuery(PropertyId propertyId, _Inout_opt_ PropertyValueInfo* info)
     {
         SimpleDictionaryPropertyDescriptor<BigPropertyIndex> propertyDescriptor;
         const Js::PropertyRecord* propertyRecord = GetScriptContext()->GetThreadContext()->GetPropertyName(propertyId);
-        if (propertyRecord->IsSymbol())
+        if (IsSymbolLikeNamespaceKey(propertyRecord))
         {
-            return this->DynamicObject::HasPropertyQuery(propertyId, info);
+            PropertyQueryFlags flags = this->DynamicObject::HasPropertyQuery(propertyId, info);
+            PropertyValueInfo::SetNoCache(info, this);
+            return flags;
         }
+        EnsureDeferredNamespaceEvaluation();
         if (propertyMap != nullptr && propertyMap->TryGetValue(propertyRecord, &propertyDescriptor))
         {
             return PropertyQueryFlags::Property_Found;
@@ -183,10 +232,11 @@ namespace Js
     BOOL ModuleNamespace::HasOwnProperty(PropertyId propertyId)
     {
         const Js::PropertyRecord* propertyRecord = GetScriptContext()->GetThreadContext()->GetPropertyName(propertyId);
-        if (propertyRecord->IsSymbol())
+        if (IsSymbolLikeNamespaceKey(propertyRecord))
         {
             return this->DynamicObject::HasOwnProperty(propertyId);
         }
+        EnsureDeferredNamespaceEvaluation();
         if (!HasProperty(propertyId))
         {
             return FALSE;
@@ -211,10 +261,10 @@ namespace Js
         Assert(obj);
         Assert(scriptContext);
 
-        // ES2025 10.4.6.6 [[DefineOwnProperty]] ( P, Desc ):
-        // 1. If P is a Symbol, return ! OrdinaryDefineOwnProperty(O, P, Desc).
+        // ES2025 / TC39 import-defer [[DefineOwnProperty]] ( P, Desc ):
+        // 1. If IsSymbolLikeNamespaceKey(P, O) is true, return ! OrdinaryDefineOwnProperty(O, P, Desc).
         const PropertyRecord* propertyRecord = scriptContext->GetThreadContext()->GetPropertyName(propId);
-        if (propertyRecord->IsSymbol())
+        if (obj->IsSymbolLikeNamespaceKey(propertyRecord))
         {
             PropertyDescriptor currentDescriptor;
             BOOL isCurrentDescriptorDefined = JavascriptOperators::GetOwnPropertyDescriptor(obj, propId, scriptContext, &currentDescriptor);
@@ -222,6 +272,9 @@ namespace Js
             return JavascriptOperators::ValidateAndApplyPropertyDescriptor<true>(
                 obj, propId, descriptor, isCurrentDescriptorDefined ? &currentDescriptor : nullptr, isExtensible, throwOnError, scriptContext);
         }
+
+        // Trigger deferred module evaluation before checking exports.
+        obj->EnsureDeferredNamespaceEvaluation();
 
         // 2. Let current be ? O.[[GetOwnProperty]](P) (may throw ReferenceError in TDZ).
         // 3. If current is undefined, return false.
@@ -256,6 +309,7 @@ namespace Js
 
     BOOL ModuleNamespace::Seal()
     {
+        EnsureDeferredNamespaceEvaluation();
         // SetIntegrityLevel(ns, "sealed"): check [[GetOwnProperty]] (TDZ) across
         // exports; all exports are already configurable:false, and non-extensible.
         ScriptContext* scriptContext = GetScriptContext();
@@ -273,6 +327,7 @@ namespace Js
 
     BOOL ModuleNamespace::Freeze()
     {
+        EnsureDeferredNamespaceEvaluation();
         // SetIntegrityLevel(ns, "frozen"): succeeds only when no resolved exports
         // exist (Symbol.toStringTag is already non-writable, non-configurable).
         // Any initialized export has writable:true, so freezing rejects; TDZ throws first.
@@ -306,10 +361,11 @@ namespace Js
     {
         SimpleDictionaryPropertyDescriptor<BigPropertyIndex> propertyDescriptor;
         const Js::PropertyRecord* propertyRecord = GetScriptContext()->GetThreadContext()->GetPropertyName(propertyId);
-        if (propertyRecord->IsSymbol())
+        if (IsSymbolLikeNamespaceKey(propertyRecord))
         {
             return this->DynamicObject::IsConfigurable(propertyId);
         }
+        EnsureDeferredNamespaceEvaluation();
 
         if (propertyMap != nullptr && propertyMap->TryGetValue(propertyRecord, &propertyDescriptor))
         {
@@ -332,10 +388,11 @@ namespace Js
     {
         SimpleDictionaryPropertyDescriptor<BigPropertyIndex> propertyDescriptor;
         const Js::PropertyRecord* propertyRecord = GetScriptContext()->GetThreadContext()->GetPropertyName(propertyId);
-        if (propertyRecord->IsSymbol())
+        if (IsSymbolLikeNamespaceKey(propertyRecord))
         {
             return this->DynamicObject::IsEnumerable(propertyId);
         }
+        EnsureDeferredNamespaceEvaluation();
 
         if (propertyMap != nullptr && propertyMap->TryGetValue(propertyRecord, &propertyDescriptor))
         {
@@ -358,10 +415,11 @@ namespace Js
     {
         SimpleDictionaryPropertyDescriptor<BigPropertyIndex> propertyDescriptor;
         const Js::PropertyRecord* propertyRecord = GetScriptContext()->GetThreadContext()->GetPropertyName(propertyId);
-        if (propertyRecord->IsSymbol())
+        if (IsSymbolLikeNamespaceKey(propertyRecord))
         {
             return this->DynamicObject::IsWritable(propertyId);
         }
+        EnsureDeferredNamespaceEvaluation();
 
         if (propertyMap != nullptr && propertyMap->TryGetValue(propertyRecord, &propertyDescriptor))
         {
@@ -384,10 +442,13 @@ namespace Js
     {
         SimpleDictionaryPropertyDescriptor<BigPropertyIndex> propertyDescriptor;
         const Js::PropertyRecord* propertyRecord = requestContext->GetThreadContext()->GetPropertyName(propertyId);
-        if (propertyRecord->IsSymbol())
+        if (IsSymbolLikeNamespaceKey(propertyRecord))
         {
-            return this->DynamicObject::GetPropertyQuery(originalInstance, propertyId, value, info, requestContext);
+            PropertyQueryFlags flags = this->DynamicObject::GetPropertyQuery(originalInstance, propertyId, value, info, requestContext);
+            PropertyValueInfo::SetNoCache(info, this);
+            return flags;
         }
+        EnsureDeferredNamespaceEvaluation();
         if (propertyMap != nullptr && propertyMap->TryGetValue(propertyRecord, &propertyDescriptor))
         {
             Assert((uint)propertyDescriptor.propertyIndex < ((SourceTextModuleRecord*)static_cast<ModuleRecordBase*>(moduleRecord))->GetLocalExportCount());
@@ -405,10 +466,12 @@ namespace Js
             // TODO: maybe we can cache the slot address & offset, instead of looking up everytime? We do need to look up the reference everytime.
             if (unambiguousNonLocalExports->TryGetValue(propertyId, &moduleNameRecord))
             {
-                // special case for export * as ns
-                if (moduleNameRecord.bindingName == ModuleRecordBase::NamespaceBindingPropertyId)
+                // special case for export * as ns / import defer * as ns
+                if (moduleNameRecord.bindingName == ModuleRecordBase::NamespaceBindingPropertyId ||
+                    moduleNameRecord.bindingName == ModuleRecordBase::DeferredNamespaceBindingPropertyId)
                 {
-                    ModuleNamespace* targetNs = ModuleNamespace::GetModuleNamespace(moduleNameRecord.module);
+                    const bool targetDeferred = (moduleNameRecord.bindingName == ModuleRecordBase::DeferredNamespaceBindingPropertyId);
+                    ModuleNamespace* targetNs = ModuleNamespace::GetModuleNamespace(moduleNameRecord.module, targetDeferred);
                     *value = static_cast<Var>(targetNs);
                     if (targetNs->GetScriptContext() != requestContext)
                     {
@@ -450,6 +513,7 @@ namespace Js
 
     BOOL ModuleNamespace::GetEnumerator(JavascriptStaticEnumerator * enumerator, EnumeratorFlags flags, ScriptContext* requestContext, EnumeratorCache * enumeratorCache)
     {
+        EnsureDeferredNamespaceEvaluation();
         if (!(flags & EnumeratorFlags::EnumNonEnumerable) && sortedExportedNames != nullptr)
         {
             auto count = sortedExportedNames->Count();
@@ -489,6 +553,7 @@ namespace Js
 
     PropertyQueryFlags ModuleNamespace::HasItemQuery(uint32 index)
     {
+        EnsureDeferredNamespaceEvaluation();
         const PropertyRecord* propertyRecord = nullptr;
         if (TryFindPropertyRecordForIndex(index, &propertyRecord))
         {
@@ -499,6 +564,7 @@ namespace Js
 
     BOOL ModuleNamespace::HasOwnItem(uint32 index)
     {
+        EnsureDeferredNamespaceEvaluation();
         const PropertyRecord* propertyRecord = nullptr;
         if (TryFindPropertyRecordForIndex(index, &propertyRecord))
         {
@@ -509,6 +575,7 @@ namespace Js
 
     PropertyQueryFlags ModuleNamespace::GetItemQuery(Var originalInstance, uint32 index, Var* value, ScriptContext* requestContext)
     {
+        EnsureDeferredNamespaceEvaluation();
         const PropertyRecord* propertyRecord = nullptr;
         if (TryFindPropertyRecordForIndex(index, &propertyRecord))
         {
@@ -530,6 +597,7 @@ namespace Js
 
     BOOL ModuleNamespace::DeleteItem(uint32 index, PropertyOperationFlags flags)
     {
+        EnsureDeferredNamespaceEvaluation();
         const PropertyRecord* propertyRecord = nullptr;
         if (TryFindPropertyRecordForIndex(index, &propertyRecord))
         {
@@ -540,6 +608,20 @@ namespace Js
 
     BOOL ModuleNamespace::DeleteProperty(PropertyId propertyId, PropertyOperationFlags flags)
     {
+        const Js::PropertyRecord* propertyRecord = GetScriptContext()->GetThreadContext()->GetPropertyName(propertyId);
+        if (IsSymbolLikeNamespaceKey(propertyRecord))
+        {
+            if (this->DynamicObject::HasOwnProperty(propertyId))
+            {
+                JavascriptError::ThrowCantDeleteIfStrictModeOrNonconfigurable(
+                    flags,
+                    GetScriptContext(),
+                    propertyRecord->GetBuffer());
+                return FALSE;
+            }
+            return TRUE;
+        }
+        EnsureDeferredNamespaceEvaluation();
         //Assert: IsPropertyKey(P) is true.
         //Let exports be O.[[Exports]].
         //If P is an element of exports, return false.
@@ -549,7 +631,7 @@ namespace Js
             JavascriptError::ThrowCantDeleteIfStrictModeOrNonconfigurable(
                 flags,
                 GetScriptContext(),
-                GetScriptContext()->GetThreadContext()->GetPropertyName(propertyId)->GetBuffer());
+                propertyRecord->GetBuffer());
             return FALSE;
         }
         return TRUE;
@@ -562,13 +644,9 @@ namespace Js
         //If P is an element of exports, return false.
         //Return true.
         PropertyRecord const *propertyRecord = nullptr;
-        if (JavascriptOperators::ShouldTryDeleteProperty(this, propertyNameString, &propertyRecord))
-        {
-            Assert(propertyRecord);
-            return DeleteProperty(propertyRecord->GetPropertyId(), flags);
-        }
-
-        return TRUE;
+        GetScriptContext()->GetOrAddPropertyRecord(propertyNameString, &propertyRecord);
+        Assert(propertyRecord);
+        return DeleteProperty(propertyRecord->GetPropertyId(), flags);
     }
 
     BOOL ModuleNamespace::GetDiagValueString(StringBuilder<ArenaAllocator>* stringBuilder, ScriptContext* requestContext)

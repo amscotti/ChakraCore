@@ -192,7 +192,7 @@ namespace Js
 
     bool RecyclableObject::HasOnlyWritableDataProperties()
     {
-        if (TypedArrayBase::Is(this->GetTypeId()))
+        if (TypedArrayBase::Is(this->GetTypeId()) || this->GetTypeId() == TypeIds_ModuleNamespace)
         {
             return false;
         }

@@ -53,6 +53,7 @@ struct ModuleImportOrExportEntry
     struct ModuleAttributeList* attributes;
     bool         isNamespaceStar;
     bool         isLocalStringLiteral;
+    bool         isDeferred;
 };
 
 // A single `with { key: "value", ... }` entry. Both key and value are
@@ -78,6 +79,7 @@ struct ModuleRequestEntry
 {
     IdentPtr specifier;
     ModuleAttributeList* attributes;
+    bool isDeferred;
 };
 
 typedef SList<ModuleImportOrExportEntry, ArenaAllocator> ModuleImportOrExportEntryList;

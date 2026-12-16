@@ -3254,18 +3254,19 @@ ModuleImportOrExportEntryList* Parser::EnsureModuleStarExportEntryList()
     return m_currentNodeProg->AsParseNodeModule()->starExportEntries;
 }
 
-void Parser::AddModuleSpecifier(IdentPtr moduleRequest, ModuleAttributeList* attributes)
+void Parser::AddModuleSpecifier(IdentPtr moduleRequest, ModuleAttributeList* attributes, bool isDeferred)
 {
     ModuleRequestList* requestedModulesList = EnsureRequestedModulesList();
 
     // [[RequestedModules]] holds distinct ModuleRequest records: two requests
-    // are the same only when both the specifier and the sorted attribute
-    // list match (a missing WithClause is equivalent to an empty one, so
-    // nullptr and an empty list compare equal here).
+    // are the same only when the specifier, sorted attribute list, and phase
+    // (eager vs. defer) all match (a missing WithClause is equivalent to an
+    // empty one, so nullptr and an empty list compare equal here).
     ModuleRequestEntry* existing = requestedModulesList->Find([&](ModuleRequestEntry requestEntry)
     {
         return requestEntry.specifier == moduleRequest
-            && ModuleAttributesEqual(requestEntry.attributes, attributes);
+            && ModuleAttributesEqual(requestEntry.attributes, attributes)
+            && requestEntry.isDeferred == isDeferred;
     });
 
     if (existing == nullptr)
@@ -3273,6 +3274,7 @@ void Parser::AddModuleSpecifier(IdentPtr moduleRequest, ModuleAttributeList* att
         ModuleRequestEntry requestEntry;
         requestEntry.specifier = moduleRequest;
         requestEntry.attributes = attributes;
+        requestEntry.isDeferred = isDeferred;
         requestedModulesList->Prepend(requestEntry);
     }
 }
@@ -3337,7 +3339,7 @@ ModuleImportOrExportEntry* Parser::AddModuleImportOrExportEntry(ModuleImportOrEx
     return importOrExportEntry;
 }
 
-ModuleImportOrExportEntry* Parser::AddModuleImportOrExportEntry(ModuleImportOrExportEntryList* importOrExportEntryList, IdentPtr importName, IdentPtr localName, IdentPtr exportName, IdentPtr moduleRequest, charcount_t offsetForError, ModuleAttributeList* attributes, bool isNamespaceStar, bool isLocalStringLiteral)
+ModuleImportOrExportEntry* Parser::AddModuleImportOrExportEntry(ModuleImportOrExportEntryList* importOrExportEntryList, IdentPtr importName, IdentPtr localName, IdentPtr exportName, IdentPtr moduleRequest, charcount_t offsetForError, ModuleAttributeList* attributes, bool isNamespaceStar, bool isLocalStringLiteral, bool isDeferred)
 {
     ModuleImportOrExportEntry* importOrExportEntry = Anew(&m_nodeAllocator, ModuleImportOrExportEntry);
 
@@ -3353,6 +3355,7 @@ ModuleImportOrExportEntry* Parser::AddModuleImportOrExportEntry(ModuleImportOrEx
     importOrExportEntry->attributes = attributes;
     importOrExportEntry->isNamespaceStar = isNamespaceStar;
     importOrExportEntry->isLocalStringLiteral = isLocalStringLiteral;
+    importOrExportEntry->isDeferred = isDeferred;
 
     return AddModuleImportOrExportEntry(importOrExportEntryList, importOrExportEntry);
 }
@@ -3510,9 +3513,34 @@ ModuleAttributeList* Parser::ParseWithClause()
 }
 
 template<bool buildAST>
-void Parser::ParseImportClause(ModuleImportOrExportEntryList* importEntryList, bool parsingAfterComma)
+void Parser::ParseImportClause(ModuleImportOrExportEntryList* importEntryList, bool parsingAfterComma, bool* isDeferredOut)
 {
     bool parsedNamespaceOrNamedImport = false;
+    bool isDeferred = false;
+
+    if (!parsingAfterComma && CheckContextualKeyword(wellKnownPropertyPids.defer))
+    {
+        RestorePoint afterDefer;
+        this->GetScanner()->Capture(&afterDefer);
+        this->GetScanner()->Scan();
+        if (m_token.tk == tkStar && !this->GetScanner()->FHadNewLine())
+        {
+            isDeferred = true;
+            if (isDeferredOut != nullptr)
+            {
+                *isDeferredOut = true;
+            }
+        }
+        else if (m_token.tk == tkComma || CheckContextualKeyword(wellKnownPropertyPids.from))
+        {
+            // `import defer from "..."` or `import defer, ... from "..."`: `defer` is a default binding identifier.
+            this->GetScanner()->SeekTo(afterDefer);
+        }
+        else
+        {
+            Error(ERRsyntax);
+        }
+    }
 
     switch (m_token.tk)
     {
@@ -3563,7 +3591,7 @@ void Parser::ParseImportClause(ModuleImportOrExportEntryList* importEntryList, b
             IdentPtr localName = m_token.GetIdentifier(this->GetHashTbl());
 
             CreateModuleImportDeclNode(localName);
-            AddModuleImportOrExportEntry(importEntryList, nullptr, localName, nullptr, nullptr, 0, nullptr, /*isNamespaceStar=*/true);
+            AddModuleImportOrExportEntry(importEntryList, nullptr, localName, nullptr, nullptr, 0, nullptr, /*isNamespaceStar=*/true, /*isLocalStringLiteral=*/false, isDeferred);
         }
 
         parsedNamespaceOrNamedImport = true;
@@ -3624,17 +3652,21 @@ void Parser::MakeModuleAsync()
     }
     ParseNodeFnc * curFunc = GetCurrentFunctionNode();
     curFunc->SetIsAsync();
+    if (m_currentNodeProg != nullptr)
+    {
+        m_currentNodeProg->AsParseNodeModule()->hasTopLevelAwait = true;
+    }
 }
 
-template<bool buildAST> ParseNodePtr Parser::ParseImportCall()
+template<bool buildAST> ParseNodePtr Parser::ParseImportCall(charcount_t ichMin, bool isDefer)
 {
     this->GetScanner()->Scan();
     ParseNodePtr specifier = ParseExpr<buildAST>(koplCma, nullptr, /* fAllowIn */TRUE, /* fAllowEllipsis */FALSE);
     ParseNodePtr args = specifier;
     if (m_token.tk == tkComma)
     {
-        // import() accepts an optional second argument (the options object
-        // carrying the "with" attributes) plus optional trailing commas:
+        // import() / import.defer() accept an optional second argument (the options
+        // object carrying the "with" attributes) plus optional trailing commas:
         //   import ( AssignmentExpression ,? )
         //   import ( AssignmentExpression , AssignmentExpression ,? )
         this->GetScanner()->Scan();
@@ -3656,8 +3688,17 @@ template<bool buildAST> ParseNodePtr Parser::ParseImportCall()
         Error(ERRnoRparen);
     }
 
+    charcount_t ichLim = this->GetScanner()->IchLimTok();
     this->GetScanner()->Scan();
-    return buildAST ? CreateCallNode(knopCall, CreateNodeForOpT<knopImport>(), args) : nullptr;
+    if (!buildAST)
+    {
+        return nullptr;
+    }
+    ParseNodePtr importNode = CreateNodeForOpT<knopImport>(ichMin);
+    importNode->ichLim = ichLim;
+    ParseNodeCall* callNode = CreateCallNode(knopCall, importNode, args, ichMin, ichLim);
+    callNode->isDeferImportCall = isDefer;
+    return callNode;
 }
 
 template<bool buildAST>
@@ -3684,12 +3725,27 @@ ParseNodePtr Parser::ParseImport(bool isLabelled)
         this->GetScanner()->SeekTo(parsedImport);
         return ParseExpr<buildAST>();
     }
-    else if (m_token.tk == tkDot && m_scriptContext->GetConfig()->IsESImportMetaEnabled())
+    else if (m_token.tk == tkDot)
     {
-        BOOL fCanAssign;
-        ParseMetaProperty<buildAST>(tkIMPORT, ichMin, &fCanAssign);
-        this->GetScanner()->SeekTo(parsedImport);
-        return ParseExpr<buildAST>();
+        this->GetScanner()->Scan();
+        if (CheckContextualKeyword(wellKnownPropertyPids.defer))
+        {
+            if (!m_scriptContext->GetConfig()->IsESDynamicImportEnabled())
+            {
+                Error(ERRExperimental);
+            }
+            this->GetScanner()->SeekTo(parsedImport);
+            return ParseExpr<buildAST>();
+        }
+        if (m_scriptContext->GetConfig()->IsESImportMetaEnabled())
+        {
+            this->GetScanner()->SeekTo(parsedImport);
+            this->GetScanner()->Scan();
+            BOOL fCanAssign;
+            ParseMetaProperty<buildAST>(tkIMPORT, ichMin, &fCanAssign);
+            this->GetScanner()->SeekTo(parsedImport);
+            return ParseExpr<buildAST>();
+        }
     }
 
     this->GetScanner()->SeekTo(parsedImport);
@@ -3722,9 +3778,10 @@ ParseNodePtr Parser::ParseImport(bool isLabelled)
     else
     {
         ModuleImportOrExportEntryList importEntryList(&m_nodeAllocator);
+        bool isDeferred = false;
 
         // Parse the import clause (default binding can only exist before the comma).
-        ParseImportClause<buildAST>(&importEntryList);
+        ParseImportClause<buildAST>(&importEntryList, false, &isDeferred);
 
         // Token following import clause must be the identifier 'from'
         ModuleAttributeList* attributes = nullptr;
@@ -3734,7 +3791,7 @@ ParseNodePtr Parser::ParseImport(bool isLabelled)
         {
             Assert(moduleSpecifier != nullptr);
 
-            AddModuleSpecifier(moduleSpecifier, attributes);
+            AddModuleSpecifier(moduleSpecifier, attributes, isDeferred);
 
             importEntryList.Map([this, moduleSpecifier, attributes](ModuleImportOrExportEntry& importEntry) {
                 importEntry.moduleRequest = moduleSpecifier;
@@ -4763,7 +4820,7 @@ ParseNodePtr Parser::ParseTerm(BOOL fAllowCall,
                 {
                     Error(ERRTokenAfter, _u("import"), _u("new"));
                 }
-                pnode = ParseImportCall<buildAST>();
+                pnode = ParseImportCall<buildAST>(ichMin, /*isDefer=*/false);
                 // An ImportCall is an ~invalid~ assignment target in every
                 // mode (no Annex B.3.9 web-compat production covers it), so
                 // `import('') = 1`, `++import('')` and for-in/of heads over
@@ -4771,6 +4828,30 @@ ParseNodePtr Parser::ParseTerm(BOOL fAllowCall,
                 fCanAssign = FALSE;
                 break;
             case tkDot:
+            {
+                RestorePoint afterDot;
+                this->GetScanner()->Capture(&afterDot);
+                this->GetScanner()->Scan();
+                if (CheckContextualKeyword(wellKnownPropertyPids.defer))
+                {
+                    if (!m_scriptContext->GetConfig()->IsESDynamicImportEnabled())
+                    {
+                        goto LUnknown;
+                    }
+                    this->GetScanner()->Scan();
+                    if (m_token.tk != tkLParen)
+                    {
+                        Error(ERRsyntax);
+                    }
+                    if (!fAllowCall)
+                    {
+                        Error(ERRTokenAfter, _u("import.defer"), _u("new"));
+                    }
+                    pnode = ParseImportCall<buildAST>(ichMin, /*isDefer=*/true);
+                    fCanAssign = FALSE;
+                    break;
+                }
+                this->GetScanner()->SeekTo(afterDot);
                 if (!(m_grfscr & fscrIsModuleCode) || !m_scriptContext->GetConfig()->IsESImportMetaEnabled())
                 {
                     goto LUnknown;
@@ -4784,6 +4865,7 @@ ParseNodePtr Parser::ParseTerm(BOOL fAllowCall,
                 isSpecialName = true;
 
                 goto LIdentifier;
+            }
             default:
                 Error(ERRsyntax);
             }
@@ -15738,6 +15820,7 @@ void Parser::InitPids()
     wellKnownPropertyPids.of = this->GetHashTbl()->PidHashNameLen(_u("of"), sizeof("of") - 1);
     wellKnownPropertyPids.target = this->GetHashTbl()->PidHashNameLen(_u("target"), sizeof("target") - 1);
     wellKnownPropertyPids.meta = this->GetHashTbl()->PidHashNameLen(_u("meta"), sizeof("meta") - 1);
+    wellKnownPropertyPids.defer = this->GetHashTbl()->PidHashNameLen(_u("defer"), sizeof("defer") - 1);
     wellKnownPropertyPids.as = this->GetHashTbl()->PidHashNameLen(_u("as"), sizeof("as") - 1);
     wellKnownPropertyPids.from = this->GetHashTbl()->PidHashNameLen(_u("from"), sizeof("from") - 1);
     wellKnownPropertyPids._using = this->GetHashTbl()->PidHashNameLen(_u("using"), sizeof("using") - 1);

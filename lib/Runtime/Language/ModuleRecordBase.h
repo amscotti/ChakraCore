@@ -34,14 +34,17 @@ namespace Js
         // bindings (`import * as ns` / `export * as ns`). Never collides with any
         // literal string export name (including `"*"` or `""`).
         static const PropertyId NamespaceBindingPropertyId = Constants::NoProperty;
+        static const PropertyId DeferredNamespaceBindingPropertyId = (PropertyId)-2;
         ModuleRecordBase(JavascriptLibrary* library) :
-            namespaceObject(nullptr), wasEvaluated(false),
+            namespaceObject(nullptr), deferredNamespaceObject(nullptr), wasEvaluated(false),
             javascriptLibrary(library),  magicNumber(ModuleMagicNumber){};
         bool WasEvaluated() { return wasEvaluated; }
         void SetWasEvaluated() { Assert(!wasEvaluated); wasEvaluated = true; }
         JavascriptLibrary* GetRealm() { return javascriptLibrary; }  // TODO: do we need to provide this method ?
         virtual ModuleNamespace* GetNamespace() { return namespaceObject; }
         virtual void SetNamespace(ModuleNamespace* moduleNamespace) { namespaceObject = moduleNamespace; }
+        virtual ModuleNamespace* GetDeferredNamespace() { return deferredNamespaceObject; }
+        virtual void SetDeferredNamespace(ModuleNamespace* moduleNamespace) { deferredNamespaceObject = moduleNamespace; }
 
         virtual ExportedNames* GetExportedNames(ExportModuleRecordList* exportStarSet) = 0;
         // return false when "ambiguous".
@@ -55,6 +58,7 @@ namespace Js
     protected:
         Field(uint32) magicNumber;
         Field(ModuleNamespace*) namespaceObject;
+        Field(ModuleNamespace*) deferredNamespaceObject;
         Field(bool) wasEvaluated;
         Field(JavascriptLibrary*) javascriptLibrary;
     };
