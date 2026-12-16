@@ -19309,7 +19309,15 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
             else
             {
                 IR::Instr * typeofInstr = IR::Instr::New(Js::OpCode::Typeof, origTypeofDst, elemDst, this->m_func);
+                typeofInstr->SetByteCodeOffset(ldElem);
                 ldElem->InsertBefore(typeofInstr);
+                if (ldElem->HasBailOutInfo() && BailOutInfo::IsBailOutOnImplicitCalls(ldElem->GetBailOutKind()))
+                {
+                    const IR::BailOutKind typeofBailOutKind =
+                        (ldElem->GetBailOutKind() & ~IR::BailOutKindBits) |
+                        (ldElem->GetBailOutKind() & IR::LazyBailOut);
+                    typeofInstr = AddBailoutToHelperCallInstr(typeofInstr, ldElem->GetBailOutInfo(), typeofBailOutKind, ldElem);
+                }
                 this->m_lowererMD.LowerTypeof(typeofInstr);
             }
             InsertBranch(Js::OpCode::Br, labelFallThru, ldElem);
