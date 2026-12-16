@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #pragma once
@@ -846,6 +847,196 @@ namespace Js
     #pragma region CompoundString template member definitions
     #ifndef CompoundStringJsDiag
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+    inline CharCount CompoundString::Block::PointerAlign(const CharCount charLength)
+    {
+        const CharCount alignedCharLength = ::Math::Align(charLength, static_cast<CharCount>(sizeof(void *) / sizeof(char16)));
+        Assert(alignedCharLength >= charLength);
+        return alignedCharLength;
+    }
+
+    inline const char16 *CompoundString::Block::Chars(const void *const buffer)
+    {
+        return static_cast<const char16 *>(buffer);
+    }
+
+    inline char16 *CompoundString::Block::Chars(void *const buffer)
+    {
+        return static_cast<char16 *>(buffer);
+    }
+
+    inline const Field(void*) *CompoundString::Block::Pointers(const void *const buffer)
+    {
+        return (const Field(void*)*)(buffer);
+    }
+
+    inline Field(void*) *CompoundString::Block::Pointers(void *const buffer)
+    {
+        return static_cast<Field(void*)*>(buffer);
+    }
+
+    inline CharCount CompoundString::Block::PointerCapacityFromCharCapacity(const CharCount charCapacity)
+    {
+        return charCapacity / (sizeof(void *) / sizeof(char16));
+    }
+
+    inline CharCount CompoundString::Block::CharCapacityFromPointerCapacity(const CharCount pointerCapacity)
+    {
+        return pointerCapacity * (sizeof(void *) / sizeof(char16));
+    }
+
+    inline CharCount CompoundString::Block::PointerLengthFromCharLength(const CharCount charLength)
+    {
+        return PointerAlign(charLength) / (sizeof(void *) / sizeof(char16));
+    }
+
+    inline CharCount CompoundString::Block::CharLengthFromPointerLength(const CharCount pointerLength)
+    {
+        return pointerLength * (sizeof(void *) / sizeof(char16));
+    }
+
+    inline bool CompoundString::Block::ShouldAppendChars(
+        const CharCount appendCharLength,
+        const uint additionalSizeForPointerAppend)
+    {
+        return appendCharLength <= (sizeof(void *) * 2 + additionalSizeForPointerAppend) / sizeof(char16);
+    }
+
+    inline char16 *CompoundString::BlockInfo::Chars() const
+    {
+        return Block::Chars(buffer);
+    }
+
+    inline CharCount CompoundString::BlockInfo::CharLength() const
+    {
+        return charLength;
+    }
+
+    inline void CompoundString::BlockInfo::SetCharLength(const CharCount charLength)
+    {
+        Assert(charLength <= CharCapacity());
+        this->charLength = charLength;
+    }
+
+    inline CharCount CompoundString::BlockInfo::CharCapacity() const
+    {
+        return charCapacity;
+    }
+
+    inline Field(void*) *CompoundString::BlockInfo::Pointers() const
+    {
+        return Block::Pointers(buffer);
+    }
+
+    inline CharCount CompoundString::BlockInfo::PointerLength() const
+    {
+        return Block::PointerLengthFromCharLength(CharLength());
+    }
+
+    inline void CompoundString::BlockInfo::SetPointerLength(const CharCount pointerLength)
+    {
+        Assert(pointerLength <= PointerCapacity());
+        charLength = Block::CharLengthFromPointerLength(pointerLength);
+    }
+
+    inline CharCount CompoundString::BlockInfo::PointerCapacity() const
+    {
+        return Block::PointerCapacityFromCharCapacity(CharCapacity());
+    }
+
+    inline JavascriptString *CompoundString::GetImmutableOrScriptUnreferencedString(JavascriptString *const s)
+    {
+        Assert(s);
+        if (s->IsFinalized())
+        {
+            return s;
+        }
+        return VarIs<CompoundString>(s) ? UnsafeVarTo<CompoundString>(s)->Clone(false) : s;
+    }
+
+    inline bool CompoundString::ShouldAppendChars(const CharCount appendCharLength)
+    {
+        return Block::ShouldAppendChars(appendCharLength);
+    }
+
+    inline bool CompoundString::HasOnlyDirectChars() const
+    {
+        return directCharLength == static_cast<CharCount>(-1);
+    }
+
+    inline void CompoundString::SwitchToPointerMode()
+    {
+        Assert(HasOnlyDirectChars());
+        directCharLength = GetLength();
+        if (PHASE_TRACE_StringConcat)
+        {
+            Output::Print(_u("CompoundString::SwitchToPointerMode()\n"));
+            Output::Flush();
+        }
+    }
+
+    inline bool CompoundString::OwnsLastBlock() const
+    {
+        return ownsLastBlock;
+    }
+
+    inline char16 *CompoundString::LastBlockChars() const
+    {
+        return lastBlockInfo.Chars();
+    }
+
+    inline CharCount CompoundString::LastBlockCharLength() const
+    {
+        return lastBlockInfo.CharLength();
+    }
+
+    inline void CompoundString::SetLastBlockCharLength(const CharCount charLength)
+    {
+        lastBlockInfo.SetCharLength(charLength);
+    }
+
+    inline CharCount CompoundString::LastBlockCharCapacity() const
+    {
+        return lastBlockInfo.CharCapacity();
+    }
+
+    inline Field(void*) *CompoundString::LastBlockPointers() const
+    {
+        return lastBlockInfo.Pointers();
+    }
+
+    inline CharCount CompoundString::LastBlockPointerLength() const
+    {
+        return lastBlockInfo.PointerLength();
+    }
+
+    inline void CompoundString::SetLastBlockPointerLength(const CharCount pointerLength)
+    {
+        lastBlockInfo.SetPointerLength(pointerLength);
+    }
+
+    inline CharCount CompoundString::LastBlockPointerCapacity() const
+    {
+        return lastBlockInfo.PointerCapacity();
+    }
+
+    inline void CompoundString::PrepareForAppend()
+    {
+        Assert(!IsFinalized());
+        if (OwnsLastBlock())
+            return;
+        TakeOwnershipOfLastBlock();
+    }
+
+    inline void CompoundString::Append(JavascriptString *const s)
+    {
+        AppendGeneric(s, this, false);
+    }
+
+    inline void CompoundString::AppendChars(JavascriptString *const s)
+    {
+        AppendGeneric(s, this, true);
+    }
 
     template<class String>
     inline bool CompoundString::TryAppendGeneric(const char16 c, String *const toString)

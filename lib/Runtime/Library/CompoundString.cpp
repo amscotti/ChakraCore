@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 // JScriptDiag does not link with Runtime.lib and does not include .cpp files, so this file will be included as a header
@@ -12,8 +13,12 @@ using namespace Js;
     #ifndef IsJsDiag
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+#if defined(BUCKETIZE_MEDIUM_ALLOCATIONS) && SMALLBLOCK_MEDIUM_ALLOC
+    const uint CompoundString::Block::MaxChainedBlockSize = 4096;
+#else
     const uint CompoundString::Block::MaxChainedBlockSize = HeapConstants::MaxSmallObjectSize; // TODO: LargeAlloc seems to be significantly slower, hence this threshold
-    const uint CompoundString::Block::ChainSizeThreshold = MaxChainedBlockSize / 2;
+#endif
+    const uint CompoundString::Block::ChainSizeThreshold = HeapConstants::MaxSmallObjectSize / 2;
     // TODO: Once the above LargeAlloc issue is fixed, experiment with forcing resizing as long as the string has only direct chars
 
     CompoundString::Block::Block(const CharCount charCapacity, const Block *const previous)
@@ -104,6 +109,7 @@ using namespace Js;
 
     #endif
 
+    #ifdef IsJsDiag
     inline CharCount CompoundString::Block::PointerAlign(const CharCount charLength)
     {
         const CharCount alignedCharLength = ::Math::Align(charLength, static_cast<CharCount>(sizeof(void *) / sizeof(char16)));
@@ -116,48 +122,15 @@ using namespace Js;
         return static_cast<const char16 *>(buffer);
     }
 
-    #ifndef IsJsDiag
-
-    char16 *CompoundString::Block::Chars(void *const buffer)
-    {
-        return static_cast<char16 *>(buffer);
-    }
-
-    const Field(void*) *CompoundString::Block::Pointers(const void *const buffer)
-    {
-        return (const Field(void*)*)(buffer);
-    }
-
-    Field(void*) *CompoundString::Block::Pointers(void *const buffer)
-    {
-        return static_cast<Field(void*)*>(buffer);
-    }
-
-    CharCount CompoundString::Block::PointerCapacityFromCharCapacity(const CharCount charCapacity)
-    {
-        return charCapacity / (sizeof(void *) / sizeof(char16));
-    }
-
-    CharCount CompoundString::Block::CharCapacityFromPointerCapacity(const CharCount pointerCapacity)
-    {
-        return pointerCapacity * (sizeof(void *) / sizeof(char16));
-    }
-
-    #endif
-
     // ChakraDiag includes CompoundString.cpp as a header file so this method needs to be marked as inline
     // to handle that case
     JS_DIAG_INLINE CharCount CompoundString::Block::PointerLengthFromCharLength(const CharCount charLength)
     {
         return PointerAlign(charLength) / (sizeof(void *) / sizeof(char16));
     }
+    #endif
 
     #ifndef IsJsDiag
-
-    CharCount CompoundString::Block::CharLengthFromPointerLength(const CharCount pointerLength)
-    {
-        return pointerLength * (sizeof(void *) / sizeof(char16));
-    }
 
     uint CompoundString::Block::SizeFromUsedCharLength(const CharCount usedCharLength)
     {
@@ -168,19 +141,6 @@ using namespace Js;
             Js::Throw::OutOfMemory();
         }
         return (uint)alignedUsedSize;
-    }
-
-    bool CompoundString::Block::ShouldAppendChars(
-        const CharCount appendCharLength,
-        const uint additionalSizeForPointerAppend)
-    {
-        // Append characters instead of pointers when it would save space. Add some buffer as well, as flattening becomes more
-        // expensive after the switch to pointer mode.
-        //
-        // 'additionalSizeForPointerAppend' should be provided when appending a pointer also involves creating a string object
-        // or some other additional space (such as LiteralString, in which case this parameter should be sizeof(LiteralString)),
-        // as that additional size also needs to be taken into account.
-        return appendCharLength <= (sizeof(void *) * 2 + additionalSizeForPointerAppend) / sizeof(char16);
     }
 
     const void *CompoundString::Block::Buffer() const
@@ -281,50 +241,6 @@ using namespace Js;
     CompoundString::BlockInfo::BlockInfo(Block *const block)
     {
         CopyFrom(block);
-    }
-
-    char16 *CompoundString::BlockInfo::Chars() const
-    {
-        return Block::Chars(buffer);
-    }
-
-    CharCount CompoundString::BlockInfo::CharLength() const
-    {
-        return charLength;
-    }
-
-    void CompoundString::BlockInfo::SetCharLength(const CharCount charLength)
-    {
-        Assert(charLength <= CharCapacity());
-
-        this->charLength = charLength;
-    }
-
-    CharCount CompoundString::BlockInfo::CharCapacity() const
-    {
-        return charCapacity;
-    }
-
-    Field(void*) *CompoundString::BlockInfo::Pointers() const
-    {
-        return Block::Pointers(buffer);
-    }
-
-    CharCount CompoundString::BlockInfo::PointerLength() const
-    {
-        return Block::PointerLengthFromCharLength(CharLength());
-    }
-
-    void CompoundString::BlockInfo::SetPointerLength(const CharCount pointerLength)
-    {
-        Assert(pointerLength <= PointerCapacity());
-
-        charLength = Block::CharLengthFromPointerLength(pointerLength);
-    }
-
-    CharCount CompoundString::BlockInfo::PointerCapacity() const
-    {
-        return Block::PointerCapacityFromCharCapacity(CharCapacity());
     }
 
     CharCount CompoundString::BlockInfo::AlignCharCapacityForAllocation(const CharCount charCapacity)
@@ -610,46 +526,6 @@ using namespace Js;
         return result;
     }
 
-    JavascriptString *CompoundString::GetImmutableOrScriptUnreferencedString(JavascriptString *const s)
-    {
-        Assert(s);
-
-        // The provided string may be referenced by script code. A script-unreferenced version of the string is being requested,
-        // likely because the provided string will be referenced directly in a concatenation operation (by ConcatString or
-        // another CompoundString, for instance). If the provided string is a CompoundString, it must not be mutated by script
-        // code after the concatenation operation. In that case, clone the string to ensure that it is not referenced by script
-        // code. If the clone is never handed back to script code, it effectively behaves as an immutable string.
-        return VarIs<CompoundString>(s) ? UnsafeVarTo<CompoundString>(s)->Clone(false) : s;
-    }
-
-    bool CompoundString::ShouldAppendChars(const CharCount appendCharLength)
-    {
-        return Block::ShouldAppendChars(appendCharLength);
-    }
-
-    bool CompoundString::HasOnlyDirectChars() const
-    {
-        return directCharLength == static_cast<CharCount>(-1);
-    }
-
-    void CompoundString::SwitchToPointerMode()
-    {
-        Assert(HasOnlyDirectChars());
-
-        directCharLength = GetLength();
-
-        if(PHASE_TRACE_StringConcat)
-        {
-            Output::Print(_u("CompoundString::SwitchToPointerMode()\n"));
-            Output::Flush();
-        }
-    }
-
-    bool CompoundString::OwnsLastBlock() const
-    {
-        return ownsLastBlock;
-    }
-
     const char16 *CompoundString::GetAppendStringBuffer(JavascriptString *const s) const
     {
         Assert(s);
@@ -657,46 +533,6 @@ using namespace Js;
         // A compound string cannot flatten itself while appending itself to itself since flattening would make the append
         // illegal. Clone the string being appended if necessary, before flattening.
         return s == this ? VarTo<CompoundString>(s)->Clone(false)->GetSz() : s->GetString();
-    }
-
-    char16 *CompoundString::LastBlockChars() const
-    {
-        return lastBlockInfo.Chars();
-    }
-
-    CharCount CompoundString::LastBlockCharLength() const
-    {
-        return lastBlockInfo.CharLength();
-    }
-
-    void CompoundString::SetLastBlockCharLength(const CharCount charLength)
-    {
-        lastBlockInfo.SetCharLength(charLength);
-    }
-
-    CharCount CompoundString::LastBlockCharCapacity() const
-    {
-        return lastBlockInfo.CharCapacity();
-    }
-
-    Field(void*) *CompoundString::LastBlockPointers() const
-    {
-        return lastBlockInfo.Pointers();
-    }
-
-    CharCount CompoundString::LastBlockPointerLength() const
-    {
-        return lastBlockInfo.PointerLength();
-    }
-
-    void CompoundString::SetLastBlockPointerLength(const CharCount pointerLength)
-    {
-        lastBlockInfo.SetPointerLength(pointerLength);
-    }
-
-    CharCount CompoundString::LastBlockPointerCapacity() const
-    {
-        return lastBlockInfo.PointerCapacity();
     }
 
     void CompoundString::PackSubstringInfo(
@@ -869,15 +705,6 @@ using namespace Js;
         Assert(appended);
     }
 
-    void CompoundString::PrepareForAppend()
-    {
-        Assert(!IsFinalized());
-
-        if(OwnsLastBlock())
-            return;
-        TakeOwnershipOfLastBlock();
-    }
-
     void CompoundString::Append(const char16 c)
     {
         AppendGeneric(c, this, false);
@@ -886,16 +713,6 @@ using namespace Js;
     void CompoundString::AppendChars(const char16 c)
     {
         AppendGeneric(c, this, true);
-    }
-
-    void CompoundString::Append(JavascriptString *const s)
-    {
-        AppendGeneric(s, this, false);
-    }
-
-    void CompoundString::AppendChars(JavascriptString *const s)
-    {
-        AppendGeneric(s, this, true);
     }
 
     void CompoundString::Append(

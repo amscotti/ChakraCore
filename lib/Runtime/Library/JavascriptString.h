@@ -57,7 +57,7 @@ namespace Js
         virtual void GetPropertyRecord(_Out_ PropertyRecord const** propertyRecord, bool dontLookupFromDictionary = false);
         virtual void CachePropertyRecord(_In_ PropertyRecord const* propertyRecord);
 
-        _Ret_range_(m_charLength, m_charLength) charcount_t GetLength() const;
+        _Ret_range_(m_charLength, m_charLength) charcount_t GetLength() const { return m_charLength; }
 
         // Non-finalized strings haven't allocated buffers yet, but
         // it always makes sense to talk about string's size in bytes.
@@ -66,9 +66,17 @@ namespace Js
 
         virtual bool IsSubstring() const;
         int GetLengthAsSignedInt() const;
-        const char16* UnsafeGetBuffer() const;
+        const char16* UnsafeGetBuffer() const { return m_pszValue; }
         LPCWSTR GetSzCopy(ArenaAllocator* alloc);   // Copy to an Arena
-        const char16* GetString(); // Get string, may not be NULL terminated
+        const char16* GetString() // Get string, may not be NULL terminated
+        {
+            if (!this->IsFinalized())
+            {
+                this->GetSz();
+                Assert(m_pszValue);
+            }
+            return m_pszValue;
+        }
 
         // NumberUtil::FIntRadStrToDbl and parts of GlobalObject::EntryParseInt were refactored into ToInteger
         Var ToInteger(int radix = 0);
@@ -170,6 +178,11 @@ namespace Js
         DEFINE_VTABLE_CTOR_ABSTRACT(JavascriptString, RecyclableObject);
 
         void SetLength(charcount_t newLength);
+        void SetLengthUnchecked(charcount_t newLength)
+        {
+            Assert(IsValidCharCount(newLength));
+            m_charLength = newLength;
+        }
         void SetBuffer(const char16* buffer);
         bool IsValidIndexValue(charcount_t idx) const;
 

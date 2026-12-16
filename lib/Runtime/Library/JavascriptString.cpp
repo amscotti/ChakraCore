@@ -72,17 +72,31 @@ namespace Js
     //0x205f
     //0x3000
     //0xfeff // <ZWNBSP>
+    static inline bool IsWhiteSpaceCharacterFast(char16 ch)
+    {
+        if (ch == 0x20)
+        {
+            return true;
+        }
+        if (static_cast<uint32>(ch - 0x21u) < (0xa0u - 0x21u))
+        {
+            return false;
+        }
+        if (static_cast<uint32>(ch - 0x09u) <= (0x0du - 0x09u))
+        {
+            return true;
+        }
+        if (ch < 0xa0u)
+        {
+            return false;
+        }
+        return (ch <= 0x200a && (ch >= 0x2000 || ch == 0xa0 || ch == 0x1680)) ||
+            (ch >= 0x2028 && (ch <= 0x2029 || ch == 0x202f || ch == 0x205f || ch == 0x3000 || ch == 0xfeff));
+    }
+
     bool IsWhiteSpaceCharacter(char16 ch)
     {
-        return ch >= 0x9 &&
-            (ch <= 0xd ||
-                (ch <= 0x200a &&
-                    (ch >= 0x2000 || ch == 0x20 || ch == 0xa0 || ch == 0x1680)
-                ) ||
-                (ch >= 0x2028 &&
-                    (ch <= 0x2029 || ch == 0x202f || ch == 0x205f || ch == 0x3000 || ch == 0xfeff)
-                )
-            );
+        return IsWhiteSpaceCharacterFast(ch);
     }
 
     template <typename T, bool copyBuffer>
@@ -202,21 +216,10 @@ namespace Js
         SetLength(charLength);
     }
 
-    _Ret_range_(m_charLength, m_charLength)
-    charcount_t JavascriptString::GetLength() const
-    {
-        return m_charLength;
-    }
-
     int JavascriptString::GetLengthAsSignedInt() const
     {
         Assert(IsValidCharCount(m_charLength));
         return static_cast<int>(m_charLength);
-    }
-
-    const char16* JavascriptString::UnsafeGetBuffer() const
-    {
-        return m_pszValue;
     }
 
     void JavascriptString::SetLength(charcount_t newLength)
@@ -2724,6 +2727,19 @@ case_2:
         return CallRegExSymbolFunctionCore(fnObj, regExp, args[0], true, arg2, _u(""), scriptContext);
     }
 
+    static inline int ConvertSliceArgToIndex(Var arg, int defaultVal, ScriptContext* scriptContext)
+    {
+        if (TaggedInt::Is(arg))
+        {
+            return TaggedInt::ToInt32(arg);
+        }
+        if (JavascriptOperators::IsUndefinedObject(arg))
+        {
+            return defaultVal;
+        }
+        return static_cast<int>(NumberUtilities::LwFromDblNearest(JavascriptConversion::ToInteger(arg, scriptContext)));
+    }
+
     Var JavascriptString::EntrySlice(RecyclableObject* function, CallInfo callInfo, ...)
     {
         PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
@@ -2734,19 +2750,58 @@ case_2:
         Assert(!(callInfo.Flags & CallFlags_New));
 
         JavascriptString * pThis = nullptr;
-        GetThisStringArgument(args, scriptContext, _u("String.prototype.slice"), &pThis);
+        if (args.Info.Count > 0 && VarIs<JavascriptString>(args[0]))
+        {
+            pThis = UnsafeVarTo<JavascriptString>(args[0]);
+        }
+        else
+        {
+            GetThisStringArgument(args, scriptContext, _u("String.prototype.slice"), &pThis);
+        }
 
-        int len = pThis->GetLength();
+        const int len = pThis->GetLength();
+
+        if (args.Info.Count >= 3 && TaggedInt::Is(args[1]) && TaggedInt::Is(args[2]))
+        {
+            const int idxStart = TaggedInt::ToInt32(args[1]);
+            const int idxEnd = TaggedInt::ToInt32(args[2]);
+            if (static_cast<uint32>(idxStart) <= static_cast<uint32>(idxEnd) && static_cast<uint32>(idxEnd) <= static_cast<uint32>(len))
+            {
+                if (idxStart == 0 && idxEnd == len)
+                {
+                    return pThis;
+                }
+#ifdef ENABLE_SPECTRE_RUNTIME_MITIGATIONS
+                pThis = (JavascriptString*)BreakSpeculation(pThis);
+#endif
+                return SubString::New(pThis, idxStart, idxEnd - idxStart, scriptContext);
+            }
+        }
+        else if (args.Info.Count == 2 && TaggedInt::Is(args[1]))
+        {
+            const int idxStart = TaggedInt::ToInt32(args[1]);
+            if (static_cast<uint32>(idxStart) <= static_cast<uint32>(len))
+            {
+                if (idxStart == 0)
+                {
+                    return pThis;
+                }
+#ifdef ENABLE_SPECTRE_RUNTIME_MITIGATIONS
+                pThis = (JavascriptString*)BreakSpeculation(pThis);
+#endif
+                return SubString::New(pThis, idxStart, len - idxStart, scriptContext);
+            }
+        }
 
         int idxStart = 0;
         int idxEnd = len;
 
         if (args.Info.Count > 1)
         {
-            idxStart = JavascriptOperators::IsUndefinedObject(args[1]) ? 0 : ConvertToIndex(args[1], scriptContext);
+            idxStart = ConvertSliceArgToIndex(args[1], 0, scriptContext);
             if (args.Info.Count > 2)
             {
-                idxEnd = JavascriptOperators::IsUndefinedObject(args[2]) ? len : ConvertToIndex(args[2], scriptContext);
+                idxEnd = ConvertSliceArgToIndex(args[2], len, scriptContext);
             }
         }
 
@@ -2763,7 +2818,7 @@ case_2:
         {
             idxEnd = max(len + idxEnd, 0);
         }
-        else if (idxEnd > len )
+        else if (idxEnd > len)
         {
             idxEnd = len;
         }
@@ -2771,6 +2826,11 @@ case_2:
         if (idxEnd < idxStart)
         {
             idxEnd = idxStart;
+        }
+
+        if (idxStart == 0 && idxEnd == len)
+        {
+            return pThis;
         }
 
 #ifdef ENABLE_SPECTRE_RUNTIME_MITIGATIONS
@@ -2971,19 +3031,58 @@ case_2:
         Assert(!(callInfo.Flags & CallFlags_New));
 
         JavascriptString * pThis = nullptr;
-        GetThisStringArgument(args, scriptContext, _u("String.prototype.substring"), &pThis);
+        if (args.Info.Count > 0 && VarIs<JavascriptString>(args[0]))
+        {
+            pThis = UnsafeVarTo<JavascriptString>(args[0]);
+        }
+        else
+        {
+            GetThisStringArgument(args, scriptContext, _u("String.prototype.substring"), &pThis);
+        }
 
-        int len = pThis->GetLength();
+        const int len = pThis->GetLength();
+
+        if (args.Info.Count >= 3 && TaggedInt::Is(args[1]) && TaggedInt::Is(args[2]))
+        {
+            const int idxStart = TaggedInt::ToInt32(args[1]);
+            const int idxEnd = TaggedInt::ToInt32(args[2]);
+            if (static_cast<uint32>(idxStart) <= static_cast<uint32>(idxEnd) && static_cast<uint32>(idxEnd) <= static_cast<uint32>(len))
+            {
+                if (idxStart == 0 && idxEnd == len)
+                {
+                    return pThis;
+                }
+#ifdef ENABLE_SPECTRE_RUNTIME_MITIGATIONS
+                pThis = (JavascriptString*)BreakSpeculation(pThis);
+#endif
+                return SubString::New(pThis, idxStart, idxEnd - idxStart, scriptContext);
+            }
+        }
+        else if (args.Info.Count == 2 && TaggedInt::Is(args[1]))
+        {
+            const int idxStart = TaggedInt::ToInt32(args[1]);
+            if (static_cast<uint32>(idxStart) <= static_cast<uint32>(len))
+            {
+                if (idxStart == 0)
+                {
+                    return pThis;
+                }
+#ifdef ENABLE_SPECTRE_RUNTIME_MITIGATIONS
+                pThis = (JavascriptString*)BreakSpeculation(pThis);
+#endif
+                return SubString::New(pThis, idxStart, len - idxStart, scriptContext);
+            }
+        }
 
         int idxStart = 0;
         int idxEnd = len;
 
         if (args.Info.Count > 1)
         {
-            idxStart = JavascriptOperators::IsUndefinedObject(args[1]) ? 0 : ConvertToIndex(args[1], scriptContext);
+            idxStart = ConvertSliceArgToIndex(args[1], 0, scriptContext);
             if (args.Info.Count > 2)
             {
-                idxEnd = JavascriptOperators::IsUndefinedObject(args[2]) ? len : ConvertToIndex(args[2], scriptContext);
+                idxEnd = ConvertSliceArgToIndex(args[2], len, scriptContext);
             }
         }
 
@@ -3020,19 +3119,60 @@ case_2:
         Assert(!(callInfo.Flags & CallFlags_New));
 
         JavascriptString * pThis = nullptr;
-        GetThisStringArgument(args, scriptContext, _u("String.prototype.substr"), &pThis);
+        if (args.Info.Count > 0 && VarIs<JavascriptString>(args[0]))
+        {
+            pThis = UnsafeVarTo<JavascriptString>(args[0]);
+        }
+        else
+        {
+            GetThisStringArgument(args, scriptContext, _u("String.prototype.substr"), &pThis);
+        }
 
-        int len = pThis->GetLength();
+        const int len = pThis->GetLength();
+
+        if (args.Info.Count >= 3 && TaggedInt::Is(args[1]) && TaggedInt::Is(args[2]))
+        {
+            const int idxStart = TaggedInt::ToInt32(args[1]);
+            const int span = TaggedInt::ToInt32(args[2]);
+            if (idxStart >= 0 && span >= 0 && idxStart <= len)
+            {
+                const int avail = len - idxStart;
+                const int actualSpan = (span < avail) ? span : avail;
+                if (idxStart == 0 && actualSpan == len)
+                {
+                    return pThis;
+                }
+#ifdef ENABLE_SPECTRE_RUNTIME_MITIGATIONS
+                pThis = (JavascriptString*)BreakSpeculation(pThis);
+#endif
+                return SubString::New(pThis, idxStart, actualSpan, scriptContext);
+            }
+        }
+        else if (args.Info.Count == 2 && TaggedInt::Is(args[1]))
+        {
+            const int idxStart = TaggedInt::ToInt32(args[1]);
+            if (idxStart >= 0 && idxStart <= len)
+            {
+                if (idxStart == 0)
+                {
+                    return pThis;
+                }
+#ifdef ENABLE_SPECTRE_RUNTIME_MITIGATIONS
+                pThis = (JavascriptString*)BreakSpeculation(pThis);
+#endif
+                return SubString::New(pThis, idxStart, len - idxStart, scriptContext);
+            }
+        }
 
         int idxStart = 0;
         int idxEnd = len;
 
         if (args.Info.Count > 1)
         {
-            idxStart = JavascriptOperators::IsUndefinedObject(args[1]) ? 0 : ConvertToIndex(args[1], scriptContext);
+            idxStart = ConvertSliceArgToIndex(args[1], 0, scriptContext);
             if (args.Info.Count > 2)
             {
-                idxEnd = JavascriptOperators::IsUndefinedObject(args[2]) ? len : ConvertToIndex(args[2], scriptContext);
+                idxEnd = ConvertSliceArgToIndex(args[2], len, scriptContext);
             }
         }
         if (idxStart < 0)
@@ -3073,7 +3213,7 @@ case_2:
 
     Var JavascriptString::SubstringCore(JavascriptString* pThis, int idxStart, int span, ScriptContext* scriptContext)
     {
-        return SubString::New(pThis, idxStart, span);
+        return SubString::New(pThis, idxStart, span, scriptContext);
     }
 
     Var JavascriptString::EntryPadStart(RecyclableObject* function, CallInfo callInfo, ...)
@@ -3109,15 +3249,18 @@ case_2:
     }
 
     // Ownership & GC lifetime record (doc/memory-management.md section 3):
-    //   - Allocation domain: Recycler leaf heap (`scriptContext->GetRecycler()`), via
-    //     `RecyclerNewArrayLeaf`. Output size is strictly < (1u << 30) char16 units.
-    //   - Borrowed inputs & GC pinning: `RepeatCore` and `PadCore` pin their source
-    //     `JavascriptString*` inputs with `ENTER_PINNED_SCOPE` across `RecyclerNewArrayLeaf`
-    //     and `GetString()` (which can flatten virtual strings and trigger GC), and read
-    //     raw `char16*` pointers only after allocation and immediately before copying.
-    //   - Owner transfer: Ownership of the leaf buffer transfers to `JavascriptString::NewWithBuffer`.
+    //   - Allocation domain: Recycler leaf heap (`scriptContext->GetRecycler()`) via
+    //     `RecyclerNewArrayLeaf` for flat buffers/chunks, and Recycler object heap for
+    //     `ConcatString` / `LiteralString` / `SubString` nodes.
+    //   - Borrowed inputs & GC pinning: `RepeatCore` and `PadCore` pin all live
+    //     `JavascriptString*` handles with `ENTER_PINNED_SCOPE` across allocations and
+    //     `GetString()` (which can flatten virtual strings and trigger GC), and re-read
+    //     raw `char16*` pointers after allocation immediately before copying.
+    //   - Owner transfer: Leaf buffers transfer to `JavascriptString::NewWithBuffer`;
+    //     `ConcatString::New` invokes `CompoundString::GetImmutableOrScriptUnreferencedString`
+    //     to preserve immutability and Recycler write barriers (`Field(...)`).
     //   - Failure / reentrancy: User coercions (`ToLength`, `ToString`) and length/overflow
-    //     `RangeError` checks execute before pinning or buffer allocation; OOM throws cleanly.
+    //     `RangeError` checks execute before pinning or allocation; OOM throws cleanly.
     static void FillRepeatedPattern(char16* dst, charcount_t totalLen, const char16* pattern, charcount_t patternLen)
     {
         Assert(patternLen > 0);
@@ -3183,36 +3326,83 @@ case_2:
 
         const charcount_t finalLen = static_cast<charcount_t>(maxLength);
         const charcount_t fillLength = finalLen - currentLength;
-        const charcount_t finalBufferCount = finalLen + 1;
+        static const charcount_t k_PadLazyThreshold = 2048;
+
+        if (finalLen <= k_PadLazyThreshold && mainString->IsFinalized() && (fillerString == nullptr || fillerString->IsFinalized()))
+        {
+            const charcount_t finalBufferCount = finalLen + 1;
+            JavascriptString* result = nullptr;
+            ENTER_PINNED_SCOPE(JavascriptString, pinnedMain);
+            ENTER_PINNED_SCOPE(JavascriptString, pinnedFiller);
+            pinnedMain = mainString;
+            pinnedFiller = fillerString;
+
+            char16* buffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, finalBufferCount);
+            if (currentLength > 0)
+            {
+                const char16* mainRaw = pinnedMain->GetString();
+                char16* mainDst = isPadStart ? (buffer + fillLength) : buffer;
+                memcpy(mainDst, mainRaw, static_cast<size_t>(currentLength) * sizeof(char16));
+            }
+
+            char16* padDst = isPadStart ? buffer : (buffer + currentLength);
+            if (pinnedFiller == nullptr)
+            {
+                wmemset(padDst, _u(' '), fillLength);
+            }
+            else
+            {
+                const charcount_t fillerLen = pinnedFiller->GetLength();
+                const char16* fillerRaw = pinnedFiller->GetString();
+                FillRepeatedPattern(padDst, fillLength, fillerRaw, fillerLen);
+            }
+            buffer[finalLen] = _u('\0');
+            result = JavascriptString::NewWithBuffer(buffer, finalLen, scriptContext);
+
+            LEAVE_PINNED_SCOPE();
+            LEAVE_PINNED_SCOPE();
+            return result;
+        }
 
         JavascriptString* result = nullptr;
         ENTER_PINNED_SCOPE(JavascriptString, pinnedMain);
         ENTER_PINNED_SCOPE(JavascriptString, pinnedFiller);
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedPad);
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedRem);
         pinnedMain = mainString;
-        pinnedFiller = fillerString;
+        pinnedFiller = (fillerString != nullptr)
+            ? fillerString
+            : scriptContext->GetLibrary()->GetCharStringCache().GetStringForChar(_u(' '));
+        pinnedPad = nullptr;
+        pinnedRem = nullptr;
 
-        char16* buffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, finalBufferCount);
-        if (currentLength > 0)
+        const charcount_t fillerLen = pinnedFiller->GetLength();
+        if (fillLength <= fillerLen)
         {
-            const char16* mainRaw = pinnedMain->GetString();
-            char16* mainDst = isPadStart ? (buffer + fillLength) : buffer;
-            memcpy(mainDst, mainRaw, static_cast<size_t>(currentLength) * sizeof(char16));
+            pinnedPad = SubString::New(pinnedFiller, 0, fillLength);
         }
-
-        char16* padDst = isPadStart ? buffer : (buffer + currentLength);
-        if (pinnedFiller == nullptr)
+        else if (fillerLen == 1)
         {
-            wmemset(padDst, _u(' '), fillLength);
+            pinnedPad = RepeatCore(pinnedFiller, fillLength, scriptContext);
         }
         else
         {
-            const charcount_t fillerLen = pinnedFiller->GetLength();
-            const char16* fillerRaw = pinnedFiller->GetString();
-            FillRepeatedPattern(padDst, fillLength, fillerRaw, fillerLen);
+            const charcount_t fullCount = fillLength / fillerLen;
+            const charcount_t rem = fillLength % fillerLen;
+            pinnedPad = RepeatCore(pinnedFiller, fullCount, scriptContext);
+            if (rem > 0)
+            {
+                pinnedRem = SubString::New(pinnedFiller, 0, rem);
+                pinnedPad = ConcatString::New(pinnedPad, pinnedRem);
+            }
         }
-        buffer[finalLen] = _u('\0');
-        result = JavascriptString::NewWithBuffer(buffer, finalLen, scriptContext);
 
+        result = (currentLength == 0)
+            ? pinnedPad
+            : (isPadStart ? ConcatString::New(pinnedPad, pinnedMain) : ConcatString::New(pinnedMain, pinnedPad));
+
+        LEAVE_PINNED_SCOPE();
+        LEAVE_PINNED_SCOPE();
         LEAVE_PINNED_SCOPE();
         LEAVE_PINNED_SCOPE();
         return result;
@@ -3457,6 +3647,183 @@ case_2:
         return ToCaseCore<true, true>(pThis);
     }
 
+    // Strict bounds invariant: every SIMD load/store checks i + W <= len;
+    // zero past-end reads or writes.
+    static inline bool IsAscii16(const char16* p, charcount_t len)
+    {
+        charcount_t i = 0;
+#if defined(CHAKRA_STRING_SEARCH_NEON)
+        const uint16_t* up = reinterpret_cast<const uint16_t*>(p);
+        if (len >= 8 && vmaxvq_u16(vld1q_u16(up)) >= 0x80u)
+        {
+            return false;
+        }
+        if (i + 32 <= len)
+        {
+            uint16x8_t acc0 = vdupq_n_u16(0);
+            uint16x8_t acc1 = vdupq_n_u16(0);
+            uint16x8_t acc2 = vdupq_n_u16(0);
+            uint16x8_t acc3 = vdupq_n_u16(0);
+            do
+            {
+                acc0 = vorrq_u16(acc0, vld1q_u16(up + i));
+                acc1 = vorrq_u16(acc1, vld1q_u16(up + i + 8));
+                acc2 = vorrq_u16(acc2, vld1q_u16(up + i + 16));
+                acc3 = vorrq_u16(acc3, vld1q_u16(up + i + 24));
+                i += 32;
+            } while (i + 32 <= len);
+            const uint16x8_t acc = vorrq_u16(vorrq_u16(acc0, acc1), vorrq_u16(acc2, acc3));
+            if (vmaxvq_u16(acc) >= 0x80u)
+            {
+                return false;
+            }
+        }
+        while (i + 8 <= len)
+        {
+            if (vmaxvq_u16(vld1q_u16(up + i)) >= 0x80u)
+            {
+                return false;
+            }
+            i += 8;
+        }
+#elif defined(CHAKRA_STRING_SEARCH_SSE2)
+        const __m128i vMask = _mm_set1_epi16(static_cast<short>(0xFF80));
+        const __m128i vZero = _mm_setzero_si128();
+        auto load128 = [](const char16* ptr) -> __m128i
+        {
+#if defined(_MSC_VER) && !defined(__clang__)
+            return _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptr));
+#else
+            __m128i v;
+            memcpy(&v, ptr, sizeof(v));
+            return v;
+#endif
+        };
+        if (len >= 8)
+        {
+            const __m128i v0 = load128(p);
+            if (_mm_movemask_epi8(_mm_cmpeq_epi16(_mm_and_si128(v0, vMask), vZero)) != 0xFFFF)
+            {
+                return false;
+            }
+        }
+        while (i + 32 <= len)
+        {
+            const __m128i acc = _mm_or_si128(
+                _mm_or_si128(load128(p + i), load128(p + i + 8)),
+                _mm_or_si128(load128(p + i + 16), load128(p + i + 24)));
+            if (_mm_movemask_epi8(_mm_cmpeq_epi16(_mm_and_si128(acc, vMask), vZero)) != 0xFFFF)
+            {
+                return false;
+            }
+            i += 32;
+        }
+        while (i + 8 <= len)
+        {
+            const __m128i v = load128(p + i);
+            if (_mm_movemask_epi8(_mm_cmpeq_epi16(_mm_and_si128(v, vMask), vZero)) != 0xFFFF)
+            {
+                return false;
+            }
+            i += 8;
+        }
+#endif
+        for (; i < len; ++i)
+        {
+            if (p[i] >= 0x80u)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    template <bool toUpper>
+    static inline void ConvertAsciiCase16(char16* dst, const char16* src, charcount_t len)
+    {
+        charcount_t i = 0;
+#if defined(CHAKRA_STRING_SEARCH_NEON)
+        const uint16_t lo = toUpper ? _u('a') : _u('A');
+        const uint16x8_t vLo = vdupq_n_u16(lo);
+        const uint16x8_t vSpan = vdupq_n_u16(25);
+        const uint16x8_t vDiff = vdupq_n_u16(32);
+        const uint16_t* up = reinterpret_cast<const uint16_t*>(src);
+        uint16_t* dp = reinterpret_cast<uint16_t*>(dst);
+        while (i + 32 <= len)
+        {
+            const uint16x8_t v0 = vld1q_u16(up + i);
+            const uint16x8_t v1 = vld1q_u16(up + i + 8);
+            const uint16x8_t v2 = vld1q_u16(up + i + 16);
+            const uint16x8_t v3 = vld1q_u16(up + i + 24);
+            const uint16x8_t m0 = vandq_u16(vcleq_u16(vsubq_u16(v0, vLo), vSpan), vDiff);
+            const uint16x8_t m1 = vandq_u16(vcleq_u16(vsubq_u16(v1, vLo), vSpan), vDiff);
+            const uint16x8_t m2 = vandq_u16(vcleq_u16(vsubq_u16(v2, vLo), vSpan), vDiff);
+            const uint16x8_t m3 = vandq_u16(vcleq_u16(vsubq_u16(v3, vLo), vSpan), vDiff);
+            vst1q_u16(dp + i, veorq_u16(v0, m0));
+            vst1q_u16(dp + i + 8, veorq_u16(v1, m1));
+            vst1q_u16(dp + i + 16, veorq_u16(v2, m2));
+            vst1q_u16(dp + i + 24, veorq_u16(v3, m3));
+            i += 32;
+        }
+        while (i + 8 <= len)
+        {
+            const uint16x8_t v = vld1q_u16(up + i);
+            const uint16x8_t m = vandq_u16(vcleq_u16(vsubq_u16(v, vLo), vSpan), vDiff);
+            vst1q_u16(dp + i, veorq_u16(v, m));
+            i += 8;
+        }
+#elif defined(CHAKRA_STRING_SEARCH_SSE2)
+        const __m128i vLoMinus1 = _mm_set1_epi16(static_cast<short>(toUpper ? (_u('a') - 1) : (_u('A') - 1)));
+        const __m128i vHiPlus1 = _mm_set1_epi16(static_cast<short>(toUpper ? (_u('z') + 1) : (_u('Z') + 1)));
+        const __m128i vDiff = _mm_set1_epi16(32);
+        auto load128 = [](const char16* ptr) -> __m128i
+        {
+#if defined(_MSC_VER) && !defined(__clang__)
+            return _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptr));
+#else
+            __m128i v;
+            memcpy(&v, ptr, sizeof(v));
+            return v;
+#endif
+        };
+        auto store128 = [](char16* ptr, __m128i v)
+        {
+#if defined(_MSC_VER) && !defined(__clang__)
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(ptr), v);
+#else
+            memcpy(ptr, &v, sizeof(v));
+#endif
+        };
+        while (i + 32 <= len)
+        {
+            for (int k = 0; k < 4; ++k)
+            {
+                const __m128i v = load128(src + i + k * 8);
+                const __m128i m = _mm_and_si128(
+                    _mm_and_si128(_mm_cmpgt_epi16(v, vLoMinus1), _mm_cmpgt_epi16(vHiPlus1, v)),
+                    vDiff);
+                store128(dst + i + k * 8, _mm_xor_si128(v, m));
+            }
+            i += 32;
+        }
+        while (i + 8 <= len)
+        {
+            const __m128i v = load128(src + i);
+            const __m128i m = _mm_and_si128(
+                _mm_and_si128(_mm_cmpgt_epi16(v, vLoMinus1), _mm_cmpgt_epi16(vHiPlus1, v)),
+                vDiff);
+            store128(dst + i, _mm_xor_si128(v, m));
+            i += 8;
+        }
+#endif
+        const char16 loChar = toUpper ? _u('a') : _u('A');
+        for (; i < len; ++i)
+        {
+            const char16 cur = src[i];
+            dst[i] = (static_cast<uint16_t>(cur - loChar) <= 25u) ? static_cast<char16>(cur ^ 32u) : cur;
+        }
+    }
+
     template<bool toUpper, bool useInvariant>
     JavascriptString* JavascriptString::ToCaseCore(JavascriptString* pThis)
     {
@@ -3470,120 +3837,98 @@ case_2:
         ApiError error = ApiError::NoError;
         charcount_t pThisLength = pThis->GetLength();
 
+        JavascriptString* result = nullptr;
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedThis);
+        pinnedThis = pThis;
+
         if (useInvariant)
         {
-            const char16 *pThisString = pThis->GetString();
-            bool isAscii = true;
-            for (charcount_t i = 0; i < pThisLength; i++)
+            const char16 *pThisString = pinnedThis->GetString();
+            if (pThisLength == 1)
             {
-                if (pThisString[i] >= 0x80)
+                const char16 ch = pThisString[0];
+                if (ch < 0x80u)
                 {
-                    isAscii = false;
-                    break;
+                    const char16 loChar = toUpper ? _u('a') : _u('A');
+                    const char16 outCh = (static_cast<uint16_t>(ch - loChar) <= 25u) ? static_cast<char16>(ch ^ 32u) : ch;
+                    result = scriptContext->GetLibrary()->GetCharStringCache().GetStringForChar(outCh);
                 }
             }
-
-            if (isAscii)
+            else if (IsAscii16(pThisString, pThisLength))
             {
                 char16 *ret = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, UInt32Math::Add(pThisLength, 1));
-                const char16 diffBetweenCases = 32;
-                for (charcount_t i = 0; i < pThisLength; i++)
-                {
-                    char16 cur = pThisString[i];
-                    if (toUpper)
-                    {
-                        if (cur >= _u('a') && cur <= _u('z'))
-                        {
-                            ret[i] = cur - diffBetweenCases;
-                        }
-                        else
-                        {
-                            ret[i] = cur;
-                        }
-                    }
-                    else
-                    {
-                        if (cur >= _u('A') && cur <= _u('Z'))
-                        {
-                            ret[i] = cur + diffBetweenCases;
-                        }
-                        else
-                        {
-                            ret[i] = cur;
-                        }
-                    }
-                }
-
+                pThisString = pinnedThis->GetString();
+                ConvertAsciiCase16<toUpper>(ret, pThisString, pThisLength);
                 ret[pThisLength] = 0;
 
-                return JavascriptString::NewWithBuffer(ret, pThisLength, scriptContext);
+                result = JavascriptString::NewWithBuffer(ret, pThisLength, scriptContext);
             }
         }
 
-        // pre-flight to get the length required, as it may be longer than the original string
-        // ICU and Win32(/POSIX) implementations of these functions differ slightly in how to get the required number of characters.
-        // For Win32 (LCMapStringEx), you must provide nullptr/0, as providing a buffer that is too small will cause an error and will *not*
-        // report the number of characters required. For ICU, however, you can provide a buffer that is too short, and it will still return
-        // the length it actually needs.
-        //
-        // This is a small performance optimization because to(Upper|Lower)Case is can show up hot in certain scenarios.
-        // ICU still allows nullptr/0 to be passed to get the string length, and more conservative callers of ChangeStringLinguisticCase should do just that.
-        // TODO(jahorto): A truly PlatformAgnostic API wouldn't require cases like this. Once PlatformAgnostic is allowed to use
-        // Chakra's memory subsystems, this API should be converted to one that only takes a source string and returns a Recycler-allocated
-        // string in the correct case, performed using whatever operation is the fastest available on that platform.
+        if (result == nullptr)
+        {
+            // pre-flight to get the length required, as it may be longer than the original string
+            // ICU and Win32(/POSIX) implementations of these functions differ slightly in how to get the required number of characters.
+            // For Win32 (LCMapStringEx), you must provide nullptr/0, as providing a buffer that is too small will cause an error and will *not*
+            // report the number of characters required. For ICU, however, you can provide a buffer that is too short, and it will still return
+            // the length it actually needs.
 #ifdef INTL_ICU
-        charcount_t guessBufferLength = UInt32Math::Add(pThisLength, 1);
-        char16 *guessBuffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, guessBufferLength);
+            charcount_t guessBufferLength = UInt32Math::Add(pThisLength, 1);
+            char16 *guessBuffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, guessBufferLength);
 #else
-        charcount_t guessBufferLength = 0;
-        char16 *guessBuffer = nullptr;
+            charcount_t guessBufferLength = 0;
+            char16 *guessBuffer = nullptr;
 #endif
 
-        charcount_t requiredStringLength = ChangeStringLinguisticCase<toUpper, useInvariant>(pThis->GetSz(), pThis->GetLength(), guessBuffer, guessBufferLength, &error);
-        if (error == ApiError::OutOfMemory)
-        {
-            Throw::OutOfMemory();
-        }
+            charcount_t requiredStringLength = ChangeStringLinguisticCase<toUpper, useInvariant>(pinnedThis->GetSz(), pThisLength, guessBuffer, guessBufferLength, &error);
+            if (error == ApiError::OutOfMemory)
+            {
+                Throw::OutOfMemory();
+            }
 
-        // We exit ToCaseCore early if the source string is 0-length, and casing a non-zero length string should
-        // never result in a zero-length string.
-        AssertOrFailFast(requiredStringLength > 0 && IsValidCharCount(requiredStringLength));
+            // We exit ToCaseCore early if the source string is 0-length, and casing a non-zero length string should
+            // never result in a zero-length string.
+            AssertOrFailFast(requiredStringLength > 0 && IsValidCharCount(requiredStringLength));
 
 #ifdef INTL_ICU
-        if (error == ApiError::NoError)
-        {
-            if (requiredStringLength == 1)
+            if (error == ApiError::NoError)
             {
-                // don't create a new string in case we may have cached this string earlier
-                return scriptContext->GetLibrary()->GetCharStringCache().GetStringForChar(guessBuffer[0]);
+                if (requiredStringLength == 1)
+                {
+                    result = scriptContext->GetLibrary()->GetCharStringCache().GetStringForChar(guessBuffer[0]);
+                }
+                else
+                {
+                    result = JavascriptString::NewWithBuffer(guessBuffer, requiredStringLength, scriptContext);
+                }
             }
             else
             {
-                // use requiredStringLength instead of guessBufferLength because the string can get shorter
-                return JavascriptString::NewWithBuffer(guessBuffer, requiredStringLength, scriptContext);
+                AssertOrFailFast(error == ApiError::InsufficientBuffer);
+#else
+            AssertOrFailFast(error == ApiError::NoError);
+            if (requiredStringLength == 1)
+            {
+                char16 buffer[2] = { pinnedThis->GetSz()[0], 0 };
+                charcount_t actualStringLength = ChangeStringLinguisticCase<toUpper, useInvariant>(pinnedThis->GetSz(), pThisLength, buffer, 2, &error);
+                AssertOrFailFast(actualStringLength == 1 && error == ApiError::NoError);
+                result = scriptContext->GetLibrary()->GetCharStringCache().GetStringForChar(buffer[0]);
+            }
+            else
+            {
+#endif
+                AssertOrFailFast(requiredStringLength > 1);
+
+                charcount_t bufferLength = UInt32Math::Add(requiredStringLength, 1);
+                char16* buffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, bufferLength);
+                charcount_t actualStringLength = ChangeStringLinguisticCase<toUpper, useInvariant>(pinnedThis->GetSz(), pThisLength, buffer, bufferLength, &error);
+                AssertOrFailFast(actualStringLength == requiredStringLength && error == ApiError::NoError);
+                result = JavascriptString::NewWithBuffer(buffer, actualStringLength, scriptContext);
             }
         }
-        AssertOrFailFast(error == ApiError::InsufficientBuffer);
-#else
-        AssertOrFailFast(error == ApiError::NoError);
-        if (requiredStringLength == 1)
-        {
-            // this one-char string special case is only for non-ICU because there should never be a case where the error
-            // was InsufficientBufer but the required length was 1
-            char16 buffer[2] = { pThis->GetSz()[0], 0 };
-            charcount_t actualStringLength = ChangeStringLinguisticCase<toUpper, useInvariant>(pThis->GetSz(), pThis->GetLength(), buffer, 2, &error);
-            AssertOrFailFast(actualStringLength == 1 && error == ApiError::NoError);
-            return scriptContext->GetLibrary()->GetCharStringCache().GetStringForChar(buffer[0]);
-        }
-#endif
 
-        AssertOrFailFast(requiredStringLength > 1);
-
-        charcount_t bufferLength = UInt32Math::Add(requiredStringLength, 1);
-        char16* buffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, bufferLength);
-        charcount_t actualStringLength = ChangeStringLinguisticCase<toUpper, useInvariant>(pThis->GetSz(), pThis->GetLength(), buffer, bufferLength, &error);
-        AssertOrFailFast(actualStringLength == requiredStringLength && error == ApiError::NoError);
-        return JavascriptString::NewWithBuffer(buffer, actualStringLength, scriptContext);
+        LEAVE_PINNED_SCOPE();
+        return result;
     }
 
     Var JavascriptString::EntryTrim(RecyclableObject* function, CallInfo callInfo, ...)
@@ -3654,52 +3999,66 @@ case_2:
     {
         static_assert(trimLeft || trimRight, "bad template instance of TrimLeftRightHelper()");
 
-        int len = arg->GetLength();
+        const int len = arg->GetLength();
+        if (len == 0)
+        {
+            return arg;
+        }
         const char16 *string = arg->GetString();
 
         int idxStart = 0;
         if (trimLeft)
         {
+            while (idxStart < len && string[idxStart] == _u(' '))
+            {
+                idxStart++;
+            }
             for (; idxStart < len; idxStart++)
             {
-                char16 ch = string[idxStart];
-                if (IsWhiteSpaceCharacter(ch))
+                if (!IsWhiteSpaceCharacterFast(string[idxStart]))
                 {
-                    continue;
+                    break;
                 }
-                break;
             }
 
             if (len == idxStart)
             {
-                return (scriptContext->GetLibrary()->GetEmptyString());
+                return scriptContext->GetLibrary()->GetEmptyString();
             }
         }
 
         int idxEnd = len - 1;
         if (trimRight)
         {
-            for (; idxEnd >= 0; idxEnd--)
+            const int minEnd = trimLeft ? idxStart : 0;
+            while (idxEnd > minEnd && string[idxEnd] == _u(' '))
             {
-                char16 ch = string[idxEnd];
-                if (IsWhiteSpaceCharacter(ch))
-                {
-                    continue;
-                }
-                break;
+                idxEnd--;
             }
-
-            if (!trimLeft)
+            if (trimLeft)
             {
-                if (idxEnd < 0)
+                for (; idxEnd > idxStart; idxEnd--)
                 {
-                    Assert(idxEnd == -1);
-                    return (scriptContext->GetLibrary()->GetEmptyString());
+                    if (!IsWhiteSpaceCharacterFast(string[idxEnd]))
+                    {
+                        break;
+                    }
                 }
             }
             else
             {
-                Assert(idxEnd >= 0);
+                for (; idxEnd >= 0; idxEnd--)
+                {
+                    if (!IsWhiteSpaceCharacterFast(string[idxEnd]))
+                    {
+                        break;
+                    }
+                }
+                if (idxEnd < 0)
+                {
+                    Assert(idxEnd == -1);
+                    return scriptContext->GetLibrary()->GetEmptyString();
+                }
             }
         }
 
@@ -3709,7 +4068,7 @@ case_2:
             return arg;
         }
 
-        return SubstringCore(arg, idxStart, idxEnd - idxStart + 1, scriptContext);
+        return SubString::New(arg, idxStart, idxEnd - idxStart + 1, scriptContext);
     }
 
     ///----------------------------------------------------------------------------
@@ -3773,6 +4132,11 @@ case_2:
         Assert(currentString->GetLength() > 0);
         Assert(count > 0);
 
+        if (count == 1)
+        {
+            return currentString;
+        }
+
         charcount_t currentLength = currentString->GetLength();
 
         charcount_t finalCharCount = 0;
@@ -3792,16 +4156,89 @@ case_2:
             JavascriptError::ThrowRangeError(scriptContext, JSERR_OutOfBoundString);
         }
 
+        static const charcount_t k_RepeatLazyThreshold = 2048;
+        if (finalCharCount <= k_RepeatLazyThreshold)
+        {
+            JavascriptString* result = nullptr;
+            ENTER_PINNED_SCOPE(JavascriptString, pinnedCurrent);
+            pinnedCurrent = currentString;
+
+            char16* buffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, finalBufferCount);
+            const char16* currentRawString = pinnedCurrent->GetString();
+            FillRepeatedPattern(buffer, finalCharCount, currentRawString, currentLength);
+            buffer[finalCharCount] = _u('\0');
+            result = JavascriptString::NewWithBuffer(buffer, finalCharCount, scriptContext);
+
+            LEAVE_PINNED_SCOPE();
+            return result;
+        }
+
+        const charcount_t targetChunkLen = (finalCharCount > 65536) ? 1024 : 383;
         JavascriptString* result = nullptr;
         ENTER_PINNED_SCOPE(JavascriptString, pinnedCurrent);
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedChunk);
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedTail);
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedPower);
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedAcc);
         pinnedCurrent = currentString;
+        pinnedChunk = nullptr;
+        pinnedTail = nullptr;
+        pinnedPower = nullptr;
+        pinnedAcc = nullptr;
 
-        char16* buffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, finalBufferCount);
-        const char16* currentRawString = pinnedCurrent->GetString();
-        FillRepeatedPattern(buffer, finalCharCount, currentRawString, currentLength);
-        buffer[finalCharCount] = _u('\0');
-        result = JavascriptString::NewWithBuffer(buffer, finalCharCount, scriptContext);
+        charcount_t blockCount = count;
+        if (currentLength < targetChunkLen)
+        {
+            const charcount_t chunkRepeats = targetChunkLen / currentLength;
+            const charcount_t chunkLen = chunkRepeats * currentLength;
+            blockCount = count / chunkRepeats;
+            const charcount_t remCount = count % chunkRepeats;
 
+            char16* chunkBuf = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, chunkLen + 1);
+            const char16* currentRawString = pinnedCurrent->GetString();
+            FillRepeatedPattern(chunkBuf, chunkLen, currentRawString, currentLength);
+            chunkBuf[chunkLen] = _u('\0');
+            pinnedChunk = JavascriptString::NewWithBuffer(chunkBuf, chunkLen, scriptContext);
+
+            if (remCount == 1)
+            {
+                pinnedTail = pinnedCurrent;
+            }
+            else if (remCount > 1)
+            {
+                pinnedTail = SubString::New(pinnedChunk, 0, remCount * currentLength, scriptContext);
+            }
+        }
+        else
+        {
+            pinnedChunk = pinnedCurrent;
+        }
+
+        pinnedPower = pinnedChunk;
+        charcount_t n = blockCount;
+        while (n > 0)
+        {
+            if (n & 1)
+            {
+                pinnedAcc = (pinnedAcc == nullptr) ? pinnedPower : ConcatString::New(pinnedAcc, pinnedPower);
+            }
+            n >>= 1;
+            if (n > 0)
+            {
+                pinnedPower = ConcatString::New(pinnedPower, pinnedPower);
+            }
+        }
+
+        if (pinnedTail != nullptr)
+        {
+            pinnedAcc = (pinnedAcc == nullptr) ? pinnedTail : ConcatString::New(pinnedAcc, pinnedTail);
+        }
+
+        result = pinnedAcc;
+        LEAVE_PINNED_SCOPE();
+        LEAVE_PINNED_SCOPE();
+        LEAVE_PINNED_SCOPE();
+        LEAVE_PINNED_SCOPE();
         LEAVE_PINNED_SCOPE();
         return result;
     }
@@ -3996,16 +4433,6 @@ case_2:
     const char16 * JavascriptString::GetSz()
     {
         Assert(m_pszValue[m_charLength] == _u('\0'));
-        return m_pszValue;
-    }
-
-    const char16 * JavascriptString::GetString()
-    {
-        if (!this->IsFinalized())
-        {
-            this->GetSz();
-            Assert(m_pszValue);
-        }
         return m_pszValue;
     }
 
