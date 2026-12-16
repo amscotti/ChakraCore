@@ -310,15 +310,16 @@ var tests = [
                 );
             }
 
-            // Deprecated/historical currency codes (e.g. "ADP", "CNX", "LSM")
-            // must be excluded from canonical common/non-deprecated enumeration.
-            // Note: ICU 74/78 and Node still return historical display names for
-            // "CNX"/"ADP" via Intl.DisplayNames, so DisplayNames fallback("none")
-            // is asserted only on permanently unassigned ISO 4217 codes below.
-            var deprecatedOrHistorical = ["ADP", "CNX", "LSM"];
-            for (var h = 0; h < deprecatedOrHistorical.length; h++) {
-                var code = deprecatedOrHistorical[h];
-                assert.isFalse(currencies.indexOf(code) !== -1, code + " absent from supportedValuesOf");
+            // Per ES2025 AvailableCurrencies(), supportedValuesOf("currency") must match
+            // the exact set of 3-letter ISO 4217 codes supported by DisplayNames("en",
+            // { type: "currency", fallback: "none" }), including historical/deprecated
+            // codes that have localized display names (e.g. "ADP") while excluding codes
+            // without display-name data (e.g. "CNX", "LSM").
+            var sampleCodes = ["ADP", "CNX", "LSM", "XAU", "XXX"];
+            for (var h = 0; h < sampleCodes.length; h++) {
+                var code = sampleCodes[h];
+                var hasName = typeof dn.of(code) === "string";
+                assert.areEqual(hasName, currencies.indexOf(code) !== -1, code + " supportedValuesOf/DisplayNames parity");
             }
 
             // Verify permanently unassigned ISO 4217 codes are absent and rejected by DisplayNames.

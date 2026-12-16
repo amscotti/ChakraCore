@@ -181,6 +181,13 @@
       <tags>Intl,exclude_windows</tags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>wave10_intl402_fixes.js</files>
+      <compile-flags>-args summary -endargs</compile-flags>
+      <tags>Intl,exclude_windows</tags>
+    </default>
+  </test>
 
   <!-- Slow Tests -->
 

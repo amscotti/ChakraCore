@@ -366,14 +366,19 @@ namespace Js
                 {
                     JavascriptError::ThrowOutOfMemoryError(scriptContext);
                 }
-                JavascriptArray* result = scriptContext->GetLibrary()->CreateArray(static_cast<uint32>(count));
+                JavascriptArray* ret = nullptr;
+                ENTER_PINNED_SCOPE(JavascriptArray, result);
+                result = nullptr;
+                result = scriptContext->GetLibrary()->CreateArray(static_cast<uint32>(count));
                 for (size_t i = 0; i < count; ++i)
                 {
                     const char* s = pool + offsets[i];
                     JavascriptString* item = IntlModern::CreateAsciiString(s, strlen(s), scriptContext);
                     result->DirectSetItemAt(static_cast<uint32>(i), item);
                 }
-                return result;
+                ret = result;
+                LEAVE_PINNED_SCOPE();
+                return ret;
             }
         };
 
@@ -615,8 +620,11 @@ namespace Js
         void CollectAvailableCurrencies(AsciiStringSet& set, ScriptContext* scriptContext)
         {
             UErrorCode status = U_ZERO_ERROR;
+            // Enumerate all ISO 4217 codes known to ICU (including historical/deprecated and
+            // special codes) so AvailableCurrencies() matches the exact set supported by
+            // Intl.DisplayNames("en", {type: "currency", fallback: "none"}) via HasEnCurrencyLongName.
             PlatformAgnostic::ICUHelpers::ScopedUEnumeration isoCurrencies(
-                ucurr_openISOCurrencies(UCURR_COMMON | UCURR_NON_DEPRECATED, &status));
+                ucurr_openISOCurrencies(UCURR_ALL, &status));
             CheckIcuOom(status, scriptContext);
 
             if (U_SUCCESS(status) && isoCurrencies != nullptr)
@@ -769,14 +777,19 @@ namespace Js
             ScriptContext* scriptContext)
         {
             Assert(count <= static_cast<size_t>(UINT32_MAX));
-            JavascriptArray* result = scriptContext->GetLibrary()->CreateArray(static_cast<uint32>(count));
+            JavascriptArray* ret = nullptr;
+            ENTER_PINNED_SCOPE(JavascriptArray, result);
+            result = nullptr;
+            result = scriptContext->GetLibrary()->CreateArray(static_cast<uint32>(count));
             for (size_t i = 0; i < count; ++i)
             {
                 Assert(i == 0 || UnsignedByteStrCmp(items[i - 1], items[i]) < 0);
                 JavascriptString* item = IntlModern::CreateAsciiString(items[i], strlen(items[i]), scriptContext);
                 result->DirectSetItemAt(static_cast<uint32>(i), item);
             }
-            return result;
+            ret = result;
+            LEAVE_PINNED_SCOPE();
+            return ret;
         }
     } // namespace
 
