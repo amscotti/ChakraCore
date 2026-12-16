@@ -11,6 +11,7 @@ namespace Js
     private:
         typedef JsUtil::List<Var, Recycler> VarList;
         Field(VarList*) iteratorIndices;
+        Field(JavascriptArray*) snapshotArray;
 
         void AssertAndFailFast() { AssertMsg(false, "This function should not be invoked"); Js::Throw::InternalError();}
     protected:
@@ -19,8 +20,13 @@ namespace Js
 
     public:
         SpreadArgument(Var iterator, bool useDirectCall, DynamicType * type);
-        const Var* GetArgumentSpread() const { return iteratorIndices ? iteratorIndices->GetBuffer() : nullptr; }
-        uint GetArgumentSpreadCount()  const { return iteratorIndices ? iteratorIndices->Count() : 0; }
+        JavascriptArray* GetSnapshotArray() const { return snapshotArray; }
+        const Var* GetArgumentSpread() const
+        {
+            Assert(snapshotArray == nullptr);
+            return iteratorIndices ? iteratorIndices->GetBuffer() : nullptr;
+        }
+        uint GetArgumentSpreadCount() const;
 
         // A SpreadArgument should never call the Functions defined below this comment
         virtual PropertyQueryFlags HasPropertyQuery(PropertyId propertyId, _Inout_opt_ PropertyValueInfo* info) override { AssertAndFailFast();  return PropertyQueryFlags::Property_NotFound; };

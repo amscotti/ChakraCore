@@ -1228,11 +1228,52 @@ using namespace Js;
                     uint size = spreadedArgs->GetArgumentSpreadCount();
                     if (size > 0)
                     {
-                        const Var * spreadBuffer = spreadedArgs->GetArgumentSpread();
-                        js_memcpy_s(destArgs.Values + argsIndex,
-                            size * sizeof(Var),
-                            spreadBuffer,
-                            size * sizeof(Var));
+                        Assert(argsIndex <= destArgCount && size <= destArgCount - argsIndex);
+                        if (JavascriptArray* snap = spreadedArgs->GetSnapshotArray())
+                        {
+                            Assert(snap->GetLength() == size);
+                            Assert(snap->GetHead()->next == nullptr && snap->GetHead()->left == 0 && snap->GetHead()->length == size);
+                            const TypeId snapType = snap->GetTypeId();
+                            if (snapType == TypeIds_NativeIntArray)
+                            {
+                                ENTER_PINNED_SCOPE(JavascriptArray, pinnedSnap);
+                                pinnedSnap = snap;
+                                const Field(int32)* src = SparseArraySegment<int32>::From(pinnedSnap->GetHead())->elements;
+                                for (uint32 j = 0; j < size; j++)
+                                {
+                                    destArgs.Values[argsIndex + j] = JavascriptNumber::ToVar(src[j], scriptContext);
+                                }
+                                LEAVE_PINNED_SCOPE();
+                            }
+                            else if (snapType == TypeIds_NativeFloatArray)
+                            {
+                                ENTER_PINNED_SCOPE(JavascriptArray, pinnedSnap);
+                                pinnedSnap = snap;
+                                const Field(double)* src = SparseArraySegment<double>::From(pinnedSnap->GetHead())->elements;
+                                for (uint32 j = 0; j < size; j++)
+                                {
+                                    destArgs.Values[argsIndex + j] = JavascriptNumber::ToVarWithCheck(src[j], scriptContext);
+                                }
+                                LEAVE_PINNED_SCOPE();
+                            }
+                            else
+                            {
+                                Assert(snapType == TypeIds_Array);
+                                const Field(Var)* src = SparseArraySegment<Var>::From(snap->GetHead())->elements;
+                                js_memcpy_s(destArgs.Values + argsIndex,
+                                    destArgsByteSize - (argsIndex * sizeof(Var)),
+                                    AddressOf(src[0]),
+                                    size * sizeof(Var));
+                            }
+                        }
+                        else
+                        {
+                            const Var * spreadBuffer = spreadedArgs->GetArgumentSpread();
+                            js_memcpy_s(destArgs.Values + argsIndex,
+                                destArgsByteSize - (argsIndex * sizeof(Var)),
+                                spreadBuffer,
+                                size * sizeof(Var));
+                        }
                         argsIndex += size;
                     }
                 }

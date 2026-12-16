@@ -14285,71 +14285,137 @@ namespace Js
 #endif
         JavascriptArray *array = VarTo<JavascriptArray>(arrayToSpread);
         uint32 arrayLength = array->GetLength();
-        uint32 actualLength = arrayLength;
+        Assert(arrayLength >= spreadIndices->count);
+
+        // Fast path for a single spread `[...a]`: return the unexposed dense snapshot
+        // array directly (preserving NativeInt/NativeFloat/Var kind), or bulk-copy
+        // a VarList spread without pre-filling MissingItem.
+        if (arrayLength == 1 && spreadIndices->count == 1 && !CONFIG_FLAG(ForceES5Array))
+        {
+            Assert(spreadIndices->elements[0] == 0);
+            JS_REENTRANT(jsReentLock, Var instance = array->DirectGetItem(0));
+            if (VarIs<SpreadArgument>(instance))
+            {
+                SpreadArgument* spreadArgument = VarTo<SpreadArgument>(instance);
+                if (JavascriptArray* snap = spreadArgument->GetSnapshotArray())
+                {
+                    Assert(snap->GetScriptContext() == scriptContext);
+                    return snap;
+                }
+                uint32 len = spreadArgument->GetArgumentSpreadCount();
+                if (len == 0)
+                {
+                    return scriptContext->GetLibrary()->CreateArrayLiteral(0);
+                }
+                JavascriptArray* result = scriptContext->GetLibrary()->CreateArrayLiteral(len);
+                CopyArray(
+                    SparseArraySegment<Var>::From(result->GetHead())->elements,
+                    len,
+                    spreadArgument->GetArgumentSpread(),
+                    len);
+                return result;
+            }
+        }
+
+        uint32 actualLength = arrayLength - spreadIndices->count;
 
         for (unsigned i = 0; i < spreadIndices->count; ++i)
         {
             JS_REENTRANT(jsReentLock,
-                actualLength = UInt32Math::Add(actualLength - 1, GetSpreadArgLen(array->DirectGetItem(spreadIndices->elements[i]), scriptContext)));
+                actualLength = UInt32Math::Add(actualLength, GetSpreadArgLen(array->DirectGetItem(spreadIndices->elements[i]), scriptContext)));
         }
 
-        JavascriptArray *result = VarTo<JavascriptArray>(OP_NewScArrayWithMissingValues(actualLength, scriptContext));
+        if (actualLength == 0)
+        {
+            return scriptContext->GetLibrary()->CreateArrayLiteral(0);
+        }
+
+        const bool noMissingValues = array->HasNoMissingValues() && !CONFIG_FLAG(ForceES5Array);
+        JavascriptArray *result = noMissingValues
+            ? scriptContext->GetLibrary()->CreateArrayLiteral(actualLength)
+            : VarTo<JavascriptArray>(OP_NewScArrayWithMissingValues(actualLength, scriptContext));
+
+        const bool resultIsDenseHead =
+            !CONFIG_FLAG(ForceES5Array) &&
+            result->GetHead()->next == nullptr &&
+            result->GetHead()->left == 0 &&
+            result->GetHead()->length == actualLength;
+
+        // An array needs a slow copy if it is a cross-site object or we have missing values that need to be set to undefined.
+        auto needArraySlowCopy = [&](Var instance) {
+            JavascriptArray *arr = JavascriptArray::TryVarToNonES5Array(instance);
+            if (arr)
+            {
+                JS_REENTRANT_UNLOCK(jsReentLock, return arr->IsCrossSiteObject() || arr->IsFillFromPrototypes());
+            }
+            return false;
+        };
+
+        const bool arrayIsDenseHead =
+            !needArraySlowCopy(array) &&
+            array->GetTypeId() == TypeIds_Array &&
+            array->GetHead()->next == nullptr &&
+            array->GetHead()->left == 0 &&
+            array->GetHead()->length == arrayLength;
+
+        // Designed to have interchangeable arguments with CopyAnyArrayElementsToVar.
+        auto slowCopy = [&scriptContext, &needArraySlowCopy
+            ](JavascriptArray *dstArray, unsigned dstIndex, Var srcArray, uint32 start, uint32 end) {
+            Assert(needArraySlowCopy(srcArray) || VarIs<ArgumentsObject>(srcArray) || VarIs<TypedArrayBase>(srcArray) || VarIs<JavascriptString>(srcArray));
+            JS_REENTRANCY_LOCK(jsReentLock, scriptContext->GetThreadContext());
+
+            RecyclableObject *propertyObject;
+            if (!JavascriptOperators::GetPropertyObject(srcArray, scriptContext, &propertyObject))
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_InvalidSpreadArgument);
+            }
+
+            for (uint32 j = start; j < end; j++)
+            {
+                Var element;
+                JS_REENTRANT(jsReentLock, BOOL gotItem = JavascriptOperators::GetItem(srcArray, propertyObject, j, &element, scriptContext));
+                if (!gotItem)
+                {
+                    // skip elided elements
+                    dstIndex++;
+                }
+                else
+                {
+                    dstArray->DirectSetItemAt(dstIndex++, element);
+                }
+            }
+        };
+
+        auto copyNonSpreadRange = [&](uint32 dstIndex, uint32 start, uint32 end) {
+            uint32 count = end - start;
+            Assert(dstIndex <= actualLength && count <= actualLength - dstIndex);
+            if (resultIsDenseHead && arrayIsDenseHead)
+            {
+                CopyArray(
+                    SparseArraySegment<Var>::From(result->GetHead())->elements + dstIndex,
+                    count,
+                    SparseArraySegment<Var>::From(array->GetHead())->elements + start,
+                    count);
+            }
+            else if (needArraySlowCopy(array))
+            {
+                slowCopy(result, dstIndex, (Var)array, start, end);
+            }
+            else
+            {
+                JS_REENTRANT(jsReentLock, CopyAnyArrayElementsToVar(result, dstIndex, array, start, end));
+            }
+        };
 
         // Now we copy each element and expand the spread parameters inline.
         for (unsigned i = 0, spreadArrIndex = 0, resultIndex = 0; i < arrayLength && resultIndex < actualLength; ++i)
         {
             uint32 spreadIndex = spreadIndices->elements[spreadArrIndex]; // The index of the next element to be spread.
 
-            // An array needs a slow copy if it is a cross-site object or we have missing values that need to be set to undefined.
-            auto needArraySlowCopy = [&](Var instance) {
-                JavascriptArray *arr = JavascriptArray::TryVarToNonES5Array(instance);
-                if (arr)
-                {
-                    JS_REENTRANT_UNLOCK(jsReentLock, return arr->IsCrossSiteObject() || arr->IsFillFromPrototypes());
-                }
-                return false;
-            };
-
-            // Designed to have interchangeable arguments with CopyAnyArrayElementsToVar.
-            auto slowCopy = [&scriptContext, &needArraySlowCopy
-                ](JavascriptArray *dstArray, unsigned dstIndex, Var srcArray, uint32 start, uint32 end) {
-                Assert(needArraySlowCopy(srcArray) || VarIs<ArgumentsObject>(srcArray) || VarIs<TypedArrayBase>(srcArray) || VarIs<JavascriptString>(srcArray));
-                JS_REENTRANCY_LOCK(jsReentLock, scriptContext->GetThreadContext());
-
-                RecyclableObject *propertyObject;
-                if (!JavascriptOperators::GetPropertyObject(srcArray, scriptContext, &propertyObject))
-                {
-                    JavascriptError::ThrowTypeError(scriptContext, JSERR_InvalidSpreadArgument);
-                }
-
-                for (uint32 j = start; j < end; j++)
-                {
-                    Var element;
-                    JS_REENTRANT(jsReentLock, BOOL gotItem = JavascriptOperators::GetItem(srcArray, propertyObject, j, &element, scriptContext));
-                    if (!gotItem)
-                    {
-                        // skip elided elements
-                        dstIndex++;
-                    }
-                    else
-                    {
-                        dstArray->DirectSetItemAt(dstIndex++, element);
-                    }
-                }
-            };
-
             if (i < spreadIndex)
             {
                 // Any non-spread elements can be copied in bulk.
-
-                if (needArraySlowCopy(array))
-                {
-                    slowCopy(result, resultIndex, (Var)array, i, spreadIndex);
-                }
-                else
-                {
-                    JS_REENTRANT(jsReentLock, CopyAnyArrayElementsToVar(result, resultIndex, array, i, spreadIndex));
-                }
+                copyNonSpreadRange(resultIndex, i, spreadIndex);
                 resultIndex += spreadIndex - i;
                 i = spreadIndex - 1;
                 continue;
@@ -14358,14 +14424,7 @@ namespace Js
             {
                 // Any non-spread elements terminating the array can also be copied in bulk.
                 Assert(spreadArrIndex == spreadIndices->count - 1);
-                if (needArraySlowCopy(array))
-                {
-                    slowCopy(result, resultIndex, array, i, arrayLength);
-                }
-                else
-                {
-                    JS_REENTRANT(jsReentLock, CopyAnyArrayElementsToVar(result, resultIndex, array, i, arrayLength));
-                }
+                copyNonSpreadRange(resultIndex, i, arrayLength);
                 break;
             }
             else
@@ -14376,12 +14435,83 @@ namespace Js
                 {
                     SpreadArgument* spreadArgument = VarTo<SpreadArgument>(instance);
                     uint32 len = spreadArgument->GetArgumentSpreadCount();
-                    const Var*  spreadItems = spreadArgument->GetArgumentSpread();
-                    for (uint32 j = 0; j < len; j++)
+                    if (len > 0)
                     {
-                        result->DirectSetItemAt(resultIndex++, spreadItems[j]);
+                        Assert(resultIndex <= actualLength && len <= actualLength - resultIndex);
+                        if (JavascriptArray* snap = spreadArgument->GetSnapshotArray())
+                        {
+                            if (resultIsDenseHead)
+                            {
+                                ENTER_PINNED_SCOPE(JavascriptArray, pinnedResult);
+                                pinnedResult = result;
+                                Field(Var)* dst = SparseArraySegment<Var>::From(pinnedResult->GetHead())->elements + resultIndex;
+                                const TypeId snapType = snap->GetTypeId();
+                                if (snapType == TypeIds_Array)
+                                {
+                                    CopyArray(
+                                        dst,
+                                        len,
+                                        SparseArraySegment<Var>::From(snap->GetHead())->elements,
+                                        len);
+                                }
+                                else if (snapType == TypeIds_NativeIntArray)
+                                {
+                                    ENTER_PINNED_SCOPE(JavascriptArray, pinnedSnap);
+                                    pinnedSnap = snap;
+                                    const Field(int32)* src = SparseArraySegment<int32>::From(pinnedSnap->GetHead())->elements;
+                                    for (uint32 j = 0; j < len; j++)
+                                    {
+                                        dst[j] = JavascriptNumber::ToVar(src[j], scriptContext);
+                                    }
+                                    LEAVE_PINNED_SCOPE();
+                                }
+                                else
+                                {
+                                    Assert(snapType == TypeIds_NativeFloatArray);
+                                    ENTER_PINNED_SCOPE(JavascriptArray, pinnedSnap);
+                                    pinnedSnap = snap;
+                                    const Field(double)* src = SparseArraySegment<double>::From(pinnedSnap->GetHead())->elements;
+                                    for (uint32 j = 0; j < len; j++)
+                                    {
+                                        dst[j] = JavascriptNumber::ToVarWithCheck(src[j], scriptContext);
+                                    }
+                                    LEAVE_PINNED_SCOPE();
+                                }
+                                LEAVE_PINNED_SCOPE();
+                                resultIndex += len;
+                            }
+                            else
+                            {
+                                ENTER_PINNED_SCOPE(JavascriptArray, pinnedSnap);
+                                pinnedSnap = snap;
+                                for (uint32 j = 0; j < len; j++)
+                                {
+                                    result->DirectSetItemAt(resultIndex++, pinnedSnap->DirectGetItem(j));
+                                }
+                                LEAVE_PINNED_SCOPE();
+                            }
+                        }
+                        else
+                        {
+                            const Var* spreadItems = spreadArgument->GetArgumentSpread();
+                            if (resultIsDenseHead)
+                            {
+                                CopyArray(
+                                    SparseArraySegment<Var>::From(result->GetHead())->elements + resultIndex,
+                                    len,
+                                    spreadItems,
+                                    len);
+                                resultIndex += len;
+                            }
+                            else
+                            {
+                                for (uint32 j = 0; j < len; j++)
+                                {
+                                    result->DirectSetItemAt(resultIndex++, spreadItems[j]);
+                                }
+                            }
+                        }
                     }
-
                 }
                 else
                 {

@@ -1797,28 +1797,25 @@ CommonNumber:
 #endif
 
         RecyclableObject* function = GetIteratorFunction(aRight, scriptContext);
-        if (((JavascriptArray::IsNonES5Array(aRight) &&
-              (
-#ifdef ENABLE_JS_BUILTINS
-                  (scriptContext->IsJsBuiltInEnabled()
-                      ? (function == library->GetArrayPrototypeValuesFunction() || function == library->EnsureArrayPrototypeValuesFunction())
-                      : (function->GetEntryPoint() == JavascriptArray::EntryInfo::Values.GetOriginalEntryPoint()))
-#else
-                  (function->GetEntryPoint() == JavascriptArray::EntryInfo::Values.GetOriginalEntryPoint())
-#endif
-                  // Verify that the head segment of the array covers all elements with no gaps.
-                  // Accessing an element on the prototype could have side-effects that would invalidate the optimization.
-                  && UnsafeVarTo<JavascriptArray>(aRight)->GetHead()->next == nullptr
-                  && UnsafeVarTo<JavascriptArray>(aRight)->GetHead()->left == 0
-                  && UnsafeVarTo<JavascriptArray>(aRight)->GetHead()->length == VarTo<JavascriptArray>(aRight)->GetLength()
-                  && UnsafeVarTo<JavascriptArray>(aRight)->HasNoMissingValues()
-                  && !UnsafeVarTo<JavascriptArray>(aRight)->IsCrossSiteObject()
-              )) ||
-             (VarIs<TypedArrayBase>(aRight) && function->GetEntryPoint() == TypedArrayBase::EntryInfo::Values.GetOriginalEntryPoint()))
-            // We can't optimize away the iterator if the array iterator prototype is user defined.
-            && !JavascriptLibrary::ArrayIteratorPrototypeHasUserDefinedNext(scriptContext))
+        // Re-check aRight after GetIteratorFunction in case [Symbol.iterator] getter mutated it.
+        JavascriptArray* arr = JavascriptArray::TryVarToNonES5Array(aRight);
+        if (!JavascriptLibrary::ArrayIteratorPrototypeHasUserDefinedNext(scriptContext) &&
+            function != nullptr &&
+            function->GetScriptContext() == scriptContext &&
+            ((arr != nullptr &&
+              JavascriptLibrary::IsDefaultArrayValuesFunction(function, scriptContext) &&
+              // Verify that the head segment of the array covers all elements with no gaps.
+              // Accessing an element on the prototype could have side-effects that would invalidate the optimization.
+              arr->GetHead()->next == nullptr &&
+              arr->GetHead()->left == 0 &&
+              arr->GetHead()->length == arr->GetLength() &&
+              arr->HasNoMissingValues() &&
+              !arr->IsCrossSiteObject() &&
+              arr->GetScriptContext() == scriptContext) ||
+             (VarIs<TypedArrayBase>(aRight) &&
+              function->GetEntryPoint() == TypedArrayBase::EntryInfo::Values.GetOriginalEntryPoint())))
         {
-            return RecyclerNew(scriptContext->GetRecycler(), SpreadArgument, aRight, true /*useDirectCall*/, scriptContext->GetLibrary()->GetSpreadArgumentType());
+            return RecyclerNew(scriptContext->GetRecycler(), SpreadArgument, aRight, true /*useDirectCall*/, library->GetSpreadArgumentType());
         }
 
         ThreadContext *threadContext = scriptContext->GetThreadContext();

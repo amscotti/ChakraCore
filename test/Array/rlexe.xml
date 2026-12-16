@@ -921,4 +921,21 @@
       <compile-flags>-JsBuiltIn-</compile-flags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>spread_fastpath_spec.js</files>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>spread_fastpath_spec.js</files>
+      <compile-flags>-JsBuiltIn-</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>spread_fastpath_spec.js</files>
+      <compile-flags>-CollectGarbage</compile-flags>
+    </default>
+  </test>
 </regress-exe>
