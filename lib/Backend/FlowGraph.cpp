@@ -4986,6 +4986,12 @@ BasicBlock::MergePredBlocksValueMaps(GlobOpt* globOpt)
         return;
     }
 
+    const bool skipLandingPadReuse =
+        globOpt->GetImplicitCallsLoop(this) != nullptr &&
+        globOpt->func->HasProfileInfo() &&
+        globOpt->func->GetReadOnlyProfileInfo()->IsArrayCheckHoistDisabled(true);
+    const bool canReuseSinglePredBlockData = this->loop == nullptr && !skipLandingPadReuse;
+
     BVSparse<JitArenaAllocator> symsRequiringCompensation(globOpt->tempAlloc);
     {
         BVSparse<JitArenaAllocator> symsCreatedForMerge(globOpt->tempAlloc);
@@ -5039,7 +5045,7 @@ BasicBlock::MergePredBlocksValueMaps(GlobOpt* globOpt)
             if (blockData.symToValueMap == nullptr)
             {
                 // Only one edge?
-                if (pred->GetSuccList()->HasOne() && this->GetPredList()->HasOne() && globOpt->GetImplicitCallsLoop(this) == nullptr)
+                if (pred->GetSuccList()->HasOne() && this->GetPredList()->HasOne() && canReuseSinglePredBlockData)
                 {
                     blockData.ReuseBlockData(&pred->globOptData);
 
@@ -5346,7 +5352,7 @@ BasicBlock::MergePredBlocksValueMaps(GlobOpt* globOpt)
 
             if (pred->DecrementDataUseCount() == 0 && (!this->loop || this->loop->landingPad != pred))
             {
-                if (!(pred->GetSuccList()->HasOne() && this->GetPredList()->HasOne() && this->loop == nullptr))
+                if (!(pred->GetSuccList()->HasOne() && this->GetPredList()->HasOne() && canReuseSinglePredBlockData))
                 {
                     pred->globOptData.DeleteBlockData();
                 }

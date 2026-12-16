@@ -174,6 +174,7 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
 
 #if DBG
         IR::Instr * verifyLegalizeInstrNext = instr->m_next;
+        bool skipLegalizeVerify = false;
         m_currentInstrOpCode = instr->m_opcode;
 #endif
 
@@ -791,7 +792,11 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
                 GenerateFastInlineStringCharCodeAt(instr, Js::BuiltinFunction::JavascriptString_CharAt);
                 break;
             case IR::JnHelperMethod::HelperString_CharCodeAt:
+#if DBG
+                GenerateFastInlineStringCharCodeAt(instr, Js::BuiltinFunction::JavascriptString_CharCodeAt, &verifyLegalizeInstrNext);
+#else
                 GenerateFastInlineStringCharCodeAt(instr, Js::BuiltinFunction::JavascriptString_CharCodeAt);
+#endif
                 break;
             case IR::JnHelperMethod::HelperString_Replace:
                 GenerateFastInlineStringReplace(instr);
@@ -1892,15 +1897,15 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
             Assert(instr->GetSrc1()->GetType() == TyVar);
             if (instr->GetDst()->GetType() == TyInt32)
             {
-                if (m_lowererMD.EmitLoadInt32(instr, !(instr->HasBailOutInfo() && (instr->GetBailOutKind() == IR::BailOutOnNotPrimitive))))
+                if (CanBypassCharCodeAtFromVar(instr))
                 {
-                    // Bail out instead of calling a helper
-                    Assert(instr->GetBailOutKind() == IR::BailOutIntOnly || instr->GetBailOutKind() == IR::BailOutExpectingInteger);
-                    Assert(!instr->GetSrc1()->GetValueType().IsInt());  // when we know it's an int, it should not have bailout info, to avoid generating a bailout path that will never be taken
-                    instr->UnlinkSrc1();
-                    instr->UnlinkDst();
-                    GenerateBailOut(instr);
+                    // Lowered by GenerateFastInlineStringCharCodeAt right before CallDirect lowers.
+#if DBG
+                    skipLegalizeVerify = true;
+#endif
+                    break;
                 }
+                LowerInt32FromVar(instr);
             }
             else if (instr->GetDst()->IsFloat())
             {
@@ -1956,6 +1961,10 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
             argSym->m_offset = this->m_func->StackAllocate(sizeof(Js::Var));
             argSym->m_allocated = true;
             argSym->m_isOrphanedArg = true;
+            if (instr->m_opcode == Js::OpCode::ArgOut_A && instr->GetSrc1()->IsInt32())
+            {
+                ConvertInt32ArgOutToVar(instr);
+            }
             this->m_lowererMD.ChangeToAssign(instr);
         }
         break;
@@ -3375,8 +3384,11 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
         }
 
 #if DBG
-        LegalizeVerifyRange(instrPrev ? instrPrev->m_next : instrStart,
-            verifyLegalizeInstrNext ? verifyLegalizeInstrNext->m_prev : nullptr);
+        if (!skipLegalizeVerify)
+        {
+            LegalizeVerifyRange(instrPrev ? instrPrev->m_next : instrStart,
+                verifyLegalizeInstrNext ? verifyLegalizeInstrNext->m_prev : nullptr);
+        }
         this->helperCallCheckState = HelperCallCheckState_None;
 #endif
     } NEXT_INSTR_BACKWARD_EDITING_IN_RANGE;
@@ -12750,6 +12762,17 @@ Lowerer::LowerCallDirect(IR::Instr * instr)
     {
         IR::Instr * bailOutInstr = this->SplitBailOnImplicitCall(instr, instr->m_next, instr->m_next);
         this->LowerBailOnEqualOrNotEqual(bailOutInstr);
+    }
+    IR::Opnd *argLink = instr->GetSrc2();
+    while (argLink && argLink->IsSymOpnd())
+    {
+        StackSym *argLinkSym = argLink->AsSymOpnd()->m_sym->AsStackSym();
+        IR::Instr *argInstr = argLinkSym->m_instrDef;
+        if (argInstr->m_opcode == Js::OpCode::ArgOut_A && argInstr->GetSrc1()->IsInt32())
+        {
+            ConvertInt32ArgOutToVar(argInstr);
+        }
+        argLink = argInstr->GetSrc2();
     }
     Js::CallFlags flags = instr->GetDst() ? Js::CallFlags_Value : Js::CallFlags_NotUsed;
     return this->GenerateDirectCall(instr, funcObj, (ushort)flags);
@@ -22382,6 +22405,10 @@ Lowerer::RelocateCallDirectToHelperPath(IR::Instr* argoutInlineSpecialized, IR::
 
         argInstr->Unlink();
         labelHelper->InsertAfter(argInstr);
+        if (argInstr->GetSrc1()->IsInt32())
+        {
+            ConvertInt32ArgOutToVar(argInstr);
+        }
 
         linkOpnd = argInstr->GetSrc2();
     }
@@ -22396,8 +22423,101 @@ Lowerer::RelocateCallDirectToHelperPath(IR::Instr* argoutInlineSpecialized, IR::
     labelHelper->InsertAfter(startCall);
 }
 
+void
+Lowerer::ConvertInt32ArgOutToVar(IR::Instr *argInstr)
+{
+    Assert(argInstr->m_opcode == Js::OpCode::ArgOut_A);
+    Assert(argInstr->GetSrc1()->IsInt32());
+    IR::Opnd *intSrc = argInstr->UnlinkSrc1();
+    if (!intSrc->IsRegOpnd())
+    {
+        Assert(intSrc->IsIntConstOpnd());
+        IR::RegOpnd *intReg = IR::RegOpnd::New(TyInt32, this->m_func);
+        InsertMove(intReg, intSrc, argInstr);
+        intSrc = intReg;
+    }
+    IR::RegOpnd *varOpnd = IR::RegOpnd::New(TyVar, this->m_func);
+    IR::Instr *toVarInstr = IR::Instr::New(Js::OpCode::ToVar, varOpnd, intSrc, this->m_func);
+    argInstr->SetSrc1(varOpnd);
+    argInstr->InsertBefore(toVarInstr);
+    m_lowererMD.EmitLoadVar(toVarInstr, false, false);
+}
+
 bool
-Lowerer::GenerateFastInlineStringCharCodeAt(IR::Instr * instr, Js::BuiltinFunction index)
+Lowerer::CanBypassCharCodeAtFromVar(IR::Instr *const fromVarInstr) const
+{
+    if (!this->m_func->DoGlobOpt() ||
+        this->m_func->GetJITFunctionBody()->IsAsmJsMode() ||
+        fromVarInstr->m_opcode != Js::OpCode::FromVar ||
+        fromVarInstr->GetDst()->GetType() != TyInt32 ||
+        !fromVarInstr->GetDst()->IsRegOpnd() ||
+        !fromVarInstr->GetSrc1()->IsRegOpnd() ||
+        !fromVarInstr->GetSrc1()->GetIsDead() ||
+        fromVarInstr->HasLazyBailOut())
+    {
+        return false;
+    }
+
+    IR::Instr *prev = fromVarInstr->m_prev;
+    while (prev && prev->IsPragmaInstr())
+    {
+        prev = prev->m_prev;
+    }
+    if (!prev ||
+        prev->m_opcode != Js::OpCode::CallDirect ||
+        !prev->GetSrc1() ||
+        !prev->GetSrc1()->IsHelperCallOpnd() ||
+        prev->GetSrc1()->AsHelperCallOpnd()->m_fnHelper != IR::JnHelperMethod::HelperString_CharCodeAt ||
+        !prev->GetDst() ||
+        !prev->GetDst()->IsRegOpnd())
+    {
+        return false;
+    }
+
+    return fromVarInstr->GetSrc1()->AsRegOpnd()->m_sym == prev->GetDst()->AsRegOpnd()->m_sym;
+}
+
+void
+Lowerer::LowerInt32FromVar(IR::Instr *instr)
+{
+    Assert(instr->m_opcode == Js::OpCode::FromVar);
+    Assert(instr->GetSrc1()->GetType() == TyVar);
+    Assert(instr->GetDst()->GetType() == TyInt32);
+#if DBG
+    const Js::OpCode savedOpCode = m_currentInstrOpCode;
+    const HelperCallCheckState savedCheckState = this->helperCallCheckState;
+    m_currentInstrOpCode = Js::OpCode::FromVar;
+    this->helperCallCheckState = HelperCallCheckState_None;
+    if (instr->HasBailOutInfo())
+    {
+        IR::BailOutKind bailoutKind = instr->GetBailOutKind();
+        if (BailOutInfo::IsBailOutOnImplicitCalls(bailoutKind))
+        {
+            this->helperCallCheckState = HelperCallCheckState_ImplicitCallsBailout;
+        }
+        if ((bailoutKind & IR::BailOutOnArrayAccessHelperCall) != 0)
+        {
+            this->helperCallCheckState = (HelperCallCheckState)(this->helperCallCheckState | HelperCallCheckState_NoHelperCalls);
+        }
+    }
+#endif
+    if (m_lowererMD.EmitLoadInt32(instr, !(instr->HasBailOutInfo() && (instr->GetBailOutKind() == IR::BailOutOnNotPrimitive))))
+    {
+        // Bail out instead of calling a helper
+        Assert(instr->GetBailOutKind() == IR::BailOutIntOnly || instr->GetBailOutKind() == IR::BailOutExpectingInteger);
+        Assert(!instr->GetSrc1()->GetValueType().IsInt());  // when we know it's an int, it should not have bailout info, to avoid generating a bailout path that will never be taken
+        instr->UnlinkSrc1();
+        instr->UnlinkDst();
+        GenerateBailOut(instr);
+    }
+#if DBG
+    m_currentInstrOpCode = savedOpCode;
+    this->helperCallCheckState = savedCheckState;
+#endif
+}
+
+bool
+Lowerer::GenerateFastInlineStringCharCodeAt(IR::Instr * instr, Js::BuiltinFunction index, IR::Instr **verifyNextRef)
 {
     Assert(instr->m_opcode == Js::OpCode::CallDirect);
 
@@ -22410,21 +22530,58 @@ Lowerer::GenerateFastInlineStringCharCodeAt(IR::Instr * instr, Js::BuiltinFuncti
     bool result  = instr->FetchOperands(argsOpnd, 2);
     Assert(result);
 
+    IR::Instr *fromVarInstr = nullptr;
+    if (index == Js::BuiltinFunction::JavascriptString_CharCodeAt)
+    {
+        IR::Instr *nextInstr = instr->m_next;
+        while (nextInstr && nextInstr->IsPragmaInstr())
+        {
+            nextInstr = nextInstr->m_next;
+        }
+        if (nextInstr && CanBypassCharCodeAtFromVar(nextInstr))
+        {
+            fromVarInstr = nextInstr;
+        }
+    }
+    IR::Instr *afterFromVarInstr = fromVarInstr ? fromVarInstr->m_next : nullptr;
+
     IR::LabelInstr *doneLabel = IR::LabelInstr::New(Js::OpCode::Label, this->m_func);
     instr->InsertAfter(doneLabel);
 
     IR::LabelInstr *labelHelper = IR::LabelInstr::New(Js::OpCode::Label, this->m_func, true);
 
-    bool success = GenerateFastCharAt(index, instr->GetDst(), argsOpnd[0], argsOpnd[1],
+    IR::Opnd *fastDst = fromVarInstr ? fromVarInstr->GetDst() : instr->GetDst();
+    bool success = GenerateFastCharAt(index, fastDst, argsOpnd[0], argsOpnd[1],
             instr, instr, labelHelper, doneLabel);
 
     instr->InsertBefore(labelHelper);
     if (!success)
     {
+        if (fromVarInstr)
+        {
+            if (verifyNextRef)
+            {
+                *verifyNextRef = afterFromVarInstr;
+            }
+            LowerInt32FromVar(fromVarInstr);
+        }
         return false;
     }
 
-    InsertBranch(Js::OpCode::Br, true, doneLabel, labelHelper);
+    IR::LabelInstr *fastDoneLabel = doneLabel;
+    if (fromVarInstr)
+    {
+        fastDst->AsRegOpnd()->m_sym->m_isSingleDef = false;
+        fastDoneLabel = IR::LabelInstr::New(Js::OpCode::Label, this->m_func);
+        fromVarInstr->InsertAfter(fastDoneLabel);
+        if (verifyNextRef)
+        {
+            *verifyNextRef = fastDoneLabel;
+        }
+        LowerInt32FromVar(fromVarInstr);
+    }
+
+    InsertBranch(Js::OpCode::Br, true, fastDoneLabel, labelHelper);
 
     RelocateCallDirectToHelperPath(tmpInstr, labelHelper);
 
@@ -22845,7 +23002,8 @@ Lowerer::GenerateFastCharAt(Js::BuiltinFunction index, IR::Opnd *dst, IR::Opnd *
     }
 
     // Bail out if index a constant and is less than zero.
-    if (srcIndex->IsAddrOpnd() && Js::TaggedInt::ToInt32(srcIndex->AsAddrOpnd()->m_address) < 0)
+    if ((srcIndex->IsAddrOpnd() && Js::TaggedInt::ToInt32(srcIndex->AsAddrOpnd()->m_address) < 0) ||
+        (srcIndex->IsIntConstOpnd() && srcIndex->AsIntConstOpnd()->AsInt32() < 0))
     {
         labelHelper->isOpHelper = false;
         InsertBranch(Js::OpCode::Br, labelHelper, insertInstr);
@@ -22867,9 +23025,11 @@ Lowerer::GenerateFastCharAt(Js::BuiltinFunction index, IR::Opnd *dst, IR::Opnd *
     IR::RegOpnd *strLength = IR::RegOpnd::New(TyUint32, m_func);
     InsertMove(strLength, IR::IndirOpnd::New(regSrcStr, offsetof(Js::JavascriptString, m_charLength), TyUint32, this->m_func), insertInstr);
     IR::Opnd* indexOpnd = nullptr;
-    if (srcIndex->IsAddrOpnd())
+    if (srcIndex->IsAddrOpnd() || srcIndex->IsIntConstOpnd())
     {
-        uint32 indexValue = Js::TaggedInt::ToUInt32(srcIndex->AsAddrOpnd()->m_address);
+        uint32 indexValue = srcIndex->IsAddrOpnd()
+            ? Js::TaggedInt::ToUInt32(srcIndex->AsAddrOpnd()->m_address)
+            : srcIndex->AsIntConstOpnd()->AsUint32();
         // CMP [regSrcStr + offsetof(length)], index
         // Use unsigned compare, this should handle negative indexes as well (they become > INT_MAX)
         // JBE $helper
@@ -22886,11 +23046,20 @@ Lowerer::GenerateFastCharAt(Js::BuiltinFunction index, IR::Opnd *dst, IR::Opnd *
     }
     else
     {
-        IR::RegOpnd *r2 = IR::RegOpnd::New(TyVar, this->m_func);
-        // MOV r2, srcIndex
-        InsertMove(r2, srcIndex, insertInstr);
+        IR::RegOpnd *r2 = nullptr;
+        if (srcIndex->IsInt32())
+        {
+            r2 = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertMove(r2, srcIndex, insertInstr);
+        }
+        else
+        {
+            r2 = IR::RegOpnd::New(TyVar, this->m_func);
+            // MOV r2, srcIndex
+            InsertMove(r2, srcIndex, insertInstr);
 
-        r2 = GenerateUntagVar(r2, labelHelper, insertInstr);
+            r2 = GenerateUntagVar(r2, labelHelper, insertInstr);
+        }
 
         // CMP [regSrcStr + offsetof(length)], r2
         // Use unsigned compare, this should handle negative indexes as well (they become > INT_MAX)
@@ -22958,14 +23127,25 @@ Lowerer::GenerateFastCharAt(Js::BuiltinFunction index, IR::Opnd *dst, IR::Opnd *
             GenerateFastInlineStringCodePointAt(insertInstr, this->m_func, strLength, srcIndex, charReg, r1);
         }
 
-        if (charReg->GetSize() != MachPtr)
+        if (dst->IsInt32())
         {
-            charReg = charReg->UseWithNewType(TyMachPtr, this->m_func)->AsRegOpnd();
+            if (charReg->GetType() != dst->GetType())
+            {
+                charReg = charReg->UseWithNewType(dst->GetType(), this->m_func)->AsRegOpnd();
+            }
+            InsertMove(dst, charReg, insertInstr);
         }
-        m_lowererMD.GenerateInt32ToVarConversion(charReg, insertInstr);
+        else
+        {
+            if (charReg->GetSize() != MachPtr)
+            {
+                charReg = charReg->UseWithNewType(TyMachPtr, this->m_func)->AsRegOpnd();
+            }
+            m_lowererMD.GenerateInt32ToVarConversion(charReg, insertInstr);
 
-        // MOV dst, charReg
-        InsertMove(dst, charReg, insertInstr);
+            // MOV dst, charReg
+            InsertMove(dst, charReg, insertInstr);
+        }
     }
     return true;
 }

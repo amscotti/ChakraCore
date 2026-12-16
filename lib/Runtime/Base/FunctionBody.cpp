@@ -5320,34 +5320,7 @@ namespace Js
         this->SetByteCodeWithoutLDACount(0);
         this->SetByteCodeInLoopCount(0);
 
-#if ENABLE_PROFILE_INFO
-        if (this->dynamicProfileInfo != nullptr)
-        {
-            SourceContextInfo * sourceContextInfo = GetSourceContextInfo();
-            if(sourceContextInfo && sourceContextInfo->sourceDynamicProfileManager)
-            {
-                sourceContextInfo->sourceDynamicProfileManager->RemoveDynamicProfileInfo(GetFunctionInfo()->GetLocalFunctionId());
-            }
-
-#ifdef DYNAMIC_PROFILE_STORAGE
-            DynamicProfileInfoList * profileInfoList = GetScriptContext()->GetProfileInfoList();
-            if (profileInfoList)
-            {
-                FOREACH_SLISTBASE_ENTRY_EDITING(Field(DynamicProfileInfo*), info, profileInfoList, iter)
-                {
-                    if (info->HasFunctionBody() && info->GetFunctionBody() == this)
-                    {
-                        iter.UnlinkCurrent();
-                        break;
-                    }
-                }
-                NEXT_SLISTBASE_ENTRY_EDITING;
-            }
-#endif
-        this->dynamicProfileInfo = nullptr;
-        }
-#endif
-        this->hasExecutionDynamicProfileInfo = false;
+        ResetDynamicProfileInfo();
 
         this->SetFirstTmpRegister(Constants::NoRegister);
         this->SetVarCount(0);
@@ -6762,6 +6735,38 @@ namespace Js
     }
 #endif
 
+    void FunctionBody::ResetDynamicProfileInfo()
+    {
+#if ENABLE_PROFILE_INFO
+        if (this->dynamicProfileInfo != nullptr)
+        {
+            SourceContextInfo * sourceContextInfo = (GetUtf8SourceInfo() && GetHostSrcInfo()) ? GetSourceContextInfo() : nullptr;
+            if (sourceContextInfo && sourceContextInfo->sourceDynamicProfileManager)
+            {
+                sourceContextInfo->sourceDynamicProfileManager->RemoveDynamicProfileInfo(GetFunctionInfo()->GetLocalFunctionId());
+            }
+
+#ifdef DYNAMIC_PROFILE_STORAGE
+            DynamicProfileInfoList * profileInfoList = GetScriptContext()->GetProfileInfoList();
+            if (profileInfoList)
+            {
+                FOREACH_SLISTBASE_ENTRY_EDITING(Field(DynamicProfileInfo*), info, profileInfoList, iter)
+                {
+                    if (info->HasFunctionBody() && info->GetFunctionBody() == this)
+                    {
+                        iter.UnlinkCurrent();
+                        break;
+                    }
+                }
+                NEXT_SLISTBASE_ENTRY_EDITING;
+            }
+#endif
+            this->dynamicProfileInfo = nullptr;
+        }
+#endif
+        this->hasExecutionDynamicProfileInfo = false;
+    }
+
     void FunctionBody::ResetProfileIds()
     {
 #if ENABLE_PROFILE_INFO
@@ -6789,6 +6794,7 @@ namespace Js
         ResetObjectLiteralTypes();
         ResetLiteralRegexes();
         ResetLoops();
+        ResetDynamicProfileInfo();
         ResetProfileIds();
         ResetSlotIdInCachedScopeToNestedIndexArray();
 

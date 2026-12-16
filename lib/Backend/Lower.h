@@ -545,7 +545,10 @@ private:
     bool            GenerateFastInlineStringFromCharCode(IR::Instr* instr);
     bool            GenerateFastInlineStringFromCodePoint(IR::Instr* instr);
     void            GenerateFastInlineStringCodePointAt(IR::Instr* doneLabel, Func* func, IR::Opnd *strLength, IR::Opnd *srcIndex, IR::RegOpnd *lowerChar, IR::RegOpnd *strPtr);
-    bool            GenerateFastInlineStringCharCodeAt(IR::Instr* instr, Js::BuiltinFunction index);
+    bool            GenerateFastInlineStringCharCodeAt(IR::Instr* instr, Js::BuiltinFunction index, IR::Instr **verifyNextRef = nullptr);
+    bool            CanBypassCharCodeAtFromVar(IR::Instr *const fromVarInstr) const;
+    void            LowerInt32FromVar(IR::Instr *instr);
+    void            ConvertInt32ArgOutToVar(IR::Instr *argInstr);
     bool            GenerateFastInlineStringReplace(IR::Instr* instr);
     void            GenerateFastInlineIsArray(IR::Instr * instr);
     void            GenerateFastInlineHasOwnProperty(IR::Instr * instr);

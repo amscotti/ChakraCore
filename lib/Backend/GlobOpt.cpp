@@ -9384,7 +9384,7 @@ GlobOpt::TypeSpecializeBinary(IR::Instr **pInstr, Value **pSrc1Val, Value **pSrc
                 return false;
             };
 
-            if (instr->m_opcode != Js::OpCode::ArgOut_A_InlineBuiltIn)
+            if (instr->m_opcode != Js::OpCode::ArgOut_A_InlineBuiltIn && !IsCharAtIndexArgOut(instr))
             {
                 if ((src1Val && src1Val->GetValueInfo()->IsLikelyFloat()) || (src2Val && src2Val->GetValueInfo()->IsLikelyFloat()))
                 {
@@ -9428,6 +9428,22 @@ GlobOpt::TypeSpecializeBinary(IR::Instr **pInstr, Value **pSrc1Val, Value **pSrc
 
             switch(instr->m_opcode)
             {
+            case Js::OpCode::ArgOut_A:
+                if (IsCharAtIndexArgOut(instr) && instr->GetSrc1()->IsRegOpnd())
+                {
+                    StackSym *sym = instr->GetSrc1()->AsRegOpnd()->m_sym;
+                    if (CurrentBlockData()->IsInt32TypeSpecialized(sym) &&
+                        !CurrentBlockData()->liveLossyInt32Syms->Test(sym->m_id))
+                    {
+                        opcode = instr->m_opcode;
+                        skipDst = true;
+                        skipSrc2 = true;
+                        newMin = min1; newMax = max1;
+                        goto LOutsideSwitch;
+                    }
+                }
+                return false;
+
             case Js::OpCode::ArgOut_A_InlineBuiltIn:
                 // If the src is already type-specialized, if we don't type-specialize ArgOut_A_InlineBuiltIn instr, we'll get additional ToVar.
                 //   So, to avoid that, type-specialize the ArgOut_A_InlineBuiltIn instr.
@@ -10947,7 +10963,70 @@ GlobOpt::TypeSpecializeLdLen(
         0,
         INT32_MAX,
         &dstValue);
+
+    if (!IsLoopPrePass() &&
+        this->func->DoFastPaths() &&
+        src1Value &&
+        src1Value->GetValueInfo()->IsLikelyString() &&
+        !src1Value->GetValueInfo()->IsString() &&
+        instr->GetSrc1()->IsRegOpnd() &&
+        instr->HasBailOutInfo() &&
+        instr->GetBailOutKindNoBits() == IR::BailOutOnIrregularLength)
+    {
+        this->ChangeValueType(this->currentBlock, src1Value, ValueType::String, false);
+    }
+
     return true;
+}
+
+bool
+GlobOpt::IsCharAtIndexArgOut(IR::Instr *const instr) const
+{
+    if (!this->func->DoFastPaths() ||
+        instr->m_opcode != Js::OpCode::ArgOut_A ||
+        !instr->GetDst() ||
+        !instr->GetDst()->IsSymOpnd())
+    {
+        return false;
+    }
+
+    StackSym *const argSlotSym = instr->GetDst()->AsSymOpnd()->m_sym->AsStackSym();
+    if (!argSlotSym->IsArgSlotSym() || argSlotSym->GetArgSlotNum() != 2)
+    {
+        return false;
+    }
+
+    IR::Instr *const blockEndNext = this->currentBlock && this->currentBlock->GetLastInstr()
+        ? this->currentBlock->GetLastInstr()->m_next
+        : nullptr;
+    for (IR::Instr *next = instr->m_next; next && next != blockEndNext; next = next->m_next)
+    {
+        if (next->m_opcode == Js::OpCode::StartCall)
+        {
+            return false;
+        }
+        if (next->m_opcode == Js::OpCode::CallDirect)
+        {
+            if (next->GetSrc1() && next->GetSrc1()->IsHelperCallOpnd())
+            {
+                const IR::JnHelperMethod fnHelper = next->GetSrc1()->AsHelperCallOpnd()->m_fnHelper;
+                if (fnHelper == IR::JnHelperMethod::HelperString_CharCodeAt ||
+                    fnHelper == IR::JnHelperMethod::HelperString_CharAt)
+                {
+                    IR::Instr *ownerInstr = nullptr;
+                    return next->FindCallArgumentOpnd(2, &ownerInstr) == instr->GetSrc1() &&
+                        ownerInstr == instr &&
+                        next->FindCallArgumentOpnd(3) == nullptr;
+                }
+            }
+            return false;
+        }
+        if (OpCodeAttr::CallInstr(next->m_opcode))
+        {
+            return false;
+        }
+    }
+    return false;
 }
 
 bool
@@ -15096,7 +15175,7 @@ GlobOpt::OptIsInvariant(
     {
         return false;
     }
-    if (!OpCodeAttr::CanCSE(instr->m_opcode))
+    if (instr->m_opcode != Js::OpCode::LdLen_A && !OpCodeAttr::CanCSE(instr->m_opcode))
     {
         return false;
     }
@@ -15105,9 +15184,71 @@ GlobOpt::OptIsInvariant(
 
     switch(instr->m_opcode)
     {
-        // Can't legally hoist these
+        // Can't legally hoist these except definite/header-guarded String LdLen_A
     case Js::OpCode::LdLen_A:
-        return false;
+    {
+        IR::Opnd *const src1 = instr->GetSrc1();
+        IR::Opnd *const dst = instr->GetDst();
+        if (!src1 || !src1->IsRegOpnd() || !dst || !dst->IsRegOpnd() || !src1Val || !this->func->DoFastPaths())
+        {
+            return false;
+        }
+        if ((instr->HasBailOutInfo() || instr->HasAuxBailOut()) && !loop->bailOutInfo)
+        {
+            return false;
+        }
+        if (!src1Val->GetValueInfo()->IsLikelyString())
+        {
+            return false;
+        }
+        Value *loopHeadVal = nullptr;
+        if (!this->OptIsInvariant(src1->AsRegOpnd()->m_sym, block, loop, src1Val, isNotTypeSpecConv, true, &loopHeadVal) ||
+            !loopHeadVal)
+        {
+            return false;
+        }
+        ValueInfo *const loopHeadValueInfo = loopHeadVal->GetValueInfo();
+        if (!loopHeadValueInfo->IsLikelyString())
+        {
+            return false;
+        }
+        if (!loopHeadValueInfo->IsString())
+        {
+            if (loop != block->loop ||
+                block != loop->GetHeadBlock() ||
+                !loop->bailOutInfo ||
+                !instr->HasBailOutInfo() ||
+                instr->GetBailOutKind() != IR::BailOutOnIrregularLength)
+            {
+                return false;
+            }
+            for (IR::Instr *prev = instr->m_prev; prev; prev = prev->m_prev)
+            {
+                if (prev == block->GetFirstInstr())
+                {
+                    if (!prev->IsLabelInstr())
+                    {
+                        return false;
+                    }
+                    break;
+                }
+                if (prev->IsPragmaInstr() || prev->m_opcode == Js::OpCode::BailTarget)
+                {
+                    continue;
+                }
+                if ((prev->m_opcode == Js::OpCode::Ld_A ||
+                     prev->m_opcode == Js::OpCode::Ld_I4 ||
+                     prev->m_opcode == Js::OpCode::LdC_A_I4) &&
+                    !prev->HasBailOutInfo())
+                {
+                    continue;
+                }
+                return false;
+            }
+        }
+        allowNonPrimitives = true;
+        break;
+    }
 
         //Can't Hoist BailOnNotStackArgs, as it is necessary as InlineArgsOptimization relies on this opcode
         //to decide whether to throw rejit exception or not.

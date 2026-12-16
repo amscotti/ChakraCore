@@ -2940,6 +2940,7 @@ namespace Js
             this->SetAuxPtr<AuxPointerType::PropertyIdOnRegSlotsContainer>(propertyIdOnRegSlotsContainer);
         }
     private:
+        void ResetDynamicProfileInfo();
         void ResetProfileIds();
 
     public:
