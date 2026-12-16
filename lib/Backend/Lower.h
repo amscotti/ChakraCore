@@ -551,6 +551,7 @@ private:
     void            GenerateFastInlineHasOwnProperty(IR::Instr * instr);
     void            GenerateFastInlineArrayPush(IR::Instr * instr);
     void            GenerateFastInlineArrayPop(IR::Instr * instr);
+    bool            TryGenerateFastArrayPushPop(IR::Instr * callInstr, ushort callFlags, IR::Instr ** pInstrPrev);
     void            GenerateFastInlineStringSplitMatch(IR::Instr * instr);
     void            GenerateFastInlineMathImul(IR::Instr* instr);
     void            GenerateFastInlineMathClz(IR::Instr* instr);

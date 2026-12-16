@@ -938,4 +938,21 @@
       <compile-flags>-CollectGarbage</compile-flags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>array_ta_perf_spec.js</files>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>array_ta_perf_spec.js</files>
+      <compile-flags>-JsBuiltIn-</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>array_ta_perf_spec.js</files>
+      <compile-flags>-CollectGarbage</compile-flags>
+    </default>
+  </test>
 </regress-exe>

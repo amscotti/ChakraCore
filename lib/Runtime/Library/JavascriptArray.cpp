@@ -5490,6 +5490,22 @@ Case0:
 
         if (pArr)
         {
+            if (fromIndex >= 0 && fromIndex < MaxArrayLength &&
+                !pArr->IsCrossSiteObject() &&
+                pArr->GetScriptContext() == scriptContext &&
+#if ENABLE_COPYONACCESS_ARRAY
+                pArr->GetTypeId() != TypeIds_CopyOnAccessNativeIntArray &&
+#endif
+                ((pArr->HasNoMissingValues() && pArr->GetHead()->left == 0 && static_cast<uint32>(fromIndex) < pArr->GetHead()->length) ||
+                 !HasIndexedPropertiesOnPrototypeChain(pArr, scriptContext)))
+            {
+                Var fastResult = SegmentLastIndexOfHelper(pArr, search, static_cast<uint32>(fromIndex), scriptContext);
+                if (fastResult != nullptr)
+                {
+                    return fastResult;
+                }
+            }
+
             switch (pArr->GetTypeId())
             {
             case Js::TypeIds_Array:
@@ -5539,6 +5555,127 @@ Case0:
             fromIndex = length - 1;
         }
         return true;
+    }
+
+    Var JavascriptArray::SegmentLastIndexOfHelper(JavascriptArray * pArr, Var search, uint32 endIndex, ScriptContext * scriptContext)
+    {
+        const TypeId arrayTypeId = pArr->GetTypeId();
+        const bool isSearchTaggedInt = TaggedInt::Is(search);
+        int32 searchAsInt32 = 0;
+        double searchAsDouble = 0.0;
+
+        if (arrayTypeId == TypeIds_NativeIntArray)
+        {
+            bool searchIsInt32 = false;
+            if (isSearchTaggedInt)
+            {
+                searchAsInt32 = TaggedInt::ToInt32(search);
+                searchIsInt32 = (searchAsInt32 != JavascriptNativeIntArray::MissingItem);
+            }
+            else if (JavascriptNumber::Is_NoTaggedIntCheck(search))
+            {
+                if (JavascriptNumber::TryGetInt32Value<true>(JavascriptNumber::GetValue(search), &searchAsInt32))
+                {
+                    searchIsInt32 = (searchAsInt32 != JavascriptNativeIntArray::MissingItem);
+                }
+            }
+            if (!searchIsInt32)
+            {
+                return TaggedInt::ToVarUnchecked(-1);
+            }
+        }
+        else if (arrayTypeId == TypeIds_NativeFloatArray)
+        {
+            bool searchIsNumber = false;
+            if (isSearchTaggedInt)
+            {
+                searchAsDouble = TaggedInt::ToDouble(search);
+                searchIsNumber = true;
+            }
+            else if (JavascriptNumber::Is_NoTaggedIntCheck(search))
+            {
+                searchAsDouble = JavascriptNumber::GetValue(search);
+                searchIsNumber = !JavascriptNumber::IsNan(searchAsDouble);
+            }
+            if (!searchIsNumber)
+            {
+                return TaggedInt::ToVarUnchecked(-1);
+            }
+        }
+
+        constexpr uint32 MaxStackSegments = 64;
+        SparseArraySegmentBase * segStack[MaxStackSegments];
+        uint32 segCount = 0;
+        for (SparseArraySegmentBase * seg = PointerValue(pArr->head); seg != nullptr && seg->left <= endIndex; seg = seg->next)
+        {
+            if (seg->length > 0)
+            {
+                if (segCount == MaxStackSegments)
+                {
+                    return nullptr;
+                }
+                segStack[segCount++] = seg;
+            }
+        }
+
+        for (uint32 s = segCount; s-- > 0;)
+        {
+            SparseArraySegmentBase * seg = segStack[s];
+            const uint64 segEnd64 = static_cast<uint64>(seg->left) + seg->length - 1;
+            const uint32 lastIdx = static_cast<uint32>(min<uint64>(endIndex, segEnd64));
+            const uint32 kEnd = lastIdx - seg->left + 1;
+
+            if (arrayTypeId == TypeIds_NativeIntArray)
+            {
+                const Field(int32)* elements = SparseArraySegment<int32>::From(seg)->elements;
+                // searchAsInt32 is guaranteed != MissingItem, so matching elements[k] cannot be a hole.
+                for (uint32 k = kEnd; k-- > 0;)
+                {
+                    if (elements[k] == searchAsInt32)
+                    {
+                        return JavascriptNumber::ToVar(seg->left + k, scriptContext);
+                    }
+                }
+            }
+            else if (arrayTypeId == TypeIds_NativeFloatArray)
+            {
+                const Field(double)* elements = SparseArraySegment<double>::From(seg)->elements;
+                // searchAsDouble is non-NaN and FloatMissingItemPattern is NaN, so matching elements[k] cannot be a hole.
+                for (uint32 k = kEnd; k-- > 0;)
+                {
+                    if (elements[k] == searchAsDouble)
+                    {
+                        return JavascriptNumber::ToVar(seg->left + k, scriptContext);
+                    }
+                }
+            }
+            else
+            {
+                const Field(Var)* elements = SparseArraySegment<Var>::From(seg)->elements;
+                for (uint32 k = kEnd; k-- > 0;)
+                {
+                    const Var element = elements[k];
+                    if (SparseArraySegment<Var>::IsMissingItem(&elements[k]))
+                    {
+                        continue;
+                    }
+                    if (isSearchTaggedInt && TaggedInt::Is(element))
+                    {
+                        if (element == search)
+                        {
+                            return JavascriptNumber::ToVar(seg->left + k, scriptContext);
+                        }
+                        continue;
+                    }
+                    if (JavascriptOperators::StrictEqual(element, search, scriptContext))
+                    {
+                        return JavascriptNumber::ToVar(seg->left + k, scriptContext);
+                    }
+                }
+            }
+        }
+
+        return TaggedInt::ToVarUnchecked(-1);
     }
 
     template <typename T>
@@ -7878,6 +8015,327 @@ Case0:
         }
     }
 
+    namespace
+    {
+        template <typename T>
+        inline bool DefaultTypedArrayLess(const T& a, const T& b)
+        {
+            if constexpr (std::is_floating_point_v<T>)
+            {
+                const double da = static_cast<double>(a);
+                const double db = static_cast<double>(b);
+                if (NumberUtilities::IsNan(da))
+                {
+                    return false;
+                }
+                if (NumberUtilities::IsNan(db))
+                {
+                    return true;
+                }
+                if (da < db)
+                {
+                    return true;
+                }
+                if (da == 0.0 && db == 0.0)
+                {
+                    return JavascriptNumber::IsNegZero(da) && !JavascriptNumber::IsNegZero(db);
+                }
+                return false;
+            }
+            else if constexpr (std::is_same_v<T, Float16Bits>)
+            {
+                const double da = Float16::ToDouble(a.bits);
+                const double db = Float16::ToDouble(b.bits);
+                if (NumberUtilities::IsNan(da))
+                {
+                    return false;
+                }
+                if (NumberUtilities::IsNan(db))
+                {
+                    return true;
+                }
+                if (da < db)
+                {
+                    return true;
+                }
+                if (da == 0.0 && db == 0.0)
+                {
+                    return JavascriptNumber::IsNegZero(da) && !JavascriptNumber::IsNegZero(db);
+                }
+                return false;
+            }
+            else
+            {
+                return a < b;
+            }
+        }
+
+        template <typename T>
+        void InsertionSortDefault(T* list, uint32 length)
+        {
+            for (uint32 i = 1; i < length; ++i)
+            {
+                const T item = list[i];
+                uint32 lower = 0;
+                uint32 upper = i;
+                while (lower < upper)
+                {
+                    const uint32 mid = lower + ((upper - lower) / 2);
+                    if (DefaultTypedArrayLess(item, list[mid]))
+                    {
+                        upper = mid;
+                    }
+                    else
+                    {
+                        lower = mid + 1;
+                    }
+                }
+                for (uint32 j = i; j > lower; --j)
+                {
+                    list[j] = list[j - 1];
+                }
+                list[lower] = item;
+            }
+        }
+
+        template <typename U, bool flipSign>
+        void RadixSortKeys(U* keys, U* scratch, uint32 length)
+        {
+            constexpr uint32 numBytes = sizeof(U);
+            uint32 counts[numBytes][256] = {};
+
+            for (uint32 i = 0; i < length; ++i)
+            {
+                const U val = keys[i];
+                for (uint32 b = 0; b < numBytes; ++b)
+                {
+                    uint32 byteVal = static_cast<uint32>((val >> (b * 8)) & 0xFF);
+                    if constexpr (flipSign)
+                    {
+                        if (b == numBytes - 1)
+                        {
+                            byteVal ^= 0x80u;
+                        }
+                    }
+                    counts[b][byteVal]++;
+                }
+            }
+
+            U* src = keys;
+            U* dst = scratch;
+            for (uint32 b = 0; b < numBytes; ++b)
+            {
+                // Skip any byte pass where every element shares the same byte value.
+                const uint32 firstVal = static_cast<uint32>((src[0] >> (b * 8)) & 0xFF) ^
+                    ((flipSign && b == numBytes - 1) ? 0x80u : 0u);
+                if (counts[b][firstVal] == length)
+                {
+                    continue;
+                }
+
+                uint32 offsets[256];
+                uint32 sum = 0;
+                for (uint32 c = 0; c < 256; ++c)
+                {
+                    offsets[c] = sum;
+                    sum += counts[b][c];
+                }
+
+                for (uint32 i = 0; i < length; ++i)
+                {
+                    const U val = src[i];
+                    uint32 byteVal = static_cast<uint32>((val >> (b * 8)) & 0xFF);
+                    if constexpr (flipSign)
+                    {
+                        if (b == numBytes - 1)
+                        {
+                            byteVal ^= 0x80u;
+                        }
+                    }
+                    dst[offsets[byteVal]++] = val;
+                }
+
+                U* tmp = src;
+                src = dst;
+                dst = tmp;
+            }
+
+            if (src != keys)
+            {
+                js_memcpy_s(keys, static_cast<size_t>(length) * sizeof(U), src, static_cast<size_t>(length) * sizeof(U));
+            }
+        }
+
+        inline uint32 FloatToSortableBits(uint32 u)
+        {
+            const uint32 mask = static_cast<uint32>(static_cast<int32>(u) >> 31) | 0x80000000u;
+            return u ^ mask;
+        }
+
+        inline uint32 SortableBitsToFloat(uint32 key)
+        {
+            const uint32 mask = ((key >> 31) - 1u) | 0x80000000u;
+            return key ^ mask;
+        }
+
+        inline uint64 FloatToSortableBits(uint64 u)
+        {
+            const uint64 mask = static_cast<uint64>(static_cast<int64>(u) >> 63) | 0x8000000000000000ULL;
+            return u ^ mask;
+        }
+
+        inline uint64 SortableBitsToFloat(uint64 key)
+        {
+            const uint64 mask = ((key >> 63) - 1ULL) | 0x8000000000000000ULL;
+            return key ^ mask;
+        }
+
+        template <typename T, typename U>
+        void RadixSortFloats(T* list, uint32 length, ArenaAllocator* allocator)
+        {
+            static_assert(sizeof(T) == sizeof(U), "Float/uint size mismatch");
+            constexpr U nanExpMask = sizeof(U) == 4 ? 0x7F800000u : 0x7FF0000000000000ULL;
+            constexpr U absMask = sizeof(U) == 4 ? 0x7FFFFFFFu : 0x7FFFFFFFFFFFFFFFULL;
+
+            U* keys = reinterpret_cast<U*>(list);
+            U* scratch = reinterpret_cast<U*>(AnewArray(allocator, T, length));
+
+            uint32 nonNanCount = 0;
+            uint32 nanCount = 0;
+            for (uint32 i = 0; i < length; ++i)
+            {
+                const U u = keys[i];
+                if ((u & absMask) > nanExpMask)
+                {
+                    scratch[nanCount++] = u;
+                }
+                else
+                {
+                    keys[nonNanCount++] = FloatToSortableBits(u);
+                }
+            }
+
+            if (nanCount > 0)
+            {
+                js_memcpy_s(keys + nonNanCount, static_cast<size_t>(nanCount) * sizeof(U), scratch, static_cast<size_t>(nanCount) * sizeof(U));
+            }
+
+            if (nonNanCount >= 2)
+            {
+                RadixSortKeys<U, false>(keys, scratch, nonNanCount);
+            }
+
+            for (uint32 i = 0; i < nonNanCount; ++i)
+            {
+                keys[i] = SortableBitsToFloat(keys[i]);
+            }
+        }
+
+        template <typename T>
+        bool SortTypedArrayDefault(T* list, uint32 length, ArenaAllocator* allocator)
+        {
+            if constexpr (std::is_same_v<T, bool>)
+            {
+                uint32 falseCount = 0;
+                for (uint32 i = 0; i < length; ++i)
+                {
+                    if (!list[i])
+                    {
+                        falseCount++;
+                    }
+                }
+                for (uint32 i = 0; i < falseCount; ++i)
+                {
+                    list[i] = false;
+                }
+                for (uint32 i = falseCount; i < length; ++i)
+                {
+                    list[i] = true;
+                }
+                return true;
+            }
+            else if constexpr (std::is_same_v<T, uint8>)
+            {
+                uint32 counts[256] = {};
+                for (uint32 i = 0; i < length; ++i)
+                {
+                    counts[list[i]]++;
+                }
+                uint32 pos = 0;
+                for (uint32 v = 0; v < 256; ++v)
+                {
+                    const uint32 c = counts[v];
+                    if (c > 0)
+                    {
+                        memset(list + pos, static_cast<int>(v), c);
+                        pos += c;
+                    }
+                }
+                return true;
+            }
+            else if constexpr (std::is_same_v<T, int8>)
+            {
+                uint32 counts[256] = {};
+                for (uint32 i = 0; i < length; ++i)
+                {
+                    counts[static_cast<uint8>(list[i]) ^ 0x80u]++;
+                }
+                uint32 pos = 0;
+                for (uint32 v = 0; v < 256; ++v)
+                {
+                    const uint32 c = counts[v];
+                    if (c > 0)
+                    {
+                        memset(list + pos, static_cast<int>(v ^ 0x80u), c);
+                        pos += c;
+                    }
+                }
+                return true;
+            }
+            else if (length < 64)
+            {
+                InsertionSortDefault(list, length);
+                return true;
+            }
+            else if constexpr (std::is_same_v<T, Float16Bits>)
+            {
+                return false;
+            }
+            else if constexpr (std::is_same_v<T, float>)
+            {
+                RadixSortFloats<float, uint32>(list, length, allocator);
+                return true;
+            }
+            else if constexpr (std::is_same_v<T, double>)
+            {
+                RadixSortFloats<double, uint64>(list, length, allocator);
+                return true;
+            }
+            else if constexpr (sizeof(T) == 2)
+            {
+                uint16* scratch = reinterpret_cast<uint16*>(AnewArray(allocator, T, length));
+                RadixSortKeys<uint16, std::is_signed_v<T>>(reinterpret_cast<uint16*>(list), scratch, length);
+                return true;
+            }
+            else if constexpr (sizeof(T) == 4)
+            {
+                uint32* scratch = reinterpret_cast<uint32*>(AnewArray(allocator, T, length));
+                RadixSortKeys<uint32, std::is_signed_v<T>>(reinterpret_cast<uint32*>(list), scratch, length);
+                return true;
+            }
+            else if constexpr (sizeof(T) == 8)
+            {
+                uint64* scratch = reinterpret_cast<uint64*>(AnewArray(allocator, T, length));
+                RadixSortKeys<uint64, std::is_signed_v<T>>(reinterpret_cast<uint64*>(list), scratch, length);
+                return true;
+            }
+            else
+            {
+                return false;
+            }
+        }
+    }
+
     // Typed Array Sort is a helper method to call the correct Sorting algorithm for TypedArray.prototype.sort
     // Included in this file in order to instantiate type specific instances of thee algorithms
     template <typename T>
@@ -7885,6 +8343,11 @@ Case0:
     {
         ScriptContext* scriptContext = cvInfo->scriptContext;
         JS_REENTRANCY_LOCK(jsReentLock, scriptContext->GetThreadContext());
+
+        if (cvInfo->compFn == nullptr && SortTypedArrayDefault<T>(list, length, allocator))
+        {
+            return;
+        }
 
         if (length < 512)
         {
@@ -10359,6 +10822,111 @@ Case0:
         return scriptContext->GetLibrary()->GetFalse();
     }
 
+    template <typename T, typename Fn>
+    void JavascriptArray::SegmentForEachItemInRange(JavascriptArray * pArr, uint32 startIndex, uint32 limitIndex, ScriptContext * scriptContext, Fn fn)
+    {
+        const TypeId initialTypeId = pArr->GetTypeId();
+        SparseArraySegmentBase * seg = pArr->GetBeginLookupSegment(startIndex);
+        while (seg != nullptr && (static_cast<uint64>(seg->left) + seg->length) <= startIndex)
+        {
+            seg = seg->next;
+        }
+
+        uint32 i = startIndex;
+        while (seg != nullptr && seg->left < limitIndex)
+        {
+            if (i < seg->left)
+            {
+                i = seg->left;
+            }
+
+            uint32 segEnd = static_cast<uint32>(min<uint64>(limitIndex, static_cast<uint64>(seg->left) + seg->length));
+            while (i < segEnd)
+            {
+                const uint32 offset = i - seg->left;
+                Var element = nullptr;
+                bool isMissing = false;
+
+                if constexpr (std::is_same_v<T, int32>)
+                {
+                    const int32 raw = SparseArraySegment<int32>::From(seg)->elements[offset];
+                    isMissing = SparseArraySegment<int32>::IsMissingItem(&raw);
+                    if (!isMissing)
+                    {
+                        element = JavascriptNumber::ToVar(raw, scriptContext);
+                    }
+                }
+                else if constexpr (std::is_same_v<T, double>)
+                {
+                    const double raw = SparseArraySegment<double>::From(seg)->elements[offset];
+                    isMissing = SparseArraySegment<double>::IsMissingItem(&raw);
+                    if (!isMissing)
+                    {
+                        element = JavascriptNumber::ToVarWithCheck(raw, scriptContext);
+                    }
+                }
+                else
+                {
+                    const Field(Var)* elements = SparseArraySegment<Var>::From(seg)->elements;
+                    const Var raw = elements[offset];
+                    isMissing = SparseArraySegment<Var>::IsMissingItem(&elements[offset]);
+                    if (!isMissing)
+                    {
+                        element = raw;
+                    }
+                }
+
+                if (isMissing)
+                {
+                    i++;
+                    continue;
+                }
+
+                fn(i, element);
+                i++;
+
+                // User callback may mutate array type, prototype chain, length, or segments.
+                if (pArr->GetTypeId() != initialTypeId ||
+                    pArr->IsCrossSiteObject() ||
+                    HasIndexedPropertiesOnPrototypeChain(pArr, scriptContext))
+                {
+                    if (i < limitIndex)
+                    {
+                        if (JavascriptArray::IsNonES5Array(pArr))
+                        {
+                            pArr->ForEachItemInRange<true>(i, limitIndex, scriptContext, fn);
+                        }
+                        else
+                        {
+                            AssertOrFailFastMsg(VarIs<ES5Array>(pArr), "The array should have been converted to an ES5Array");
+                            TemplatedForEachItemInRange<true>(static_cast<RecyclableObject*>(pArr), i, limitIndex, scriptContext, fn);
+                        }
+                    }
+                    return;
+                }
+
+                if (seg == pArr->head && seg->left <= i)
+                {
+                    segEnd = static_cast<uint32>(min<uint64>(limitIndex, static_cast<uint64>(seg->left) + seg->length));
+                }
+                else
+                {
+                    seg = pArr->GetBeginLookupSegment(i);
+                    while (seg != nullptr && (static_cast<uint64>(seg->left) + seg->length) <= i)
+                    {
+                        seg = seg->next;
+                    }
+                    break;
+                }
+            }
+
+            if (seg != nullptr && i >= static_cast<uint64>(seg->left) + seg->length)
+            {
+                seg = seg->next;
+            }
+        }
+    }
+
     // There is a Javascript built-in for forEach
     Var JavascriptArray::EntryForEach(RecyclableObject* function, CallInfo callInfo, ...)
     {
@@ -10433,7 +11001,30 @@ Case0:
         if (pArr)
         {
             Assert(pArr == dynamicObject);
-            JS_REENTRANT(jsReentLock, pArr->ForEachItemInRange<true>(0, length.IsUint32Max() ? MaxArrayLength : length.GetSmallIndex(), scriptContext, fn32));
+            const uint32 limitIndex = length.IsUint32Max() ? MaxArrayLength : length.GetSmallIndex();
+            if (pArr->GetScriptContext() == scriptContext &&
+                !HasIndexedPropertiesOnPrototypeChain(pArr, scriptContext))
+            {
+                switch (pArr->GetTypeId())
+                {
+                case TypeIds_Array:
+                    JS_REENTRANT(jsReentLock, SegmentForEachItemInRange<Var>(pArr, 0u, limitIndex, scriptContext, fn32));
+                    break;
+                case TypeIds_NativeIntArray:
+                    JS_REENTRANT(jsReentLock, SegmentForEachItemInRange<int32>(pArr, 0u, limitIndex, scriptContext, fn32));
+                    break;
+                case TypeIds_NativeFloatArray:
+                    JS_REENTRANT(jsReentLock, SegmentForEachItemInRange<double>(pArr, 0u, limitIndex, scriptContext, fn32));
+                    break;
+                default:
+                    JS_REENTRANT(jsReentLock, pArr->ForEachItemInRange<true>(0, limitIndex, scriptContext, fn32));
+                    break;
+                }
+            }
+            else
+            {
+                JS_REENTRANT(jsReentLock, pArr->ForEachItemInRange<true>(0, limitIndex, scriptContext, fn32));
+            }
         }
         else
         {
@@ -14003,6 +14594,38 @@ namespace Js
     {
         Assert(start < end && end <= srcArray->length);
 
+        const uint32 countNeeded = end - start;
+        if (dstArray != srcArray &&
+            srcArray->GetScriptContext() == dstArray->GetScriptContext() &&
+            !srcArray->IsCrossSiteObject() &&
+            srcArray->HasNoMissingValues() &&
+            srcArray->head != EmptySegment &&
+            start >= srcArray->head->left &&
+            end <= srcArray->head->left + srcArray->head->length &&
+            dstArray->head != EmptySegment &&
+            dstArray->head->next == nullptr &&
+            dstIndex >= dstArray->head->left &&
+            dstIndex - dstArray->head->left <= dstArray->head->length &&
+            (dstIndex - dstArray->head->left) + countNeeded <= dstArray->head->size)
+        {
+            SparseArraySegment<Var>* srcSeg = SparseArraySegment<Var>::From(srcArray->head);
+            SparseArraySegment<Var>* dstSeg = SparseArraySegment<Var>::From(dstArray->head);
+            const uint32 srcOffset = start - srcSeg->left;
+            const uint32 dstOffset = dstIndex - dstSeg->left;
+            CopyArray(dstSeg->elements + dstOffset, dstSeg->size - dstOffset, srcSeg->elements + srcOffset, countNeeded);
+            if (dstOffset + countNeeded > dstSeg->length)
+            {
+                dstSeg->length = dstOffset + countNeeded;
+                dstSeg->CheckLengthvsSize();
+            }
+            if (dstIndex + countNeeded > dstArray->length)
+            {
+                dstArray->length = dstIndex + countNeeded;
+            }
+            dstArray->SetLastUsedSegment(dstSeg);
+            return;
+        }
+
         uint32 count = 0;
 
         // iterate on the array itself
@@ -14086,6 +14709,36 @@ namespace Js
         Assert(end - start <= MaxArrayLength - dstIndex);
         Assert(start < end && end <= srcArray->length);
 
+        const uint32 countNeeded = end - start;
+        if (dstArray != srcArray &&
+            srcArray->HasNoMissingValues() &&
+            srcArray->head != EmptySegment &&
+            start >= srcArray->head->left &&
+            end <= srcArray->head->left + srcArray->head->length &&
+            dstArray->head != EmptySegment &&
+            dstArray->head->next == nullptr &&
+            dstIndex >= dstArray->head->left &&
+            dstIndex - dstArray->head->left <= dstArray->head->length &&
+            (dstIndex - dstArray->head->left) + countNeeded <= dstArray->head->size)
+        {
+            SparseArraySegment<int32>* srcSeg = SparseArraySegment<int32>::From(srcArray->head);
+            SparseArraySegment<int32>* dstSeg = SparseArraySegment<int32>::From(dstArray->head);
+            const uint32 srcOffset = start - srcSeg->left;
+            const uint32 dstOffset = dstIndex - dstSeg->left;
+            CopyArray(dstSeg->elements + dstOffset, dstSeg->size - dstOffset, srcSeg->elements + srcOffset, countNeeded);
+            if (dstOffset + countNeeded > dstSeg->length)
+            {
+                dstSeg->length = dstOffset + countNeeded;
+                dstSeg->CheckLengthvsSize();
+            }
+            if (dstIndex + countNeeded > dstArray->length)
+            {
+                dstArray->length = dstIndex + countNeeded;
+            }
+            dstArray->SetLastUsedSegment(dstSeg);
+            return false;
+        }
+
         uint32 count = 0;
 
         // iterate on the array itself
@@ -14118,6 +14771,39 @@ namespace Js
 
         Assert(end - start <= MaxArrayLength - dstIndex);
         Assert(start < end && end <= srcArray->length);
+
+        const uint32 countNeeded = end - start;
+        if (srcArray->HasNoMissingValues() &&
+            srcArray->head != EmptySegment &&
+            start >= srcArray->head->left &&
+            end <= srcArray->head->left + srcArray->head->length &&
+            dstArray->head != EmptySegment &&
+            dstArray->head->next == nullptr &&
+            dstIndex >= dstArray->head->left &&
+            dstIndex - dstArray->head->left <= dstArray->head->length &&
+            (dstIndex - dstArray->head->left) + countNeeded <= dstArray->head->size)
+        {
+            SparseArraySegment<int32>* srcSeg = SparseArraySegment<int32>::From(srcArray->head);
+            SparseArraySegment<double>* dstSeg = SparseArraySegment<double>::From(dstArray->head);
+            const Field(int32)* srcElems = srcSeg->elements + (start - srcSeg->left);
+            const uint32 dstOffset = dstIndex - dstSeg->left;
+            Field(double)* dstElems = dstSeg->elements + dstOffset;
+            for (uint32 i = 0; i < countNeeded; ++i)
+            {
+                dstElems[i] = static_cast<double>(srcElems[i]);
+            }
+            if (dstOffset + countNeeded > dstSeg->length)
+            {
+                dstSeg->length = dstOffset + countNeeded;
+                dstSeg->CheckLengthvsSize();
+            }
+            if (dstIndex + countNeeded > dstArray->length)
+            {
+                dstArray->length = dstIndex + countNeeded;
+            }
+            dstArray->SetLastUsedSegment(dstSeg);
+            return false;
+        }
 
         uint32 count = 0;
 
@@ -14164,6 +14850,36 @@ namespace Js
 
         Assert(end - start <= MaxArrayLength - dstIndex);
         Assert(start < end && end <= srcArray->length);
+
+        const uint32 countNeeded = end - start;
+        if (dstArray != srcArray &&
+            srcArray->HasNoMissingValues() &&
+            srcArray->head != EmptySegment &&
+            start >= srcArray->head->left &&
+            end <= srcArray->head->left + srcArray->head->length &&
+            dstArray->head != EmptySegment &&
+            dstArray->head->next == nullptr &&
+            dstIndex >= dstArray->head->left &&
+            dstIndex - dstArray->head->left <= dstArray->head->length &&
+            (dstIndex - dstArray->head->left) + countNeeded <= dstArray->head->size)
+        {
+            SparseArraySegment<double>* srcSeg = SparseArraySegment<double>::From(srcArray->head);
+            SparseArraySegment<double>* dstSeg = SparseArraySegment<double>::From(dstArray->head);
+            const uint32 srcOffset = start - srcSeg->left;
+            const uint32 dstOffset = dstIndex - dstSeg->left;
+            CopyArray(dstSeg->elements + dstOffset, dstSeg->size - dstOffset, srcSeg->elements + srcOffset, countNeeded);
+            if (dstOffset + countNeeded > dstSeg->length)
+            {
+                dstSeg->length = dstOffset + countNeeded;
+                dstSeg->CheckLengthvsSize();
+            }
+            if (dstIndex + countNeeded > dstArray->length)
+            {
+                dstArray->length = dstIndex + countNeeded;
+            }
+            dstArray->SetLastUsedSegment(dstSeg);
+            return false;
+        }
 
         uint32 count = 0;
 
@@ -14230,6 +14946,40 @@ namespace Js
     {
         Assert(start < end && end <= srcArray->length);
 
+        const uint32 countNeeded = end - start;
+        if (srcArray->HasNoMissingValues() &&
+            srcArray->head != EmptySegment &&
+            start >= srcArray->head->left &&
+            end <= srcArray->head->left + srcArray->head->length &&
+            dstArray->head != EmptySegment &&
+            dstArray->head->next == nullptr &&
+            dstIndex >= dstArray->head->left &&
+            dstIndex - dstArray->head->left <= dstArray->head->length &&
+            (dstIndex - dstArray->head->left) + countNeeded <= dstArray->head->size)
+        {
+            ScriptContext* scriptContext = dstArray->GetScriptContext();
+            SparseArraySegment<int32>* srcSeg = SparseArraySegment<int32>::From(srcArray->head);
+            SparseArraySegment<Var>* dstSeg = SparseArraySegment<Var>::From(dstArray->head);
+            const Field(int32)* srcElems = srcSeg->elements + (start - srcSeg->left);
+            const uint32 dstOffset = dstIndex - dstSeg->left;
+            Field(Var)* dstElems = dstSeg->elements + dstOffset;
+            for (uint32 i = 0; i < countNeeded; ++i)
+            {
+                dstElems[i] = JavascriptNumber::ToVar(srcElems[i], scriptContext);
+            }
+            if (dstOffset + countNeeded > dstSeg->length)
+            {
+                dstSeg->length = dstOffset + countNeeded;
+                dstSeg->CheckLengthvsSize();
+            }
+            if (dstIndex + countNeeded > dstArray->length)
+            {
+                dstArray->length = dstIndex + countNeeded;
+            }
+            dstArray->SetLastUsedSegment(dstSeg);
+            return;
+        }
+
         uint32 count = 0;
 
         // iterate on the array itself
@@ -14253,6 +15003,40 @@ namespace Js
     void JavascriptArray::InternalCopyNativeFloatArrayElements(JavascriptArray* dstArray, uint32 dstIndex, JavascriptNativeFloatArray* srcArray, uint32 start, uint32 end)
     {
         Assert(start < end && end <= srcArray->length);
+
+        const uint32 countNeeded = end - start;
+        if (srcArray->HasNoMissingValues() &&
+            srcArray->head != EmptySegment &&
+            start >= srcArray->head->left &&
+            end <= srcArray->head->left + srcArray->head->length &&
+            dstArray->head != EmptySegment &&
+            dstArray->head->next == nullptr &&
+            dstIndex >= dstArray->head->left &&
+            dstIndex - dstArray->head->left <= dstArray->head->length &&
+            (dstIndex - dstArray->head->left) + countNeeded <= dstArray->head->size)
+        {
+            ScriptContext* scriptContext = dstArray->GetScriptContext();
+            SparseArraySegment<double>* srcSeg = SparseArraySegment<double>::From(srcArray->head);
+            SparseArraySegment<Var>* dstSeg = SparseArraySegment<Var>::From(dstArray->head);
+            const Field(double)* srcElems = srcSeg->elements + (start - srcSeg->left);
+            const uint32 dstOffset = dstIndex - dstSeg->left;
+            Field(Var)* dstElems = dstSeg->elements + dstOffset;
+            for (uint32 i = 0; i < countNeeded; ++i)
+            {
+                dstElems[i] = JavascriptNumber::ToVarWithCheck(srcElems[i], scriptContext);
+            }
+            if (dstOffset + countNeeded > dstSeg->length)
+            {
+                dstSeg->length = dstOffset + countNeeded;
+                dstSeg->CheckLengthvsSize();
+            }
+            if (dstIndex + countNeeded > dstArray->length)
+            {
+                dstArray->length = dstIndex + countNeeded;
+            }
+            dstArray->SetLastUsedSegment(dstSeg);
+            return;
+        }
 
         uint32 count = 0;
 

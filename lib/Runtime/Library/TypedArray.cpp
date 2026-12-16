@@ -13,6 +13,10 @@
 // Inline JavascriptMath::ToInt32Core for the raw element conversions in set().
 #include "Math/JavascriptMath.h"
 #include "Math/JavascriptMath.inl"
+#include <type_traits>
+#if defined(__aarch64__) || defined(_M_ARM64)
+#include <arm_neon.h>
+#endif
 
 #define INSTANTIATE_BUILT_IN_ENTRYPOINTS(typeName) \
     template Var typeName::NewInstance(RecyclableObject* function, CallInfo callInfo, ...); \
@@ -1155,8 +1159,50 @@ namespace Js
             return value < 0 ? 0 : (value > 255 ? 255 : static_cast<uint8>(value));
         }
 
+        template <typename DestT>
+        inline DestT ConvertRawNumber(double value)
+        {
+            if constexpr (std::is_same_v<DestT, int8>)
+            {
+                return ConvertToInt8(value);
+            }
+            else if constexpr (std::is_same_v<DestT, uint8>)
+            {
+                return ConvertToUInt8(value);
+            }
+            else if constexpr (std::is_same_v<DestT, int16>)
+            {
+                return ConvertToInt16(value);
+            }
+            else if constexpr (std::is_same_v<DestT, uint16>)
+            {
+                return ConvertToUInt16(value);
+            }
+            else if constexpr (std::is_same_v<DestT, int32>)
+            {
+                return ConvertToInt32(value);
+            }
+            else if constexpr (std::is_same_v<DestT, uint32>)
+            {
+                return ConvertToUInt32(value);
+            }
+            else if constexpr (std::is_same_v<DestT, float>)
+            {
+                return ConvertToFloat32(value);
+            }
+            else if constexpr (std::is_same_v<DestT, double>)
+            {
+                return ConvertToFloat64(value);
+            }
+            else
+            {
+                static_assert(std::is_same_v<DestT, Float16Bits>, "Unsupported raw destination type");
+                return ConvertToFloat16(value);
+            }
+        }
+
         template <typename DestT, typename SrcT, bool integerSource>
-        void StoreRawElements(DestT* destination, const SrcT* source, uint32 count, DestT (*convert)(double))
+        void StoreRawElements(DestT* destination, const SrcT* source, uint32 count)
         {
             if constexpr (integerSource)
             {
@@ -1165,11 +1211,140 @@ namespace Js
                     destination[i] = FromInteger<DestT>(source[i]);
                 }
             }
+            else if constexpr ((std::is_same_v<SrcT, float> || std::is_same_v<SrcT, double>) &&
+                               (std::is_same_v<DestT, float> || std::is_same_v<DestT, double>))
+            {
+                uint32 i = 0;
+#if defined(__aarch64__) || defined(_M_ARM64)
+                if constexpr (std::is_same_v<SrcT, float> && std::is_same_v<DestT, double>)
+                {
+                    const uint32x4_t absMask = vdupq_n_u32(0x7FFFFFFFu);
+                    const uint32x4_t expMask = vdupq_n_u32(0x7F800000u);
+                    for (; i + 4 <= count; i += 4)
+                    {
+                        const float32x4_t vf = vld1q_f32(source + i);
+                        const uint32x4_t isNan = vcgtq_u32(vandq_u32(vreinterpretq_u32_f32(vf), absMask), expMask);
+                        if (__builtin_expect(vmaxvq_u32(isNan) == 0, 1))
+                        {
+                            vst1q_f64(destination + i, vcvt_f64_f32(vget_low_f32(vf)));
+                            vst1q_f64(destination + i + 2, vcvt_high_f64_f32(vf));
+                        }
+                        else
+                        {
+                            float lanes[4];
+                            vst1q_f32(lanes, vf);
+                            for (uint32 k = 0; k < 4; ++k)
+                            {
+                                destination[i + k] = ConvertRawNumber<double>(static_cast<double>(lanes[k]));
+                            }
+                        }
+                    }
+                }
+                else if constexpr (std::is_same_v<SrcT, double> && std::is_same_v<DestT, float>)
+                {
+                    const uint64x2_t absMask = vdupq_n_u64(0x7FFFFFFFFFFFFFFFULL);
+                    const uint64x2_t expMask = vdupq_n_u64(0x7FF0000000000000ULL);
+                    for (; i + 4 <= count; i += 4)
+                    {
+                        const float64x2_t vd0 = vld1q_f64(source + i);
+                        const float64x2_t vd1 = vld1q_f64(source + i + 2);
+                        const uint64x2_t nan0 = vcgtq_u64(vandq_u64(vreinterpretq_u64_f64(vd0), absMask), expMask);
+                        const uint64x2_t nan1 = vcgtq_u64(vandq_u64(vreinterpretq_u64_f64(vd1), absMask), expMask);
+                        if (__builtin_expect(vmaxvq_u32(vreinterpretq_u32_u64(vorrq_u64(nan0, nan1))) == 0, 1))
+                        {
+                            vst1q_f32(destination + i, vcvt_high_f32_f64(vcvt_f32_f64(vd0), vd1));
+                        }
+                        else
+                        {
+                            double lanes[4];
+                            vst1q_f64(lanes, vd0);
+                            vst1q_f64(lanes + 2, vd1);
+                            for (uint32 k = 0; k < 4; ++k)
+                            {
+                                destination[i + k] = ConvertRawNumber<float>(lanes[k]);
+                            }
+                        }
+                    }
+                }
+#endif
+                for (; i < count; ++i)
+                {
+                    const SrcT v = source[i];
+                    if (__builtin_expect(v == v, 1))
+                    {
+                        destination[i] = static_cast<DestT>(v);
+                    }
+                    else
+                    {
+                        destination[i] = ConvertRawNumber<DestT>(static_cast<double>(v));
+                    }
+                }
+            }
+            else if constexpr ((std::is_same_v<SrcT, float> || std::is_same_v<SrcT, double>) &&
+                               (std::is_same_v<DestT, int8> || std::is_same_v<DestT, uint8> ||
+                                std::is_same_v<DestT, int16> || std::is_same_v<DestT, uint16> ||
+                                std::is_same_v<DestT, int32> || std::is_same_v<DestT, uint32>))
+            {
+                uint32 i = 0;
+#if defined(__aarch64__) || defined(_M_ARM64)
+                if constexpr (std::is_same_v<SrcT, double> &&
+                              (std::is_same_v<DestT, int32> || std::is_same_v<DestT, uint32>))
+                {
+                    const float64x2_t minV = vdupq_n_f64(-2147483648.0);
+                    const float64x2_t maxV = vdupq_n_f64(2147483647.0);
+                    for (; i + 4 <= count; i += 4)
+                    {
+                        const float64x2_t d0 = vld1q_f64(source + i);
+                        const float64x2_t d1 = vld1q_f64(source + i + 2);
+                        const uint64x2_t ok0 = vandq_u64(vcgeq_f64(d0, minV), vcleq_f64(d0, maxV));
+                        const uint64x2_t ok1 = vandq_u64(vcgeq_f64(d1, minV), vcleq_f64(d1, maxV));
+                        if (__builtin_expect(vminvq_u32(vreinterpretq_u32_u64(vandq_u64(ok0, ok1))) == 0xFFFFFFFFu, 1))
+                        {
+                            const int32x4_t res = vuzp1q_s32(
+                                vreinterpretq_s32_s64(vcvtq_s64_f64(d0)),
+                                vreinterpretq_s32_s64(vcvtq_s64_f64(d1)));
+                            vst1q_s32(reinterpret_cast<int32*>(destination + i), res);
+                        }
+                        else
+                        {
+                            double lanes[4];
+                            vst1q_f64(lanes, d0);
+                            vst1q_f64(lanes + 2, d1);
+                            for (uint32 k = 0; k < 4; ++k)
+                            {
+                                destination[i + k] = ConvertRawNumber<DestT>(lanes[k]);
+                            }
+                        }
+                    }
+                }
+#endif
+                for (; i < count; ++i)
+                {
+                    const SrcT v = source[i];
+                    const double d = static_cast<double>(v);
+                    if (__builtin_expect(d >= -2147483648.0 && d <= 2147483647.0, 1))
+                    {
+                        const int32 i32 = static_cast<int32>(d);
+                        if constexpr (std::is_unsigned_v<DestT>)
+                        {
+                            destination[i] = static_cast<DestT>(static_cast<uint32>(i32));
+                        }
+                        else
+                        {
+                            destination[i] = static_cast<DestT>(i32);
+                        }
+                    }
+                    else
+                    {
+                        destination[i] = ConvertRawNumber<DestT>(d);
+                    }
+                }
+            }
             else
             {
                 for (uint32 i = 0; i < count; i++)
                 {
-                    destination[i] = convert(LoadRawElement(source, i));
+                    destination[i] = ConvertRawNumber<DestT>(LoadRawElement(source, i));
                 }
             }
         }
@@ -1200,34 +1375,34 @@ namespace Js
             switch (destination->GetTypeId())
             {
             case TypeIds_Int8Array:
-                StoreRawElements<int8, SrcT, integerSource>(reinterpret_cast<int8*>(dest), source, count, ConvertToInt8);
+                StoreRawElements<int8, SrcT, integerSource>(reinterpret_cast<int8*>(dest), source, count);
                 break;
             case TypeIds_Uint8Array:
-                StoreRawElements<uint8, SrcT, integerSource>(reinterpret_cast<uint8*>(dest), source, count, ConvertToUInt8);
+                StoreRawElements<uint8, SrcT, integerSource>(reinterpret_cast<uint8*>(dest), source, count);
                 break;
             case TypeIds_Uint8ClampedArray:
                 StoreRawElementsClamped<SrcT, integerSource>(reinterpret_cast<uint8*>(dest), source, count);
                 break;
             case TypeIds_Int16Array:
-                StoreRawElements<int16, SrcT, integerSource>(reinterpret_cast<int16*>(dest), source, count, ConvertToInt16);
+                StoreRawElements<int16, SrcT, integerSource>(reinterpret_cast<int16*>(dest), source, count);
                 break;
             case TypeIds_Uint16Array:
-                StoreRawElements<uint16, SrcT, integerSource>(reinterpret_cast<uint16*>(dest), source, count, ConvertToUInt16);
+                StoreRawElements<uint16, SrcT, integerSource>(reinterpret_cast<uint16*>(dest), source, count);
                 break;
             case TypeIds_Int32Array:
-                StoreRawElements<int32, SrcT, integerSource>(reinterpret_cast<int32*>(dest), source, count, ConvertToInt32);
+                StoreRawElements<int32, SrcT, integerSource>(reinterpret_cast<int32*>(dest), source, count);
                 break;
             case TypeIds_Uint32Array:
-                StoreRawElements<uint32, SrcT, integerSource>(reinterpret_cast<uint32*>(dest), source, count, ConvertToUInt32);
+                StoreRawElements<uint32, SrcT, integerSource>(reinterpret_cast<uint32*>(dest), source, count);
                 break;
             case TypeIds_Float32Array:
-                StoreRawElements<float, SrcT, integerSource>(reinterpret_cast<float*>(dest), source, count, ConvertToFloat32);
+                StoreRawElements<float, SrcT, integerSource>(reinterpret_cast<float*>(dest), source, count);
                 break;
             case TypeIds_Float64Array:
-                StoreRawElements<double, SrcT, integerSource>(reinterpret_cast<double*>(dest), source, count, ConvertToFloat64);
+                StoreRawElements<double, SrcT, integerSource>(reinterpret_cast<double*>(dest), source, count);
                 break;
             case TypeIds_Float16Array:
-                StoreRawElements<Float16Bits, SrcT, integerSource>(reinterpret_cast<Float16Bits*>(dest), source, count, ConvertToFloat16);
+                StoreRawElements<Float16Bits, SrcT, integerSource>(reinterpret_cast<Float16Bits*>(dest), source, count);
                 break;
             default:
                 // BigInt64Array / BigUint64Array: ToBigInt on a Number throws,

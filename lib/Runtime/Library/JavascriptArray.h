@@ -658,6 +658,11 @@ namespace Js
         template <bool includesAlgorithm>
         static Var SegmentIndexOfHelper(JavascriptArray * pArr, Var search, uint32 fromIndex, uint32 toIndex, ScriptContext * scriptContext);
 
+        static Var SegmentLastIndexOfHelper(JavascriptArray * pArr, Var search, uint32 endIndex, ScriptContext * scriptContext);
+
+        template <typename T, typename Fn>
+        static void SegmentForEachItemInRange(JavascriptArray * pArr, uint32 startIndex, uint32 limitIndex, ScriptContext * scriptContext, Fn fn);
+
         virtual int32 HeadSegmentIndexOfHelper(Var search, uint32 &fromIndex, uint32 toIndex, bool includesAlgorithm, ScriptContext * scriptContext);
         static JavascriptArray* TryFastFromBuiltinSource(RecyclableObject* items, RecyclableObject* iteratorFn, ScriptContext* scriptContext);
 

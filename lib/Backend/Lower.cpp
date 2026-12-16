@@ -857,17 +857,11 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
                 // built-ins we still inline in the lowerer.
                 Assert(instr->m_opcode != Js::OpCode::CallIFixed || !Func::IsBuiltInInlinedInLowerer(instr->GetSrc1()));
 
-                // Disable InlineBuiltInLibraryCall as it does not work well with 2nd chance reg alloc
-                // and may invalidate live on back edge data by introducing refs across loops. See Winblue Bug: 577641
-                //// Callee may still be a library built-in; if so, generate it inline.
-                //if (this->InlineBuiltInLibraryCall(instr))
-                //{
-                //    m_lowererMD.LowerCallI(instr, (ushort)flags, true /*isHelper*/);
-                //}
-                //else
-                //{
+                if (this->TryGenerateFastArrayPushPop(instr, (ushort)flags, &instrPrev))
+                {
+                    break;
+                }
                 m_lowererMD.LowerCallI(instr, (ushort)flags);
-                //}
             }
             else
             {
@@ -21601,7 +21595,7 @@ void Lowerer::GenerateFastArrayIsIn(IR::Instr * instr)
         // Do not do a fast path if we know for sure we don't have an int
         src1->IsNotInt() ||
         !src2->GetValueType().IsLikelyArray() ||
-        !src2->GetValueType().HasNoMissingValues())
+        !instr->GetDst())
     {
         return;
     }
@@ -21612,15 +21606,94 @@ void Lowerer::GenerateFastArrayIsIn(IR::Instr * instr)
 
     IR::RegOpnd* src1Untagged = GenerateUntagVar(src1->AsRegOpnd(), helperLabel, instr);
     IR::RegOpnd* src2RegOpnd = IR::RegOpnd::New(TyMachPtr, m_func);
-    InsertMove(src2RegOpnd, src2, instr);
-
+    InsertMove(src2RegOpnd, src2->Copy(m_func), instr);
 
     IR::AutoReuseOpnd autoReuseArrayOpnd;
     m_lowererMD.GenerateObjectTest(src2RegOpnd, instr, helperLabel);
     IR::RegOpnd* arrayOpnd = src2RegOpnd->Copy(instr->m_func)->AsRegOpnd();
     autoReuseArrayOpnd.Initialize(arrayOpnd, instr->m_func, false /* autoDelete */);
 
-    IR::Opnd* vtableOpnd = LoadVTableValueOpnd(instr, VTableValue::VtableJavascriptArray);
+    if (src2->GetValueType().HasNoMissingValues())
+    {
+        IR::Opnd* vtableOpnd = LoadVTableValueOpnd(instr, VTableValue::VtableJavascriptArray);
+        InsertCompareBranch(
+            IR::IndirOpnd::New(arrayOpnd, 0, TyMachPtr, instr->m_func),
+            vtableOpnd,
+            Js::OpCode::BrEq_A,
+            isArrayLabel,
+            instr);
+
+        vtableOpnd = LoadVTableValueOpnd(instr, VTableValue::VtableNativeIntArray);
+        InsertCompareBranch(
+            IR::IndirOpnd::New(arrayOpnd, 0, TyMachPtr, instr->m_func),
+            vtableOpnd,
+            Js::OpCode::BrEq_A,
+            isArrayLabel,
+            instr);
+
+        vtableOpnd = LoadVTableValueOpnd(instr, VTableValue::VtableNativeFloatArray);
+        InsertCompareBranch(
+            IR::IndirOpnd::New(arrayOpnd, 0, TyMachPtr, instr->m_func),
+            vtableOpnd,
+            Js::OpCode::BrNeq_A,
+            helperLabel,
+            instr);
+
+        instr->InsertBefore(isArrayLabel);
+
+        InsertTestBranch(
+            IR::IndirOpnd::New(src2RegOpnd, Js::JavascriptArray::GetOffsetOfArrayFlags(), TyUint8, m_func),
+            IR::IntConstOpnd::New(static_cast<uint8>(Js::DynamicObjectFlags::HasNoMissingValues), TyUint8, m_func, true),
+            Js::OpCode::BrEq_A,
+            helperLabel,
+            instr);
+
+        IR::AutoReuseOpnd autoReuseHeadSegmentOpnd;
+        IR::AutoReuseOpnd autoReuseHeadSegmentLengthOpnd;
+        IR::IndirOpnd* indirOpnd = IR::IndirOpnd::New(src2RegOpnd, Js::JavascriptArray::GetOffsetOfHead(), TyMachPtr, this->m_func);
+        IR::RegOpnd* headSegmentOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        autoReuseHeadSegmentOpnd.Initialize(headSegmentOpnd, m_func);
+        InsertMove(headSegmentOpnd, indirOpnd, instr);
+
+        IR::Opnd* headSegmentLengthOpnd = IR::IndirOpnd::New(headSegmentOpnd, Js::SparseArraySegmentBase::GetOffsetOfLength(), TyUint32, m_func);
+        autoReuseHeadSegmentLengthOpnd.Initialize(headSegmentLengthOpnd, m_func);
+
+        InsertCompareBranch(
+            src1Untagged,
+            headSegmentLengthOpnd,
+            Js::OpCode::BrGe_A,
+            helperLabel,
+            instr);
+        InsertCompareBranch(
+            src1Untagged,
+            IR::IntConstOpnd::New(0, src1Untagged->GetType(), this->m_func),
+            Js::OpCode::BrLt_A,
+            helperLabel,
+            instr);
+
+        InsertMove(instr->GetDst()->Copy(m_func), LoadLibraryValueOpnd(instr, LibraryValue::ValueTrue), instr);
+        InsertBranch(Js::OpCode::Br, doneLabel, instr);
+
+        instr->InsertBefore(helperLabel);
+        instr->InsertAfter(doneLabel);
+        return;
+    }
+
+    // Holey / general array fast path: handles native int/float/var arrays when missing values may exist.
+    IR::LabelInstr* checkIntLabel = IR::LabelInstr::New(Js::OpCode::Label, m_func);
+    IR::LabelInstr* checkVarLabel = IR::LabelInstr::New(Js::OpCode::Label, m_func);
+    IR::LabelInstr* oobLabel = IR::LabelInstr::New(Js::OpCode::Label, m_func);
+    IR::LabelInstr* checkProtoLabel = IR::LabelInstr::New(Js::OpCode::Label, m_func);
+    IR::LabelInstr* trueLabel = IR::LabelInstr::New(Js::OpCode::Label, m_func);
+
+    InsertCompareBranch(
+        src1Untagged,
+        IR::IntConstOpnd::New(0, src1Untagged->GetType(), this->m_func),
+        Js::OpCode::BrLt_A,
+        helperLabel,
+        instr);
+
+    IR::Opnd* vtableOpnd = LoadVTableValueOpnd(instr, VTableValue::VtableNativeIntArray);
     InsertCompareBranch(
         IR::IndirOpnd::New(arrayOpnd, 0, TyMachPtr, instr->m_func),
         vtableOpnd,
@@ -21628,7 +21701,7 @@ void Lowerer::GenerateFastArrayIsIn(IR::Instr * instr)
         isArrayLabel,
         instr);
 
-    vtableOpnd = LoadVTableValueOpnd(instr, VTableValue::VtableNativeIntArray);
+    vtableOpnd = LoadVTableValueOpnd(instr, VTableValue::VtableJavascriptArray);
     InsertCompareBranch(
         IR::IndirOpnd::New(arrayOpnd, 0, TyMachPtr, instr->m_func),
         vtableOpnd,
@@ -21646,42 +21719,558 @@ void Lowerer::GenerateFastArrayIsIn(IR::Instr * instr)
 
     instr->InsertBefore(isArrayLabel);
 
-    InsertTestBranch(
-        IR::IndirOpnd::New(src2RegOpnd, Js::JavascriptArray::GetOffsetOfArrayFlags(), TyUint8, m_func),
-        IR::IntConstOpnd::New(static_cast<uint8>(Js::DynamicObjectFlags::HasNoMissingValues), TyUint8, m_func, true),
-        Js::OpCode::BrEq_A,
-        helperLabel,
-        instr);
-
     IR::AutoReuseOpnd autoReuseHeadSegmentOpnd;
-    IR::AutoReuseOpnd autoReuseHeadSegmentLengthOpnd;
-    IR::IndirOpnd* indirOpnd = IR::IndirOpnd::New(src2RegOpnd, Js::JavascriptArray::GetOffsetOfHead(), TyMachPtr, this->m_func);
     IR::RegOpnd* headSegmentOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
     autoReuseHeadSegmentOpnd.Initialize(headSegmentOpnd, m_func);
-    InsertMove(headSegmentOpnd, indirOpnd, instr);
+    InsertMove(headSegmentOpnd, IR::IndirOpnd::New(src2RegOpnd, Js::JavascriptArray::GetOffsetOfHead(), TyMachPtr, this->m_func), instr);
 
-    IR::Opnd* headSegmentLengthOpnd = IR::IndirOpnd::New(headSegmentOpnd, Js::SparseArraySegmentBase::GetOffsetOfLength(), TyUint32, m_func);
-    autoReuseHeadSegmentLengthOpnd.Initialize(headSegmentLengthOpnd, m_func);
+    IR::RegOpnd* headLeftOpnd = IR::RegOpnd::New(TyUint32, this->m_func);
+    InsertMove(headLeftOpnd, IR::IndirOpnd::New(headSegmentOpnd, Js::SparseArraySegmentBase::GetOffsetOfLeft(), TyUint32, this->m_func), instr);
+    InsertTestBranch(headLeftOpnd, headLeftOpnd, Js::OpCode::BrNeq_A, helperLabel, instr);
+
+    IR::RegOpnd* headLengthOpnd = IR::RegOpnd::New(TyUint32, this->m_func);
+    InsertMove(headLengthOpnd, IR::IndirOpnd::New(headSegmentOpnd, Js::SparseArraySegmentBase::GetOffsetOfLength(), TyUint32, this->m_func), instr);
+    InsertCompareBranch(src1Untagged, headLengthOpnd, Js::OpCode::BrUnGe_A, oobLabel, instr);
 
     InsertCompareBranch(
-        src1Untagged,
-        headSegmentLengthOpnd,
-        Js::OpCode::BrGe_A,
-        helperLabel,
-        instr);
-    InsertCompareBranch(
-        src1Untagged,
-        IR::IntConstOpnd::New(0, src1Untagged->GetType(), this->m_func),
-        Js::OpCode::BrLt_A,
-        helperLabel,
+        IR::IndirOpnd::New(arrayOpnd, 0, TyMachPtr, instr->m_func),
+        LoadVTableValueOpnd(instr, VTableValue::VtableNativeIntArray),
+        Js::OpCode::BrEq_A,
+        checkIntLabel,
         instr);
 
-    InsertMove(instr->GetDst(), LoadLibraryValueOpnd(instr, LibraryValue::ValueTrue), instr);
+    InsertCompareBranch(
+        IR::IndirOpnd::New(arrayOpnd, 0, TyMachPtr, instr->m_func),
+        LoadVTableValueOpnd(instr, VTableValue::VtableJavascriptArray),
+        Js::OpCode::BrEq_A,
+        checkVarLabel,
+        instr);
+
+    // VtableNativeFloatArray
+    {
+        IR::IndirOpnd* floatIndir = IR::IndirOpnd::New(headSegmentOpnd, src1Untagged, IndirScale8, TyFloat64, this->m_func);
+        floatIndir->SetOffset(offsetof(Js::SparseArraySegment<double>, elements));
+        IR::RegOpnd* floatElem = IR::RegOpnd::New(TyFloat64, this->m_func);
+        InsertMove(floatElem, floatIndir, instr);
+        InsertMissingItemCompareBranch(floatElem, Js::OpCode::BrEq_A, checkProtoLabel, instr);
+        InsertBranch(Js::OpCode::Br, trueLabel, instr);
+    }
+
+    instr->InsertBefore(checkIntLabel);
+    {
+        IR::IndirOpnd* intIndir = IR::IndirOpnd::New(headSegmentOpnd, src1Untagged, IndirScale4, TyInt32, this->m_func);
+        intIndir->SetOffset(offsetof(Js::SparseArraySegment<int32>, elements));
+        IR::RegOpnd* intElem = IR::RegOpnd::New(TyInt32, this->m_func);
+        InsertMove(intElem, intIndir, instr);
+        InsertMissingItemCompareBranch(intElem, Js::OpCode::BrEq_A, checkProtoLabel, instr);
+        InsertBranch(Js::OpCode::Br, trueLabel, instr);
+    }
+
+    instr->InsertBefore(checkVarLabel);
+    {
+        IR::IndirOpnd* varIndir = IR::IndirOpnd::New(headSegmentOpnd, src1Untagged, LowererMD::GetDefaultIndirScale(), TyVar, this->m_func);
+        varIndir->SetOffset(offsetof(Js::SparseArraySegment<Js::Var>, elements));
+        IR::RegOpnd* varElem = IR::RegOpnd::New(TyVar, this->m_func);
+        InsertMove(varElem, varIndir, instr);
+        InsertMissingItemCompareBranch(varElem, Js::OpCode::BrEq_A, checkProtoLabel, instr);
+    }
+
+    instr->InsertBefore(trueLabel);
+    InsertMove(instr->GetDst()->Copy(m_func), LoadLibraryValueOpnd(instr, LibraryValue::ValueTrue), instr);
     InsertBranch(Js::OpCode::Br, doneLabel, instr);
 
-    instr->InsertBefore(helperLabel);
+    instr->InsertBefore(oobLabel);
+    {
+        IR::RegOpnd* headNextOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(headNextOpnd, IR::IndirOpnd::New(headSegmentOpnd, Js::SparseArraySegmentBase::GetOffsetOfNext(), TyMachPtr, this->m_func), instr);
+        InsertTestBranch(headNextOpnd, headNextOpnd, Js::OpCode::BrNeq_A, helperLabel, instr);
+    }
 
+    instr->InsertBefore(checkProtoLabel);
+    {
+        // Confirm intact Array.prototype -> Object.prototype -> null with zero indexed elements.
+        IR::RegOpnd* arrTypeOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(arrTypeOpnd, IR::IndirOpnd::New(src2RegOpnd, Js::RecyclableObject::GetOffsetOfType(), TyMachPtr, this->m_func), instr);
+
+        IR::RegOpnd* arrProtoOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(arrProtoOpnd, IR::IndirOpnd::New(arrTypeOpnd, Js::Type::GetOffsetOfPrototype(), TyMachPtr, this->m_func), instr);
+
+        IR::RegOpnd* defaultArrTypeOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(defaultArrTypeOpnd, LoadLibraryValueOpnd(instr, LibraryValue::ValueJavascriptArrayType), instr);
+
+        IR::RegOpnd* defaultArrProtoOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(defaultArrProtoOpnd, IR::IndirOpnd::New(defaultArrTypeOpnd, Js::Type::GetOffsetOfPrototype(), TyMachPtr, this->m_func), instr);
+
+        InsertCompareBranch(arrProtoOpnd, defaultArrProtoOpnd, Js::OpCode::BrNeq_A, helperLabel, instr);
+
+        InsertCompareBranch(
+            IR::IndirOpnd::New(arrProtoOpnd, 0, TyMachPtr, this->m_func),
+            LoadVTableValueOpnd(instr, VTableValue::VtableJavascriptArray),
+            Js::OpCode::BrNeq_A,
+            helperLabel,
+            instr);
+
+        IR::RegOpnd* protoHeadOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(protoHeadOpnd, IR::IndirOpnd::New(arrProtoOpnd, Js::JavascriptArray::GetOffsetOfHead(), TyMachPtr, this->m_func), instr);
+
+        IR::RegOpnd* protoHeadLenOpnd = IR::RegOpnd::New(TyUint32, this->m_func);
+        InsertMove(protoHeadLenOpnd, IR::IndirOpnd::New(protoHeadOpnd, Js::SparseArraySegmentBase::GetOffsetOfLength(), TyUint32, this->m_func), instr);
+        InsertTestBranch(protoHeadLenOpnd, protoHeadLenOpnd, Js::OpCode::BrNeq_A, helperLabel, instr);
+
+        IR::RegOpnd* protoHeadNextOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(protoHeadNextOpnd, IR::IndirOpnd::New(protoHeadOpnd, Js::SparseArraySegmentBase::GetOffsetOfNext(), TyMachPtr, this->m_func), instr);
+        InsertTestBranch(protoHeadNextOpnd, protoHeadNextOpnd, Js::OpCode::BrNeq_A, helperLabel, instr);
+
+        IR::RegOpnd* protoTypeOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(protoTypeOpnd, IR::IndirOpnd::New(arrProtoOpnd, Js::RecyclableObject::GetOffsetOfType(), TyMachPtr, this->m_func), instr);
+
+        IR::RegOpnd* protoProtoOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(protoProtoOpnd, IR::IndirOpnd::New(protoTypeOpnd, Js::Type::GetOffsetOfPrototype(), TyMachPtr, this->m_func), instr);
+
+        IR::RegOpnd* objProtoOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(objProtoOpnd, IR::AddrOpnd::New(m_func->GetScriptContextInfo()->GetObjectPrototypeAddr(), IR::AddrOpndKindDynamicVar, this->m_func, true), instr);
+
+        InsertCompareBranch(protoProtoOpnd, objProtoOpnd, Js::OpCode::BrNeq_A, helperLabel, instr);
+
+        IR::RegOpnd* objProtoArrOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(objProtoArrOpnd, IR::IndirOpnd::New(objProtoOpnd, Js::DynamicObject::GetOffsetOfObjectArray(), TyMachPtr, this->m_func), instr);
+        InsertTestBranch(objProtoArrOpnd, objProtoArrOpnd, Js::OpCode::BrNeq_A, helperLabel, instr);
+
+        IR::RegOpnd* objProtoTypeOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(objProtoTypeOpnd, IR::IndirOpnd::New(objProtoOpnd, Js::RecyclableObject::GetOffsetOfType(), TyMachPtr, this->m_func), instr);
+
+        IR::RegOpnd* objProtoProtoOpnd = IR::RegOpnd::New(TyVar, this->m_func);
+        InsertMove(objProtoProtoOpnd, IR::IndirOpnd::New(objProtoTypeOpnd, Js::Type::GetOffsetOfPrototype(), TyVar, this->m_func), instr);
+
+        IR::RegOpnd* nullRegOpnd = IR::RegOpnd::New(TyVar, this->m_func);
+        InsertMove(nullRegOpnd, LoadLibraryValueOpnd(instr, LibraryValue::ValueNull), instr);
+
+        InsertCompareBranch(objProtoProtoOpnd, nullRegOpnd, Js::OpCode::BrNeq_A, helperLabel, instr);
+
+        InsertMove(instr->GetDst()->Copy(m_func), LoadLibraryValueOpnd(instr, LibraryValue::ValueFalse), instr);
+        InsertBranch(Js::OpCode::Br, doneLabel, instr);
+    }
+
+    instr->InsertBefore(helperLabel);
     instr->InsertAfter(doneLabel);
+}
+
+bool Lowerer::TryGenerateFastArrayPushPop(IR::Instr * callInstr, ushort callFlags, IR::Instr ** pInstrPrev)
+{
+    if ((callInstr->m_opcode != Js::OpCode::CallI && callInstr->m_opcode != Js::OpCode::CallIFixed) ||
+        callInstr->isCtorCall ||
+        (callFlags & (Js::CallFlags_New | Js::CallFlags_ExtraArg | Js::CallFlags_NewTarget)) != 0 ||
+        callInstr->HasBailOutInfo() ||
+        m_func->IsJitInDebugMode())
+    {
+        return false;
+    }
+
+    IR::Opnd *callSrc2 = callInstr->GetSrc2();
+    if (!callSrc2 || !callSrc2->IsSymOpnd())
+    {
+        return false;
+    }
+
+    StackSym *lastArgSym = callSrc2->AsSymOpnd()->m_sym->AsStackSym();
+    if (!lastArgSym->IsArgSlotSym() || !lastArgSym->m_isSingleDef)
+    {
+        return false;
+    }
+
+    IR::Instr *lastArgInstr = lastArgSym->m_instrDef;
+    if (lastArgInstr->m_opcode != Js::OpCode::ArgOut_A || lastArgInstr->m_next != callInstr)
+    {
+        return false;
+    }
+
+    const IntConstType totalArgSlots = lastArgSym->GetArgSlotNum();
+    IR::Instr *arg0Instr = nullptr;
+    IR::Instr *arg1Instr = nullptr;
+    IR::Instr *startCallInstr = nullptr;
+
+    if (totalArgSlots == 1)
+    {
+        arg0Instr = lastArgInstr;
+        IR::Opnd *scOpnd = arg0Instr->GetSrc2();
+        if (!scOpnd || !scOpnd->IsRegOpnd() || !scOpnd->AsRegOpnd()->m_sym->m_isSingleDef)
+        {
+            return false;
+        }
+        startCallInstr = scOpnd->AsRegOpnd()->m_sym->m_instrDef;
+        if (startCallInstr->m_opcode != Js::OpCode::StartCall || startCallInstr->m_next != arg0Instr)
+        {
+            return false;
+        }
+    }
+    else if (totalArgSlots == 2)
+    {
+        arg1Instr = lastArgInstr;
+        IR::Opnd *prevArgOpnd = arg1Instr->GetSrc2();
+        if (!prevArgOpnd || !prevArgOpnd->IsSymOpnd())
+        {
+            return false;
+        }
+        StackSym *arg0Sym = prevArgOpnd->AsSymOpnd()->m_sym->AsStackSym();
+        if (!arg0Sym->IsArgSlotSym() || !arg0Sym->m_isSingleDef || arg0Sym->GetArgSlotNum() != 1)
+        {
+            return false;
+        }
+        arg0Instr = arg0Sym->m_instrDef;
+        if (arg0Instr->m_opcode != Js::OpCode::ArgOut_A || arg0Instr->m_next != arg1Instr)
+        {
+            return false;
+        }
+        IR::Opnd *scOpnd = arg0Instr->GetSrc2();
+        if (!scOpnd || !scOpnd->IsRegOpnd() || !scOpnd->AsRegOpnd()->m_sym->m_isSingleDef)
+        {
+            return false;
+        }
+        startCallInstr = scOpnd->AsRegOpnd()->m_sym->m_instrDef;
+        if (startCallInstr->m_opcode != Js::OpCode::StartCall || startCallInstr->m_next != arg0Instr)
+        {
+            return false;
+        }
+    }
+    else
+    {
+        return false;
+    }
+
+    if (!startCallInstr->GetSrc1() || !startCallInstr->GetSrc1()->IsIntConstOpnd() ||
+        startCallInstr->GetArgOutCount(false) != totalArgSlots)
+    {
+        return false;
+    }
+
+    IR::Opnd *arg0Src = arg0Instr->GetSrc1();
+    if (!arg0Src || !arg0Src->IsRegOpnd() || arg0Src->GetType() != TyVar)
+    {
+        return false;
+    }
+
+    const bool isPush = (totalArgSlots == 2);
+    if (isPush)
+    {
+        if (callInstr->GetDst() != nullptr)
+        {
+            return false;
+        }
+        IR::Opnd *arg1Src = arg1Instr->GetSrc1();
+        if (!arg1Src || arg1Src->GetType() != TyVar)
+        {
+            return false;
+        }
+        if (callInstr->m_opcode == Js::OpCode::CallI)
+        {
+            if (Func::GetBuiltInIndex(callInstr->GetSrc1()) != Js::BuiltinFunction::JavascriptArray_Push)
+            {
+                return false;
+            }
+        }
+        else if (!arg0Src->GetValueType().IsLikelyArray())
+        {
+            return false;
+        }
+    }
+    else
+    {
+        if (callInstr->GetDst() && (!callInstr->GetDst()->IsRegOpnd() || callInstr->GetDst()->GetType() != TyVar))
+        {
+            return false;
+        }
+        if (callInstr->m_opcode == Js::OpCode::CallI)
+        {
+            if (Func::GetBuiltInIndex(callInstr->GetSrc1()) != Js::BuiltinFunction::JavascriptArray_Pop)
+            {
+                return false;
+            }
+        }
+        else if (!arg0Src->GetValueType().IsLikelyArray())
+        {
+            return false;
+        }
+    }
+
+    IR::Instr *const origPrev = startCallInstr->m_prev;
+    IR::LabelInstr *const labelDone = IR::LabelInstr::New(Js::OpCode::Label, this->m_func, false);
+    IR::LabelInstr *const labelHelper = IR::LabelInstr::New(Js::OpCode::Label, this->m_func, true);
+
+    callInstr->InsertAfter(labelDone);
+    labelDone->InsertBefore(labelHelper);
+
+    startCallInstr->Unlink();
+    arg0Instr->Unlink();
+    if (arg1Instr)
+    {
+        arg1Instr->Unlink();
+    }
+    callInstr->Unlink();
+
+    labelHelper->InsertAfter(callInstr);
+    if (arg1Instr)
+    {
+        callInstr->InsertBefore(arg1Instr);
+        arg1Instr->InsertBefore(arg0Instr);
+    }
+    else
+    {
+        callInstr->InsertBefore(arg0Instr);
+    }
+    arg0Instr->InsertBefore(startCallInstr);
+
+    IR::Instr *const insertBefore = IR::BranchInstr::New(LowererMD::MDUncondBranchOpcode, labelDone, this->m_func);
+    labelHelper->InsertBefore(insertBefore);
+
+    const Js::BuiltinFunction expectedBuiltin = isPush
+        ? Js::BuiltinFunction::JavascriptArray_Push
+        : Js::BuiltinFunction::JavascriptArray_Pop;
+
+    // Runtime check that callee is still the built-in Array.prototype.push/pop.
+    {
+        IR::Opnd *callTarget = callInstr->GetSrc1();
+        IR::RegOpnd *calleeReg = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(calleeReg, callTarget->Copy(this->m_func), insertBefore);
+
+        const intptr_t builtInFuncs = m_func->GetScriptContextInfo()->GetBuiltinFunctionsBaseAddr();
+        IR::RegOpnd *expectedReg = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(
+            expectedReg,
+            IR::MemRefOpnd::New((void*)(builtInFuncs + expectedBuiltin * MachPtr), TyMachPtr, this->m_func),
+            insertBefore);
+        InsertCompareBranch(calleeReg, expectedReg, Js::OpCode::BrNeq_A, labelHelper, insertBefore);
+    }
+
+    IR::RegOpnd *arrOpnd = IR::RegOpnd::New(TyMachPtr, this->m_func);
+    InsertMove(arrOpnd, arg0Src->Copy(this->m_func), insertBefore);
+    if (!arg0Src->AsRegOpnd()->IsNotTaggedValue())
+    {
+        m_lowererMD.GenerateObjectTest(arrOpnd, insertBefore, labelHelper);
+    }
+
+    if (isPush)
+    {
+        IR::LabelInstr *const labelPushInt = IR::LabelInstr::New(Js::OpCode::Label, this->m_func);
+        IR::LabelInstr *const labelCommit = IR::LabelInstr::New(Js::OpCode::Label, this->m_func);
+        IR::Opnd *const arg1Src = arg1Instr->GetSrc1();
+        const bool canPushNativeInt = !arg1Src->IsNotInt();
+
+        IR::RegOpnd *vtableReg = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(vtableReg, IR::IndirOpnd::New(arrOpnd, 0, TyMachPtr, this->m_func), insertBefore);
+
+        if (canPushNativeInt)
+        {
+            IR::RegOpnd *intVtableReg = IR::RegOpnd::New(TyMachPtr, this->m_func);
+            InsertMove(
+                intVtableReg,
+                this->LoadOptimizationOverridesValueOpnd(insertBefore, OptimizationOverridesValue::OptimizationOverridesIntArraySetElementFastPathVtable),
+                insertBefore);
+            InsertCompareBranch(vtableReg, intVtableReg, Js::OpCode::BrEq_A, labelPushInt, insertBefore);
+        }
+
+        IR::RegOpnd *varVtableReg = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(
+            varVtableReg,
+            this->LoadOptimizationOverridesValueOpnd(insertBefore, OptimizationOverridesValue::OptimizationOverridesArraySetElementFastPathVtable),
+            insertBefore);
+        InsertCompareBranch(vtableReg, varVtableReg, Js::OpCode::BrNeq_A, labelHelper, insertBefore);
+
+        // Var JavascriptArray push fast path (fallthrough)
+        {
+            IR::RegOpnd *varLenReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertMove(varLenReg, IR::IndirOpnd::New(arrOpnd, Js::JavascriptArray::GetOffsetOfLength(), TyUint32, this->m_func), insertBefore);
+            IR::RegOpnd *varHeadReg = IR::RegOpnd::New(TyMachPtr, this->m_func);
+            InsertMove(varHeadReg, IR::IndirOpnd::New(arrOpnd, Js::JavascriptArray::GetOffsetOfHead(), TyMachPtr, this->m_func), insertBefore);
+
+            IR::RegOpnd *varLeftReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertMove(varLeftReg, IR::IndirOpnd::New(varHeadReg, Js::SparseArraySegmentBase::GetOffsetOfLeft(), TyUint32, this->m_func), insertBefore);
+            InsertTestBranch(varLeftReg, varLeftReg, Js::OpCode::BrNeq_A, labelHelper, insertBefore);
+
+            IR::RegOpnd *varNextReg = IR::RegOpnd::New(TyMachPtr, this->m_func);
+            InsertMove(varNextReg, IR::IndirOpnd::New(varHeadReg, Js::SparseArraySegmentBase::GetOffsetOfNext(), TyMachPtr, this->m_func), insertBefore);
+            InsertTestBranch(varNextReg, varNextReg, Js::OpCode::BrNeq_A, labelHelper, insertBefore);
+
+            IR::RegOpnd *varSegLenReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertMove(varSegLenReg, IR::IndirOpnd::New(varHeadReg, Js::SparseArraySegmentBase::GetOffsetOfLength(), TyUint32, this->m_func), insertBefore);
+            InsertCompareBranch(varSegLenReg, varLenReg, Js::OpCode::BrNeq_A, labelHelper, insertBefore);
+
+            IR::RegOpnd *varSegSizeReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertMove(varSegSizeReg, IR::IndirOpnd::New(varHeadReg, Js::SparseArraySegmentBase::GetOffsetOfSize(), TyUint32, this->m_func), insertBefore);
+            InsertCompareBranch(varLenReg, varSegSizeReg, Js::OpCode::BrUnGe_A, labelHelper, insertBefore);
+
+            IR::IndirOpnd *varElemIndir = IR::IndirOpnd::New(varHeadReg, varLenReg, LowererMD::GetDefaultIndirScale(), TyVar, this->m_func);
+            varElemIndir->SetOffset(offsetof(Js::SparseArraySegment<Js::Var>, elements));
+            InsertMoveWithBarrier(varElemIndir, arg1Src->Copy(this->m_func), insertBefore);
+
+            IR::RegOpnd *varNewLenReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertAdd(false, varNewLenReg, varLenReg, IR::IntConstOpnd::New(1, TyUint32, this->m_func), insertBefore);
+            InsertMove(IR::IndirOpnd::New(varHeadReg, Js::SparseArraySegmentBase::GetOffsetOfLength(), TyUint32, this->m_func), varNewLenReg, insertBefore);
+            InsertMove(IR::IndirOpnd::New(arrOpnd, Js::JavascriptArray::GetOffsetOfLength(), TyUint32, this->m_func), varNewLenReg, insertBefore);
+            if (canPushNativeInt)
+            {
+                InsertBranch(Js::OpCode::Br, labelCommit, insertBefore);
+            }
+        }
+
+        // NativeIntArray push fast path
+        if (canPushNativeInt)
+        {
+            insertBefore->InsertBefore(labelPushInt);
+            IR::RegOpnd *valVarReg = nullptr;
+            if (arg1Src->IsRegOpnd())
+            {
+                valVarReg = arg1Src->Copy(this->m_func)->AsRegOpnd();
+            }
+            else
+            {
+                valVarReg = IR::RegOpnd::New(TyVar, this->m_func);
+                InsertMove(valVarReg, arg1Src->Copy(this->m_func), insertBefore);
+            }
+            IR::RegOpnd *valInt32 = GenerateUntagVar(valVarReg, labelHelper, insertBefore);
+            InsertCompareBranch(
+                valInt32,
+                IR::IntConstOpnd::New(Js::JavascriptNativeIntArray::MissingItem, TyInt32, this->m_func, true),
+                Js::OpCode::BrEq_A,
+                labelHelper,
+                insertBefore);
+
+            IR::RegOpnd *intLenReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertMove(intLenReg, IR::IndirOpnd::New(arrOpnd, Js::JavascriptArray::GetOffsetOfLength(), TyUint32, this->m_func), insertBefore);
+            IR::RegOpnd *intHeadReg = IR::RegOpnd::New(TyMachPtr, this->m_func);
+            InsertMove(intHeadReg, IR::IndirOpnd::New(arrOpnd, Js::JavascriptArray::GetOffsetOfHead(), TyMachPtr, this->m_func), insertBefore);
+
+            IR::RegOpnd *intLeftReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertMove(intLeftReg, IR::IndirOpnd::New(intHeadReg, Js::SparseArraySegmentBase::GetOffsetOfLeft(), TyUint32, this->m_func), insertBefore);
+            InsertTestBranch(intLeftReg, intLeftReg, Js::OpCode::BrNeq_A, labelHelper, insertBefore);
+
+            IR::RegOpnd *intNextReg = IR::RegOpnd::New(TyMachPtr, this->m_func);
+            InsertMove(intNextReg, IR::IndirOpnd::New(intHeadReg, Js::SparseArraySegmentBase::GetOffsetOfNext(), TyMachPtr, this->m_func), insertBefore);
+            InsertTestBranch(intNextReg, intNextReg, Js::OpCode::BrNeq_A, labelHelper, insertBefore);
+
+            IR::RegOpnd *intSegLenReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertMove(intSegLenReg, IR::IndirOpnd::New(intHeadReg, Js::SparseArraySegmentBase::GetOffsetOfLength(), TyUint32, this->m_func), insertBefore);
+            InsertCompareBranch(intSegLenReg, intLenReg, Js::OpCode::BrNeq_A, labelHelper, insertBefore);
+
+            IR::RegOpnd *intSegSizeReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertMove(intSegSizeReg, IR::IndirOpnd::New(intHeadReg, Js::SparseArraySegmentBase::GetOffsetOfSize(), TyUint32, this->m_func), insertBefore);
+            InsertCompareBranch(intLenReg, intSegSizeReg, Js::OpCode::BrUnGe_A, labelHelper, insertBefore);
+
+            IR::IndirOpnd *intElemIndir = IR::IndirOpnd::New(intHeadReg, intLenReg, IndirScale4, TyInt32, this->m_func);
+            intElemIndir->SetOffset(offsetof(Js::SparseArraySegment<int32>, elements));
+            InsertMove(intElemIndir, valInt32, insertBefore);
+
+            IR::RegOpnd *intNewLenReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertAdd(false, intNewLenReg, intLenReg, IR::IntConstOpnd::New(1, TyUint32, this->m_func), insertBefore);
+            InsertMove(IR::IndirOpnd::New(intHeadReg, Js::SparseArraySegmentBase::GetOffsetOfLength(), TyUint32, this->m_func), intNewLenReg, insertBefore);
+            InsertMove(IR::IndirOpnd::New(arrOpnd, Js::JavascriptArray::GetOffsetOfLength(), TyUint32, this->m_func), intNewLenReg, insertBefore);
+        }
+
+        insertBefore->InsertBefore(labelCommit);
+    }
+    else
+    {
+        IR::LabelInstr *const labelPopInt = IR::LabelInstr::New(Js::OpCode::Label, this->m_func);
+        IR::LabelInstr *const labelPopCommit = IR::LabelInstr::New(Js::OpCode::Label, this->m_func);
+
+        IR::RegOpnd *vtableReg = IR::RegOpnd::New(TyMachPtr, this->m_func);
+        InsertMove(vtableReg, IR::IndirOpnd::New(arrOpnd, 0, TyMachPtr, this->m_func), insertBefore);
+        InsertCompareBranch(vtableReg, LoadVTableValueOpnd(insertBefore, VTableValue::VtableNativeIntArray), Js::OpCode::BrEq_A, labelPopInt, insertBefore);
+        InsertCompareBranch(vtableReg, LoadVTableValueOpnd(insertBefore, VTableValue::VtableJavascriptArray), Js::OpCode::BrNeq_A, labelHelper, insertBefore);
+
+        // Var JavascriptArray pop fast path (fallthrough)
+        {
+            IR::RegOpnd *varLenReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertMove(varLenReg, IR::IndirOpnd::New(arrOpnd, Js::JavascriptArray::GetOffsetOfLength(), TyUint32, this->m_func), insertBefore);
+            InsertTestBranch(varLenReg, varLenReg, Js::OpCode::BrEq_A, labelHelper, insertBefore);
+
+            IR::RegOpnd *varHeadReg = IR::RegOpnd::New(TyMachPtr, this->m_func);
+            InsertMove(varHeadReg, IR::IndirOpnd::New(arrOpnd, Js::JavascriptArray::GetOffsetOfHead(), TyMachPtr, this->m_func), insertBefore);
+
+            IR::RegOpnd *varLeftReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertMove(varLeftReg, IR::IndirOpnd::New(varHeadReg, Js::SparseArraySegmentBase::GetOffsetOfLeft(), TyUint32, this->m_func), insertBefore);
+            InsertTestBranch(varLeftReg, varLeftReg, Js::OpCode::BrNeq_A, labelHelper, insertBefore);
+
+            IR::RegOpnd *varNextReg = IR::RegOpnd::New(TyMachPtr, this->m_func);
+            InsertMove(varNextReg, IR::IndirOpnd::New(varHeadReg, Js::SparseArraySegmentBase::GetOffsetOfNext(), TyMachPtr, this->m_func), insertBefore);
+            InsertTestBranch(varNextReg, varNextReg, Js::OpCode::BrNeq_A, labelHelper, insertBefore);
+
+            IR::RegOpnd *varSegLenReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertMove(varSegLenReg, IR::IndirOpnd::New(varHeadReg, Js::SparseArraySegmentBase::GetOffsetOfLength(), TyUint32, this->m_func), insertBefore);
+            InsertCompareBranch(varSegLenReg, varLenReg, Js::OpCode::BrNeq_A, labelHelper, insertBefore);
+
+            IR::RegOpnd *varNewLenReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertSub(false, varNewLenReg, varLenReg, IR::IntConstOpnd::New(1, TyUint32, this->m_func), insertBefore);
+
+            IR::IndirOpnd *varElemIndir = IR::IndirOpnd::New(varHeadReg, varNewLenReg, LowererMD::GetDefaultIndirScale(), TyVar, this->m_func);
+            varElemIndir->SetOffset(offsetof(Js::SparseArraySegment<Js::Var>, elements));
+            IR::RegOpnd *elemVar = IR::RegOpnd::New(TyVar, this->m_func);
+            InsertMove(elemVar, varElemIndir, insertBefore);
+            InsertMissingItemCompareBranch(elemVar, Js::OpCode::BrEq_A, labelHelper, insertBefore);
+
+            IR::IndirOpnd *varClearIndir = IR::IndirOpnd::New(varHeadReg, varNewLenReg, LowererMD::GetDefaultIndirScale(), TyVar, this->m_func);
+            varClearIndir->SetOffset(offsetof(Js::SparseArraySegment<Js::Var>, elements));
+            InsertMove(varClearIndir, GetMissingItemOpndForAssignment(TyVar, this->m_func), insertBefore);
+            InsertMove(IR::IndirOpnd::New(varHeadReg, Js::SparseArraySegmentBase::GetOffsetOfLength(), TyUint32, this->m_func), varNewLenReg, insertBefore);
+            InsertMove(IR::IndirOpnd::New(arrOpnd, Js::JavascriptArray::GetOffsetOfLength(), TyUint32, this->m_func), varNewLenReg, insertBefore);
+
+            if (callInstr->GetDst())
+            {
+                InsertMove(callInstr->GetDst()->Copy(this->m_func), elemVar, insertBefore);
+            }
+            InsertBranch(Js::OpCode::Br, labelPopCommit, insertBefore);
+        }
+
+        // NativeIntArray pop fast path
+        insertBefore->InsertBefore(labelPopInt);
+        {
+            IR::RegOpnd *intLenReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertMove(intLenReg, IR::IndirOpnd::New(arrOpnd, Js::JavascriptArray::GetOffsetOfLength(), TyUint32, this->m_func), insertBefore);
+            InsertTestBranch(intLenReg, intLenReg, Js::OpCode::BrEq_A, labelHelper, insertBefore);
+
+            IR::RegOpnd *intHeadReg = IR::RegOpnd::New(TyMachPtr, this->m_func);
+            InsertMove(intHeadReg, IR::IndirOpnd::New(arrOpnd, Js::JavascriptArray::GetOffsetOfHead(), TyMachPtr, this->m_func), insertBefore);
+
+            IR::RegOpnd *intLeftReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertMove(intLeftReg, IR::IndirOpnd::New(intHeadReg, Js::SparseArraySegmentBase::GetOffsetOfLeft(), TyUint32, this->m_func), insertBefore);
+            InsertTestBranch(intLeftReg, intLeftReg, Js::OpCode::BrNeq_A, labelHelper, insertBefore);
+
+            IR::RegOpnd *intNextReg = IR::RegOpnd::New(TyMachPtr, this->m_func);
+            InsertMove(intNextReg, IR::IndirOpnd::New(intHeadReg, Js::SparseArraySegmentBase::GetOffsetOfNext(), TyMachPtr, this->m_func), insertBefore);
+            InsertTestBranch(intNextReg, intNextReg, Js::OpCode::BrNeq_A, labelHelper, insertBefore);
+
+            IR::RegOpnd *intSegLenReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertMove(intSegLenReg, IR::IndirOpnd::New(intHeadReg, Js::SparseArraySegmentBase::GetOffsetOfLength(), TyUint32, this->m_func), insertBefore);
+            InsertCompareBranch(intSegLenReg, intLenReg, Js::OpCode::BrNeq_A, labelHelper, insertBefore);
+
+            IR::RegOpnd *intNewLenReg = IR::RegOpnd::New(TyUint32, this->m_func);
+            InsertSub(false, intNewLenReg, intLenReg, IR::IntConstOpnd::New(1, TyUint32, this->m_func), insertBefore);
+
+            IR::IndirOpnd *intElemIndir = IR::IndirOpnd::New(intHeadReg, intNewLenReg, IndirScale4, TyInt32, this->m_func);
+            intElemIndir->SetOffset(offsetof(Js::SparseArraySegment<int32>, elements));
+            IR::RegOpnd *elemInt32 = IR::RegOpnd::New(TyInt32, this->m_func);
+            InsertMove(elemInt32, intElemIndir, insertBefore);
+            InsertMissingItemCompareBranch(elemInt32, Js::OpCode::BrEq_A, labelHelper, insertBefore);
+
+            IR::IndirOpnd *intClearIndir = IR::IndirOpnd::New(intHeadReg, intNewLenReg, IndirScale4, TyInt32, this->m_func);
+            intClearIndir->SetOffset(offsetof(Js::SparseArraySegment<int32>, elements));
+            InsertMove(intClearIndir, GetMissingItemOpndForAssignment(TyInt32, this->m_func), insertBefore);
+            InsertMove(IR::IndirOpnd::New(intHeadReg, Js::SparseArraySegmentBase::GetOffsetOfLength(), TyUint32, this->m_func), intNewLenReg, insertBefore);
+            InsertMove(IR::IndirOpnd::New(arrOpnd, Js::JavascriptArray::GetOffsetOfLength(), TyUint32, this->m_func), intNewLenReg, insertBefore);
+
+            if (callInstr->GetDst())
+            {
+                IR::Instr *toVarInstr = IR::Instr::New(Js::OpCode::ToVar, callInstr->GetDst()->Copy(this->m_func), elemInt32, this->m_func);
+                insertBefore->InsertBefore(toVarInstr);
+                m_lowererMD.EmitLoadVar(toVarInstr, false, false);
+            }
+        }
+
+        insertBefore->InsertBefore(labelPopCommit);
+    }
+
+    m_lowererMD.LowerCallI(callInstr, callFlags, true /*isHelper*/);
+    *pInstrPrev = origPrev;
+    return true;
 }
 
 // Generate a fast path for the "in" operator to use the cache where the key may be a PropertyString or Symbol.
