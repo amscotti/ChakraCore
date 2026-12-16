@@ -381,6 +381,9 @@ namespace Js
         Field(DynamicType *) finalizationRegistryType;
         Field(DynamicType *) disposableStackType;
         Field(DynamicType *) asyncDisposableStackType;
+        Field(DynamicType *) shadowRealmType;
+        Field(DynamicType *) wrappedFunctionExoticType;
+        Field(RecyclerWeakReference<JavascriptLibrary>*) shadowRealmHostDelegateWeakRef;
         Field(DynamicType *) proxyType;
         Field(StaticType  *) withType;
         Field(DynamicType *) SpreadArgumentType;
@@ -1072,6 +1075,11 @@ namespace Js
         void CancelDelayedTask(Var taskVar);
         JavascriptFinalizationRegistryCleanupTaskFunction* CreateFinalizationRegistryCleanupTaskFunction(JavascriptFinalizationRegistry* registry);
         JavascriptAsyncDisposableStackStepFunction* CreateAsyncDisposableStackStepFunction(DisposeCapability* capability, JavascriptPromiseCapability* promiseCapability, bool isReject);
+        ShadowRealmImportValueStepFunction* CreateShadowRealmImportValueStepFunction(JavascriptPromise* targetPromise, JavascriptString* exportName, bool isReject);
+        ShadowRealmPromiseTaskFunction* CreateShadowRealmPromiseTaskFunction(RecyclableObject* innerTask);
+        JavascriptWrappedFunction* CreateWrappedFunction(RecyclableObject* target);
+        RecyclerWeakReference<JavascriptLibrary>* GetShadowRealmHostDelegateWeakRef() const { return this->shadowRealmHostDelegateWeakRef; }
+        void SetShadowRealmHostDelegateWeakRef(RecyclerWeakReference<JavascriptLibrary>* ref) { this->shadowRealmHostDelegateWeakRef = ref; }
         AtomicsWaitAsyncTimeoutTaskFunction* CreateAtomicsWaitAsyncTimeoutTaskFunction(AtomicsAsyncWaiter* waiter);
         AtomicsWaitAsyncMonitorTaskFunction* CreateAtomicsWaitAsyncMonitorTaskFunction(AtomicsAsyncWaiter* waiter);
 
@@ -1153,6 +1161,7 @@ namespace Js
         JavascriptFinalizationRegistry* CreateFinalizationRegistry(Var cleanupCallback);
         JavascriptDisposableStack* CreateDisposableStack(DisposeCapability* capability = nullptr);
         JavascriptAsyncDisposableStack* CreateAsyncDisposableStack(DisposeCapability* capability = nullptr);
+        JavascriptShadowRealm* CreateShadowRealm(JavascriptLibrary* realmLibrary);
         JavascriptError* CreateError();
         JavascriptError* CreateError(DynamicType* errorType, BOOL isExternal = FALSE);
         JavascriptError* CreateExternalError(ErrorTypeEnum errorTypeEnum);
@@ -1537,6 +1546,7 @@ namespace Js
         STANDARD_INIT(FinalizationRegistry);
         STANDARD_INIT(DisposableStack);
         STANDARD_INIT(AsyncDisposableStack);
+        STANDARD_INIT(ShadowRealm);
         STANDARD_INIT(Promise);
         STANDARD_INIT(GeneratorFunction);
         STANDARD_INIT(AsyncFunction);
@@ -1684,6 +1694,7 @@ namespace Js
         HRESULT ProfilerRegisterFinalizationRegistry();
         HRESULT ProfilerRegisterDisposableStack();
         HRESULT ProfilerRegisterAsyncDisposableStack();
+        HRESULT ProfilerRegisterShadowRealm();
         HRESULT ProfilerRegisterSymbol();
         HRESULT ProfilerRegisterIterator();
         HRESULT ProfilerRegisterArrayIterator();

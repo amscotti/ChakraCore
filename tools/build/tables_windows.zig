@@ -705,6 +705,7 @@ pub const rt_library_group = Group{
         "lib/Runtime/Library/JavascriptWeakRef.cpp",
         "lib/Runtime/Library/JavascriptFinalizationRegistry.cpp",
         "lib/Runtime/Library/JavascriptDisposableStack.cpp",
+        "lib/Runtime/Library/JavascriptShadowRealm.cpp",
         "lib/Runtime/Library/JavascriptTypedNumber.cpp",
         "lib/Runtime/Library/JSONParser.cpp",
         "lib/Runtime/Library/JSONScanner.cpp",

@@ -60,6 +60,7 @@
 #include "Library/JavascriptWeakRef.h"
 #include "Library/JavascriptFinalizationRegistry.h"
 #include "Library/JavascriptDisposableStack.h"
+#include "Library/JavascriptShadowRealm.h"
 
 #include "Types/UnscopablesWrapperObject.h"
 #include "Types/PropertyIndexRanges.h"

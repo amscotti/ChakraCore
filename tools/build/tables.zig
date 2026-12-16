@@ -976,6 +976,7 @@ pub const library_group = Group{
         "lib/Runtime/Library/JavascriptWeakRef.cpp",
         "lib/Runtime/Library/JavascriptFinalizationRegistry.cpp",
         "lib/Runtime/Library/JavascriptDisposableStack.cpp",
+        "lib/Runtime/Library/JavascriptShadowRealm.cpp",
         "lib/Runtime/Library/JsBuiltInEngineInterfaceExtensionObject.cpp",
         "lib/Runtime/Library/LazyJSONString.cpp",
         "lib/Runtime/Library/LiteralString.cpp",

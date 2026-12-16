@@ -508,6 +508,7 @@ private:
     const Js::PropertyRecord * symbolDisposePropertyRecord;
     const Js::PropertyRecord * symbolAsyncDisposePropertyRecord;
     bool noScriptScope;
+    uint32 nextRealmId;
 
 #ifdef ENABLE_SCRIPT_DEBUGGING
     Js::DebugManager * debugManager;
@@ -1448,6 +1449,7 @@ public:
     // NoScriptScope
     void SetNoScriptScope(bool noScriptScope) { this->noScriptScope = noScriptScope; }
     bool IsNoScriptScope() { return this->noScriptScope; }
+    uint32 AllocateRealmId() { return ++this->nextRealmId; }
 
     void SetPendingFinallyException(Js::JavascriptExceptionObject * exceptionObj)
     {

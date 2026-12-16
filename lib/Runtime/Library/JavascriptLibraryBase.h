@@ -82,6 +82,7 @@ namespace Js
         JavascriptFunction* GetFinalizationRegistryConstructor() { return finalizationRegistryConstructor; }
         JavascriptFunction* GetDisposableStackConstructor() { return disposableStackConstructor; }
         JavascriptFunction* GetAsyncDisposableStackConstructor() { return asyncDisposableStackConstructor; }
+        JavascriptFunction* GetShadowRealmConstructor() { return shadowRealmConstructor; }
         JavascriptFunction* GetSymbolConstructor() { return symbolConstructor; }
         JavascriptFunction* GetProxyConstructor() const { return proxyConstructor; }
         JavascriptFunction* GetPromiseConstructor() const { return promiseConstructor; }
@@ -151,6 +152,7 @@ namespace Js
         DynamicObject* GetFinalizationRegistryPrototype() { return finalizationRegistryPrototype; }
         DynamicObject* GetDisposableStackPrototype() { return disposableStackPrototype; }
         DynamicObject* GetAsyncDisposableStackPrototype() { return asyncDisposableStackPrototype; }
+        DynamicObject* GetShadowRealmPrototype() { return shadowRealmPrototype; }
         DynamicObject* GetSymbolPrototype() { return symbolPrototype; }
         DynamicObject* GetAsyncIteratorPrototype() const { return asyncIteratorPrototype; }
         DynamicObject* GetArrayIteratorPrototype() const { return arrayIteratorPrototype; }
@@ -208,6 +210,7 @@ namespace Js
         Field(RuntimeFunction*) finalizationRegistryConstructor;
         Field(RuntimeFunction*) disposableStackConstructor;
         Field(RuntimeFunction*) asyncDisposableStackConstructor;
+        Field(RuntimeFunction*) shadowRealmConstructor;
         Field(RuntimeFunction*) arrayConstructor;
         Field(RuntimeFunction*) typedArrayConstructor;
         Field(RuntimeFunction*) Int8ArrayConstructor;
@@ -314,6 +317,7 @@ namespace Js
         Field(DynamicObject*) finalizationRegistryPrototype;
         Field(DynamicObject*) disposableStackPrototype;
         Field(DynamicObject*) asyncDisposableStackPrototype;
+        Field(DynamicObject*) shadowRealmPrototype;
         Field(DynamicObject*) symbolPrototype;
         Field(DynamicObject*) asyncIteratorPrototype;           // aka %AsyncIteratorPrototype%
         Field(DynamicObject*) iteratorPrototype;           // aka %IteratorPrototype%

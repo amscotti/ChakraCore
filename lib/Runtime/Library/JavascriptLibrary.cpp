@@ -135,6 +135,7 @@ namespace Js
 #endif
         this->scriptContext = scriptContext;
         this->recycler = scriptContext->GetRecycler();
+        this->shadowRealmHostDelegateWeakRef = nullptr;
         this->undeclBlockVarSentinel = RecyclerNew(recycler, UndeclaredBlockVariable, StaticType::New(scriptContext, TypeIds_Null, nullptr, nullptr));
 
         this->typesWithOnlyWritablePropertyProtoChain.Initialize(scriptContext->GetOnlyWritablePropertyRegistry());
@@ -418,6 +419,10 @@ namespace Js
         asyncDisposableStackPrototype = DynamicObject::New(recycler,
             DynamicType::New(scriptContext, TypeIds_Object, objectPrototype, nullptr,
             DeferredTypeHandler<InitializeAsyncDisposableStackPrototype, DefaultDeferredTypeFilter, true>::GetDefaultInstance()));
+
+        shadowRealmPrototype = DynamicObject::New(recycler,
+            DynamicType::New(scriptContext, TypeIds_Object, objectPrototype, nullptr,
+            DeferredTypeHandler<InitializeShadowRealmPrototype, DefaultDeferredTypeFilter, true>::GetDefaultInstance()));
 
         if (scriptContext->GetConfig()->IsES2018AsyncIterationEnabled())
         {
@@ -848,6 +853,12 @@ namespace Js
             PathTypeHandlerNoAttr::New(scriptContext, this->GetRootPath(), 0, 0, 0, true, true), true, true);
 
         asyncDisposableStackType = DynamicType::New(scriptContext, TypeIds_AsyncDisposableStack, asyncDisposableStackPrototype, nullptr,
+            PathTypeHandlerNoAttr::New(scriptContext, this->GetRootPath(), 0, 0, 0, true, true), true, true);
+
+        shadowRealmType = DynamicType::New(scriptContext, TypeIds_ShadowRealm, shadowRealmPrototype, nullptr,
+            PathTypeHandlerNoAttr::New(scriptContext, this->GetRootPath(), 0, 0, 0, true, true), true, true);
+
+        wrappedFunctionExoticType = DynamicType::New(scriptContext, TypeIds_Function, functionPrototype, JavascriptWrappedFunction::EntryCall,
             PathTypeHandlerNoAttr::New(scriptContext, this->GetRootPath(), 0, 0, 0, true, true), true, true);
 
         disposeCapabilityType = DynamicType::New(scriptContext, TypeIds_Object, GetNull(), nullptr,
@@ -1941,6 +1952,10 @@ namespace Js
         asyncDisposableStackConstructor = CreateBuiltinConstructor(&JavascriptAsyncDisposableStack::EntryInfo::NewInstance,
             DeferredTypeHandler<InitializeAsyncDisposableStackConstructor>::GetDefaultInstance());
         AddFunction(globalObject, scriptContext->GetOrAddPropertyIdTracked(_u("AsyncDisposableStack")), asyncDisposableStackConstructor);
+
+        shadowRealmConstructor = CreateBuiltinConstructor(&JavascriptShadowRealm::EntryInfo::NewInstance,
+            DeferredTypeHandler<InitializeShadowRealmConstructor>::GetDefaultInstance());
+        AddFunction(globalObject, scriptContext->GetOrAddPropertyIdTracked(_u("ShadowRealm")), shadowRealmConstructor);
 
         if (scriptContext->GetConfig()->IsESIteratorHelpersEnabled())
         {
@@ -5327,6 +5342,36 @@ namespace Js
             _u("AsyncDisposableStack"));
     }
 
+    bool JavascriptLibrary::InitializeShadowRealmConstructor(DynamicObject* shadowRealmConstructor, DeferredTypeHandlerBase* typeHandler, DeferredInitializeMode mode)
+    {
+        typeHandler->Convert(shadowRealmConstructor, mode, 3);
+        JavascriptLibrary* library = shadowRealmConstructor->GetLibrary();
+        library->AddMember(shadowRealmConstructor, PropertyIds::length, TaggedInt::ToVarUnchecked(0), PropertyConfigurable);
+        library->AddMember(shadowRealmConstructor, PropertyIds::prototype, library->shadowRealmPrototype, PropertyNone);
+        library->AddMember(shadowRealmConstructor, PropertyIds::name, library->CreateStringFromCppLiteral(_u("ShadowRealm")), PropertyConfigurable);
+
+        shadowRealmConstructor->SetHasNoEnumerableProperties(true);
+        return true;
+    }
+
+    bool JavascriptLibrary::InitializeShadowRealmPrototype(DynamicObject* shadowRealmPrototype, DeferredTypeHandlerBase* typeHandler, DeferredInitializeMode mode)
+    {
+        typeHandler->Convert(shadowRealmPrototype, mode, 4);
+        ScriptContext* scriptContext = shadowRealmPrototype->GetScriptContext();
+        JavascriptLibrary* library = shadowRealmPrototype->GetLibrary();
+        library->AddMember(shadowRealmPrototype, PropertyIds::constructor, library->shadowRealmConstructor);
+        library->AddFunctionToLibraryObjectWithPropertyName(shadowRealmPrototype, _u("evaluate"), &JavascriptShadowRealm::EntryInfo::Evaluate, 1);
+        library->AddFunctionToLibraryObjectWithPropertyName(shadowRealmPrototype, _u("importValue"), &JavascriptShadowRealm::EntryInfo::ImportValue, 2);
+
+        if (scriptContext->GetConfig()->IsES6ToStringTagEnabled())
+        {
+            library->AddMember(shadowRealmPrototype, PropertyIds::_symbolToStringTag, library->CreateStringFromCppLiteral(_u("ShadowRealm")), PropertyConfigurable);
+        }
+
+        shadowRealmPrototype->SetHasNoEnumerableProperties(true);
+        return true;
+    }
+
     bool JavascriptLibrary::InitializeWeakSetConstructor(DynamicObject* weakSetConstructor, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode)
     {
         typeHandler->Convert(weakSetConstructor, mode, 3);
@@ -7363,6 +7408,67 @@ namespace Js
             isReject);
     }
 
+    JavascriptShadowRealm* JavascriptLibrary::CreateShadowRealm(JavascriptLibrary* realmLibrary)
+    {
+        AssertMsg(shadowRealmType, "Where's shadowRealmType?");
+        return RecyclerNew(this->GetRecycler(), JavascriptShadowRealm, shadowRealmType, realmLibrary);
+    }
+
+    JavascriptWrappedFunction* JavascriptLibrary::CreateWrappedFunction(RecyclableObject* target)
+    {
+        AssertMsg(wrappedFunctionExoticType, "Where's wrappedFunctionExoticType?");
+        return RecyclerNewEnumClass(
+            this->GetRecycler(),
+            EnumFunctionClass,
+            JavascriptWrappedFunction,
+            wrappedFunctionExoticType,
+            &JavascriptWrappedFunction::EntryInfo::Call,
+            target);
+    }
+
+    ShadowRealmImportValueStepFunction* JavascriptLibrary::CreateShadowRealmImportValueStepFunction(
+        JavascriptPromise* targetPromise,
+        JavascriptString* exportName,
+        bool isReject)
+    {
+        JavascriptMethod entryPoint = &ShadowRealmImportValueStepFunction::EntryStep;
+        FunctionInfo* functionInfo = RecyclerNew(
+            this->GetRecycler(),
+            FunctionInfo,
+            entryPoint,
+            static_cast<FunctionInfo::Attributes>(FunctionInfo::DoNotProfile | FunctionInfo::ErrorOnNew));
+        DynamicType* type = CreateDeferredPrototypeFunctionType(entryPoint);
+
+        return RecyclerNewEnumClass(
+            this->GetRecycler(),
+            EnumFunctionClass,
+            ShadowRealmImportValueStepFunction,
+            type,
+            functionInfo,
+            targetPromise,
+            exportName,
+            isReject);
+    }
+
+    ShadowRealmPromiseTaskFunction* JavascriptLibrary::CreateShadowRealmPromiseTaskFunction(RecyclableObject* innerTask)
+    {
+        JavascriptMethod entryPoint = &ShadowRealmPromiseTaskFunction::EntryTask;
+        FunctionInfo* functionInfo = RecyclerNew(
+            this->GetRecycler(),
+            FunctionInfo,
+            entryPoint,
+            static_cast<FunctionInfo::Attributes>(FunctionInfo::DoNotProfile | FunctionInfo::ErrorOnNew));
+        DynamicType* type = CreateDeferredPrototypeFunctionType(entryPoint);
+
+        return RecyclerNewEnumClass(
+            this->GetRecycler(),
+            EnumFunctionClass,
+            ShadowRealmPromiseTaskFunction,
+            type,
+            functionInfo,
+            innerTask);
+    }
+
     AtomicsWaitAsyncTimeoutTaskFunction* JavascriptLibrary::CreateAtomicsWaitAsyncTimeoutTaskFunction(AtomicsAsyncWaiter* waiter)
     {
         JavascriptMethod entryPoint = &AtomicsAsyncWaiter::EntryTimeoutTask;
@@ -8717,6 +8823,7 @@ namespace Js
         REGISTER_OBJECT(FinalizationRegistry);
         REGISTER_OBJECT(DisposableStack);
         REGISTER_OBJECT(AsyncDisposableStack);
+        REGISTER_OBJECT(ShadowRealm);
 
         REGISTER_OBJECT(Symbol);
 
@@ -9325,6 +9432,22 @@ namespace Js
         REG_LIB_FUNC_CORE(pwszObjectName, _u("disposeAsync"), scriptContext->GetOrAddPropertyIdTracked(_u("disposeAsync")), JavascriptAsyncDisposableStack::EntryInfo::DisposeAsync);
         REG_LIB_FUNC_CORE(pwszObjectName, _u("move"), scriptContext->GetOrAddPropertyIdTracked(_u("move")), JavascriptAsyncDisposableStack::EntryInfo::Move);
         REG_OBJECTS_DYNAMIC_LIB_FUNC(_u("get disposed"), 12, JavascriptAsyncDisposableStack::EntryGetterDisposed);
+
+        return hr;
+    }
+
+    HRESULT JavascriptLibrary::ProfilerRegisterShadowRealm()
+    {
+        HRESULT hr = S_OK;
+        ScriptContext* scriptContext = this->GetScriptContext();
+
+        PropertyId realmId = scriptContext->GetOrAddPropertyIdTracked(_u("ShadowRealm"));
+        REG_LIB_FUNC_CORE(NULL, _u("ShadowRealm"), realmId, JavascriptShadowRealm::EntryInfo::NewInstance);
+
+        DEFINE_OBJECT_NAME(ShadowRealm);
+
+        REG_LIB_FUNC_CORE(pwszObjectName, _u("evaluate"), scriptContext->GetOrAddPropertyIdTracked(_u("evaluate")), JavascriptShadowRealm::EntryInfo::Evaluate);
+        REG_LIB_FUNC_CORE(pwszObjectName, _u("importValue"), scriptContext->GetOrAddPropertyIdTracked(_u("importValue")), JavascriptShadowRealm::EntryInfo::ImportValue);
 
         return hr;
     }

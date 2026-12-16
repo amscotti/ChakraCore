@@ -846,7 +846,13 @@ JsErrorCode WScriptJsrt::FetchImportedModuleHelperWithAttributes(JsModuleRecord 
     AutoString specifierStr;
     *dependentModuleRecord = nullptr;
 
-    bool isDynamicImport = (referencingModule == nullptr || t_moduleParseDepth == 0);
+    void* srTag = nullptr;
+    if (ChakraRTInterface::JsGetModuleHostInfo(nullptr, JsModuleHostInfo_HostDefined, &srTag) != JsNoError)
+    {
+        srTag = nullptr;
+    }
+
+    bool isDynamicImport = (referencingModule == nullptr || t_moduleParseDepth == 0 || srTag != nullptr);
     if (!isDynamicImport)
     {
         HostGlobalsLock lock;
@@ -890,7 +896,14 @@ JsErrorCode WScriptJsrt::FetchImportedModuleHelperWithAttributes(JsModuleRecord 
         return JsErrorInvalidArgument;
     }
 
-    std::string moduleKey(fullPath);
+    std::string moduleKey;
+    if (srTag != nullptr)
+    {
+        char srPrefix[32];
+        snprintf(srPrefix, sizeof(srPrefix), "__sr_%p\x1e", srTag);
+        moduleKey += srPrefix;
+    }
+    moduleKey += fullPath;
     if (hasAttributes)
     {
         moduleKey += '\x1e';
@@ -1030,7 +1043,13 @@ JsErrorCode WScriptJsrt::FetchImportedModuleHelper(JsModuleRecord referencingMod
     AutoString specifierStr;
     *dependentModuleRecord = nullptr;
 
-    bool isDynamicImport = (referencingModule == nullptr || t_moduleParseDepth == 0);
+    void* srTag = nullptr;
+    if (ChakraRTInterface::JsGetModuleHostInfo(nullptr, JsModuleHostInfo_HostDefined, &srTag) != JsNoError)
+    {
+        srTag = nullptr;
+    }
+
+    bool isDynamicImport = (referencingModule == nullptr || t_moduleParseDepth == 0 || srTag != nullptr);
     if (!isDynamicImport)
     {
         HostGlobalsLock lock;
@@ -1063,9 +1082,18 @@ JsErrorCode WScriptJsrt::FetchImportedModuleHelper(JsModuleRecord referencingMod
         return JsErrorInvalidArgument;
     }
 
+    std::string moduleKey;
+    if (srTag != nullptr)
+    {
+        char srPrefix[32];
+        snprintf(srPrefix, sizeof(srPrefix), "__sr_%p\x1e", srTag);
+        moduleKey += srPrefix;
+    }
+    moduleKey += fullPath;
+
     {
         HostGlobalsLock lock;
-        auto moduleEntry = moduleRecordMap.find(std::string(fullPath));
+        auto moduleEntry = moduleRecordMap.find(moduleKey);
         if (moduleEntry != moduleRecordMap.end())
         {
             *dependentModuleRecord = moduleEntry->second;
@@ -1079,13 +1107,14 @@ JsErrorCode WScriptJsrt::FetchImportedModuleHelper(JsModuleRecord referencingMod
             return errorCode;
         }
         GetDir(fullPath, &moduleDirMap[moduleRecord]);
-        std::string pathKey = std::string(fullPath);
-        moduleRecordMap[pathKey] = moduleRecord;
+        moduleRecordMap[moduleKey] = moduleRecord;
         moduleErrMap[moduleRecord] = isDynamicImport ? DynamicImportModule : ImportedModule;
     }
 
-    std::string pathKey = std::string(fullPath);
-    ModuleMessage* moduleMessage = WScriptJsrt::ModuleMessage::Create(referencingModule, specifier, &pathKey);
+    std::string filePathKey(fullPath);
+    ModuleMessage* moduleMessage = (srTag != nullptr)
+        ? WScriptJsrt::ModuleMessage::CreateWithAttributes(moduleRecord, specifier, &filePathKey, &moduleKey, false)
+        : WScriptJsrt::ModuleMessage::Create(referencingModule, specifier, &moduleKey);
     if (moduleMessage == nullptr || !moduleMessage->HasValidRefs())
     {
         delete moduleMessage;

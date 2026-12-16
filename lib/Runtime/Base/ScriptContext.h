@@ -470,6 +470,9 @@ namespace Js
         ScriptContextPrivilegeLevel GetPrivilegeLevel() { return this->scriptContextPrivilegeLevel; }
         void SetIsDiagnosticsScriptContext(bool);
         bool IsDiagnosticsScriptContext() const { return this->isDiagnosticsScriptContext; }
+        void SetIsShadowRealm(bool isShadowRealm) { this->isShadowRealm = isShadowRealm; }
+        bool IsShadowRealm() const { return this->isShadowRealm; }
+        uint32 GetRealmId() const { return this->realmId; }
         bool IsScriptContextInNonDebugMode() const;
         bool IsScriptContextInDebugMode() const;
         bool IsScriptContextInSourceRundownOrDebugMode() const;
@@ -871,6 +874,8 @@ private:
         bool deferredBody;
         bool isPerformingNonreentrantWork;
         bool isDiagnosticsScriptContext;   // mentions that current script context belongs to the diagnostics OM.
+        bool isShadowRealm;
+        uint32 realmId;
 
         // Privilege levels are a way of enforcing a relationship hierarchy between two script contexts
         // A less privileged script context is not allowed to marshal in objects that live in a more privileged context

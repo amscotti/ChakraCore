@@ -122,6 +122,8 @@ namespace Js
         directHostTypeId(TypeIds_GlobalObject),
         isPerformingNonreentrantWork(false),
         isDiagnosticsScriptContext(false),
+        isShadowRealm(false),
+        realmId(threadContext->AllocateRealmId()),
         m_enumerateNonUserFunctionsOnly(false),
         scriptContextPrivilegeLevel(ScriptContextPrivilegeLevel::Low),
         recycler(threadContext->EnsureRecycler()),
@@ -498,7 +500,7 @@ namespace Js
 #if ENABLE_NATIVE_CODEGEN
                 Assert(this->IsClosedNativeCodeGenerator());
 #endif
-                if (globalObject && !GetThreadContext()->IsJSRT() && !GetLibrary()->IsChakraEngine())
+                if (globalObject && !GetThreadContext()->IsJSRT() && !GetLibrary()->IsChakraEngine() && !IsShadowRealm())
                 {
                     this->recycler->RootRelease(globalObject);
                 }
@@ -947,7 +949,7 @@ namespace Js
 #if ENABLE_NATIVE_CODEGEN
             Assert(this->IsClosedNativeCodeGenerator());
 #endif
-            if (!GetThreadContext()->IsJSRT() && !GetLibrary()->IsChakraEngine())
+            if (!GetThreadContext()->IsJSRT() && !GetLibrary()->IsChakraEngine() && !IsShadowRealm())
             {
                 GetRecycler()->RootRelease(globalObject);
             }
@@ -1166,6 +1168,7 @@ namespace Js
         Output::Print(_u("    FinalizationRegistry           %8d   %8d\n"), typeCount[TypeIds_FinalizationRegistry], instanceCount[TypeIds_FinalizationRegistry]);
         Output::Print(_u("    DisposableStack                %8d   %8d\n"), typeCount[TypeIds_DisposableStack], instanceCount[TypeIds_DisposableStack]);
         Output::Print(_u("    AsyncDisposableStack           %8d   %8d\n"), typeCount[TypeIds_AsyncDisposableStack], instanceCount[TypeIds_AsyncDisposableStack]);
+        Output::Print(_u("    ShadowRealm                    %8d   %8d\n"), typeCount[TypeIds_ShadowRealm], instanceCount[TypeIds_ShadowRealm]);
         Output::Print(_u("    WebAssemblyGlobal              %8d   %8d\n"), typeCount[TypeIds_WebAssemblyGlobal], instanceCount[TypeIds_WebAssemblyGlobal]);
         Output::Print(_u("    ArrayIterator                  %8d   %8d\n"), typeCount[TypeIds_ArrayIterator], instanceCount[TypeIds_ArrayIterator]);
         Output::Print(_u("    MapIterator                    %8d   %8d\n"), typeCount[TypeIds_MapIterator], instanceCount[TypeIds_MapIterator]);

@@ -135,17 +135,18 @@ namespace Js
       TypeIds_DisposableStack = 83,
       TypeIds_AsyncDisposableStack = 84,
       TypeIds_WebAssemblyGlobal = 85,
-      TypeIds_LastBuiltinDynamicObject = TypeIds_WebAssemblyGlobal,
-      TypeIds_GlobalObject = 86,
-      TypeIds_ModuleRoot = 87,
+      TypeIds_ShadowRealm = 86,
+      TypeIds_LastBuiltinDynamicObject = TypeIds_ShadowRealm,
+      TypeIds_GlobalObject = 87,
+      TypeIds_ModuleRoot = 88,
       TypeIds_LastTrueJavascriptObjectType = TypeIds_ModuleRoot,
 
-      TypeIds_HostObject = 88,
-      TypeIds_ActivationObject = 89,
-      TypeIds_SpreadArgument = 90,
-      TypeIds_ModuleNamespace = 91,
-      TypeIds_ListIterator = 92,
-      TypeIds_ExternalIterator = 93,
+      TypeIds_HostObject = 89,
+      TypeIds_ActivationObject = 90,
+      TypeIds_SpreadArgument = 91,
+      TypeIds_ModuleNamespace = 92,
+      TypeIds_ListIterator = 93,
+      TypeIds_ExternalIterator = 94,
       TypeIds_Limit //add a new TypeId before TypeIds_Limit or before TypeIds_LastTrueJavascriptObjectType
   };
 }

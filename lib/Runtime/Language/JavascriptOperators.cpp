@@ -6559,6 +6559,7 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
             case TypeIds_FinalizationRegistry:
             case TypeIds_DisposableStack:
             case TypeIds_AsyncDisposableStack:
+            case TypeIds_ShadowRealm:
             case TypeIds_WebAssemblyGlobal:
             case TypeIds_ArrayIterator:
             case TypeIds_MapIterator:
@@ -12894,6 +12895,7 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
         [](JavascriptLibraryBase* library) { return library->GetFinalizationRegistryPrototype(); },
         [](JavascriptLibraryBase* library) { return library->GetDisposableStackPrototype(); },
         [](JavascriptLibraryBase* library) { return library->GetAsyncDisposableStackPrototype(); },
+        [](JavascriptLibraryBase* library) { return library->GetShadowRealmPrototype(); },
         [](JavascriptLibraryBase* library) { return library->GetPromisePrototype(); },
         [](JavascriptLibraryBase* library) { return library->GetArrayBufferPrototype(); },
         [](JavascriptLibraryBase* library) { return static_cast<JavascriptLibrary*>(library)->GetSharedArrayBufferPrototype(); },

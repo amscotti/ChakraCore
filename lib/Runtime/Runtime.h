@@ -201,6 +201,10 @@ namespace Js
     class JavascriptDisposableStack;
     class JavascriptAsyncDisposableStack;
     class JavascriptAsyncDisposableStackStepFunction;
+    class JavascriptShadowRealm;
+    class JavascriptWrappedFunction;
+    class ShadowRealmImportValueStepFunction;
+    class ShadowRealmPromiseTaskFunction;
     class DynamicObject;
     class HostObjectBase;
     class RootObjectBase;

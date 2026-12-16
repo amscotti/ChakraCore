@@ -115,6 +115,7 @@ set(CRLIB_SOURCE_CODES
     JavascriptWeakRef.cpp
     JavascriptFinalizationRegistry.cpp
     JavascriptDisposableStack.cpp
+    JavascriptShadowRealm.cpp
     JsBuiltInEngineInterfaceExtensionObject.cpp
     LazyJSONString.cpp
     LiteralString.cpp

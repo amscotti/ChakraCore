@@ -766,4 +766,8 @@ BUILTIN(JavascriptAsyncDisposableStack, GetterDisposed, EntryGetterDisposed, Fun
 
 BUILTIN(JavascriptDate, ToTemporalInstant, EntryToTemporalInstant, FunctionInfo::ErrorOnNew)
 
+BUILTIN(JavascriptShadowRealm, NewInstance, NewInstance, FunctionInfo::SkipDefaultNewObject)
+BUILTIN(JavascriptShadowRealm, Evaluate, EntryEvaluate, FunctionInfo::ErrorOnNew)
+BUILTIN(JavascriptShadowRealm, ImportValue, EntryImportValue, FunctionInfo::ErrorOnNew)
+
 #undef BUILTIN_TEMPLATE

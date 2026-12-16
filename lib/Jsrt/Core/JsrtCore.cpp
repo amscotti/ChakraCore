@@ -23,6 +23,85 @@
 #include <stdlib.h>
 #include <time.h>
 
+template <class Fn>
+static JsErrorCode SetScriptContextAPIWrapper(Js::ScriptContext* targetScriptContext, Fn fn)
+{
+    if (targetScriptContext == nullptr || targetScriptContext->IsClosed())
+    {
+        return JsErrorInvalidArgument;
+    }
+
+    JsrtContext* jsrtContext = (JsrtContext*)targetScriptContext->GetLibrary()->GetJsrtContext();
+    if (jsrtContext != nullptr)
+    {
+        return SetContextAPIWrapper(jsrtContext, fn);
+    }
+
+    ThreadContext* threadContext = targetScriptContext->GetThreadContext();
+    JsrtContext* currentContext = JsrtContext::GetCurrent();
+    if (threadContext == nullptr || currentContext == nullptr || currentContext->GetScriptContext()->GetThreadContext() != threadContext)
+    {
+        return JsErrorWrongThread;
+    }
+
+    JsErrorCode errorCode = JsNoError;
+    try
+    {
+        AUTO_NESTED_HANDLED_EXCEPTION_TYPE((ExceptionType)(ExceptionType_OutOfMemory | ExceptionType_StackOverflow | ExceptionType_JavascriptException));
+        if (!threadContext->IsScriptActive())
+        {
+            BEGIN_ENTER_SCRIPT(targetScriptContext, true, true, true)
+            {
+                errorCode = fn(targetScriptContext);
+            }
+            END_ENTER_SCRIPT
+        }
+        else
+        {
+            HostScriptContext* pushedHost = targetScriptContext->GetHostScriptContext();
+            bool pushed = (pushedHost != nullptr && SUCCEEDED(pushedHost->PushHostScriptContext()));
+            struct PopGuard
+            {
+                HostScriptContext* host;
+                bool active;
+                ~PopGuard()
+                {
+                    if (active && host != nullptr)
+                    {
+                        host->PopHostScriptContext();
+                    }
+                }
+            } popGuard{ pushedHost, pushed };
+            errorCode = fn(targetScriptContext);
+        }
+    }
+    catch (Js::OutOfMemoryException)
+    {
+        errorCode = JsErrorOutOfMemory;
+    }
+    catch (const Js::JavascriptException& err)
+    {
+        threadContext->SetRecordedException(err.GetAndClear());
+        errorCode = JsErrorScriptException;
+    }
+    catch (Js::ScriptAbortException)
+    {
+        Assert(threadContext->GetRecordedException() == nullptr);
+        threadContext->SetRecordedException(threadContext->GetPendingTerminatedErrorObject());
+        errorCode = JsErrorScriptTerminated;
+    }
+    catch (Js::EvalDisabledException)
+    {
+        errorCode = JsErrorScriptEvalDisabled;
+    }
+    catch (Js::StackOverflowException)
+    {
+        errorCode = JsErrorOutOfMemory;
+    }
+    CATCH_OTHER_EXCEPTIONS(errorCode)
+    return errorCode;
+}
+
 CHAKRA_API
 JsInitializeModuleRecord(
     _In_opt_ JsModuleRecord referencingModule,
@@ -32,8 +111,38 @@ JsInitializeModuleRecord(
     PARAM_NOT_NULL(moduleRecord);
 
     Js::SourceTextModuleRecord* newModuleRecord = nullptr;
+    Js::ScriptContext* activeShadowRealmContext = nullptr;
+    {
+        JsrtContext* currentJsrt = JsrtContext::GetCurrent();
+        if (currentJsrt != nullptr && currentJsrt->GetScriptContext() != nullptr)
+        {
+            ThreadContext* threadContext = currentJsrt->GetScriptContext()->GetThreadContext();
+            if (threadContext != nullptr && threadContext->HasPreviousHostScriptContext())
+            {
+                HostScriptContext* prevHost = threadContext->GetPreviousHostScriptContext();
+                if (prevHost != nullptr && prevHost->GetScriptContext() != nullptr && prevHost->GetScriptContext()->IsShadowRealm())
+                {
+                    activeShadowRealmContext = prevHost->GetScriptContext();
+                }
+            }
+        }
+    }
 
     JsErrorCode errorCode = ContextAPIWrapper_NoRecord<true>([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
+        Js::ScriptContext* targetScriptContext = scriptContext;
+        if (activeShadowRealmContext != nullptr && activeShadowRealmContext->GetThreadContext() == scriptContext->GetThreadContext())
+        {
+            targetScriptContext = activeShadowRealmContext;
+        }
+        else if (referencingModule != nullptr && Js::SourceTextModuleRecord::Is(referencingModule))
+        {
+            Js::ScriptContext* refCtx = Js::SourceTextModuleRecord::FromHost(referencingModule)->GetScriptContext();
+            if (refCtx != nullptr && refCtx->IsShadowRealm())
+            {
+                targetScriptContext = refCtx;
+            }
+        }
+
         Js::Var specifierVar = nullptr;
         if (normalizedSpecifier != JS_INVALID_REFERENCE)
         {
@@ -42,9 +151,9 @@ JsInitializeModuleRecord(
             {
                 return JsErrorInvalidArgument;
             }
-            specifierVar = normalizedSpecifier;
+            specifierVar = Js::CrossSite::MarshalVar(targetScriptContext, normalizedSpecifier);
         }
-        newModuleRecord = Js::SourceTextModuleRecord::Create(scriptContext);
+        newModuleRecord = Js::SourceTextModuleRecord::Create(targetScriptContext);
         newModuleRecord->SetSpecifier(specifierVar);
         return JsNoError;
     });
@@ -134,6 +243,27 @@ JsParseModuleSourceWithOffsets(
             /* mod                 */ 0,
             /* grfsi               */ 0
         };
+        HostScriptContext* pushedHost = nullptr;
+        if (scriptContext->IsShadowRealm() && scriptContext->GetHostScriptContext() != nullptr)
+        {
+            HostScriptContext* hostCtx = scriptContext->GetHostScriptContext();
+            if (SUCCEEDED(hostCtx->PushHostScriptContext()))
+            {
+                pushedHost = hostCtx;
+            }
+        }
+        struct ParseHostPopGuard
+        {
+            HostScriptContext* host;
+            ~ParseHostPopGuard()
+            {
+                if (host != nullptr)
+                {
+                    host->PopHostScriptContext();
+                }
+            }
+        } parseHostPopGuard{ pushedHost };
+
         hr = moduleRecord->ParseSource(sourceText, sourceLength, &si, exceptionValueRef, sourceFlag == JsParseModuleSourceFlags_DataIsUTF8 ? true : false);
         if (FAILED(hr))
         {
@@ -190,9 +320,8 @@ JsModuleEvaluation(
     {
         *result = JS_INVALID_REFERENCE;
     }
-    Js::ScriptContext* scriptContext = moduleRecord->GetScriptContext();
-    JsrtContext* jsrtContext = (JsrtContext*)scriptContext->GetLibrary()->GetJsrtContext();
-    JsErrorCode errorCode = SetContextAPIWrapper(jsrtContext, [&](Js::ScriptContext *scriptContext) -> JsErrorCode {
+    Js::ScriptContext* moduleScriptContext = moduleRecord->GetScriptContext();
+    JsErrorCode errorCode = SetScriptContextAPIWrapper(moduleScriptContext, [&](Js::ScriptContext *scriptContext) -> JsErrorCode {
         SmartFPUControl smartFpuControl;
         if (smartFpuControl.HasErr())
         {
@@ -244,8 +373,7 @@ JsSetModuleHostInfo(
     {
         return JsErrorInvalidArgument;
     }
-    JsrtContext* jsrtContext = (JsrtContext*)scriptContext->GetLibrary()->GetJsrtContext();
-    JsErrorCode errorCode = SetContextAPIWrapper(jsrtContext, [&](Js::ScriptContext *scriptContext) -> JsErrorCode {
+    JsErrorCode errorCode = SetScriptContextAPIWrapper(scriptContext, [&](Js::ScriptContext *scriptContext) -> JsErrorCode {
         JsrtContextCore* currentContext = static_cast<JsrtContextCore*>(JsrtContextCore::GetCurrent());
         switch (moduleHostInfo)
         {
@@ -258,24 +386,31 @@ JsSetModuleHostInfo(
             moduleRecord->SetHostDefined(hostInfo);
             break;
         case JsModuleHostInfo_FetchImportedModuleCallback:
+            if (currentContext == nullptr) return JsErrorInvalidArgument;
             currentContext->GetHostScriptContext()->SetFetchImportedModuleCallback(reinterpret_cast<FetchImportedModuleCallBack>(hostInfo));
             break;
         case JsModuleHostInfo_FetchImportedModuleFromScriptCallback:
+            if (currentContext == nullptr) return JsErrorInvalidArgument;
             currentContext->GetHostScriptContext()->SetFetchImportedModuleFromScriptCallback(reinterpret_cast<FetchImportedModuleFromScriptCallBack>(hostInfo));
             break;
         case JsModuleHostInfo_FetchImportedModuleWithAttributesCallback:
+            if (currentContext == nullptr) return JsErrorInvalidArgument;
             currentContext->GetHostScriptContext()->SetFetchImportedModuleWithAttributesCallback(reinterpret_cast<FetchImportedModuleWithAttributesCallBack>(hostInfo));
             break;
         case JsModuleHostInfo_FetchImportedModuleFromScriptWithAttributesCallback:
+            if (currentContext == nullptr) return JsErrorInvalidArgument;
             currentContext->GetHostScriptContext()->SetFetchImportedModuleFromScriptWithAttributesCallback(reinterpret_cast<FetchImportedModuleFromScriptWithAttributesCallBack>(hostInfo));
             break;
         case JsModuleHostInfo_NotifyModuleReadyCallback:
+            if (currentContext == nullptr) return JsErrorInvalidArgument;
             currentContext->GetHostScriptContext()->SetNotifyModuleReadyCallback(reinterpret_cast<NotifyModuleReadyCallback>(hostInfo));
             break;
         case JsModuleHostInfo_InitializeImportMetaCallback:
+            if (currentContext == nullptr) return JsErrorInvalidArgument;
             currentContext->GetHostScriptContext()->SetInitializeImportMetaCallback(reinterpret_cast<InitializeImportMetaCallback>(hostInfo));
             break;
         case JsModuleHostInfo_ReportModuleCompletionCallback:
+            if (currentContext == nullptr) return JsErrorInvalidArgument;
             currentContext->GetHostScriptContext()->SetReportModuleCompletionCallback(reinterpret_cast<ReportModuleCompletionCallback>(hostInfo));
             break;
         case JsModuleHostInfo_Url:
@@ -303,15 +438,35 @@ JsGetModuleHostInfo(
     _In_ JsModuleHostInfoKind moduleHostInfo,
     _Outptr_result_maybenull_ void** hostInfo)
 {
-    if (!Js::SourceTextModuleRecord::Is(requestModule) || (hostInfo == nullptr))
+    if (hostInfo == nullptr)
     {
         return JsErrorInvalidArgument;
     }
     *hostInfo = nullptr;
+    if (requestModule == nullptr && moduleHostInfo == JsModuleHostInfo_HostDefined)
+    {
+        JsrtContext* currentJsrt = JsrtContext::GetCurrent();
+        if (currentJsrt != nullptr && currentJsrt->GetScriptContext() != nullptr)
+        {
+            ThreadContext* threadContext = currentJsrt->GetScriptContext()->GetThreadContext();
+            if (threadContext != nullptr && threadContext->HasPreviousHostScriptContext())
+            {
+                HostScriptContext* prevHost = threadContext->GetPreviousHostScriptContext();
+                if (prevHost != nullptr && prevHost->GetScriptContext() != nullptr && prevHost->GetScriptContext()->IsShadowRealm())
+                {
+                    *hostInfo = reinterpret_cast<void*>(static_cast<uintptr_t>(prevHost->GetScriptContext()->GetRealmId()));
+                }
+            }
+        }
+        return JsNoError;
+    }
+    if (!Js::SourceTextModuleRecord::Is(requestModule))
+    {
+        return JsErrorInvalidArgument;
+    }
     Js::SourceTextModuleRecord* moduleRecord = Js::SourceTextModuleRecord::FromHost(requestModule);
-    Js::ScriptContext* scriptContext = moduleRecord->GetScriptContext();
-    JsrtContext* jsrtContext = (JsrtContext*)scriptContext->GetLibrary()->GetJsrtContext();
-    JsErrorCode errorCode = SetContextAPIWrapper(jsrtContext, [&](Js::ScriptContext *scriptContext) -> JsErrorCode {
+    Js::ScriptContext* moduleScriptContext = moduleRecord->GetScriptContext();
+    JsErrorCode errorCode = SetScriptContextAPIWrapper(moduleScriptContext, [&](Js::ScriptContext *scriptContext) -> JsErrorCode {
         JsrtContextCore* currentContext = static_cast<JsrtContextCore*>(JsrtContextCore::GetCurrent());
         switch (moduleHostInfo)
         {
@@ -325,24 +480,31 @@ JsGetModuleHostInfo(
             *hostInfo = moduleRecord->GetHostDefined();
             break;
         case JsModuleHostInfo_FetchImportedModuleCallback:
+            if (currentContext == nullptr) return JsErrorInvalidArgument;
             *hostInfo = reinterpret_cast<void*>(currentContext->GetHostScriptContext()->GetFetchImportedModuleCallback());
             break;
         case JsModuleHostInfo_FetchImportedModuleFromScriptCallback:
+            if (currentContext == nullptr) return JsErrorInvalidArgument;
             *hostInfo = reinterpret_cast<void*>(currentContext->GetHostScriptContext()->GetFetchImportedModuleFromScriptCallback());
             break;
         case JsModuleHostInfo_FetchImportedModuleWithAttributesCallback:
+            if (currentContext == nullptr) return JsErrorInvalidArgument;
             *hostInfo = reinterpret_cast<void*>(currentContext->GetHostScriptContext()->GetFetchImportedModuleWithAttributesCallback());
             break;
         case JsModuleHostInfo_FetchImportedModuleFromScriptWithAttributesCallback:
+            if (currentContext == nullptr) return JsErrorInvalidArgument;
             *hostInfo = reinterpret_cast<void*>(currentContext->GetHostScriptContext()->GetFetchImportedModuleFromScriptWithAttributesCallback());
             break;
         case JsModuleHostInfo_NotifyModuleReadyCallback:
+            if (currentContext == nullptr) return JsErrorInvalidArgument;
             *hostInfo = reinterpret_cast<void*>(currentContext->GetHostScriptContext()->GetNotifyModuleReadyCallback());
             break;
         case JsModuleHostInfo_InitializeImportMetaCallback:
+            if (currentContext == nullptr) return JsErrorInvalidArgument;
             *hostInfo = reinterpret_cast<void*>(currentContext->GetHostScriptContext()->GetInitializeImportMetaCallback());
             break;
         case JsModuleHostInfo_ReportModuleCompletionCallback:
+            if (currentContext == nullptr) return JsErrorInvalidArgument;
             *hostInfo = reinterpret_cast<void*>(currentContext->GetHostScriptContext()->GetReportModuleCompletionCallback());
             break;
         case JsModuleHostInfo_Url:
