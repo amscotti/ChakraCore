@@ -17,6 +17,20 @@
 #include "../Backend/JITRecyclableObject.h"
 #endif
 
+#if !(defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__))
+#if defined(__aarch64__) || defined(_M_ARM64)
+#define CHAKRA_STRING_SEARCH_NEON 1
+#include <arm_neon.h>
+#elif defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#define CHAKRA_STRING_SEARCH_SSE2 1
+#include <emmintrin.h>
+#endif
+#endif
+
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
 namespace Js
 {
     // White Space characters are defined in ES 2017 Section 11.2 #sec-white-space
@@ -1145,32 +1159,25 @@ case_2:
 
         int result = -1;
 
-        if (position < pThis->GetLengthAsSignedInt())
+        if (len - position >= searchLen)
         {
-            const char16* searchStr = searchString->GetString();
-            const char16* inputStr = pThis->GetString();
-            if (searchLen == 1)
+            ENTER_PINNED_SCOPE(JavascriptString, pinnedThis);
+            ENTER_PINNED_SCOPE(JavascriptString, pinnedSearch);
+            pinnedThis = pThis;
+            pinnedSearch = searchString;
+
+            const char16* inputStr = pinnedThis->GetString();
+            const char16* searchStr = pinnedSearch->GetString();
+            const charcount_t found = (searchLen == 1)
+                ? FindChar16Forward(inputStr, static_cast<charcount_t>(len), searchStr[0], static_cast<charcount_t>(position))
+                : FindSubstr16Forward(inputStr, static_cast<charcount_t>(len), searchStr, static_cast<charcount_t>(searchLen), static_cast<charcount_t>(position));
+            if (found != k_InvalidCharCount)
             {
-                int i = position;
-                for(; i < len && inputStr[i] != *searchStr ; i++);
-                if (i < len)
-                {
-                    result = i;
-                }
+                result = static_cast<int>(found);
             }
-            else
-            {
-                JmpTable jmpTable;
-                bool fAsciiJumpTable = BuildLastCharForwardBoyerMooreTable(jmpTable, searchStr, searchLen);
-                if (!fAsciiJumpTable)
-                {
-                    result = JavascriptString::strstr(pThis, searchString, false, position);
-                }
-                else
-                {
-                    result = IndexOfUsingJmpTable(jmpTable, inputStr, len, searchStr, searchLen, position);
-                }
-            }
+
+            LEAVE_PINNED_SCOPE();
+            LEAVE_PINNED_SCOPE();
         }
         return result;
     }
@@ -1211,9 +1218,6 @@ case_2:
             searchArg = scriptContext->GetLibrary()->GetUndefinedDisplayString();
         }
 
-        const char16* const inputStr = pThis->GetString();
-        const char16 * const searchStr = searchArg->GetString();
-
         // 4. Let numPos be ? ToNumber(position). (If position is undefined, this step produces the value NaN.)
         // 5. If numPos is NaN, let pos be +infinity; otherwise, let pos be ToInteger(numPos).
         // 6. Let len be the number of elements in S.
@@ -1222,7 +1226,6 @@ case_2:
         const charcount_t inputLen = pThis->GetLength();
         const charcount_t searchLen = searchArg->GetLength();
         charcount_t position = inputLen;
-        const char16* const searchLowerBound = inputStr;
 
         // Determine if the main string can't contain the search string by length
         if (searchLen > inputLen)
@@ -1250,7 +1253,6 @@ case_2:
             // No point searching beyond the possible end point.
             position = inputLen - searchLen;
         }
-        const char16* const searchUpperBound = searchLowerBound + min(position, inputLen - 1);
 
         // 8. Let searchLen be the number of elements in searchStr.
         // 9. Return the largest possible nonnegative integer k not larger than start such that k + searchLen is
@@ -1265,44 +1267,29 @@ case_2:
         {
             return JavascriptNumber::ToVar(position, scriptContext);
         }
-        else if (searchLen == 1)
-        {
-            char16 const * current = searchUpperBound;
-            while (*current != *searchStr)
-            {
-                current--;
-                if (current < inputStr)
-                {
-                    return JavascriptNumber::ToVar(-1, scriptContext);
-                }
-            }
-            return JavascriptNumber::ToVar(current - inputStr, scriptContext);
-        }
 
-        // Structure for a partial ASCII Boyer-Moore
-        JmpTable jmpTable;
-        if (BuildFirstCharBackwardBoyerMooreTable(jmpTable, searchStr, searchLen))
+        int result = -1;
         {
-            int result = LastIndexOfUsingJmpTable(jmpTable, inputStr, inputLen, searchStr, searchLen, position);
-            return JavascriptNumber::ToVar(result, scriptContext);
-        }
+            ENTER_PINNED_SCOPE(JavascriptString, pinnedThis);
+            ENTER_PINNED_SCOPE(JavascriptString, pinnedSearch);
+            pinnedThis = pThis;
+            pinnedSearch = searchArg;
 
-        // Revert to slow search if we decided not to do Boyer-Moore.
-        char16 const * currentPos = searchUpperBound;
-        Assert(currentPos - searchLowerBound + searchLen <= inputLen);
-        while (currentPos >= searchLowerBound)
-        {
-            if (*currentPos == *searchStr)
+            const char16* const inputStr = pinnedThis->GetString();
+            const char16* const searchStr = pinnedSearch->GetString();
+            const charcount_t maxStartPos = min(position, inputLen - searchLen);
+            const charcount_t found = (searchLen == 1)
+                ? FindChar16Backward(inputStr, maxStartPos + 1, searchStr[0])
+                : FindSubstr16Reverse(inputStr, inputLen, searchStr, searchLen, maxStartPos);
+            if (found != k_InvalidCharCount)
             {
-                // Quick start char chec
-                if (wmemcmp(currentPos, searchStr, searchLen) == 0)
-                {
-                    return JavascriptNumber::ToVar(currentPos - searchLowerBound, scriptContext);
-                }
+                result = static_cast<int>(found);
             }
-            --currentPos;
+
+            LEAVE_PINNED_SCOPE();
+            LEAVE_PINNED_SCOPE();
         }
-        return JavascriptNumber::ToVar(-1, scriptContext);
+        return JavascriptNumber::ToVar(result, scriptContext);
     }
 
     // Performs common ES spec steps for getting this argument in string form:
@@ -1839,7 +1826,7 @@ case_2:
             {
                 return scriptContext->GetLibrary()->GetEmptyString();
             }
-            return RegexHelper::StringReplace(pMatch, input, pReplace);
+            return StringReplaceLiteral(pMatch, input, pReplace, scriptContext);
         }
     }
 
@@ -2103,30 +2090,149 @@ case_2:
         return builder.ToString();
     }
 
+    Var JavascriptString::StringReplaceLiteral(JavascriptString* match, JavascriptString* input, JavascriptString* replace, ScriptContext* scriptContext)
+    {
+        const CharCount inputLength = input->GetLength();
+        const CharCount matchLength = match->GetLength();
+        if (matchLength > inputLength)
+        {
+            return input;
+        }
+
+        Var result = input;
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedInput);
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedMatch);
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedReplace);
+        pinnedInput = input;
+        pinnedMatch = match;
+        pinnedReplace = replace;
+
+        CharCount matchedIndex = 0;
+        if (matchLength > 0)
+        {
+            const char16* inputBuf = pinnedInput->GetString();
+            const char16* matchBuf = pinnedMatch->GetString();
+            matchedIndex = (matchLength == 1)
+                ? FindChar16Forward(inputBuf, inputLength, matchBuf[0], 0)
+                : FindSubstr16Forward(inputBuf, inputLength, matchBuf, matchLength, 0);
+        }
+
+        if (matchedIndex != k_InvalidCharCount)
+        {
+            const CharCount replaceLength = pinnedReplace->GetLength();
+            const char16* replaceStr = pinnedReplace->GetString();
+            const bool hasEscapes = (replaceLength > 0) &&
+                (FindChar16Forward(replaceStr, replaceLength, _u('$'), 0) != k_InvalidCharCount);
+
+            if (!hasEscapes)
+            {
+                const uint64 newLength64 = static_cast<uint64>(inputLength - matchLength) + static_cast<uint64>(replaceLength);
+                if (newLength64 > JavascriptString::MaxCharLength || (newLength64 + 1) >= (1u << 30))
+                {
+                    JavascriptError::ThrowRangeError(scriptContext, JSERR_OutOfBoundString);
+                }
+                const CharCount prefixLength = matchedIndex;
+                const CharCount postfixLength = inputLength - prefixLength - matchLength;
+                const CharCount newLength = static_cast<CharCount>(newLength64);
+                BufferStringBuilder bufferString(newLength, scriptContext);
+                const char16* inputStr = pinnedInput->GetString();
+                replaceStr = pinnedReplace->GetString();
+                bufferString.SetContent(
+                    inputStr, prefixLength,
+                    replaceStr, replaceLength,
+                    inputStr + prefixLength + matchLength, postfixLength);
+                result = bufferString.ToString();
+            }
+            else
+            {
+                result = RegexHelper::StringReplace(pinnedMatch, pinnedInput, pinnedReplace);
+            }
+        }
+
+        LEAVE_PINNED_SCOPE();
+        LEAVE_PINNED_SCOPE();
+        LEAVE_PINNED_SCOPE();
+        return result;
+    }
+
     Var JavascriptString::DoStringReplaceAll(JavascriptString* input, JavascriptString* search, Var replaceValue, ScriptContext* scriptContext)
     {
         const CharCount inputLength = input->GetLength();
         const CharCount searchLength = search->GetLength();
 
-        // strstr's empty needle always returns 0 and ignores start. Never use it
-        // to walk an empty search. Empty search matches every boundary, including
-        // both ends: "ab" -> 3 matches, "" -> 1 match.
+        struct ReplaceAllTemp
+        {
+            ScriptContext* scriptContext;
+            TempArenaAllocatorObject* temp;
+            ArenaAllocator* alloc;
+            ReplaceAllTemp(ScriptContext* sc)
+                : scriptContext(sc)
+                , temp(nullptr)
+                , alloc(nullptr)
+            {
+            }
+            void Ensure()
+            {
+                if (temp == nullptr)
+                {
+                    temp = scriptContext->GetTemporaryAllocator(_u("replaceAll"));
+                    alloc = temp->GetAllocator();
+                }
+            }
+            ~ReplaceAllTemp()
+            {
+                if (temp != nullptr)
+                {
+                    scriptContext->ReleaseTemporaryAllocator(temp);
+                }
+            }
+            ReplaceAllTemp(const ReplaceAllTemp&) = delete;
+            ReplaceAllTemp& operator=(const ReplaceAllTemp&) = delete;
+        };
+
+        JavascriptString* result = input;
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedInput);
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedSearch);
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedReplace);
+        pinnedInput = input;
+        pinnedSearch = search;
+        pinnedReplace = nullptr;
+
+        ReplaceAllTemp tempAlloc(scriptContext);
+        static const CharCount StackCap = 64;
+        CharCount stackPositions[StackCap];
+        CharCount* positions = stackPositions;
+        CharCount capacity = StackCap;
         CharCount matchCount = 0;
+
         if (searchLength == 0)
         {
             matchCount = inputLength + 1;
         }
-        else
+        else if (searchLength <= inputLength)
         {
+            const char16* inputBuf = pinnedInput->GetString();
+            const char16* searchBuf = pinnedSearch->GetString();
             CharCount start = 0;
             for (;;)
             {
-                CharCount found = strstr(input, search, true, start);
-                if (found == CharCountFlag)
+                const CharCount found = (searchLength == 1)
+                    ? FindChar16Forward(inputBuf, inputLength, searchBuf[0], start)
+                    : FindSubstr16Forward(inputBuf, inputLength, searchBuf, searchLength, start);
+                if (found == k_InvalidCharCount)
                 {
                     break;
                 }
-                matchCount++;
+                if (matchCount == capacity)
+                {
+                    tempAlloc.Ensure();
+                    const CharCount newCap = capacity * 2;
+                    CharCount* grown = AnewArray(tempAlloc.alloc, CharCount, newCap);
+                    memcpy(grown, positions, static_cast<size_t>(matchCount) * sizeof(CharCount));
+                    positions = grown;
+                    capacity = newCap;
+                }
+                positions[matchCount++] = found;
                 start = found + searchLength;
             }
         }
@@ -2137,183 +2243,225 @@ case_2:
         RecyclableObject* replacefn = nullptr;
         JavascriptString* replace = nullptr;
         ReplaceValueHelper(scriptContext, replaceValue, &replacefn, &replace);
+        pinnedReplace = replace;
 
-        if (matchCount == 0)
+        if (matchCount != 0)
         {
-            return input;
-        }
-
-        // Positions are temp-allocator integers, not a JS object. Release the
-        // arena if a replacer throws. The builder's result is a recycler string
-        // materialized before this guard dies. Do not capture the guard in a lambda.
-        struct ReplaceAllTemp
-        {
-            ScriptContext* scriptContext;
-            TempArenaAllocatorObject* temp;
-            ArenaAllocator* alloc;
-            ReplaceAllTemp(ScriptContext* sc)
-                : scriptContext(sc)
-                , temp(sc->GetTemporaryAllocator(_u("replaceAll")))
-                , alloc(temp->GetAllocator())
+            bool handledFast = false;
+            if (replacefn == nullptr)
             {
-            }
-            ~ReplaceAllTemp()
-            {
-                scriptContext->ReleaseTemporaryAllocator(temp);
-            }
-            ReplaceAllTemp(const ReplaceAllTemp&) = delete;
-            ReplaceAllTemp& operator=(const ReplaceAllTemp&) = delete;
-        };
-
-        JavascriptString* result = nullptr;
-        {
-            ReplaceAllTemp tempAlloc(scriptContext);
-            CharCount* positions = AnewArray(tempAlloc.alloc, CharCount, matchCount);
-
-            if (searchLength == 0)
-            {
-                for (CharCount i = 0; i < matchCount; i++)
+                const CharCount replaceLength = pinnedReplace->GetLength();
+                const char16* replaceSrc = pinnedReplace->GetString();
+                const bool hasEscapes = (replaceLength > 0) &&
+                    (FindChar16Forward(replaceSrc, replaceLength, _u('$'), 0) != k_InvalidCharCount);
+                if (!hasEscapes)
                 {
-                    positions[i] = i;
-                }
-            }
-            else
-            {
-                CharCount start = 0;
-                for (CharCount n = 0; n < matchCount; n++)
-                {
-                    CharCount found = strstr(input, search, true, start);
-                    Assert(found != CharCountFlag);
-                    positions[n] = found;
-                    start = found + searchLength;
-                }
-            }
-
-            // Stable copy of the replacement text. Append can flatten the
-            // JavascriptString, so the $ scan must not hold its GetString() pointer.
-            const CharCount replaceLength = (replacefn == nullptr) ? replace->GetLength() : 0;
-            char16* replaceBuf = nullptr;
-            if (replacefn == nullptr && replaceLength != 0)
-            {
-                replaceBuf = AnewArray(tempAlloc.alloc, char16, replaceLength);
-                const char16* src = replace->GetString();
-                for (CharCount k = 0; k < replaceLength; k++)
-                {
-                    replaceBuf[k] = src[k];
-                }
-            }
-
-            CompoundString::Builder<64 * sizeof(void *) / sizeof(char16)> builder(scriptContext);
-            CharCount endOfLastMatch = 0;
-
-            for (CharCount n = 0; n < matchCount; n++)
-            {
-                const CharCount position = positions[n];
-                JavascriptString* functionalReplacement = nullptr;
-
-                if (replacefn != nullptr)
-                {
-                    ThreadContext* threadContext = scriptContext->GetThreadContext();
-                    Var replaceVar = threadContext->ExecuteImplicitCall(replacefn, ImplicitCall_Accessor,
-                        [threadContext, replacefn, scriptContext, search, position, input]() -> Js::Var
-                        {
-                            Var pThis = scriptContext->GetLibrary()->GetUndefined();
-                            return CALL_FUNCTION(
-                                threadContext,
-                                replacefn,
-                                CallInfo(4),
-                                pThis,
-                                search,
-                                JavascriptNumber::ToVar((int)position, scriptContext),
-                                input);
-                        });
-                    functionalReplacement = JavascriptConversion::ToString(replaceVar, scriptContext);
-                }
-
-                if (position > endOfLastMatch)
-                {
-                    builder.Append(input, endOfLastMatch, position - endOfLastMatch);
-                }
-
-                if (replacefn != nullptr)
-                {
-                    if (functionalReplacement->GetLength() != 0)
+                    const uint64 totalLen64 =
+                        static_cast<uint64>(inputLength) -
+                        static_cast<uint64>(matchCount) * static_cast<uint64>(searchLength) +
+                        static_cast<uint64>(matchCount) * static_cast<uint64>(replaceLength);
+                    if (totalLen64 > JavascriptString::MaxCharLength || (totalLen64 + 1) >= (1u << 30))
                     {
-                        builder.Append(functionalReplacement);
+                        JavascriptError::ThrowRangeError(scriptContext, JSERR_OutOfBoundString);
                     }
-                }
-                else if (replaceLength != 0)
-                {
-                    // Same empty-capture GetSubstitution as RegexHelper::StringReplace,
-                    // per match. $$ -> $, $& -> matched text, $` -> prefix, $' -> suffix.
-                    // $1, $<name>, and any other $ escape stay literal, including the $.
-                    // The default arm must ++j so the character after $ is not parsed again.
-                    CharCount i = 0;
-                    CharCount j = 0;
-                    for (; j < replaceLength; ++j)
+
+                    const CharCount totalLen = static_cast<CharCount>(totalLen64);
+                    BufferStringBuilder builder(totalLen, scriptContext);
+                    char16* dst = builder.DangerousGetWritableBuffer();
+                    const char16* inputBuf = pinnedInput->GetString();
+                    replaceSrc = pinnedReplace->GetString();
+
+                    if (searchLength == 0)
                     {
-                        if (replaceBuf[j] == _u('$') && j + 1 < replaceLength)
+                        for (CharCount i = 0; i < inputLength; i++)
                         {
-                            switch (replaceBuf[j + 1])
+                            if (replaceLength != 0)
                             {
-                            case _u('$'):
-                                ++j;
-                                builder.Append(replace, i, j - i);
-                                i = j + 1;
-                                break;
-
-                            case _u('&'):
-                                builder.Append(replace, i, j - i);
-                                builder.Append(searchLength == 0
-                                    ? scriptContext->GetLibrary()->GetEmptyString()
-                                    : VarTo<JavascriptString>(JavascriptString::SubstringCore(
-                                        input, (int)position, (int)searchLength, scriptContext)));
-                                ++j;
-                                i = j + 1;
-                                break;
-
-                            case _u('`'):
-                                builder.Append(replace, i, j - i);
-                                if (position != 0)
-                                {
-                                    builder.Append(input, 0, position);
-                                }
-                                ++j;
-                                i = j + 1;
-                                break;
-
-                            case _u('\''):
-                                builder.Append(replace, i, j - i);
-                                if (position + searchLength < inputLength)
-                                {
-                                    builder.Append(input, position + searchLength, inputLength - position - searchLength);
-                                }
-                                ++j;
-                                i = j + 1;
-                                break;
-
-                            default:
-                                ++j;
-                                break;
+                                memcpy(dst, replaceSrc, static_cast<size_t>(replaceLength) * sizeof(char16));
+                                dst += replaceLength;
                             }
+                            *dst++ = inputBuf[i];
+                        }
+                        if (replaceLength != 0)
+                        {
+                            memcpy(dst, replaceSrc, static_cast<size_t>(replaceLength) * sizeof(char16));
+                            dst += replaceLength;
                         }
                     }
-                    if (i < replaceLength)
+                    else
                     {
-                        builder.Append(replace, i, replaceLength - i);
+                        CharCount endOfLastMatch = 0;
+                        for (CharCount n = 0; n < matchCount; n++)
+                        {
+                            const CharCount pos = positions[n];
+                            if (pos > endOfLastMatch)
+                            {
+                                const CharCount sliceLen = pos - endOfLastMatch;
+                                memcpy(dst, inputBuf + endOfLastMatch, static_cast<size_t>(sliceLen) * sizeof(char16));
+                                dst += sliceLen;
+                            }
+                            if (replaceLength != 0)
+                            {
+                                memcpy(dst, replaceSrc, static_cast<size_t>(replaceLength) * sizeof(char16));
+                                dst += replaceLength;
+                            }
+                            endOfLastMatch = pos + searchLength;
+                        }
+                        if (endOfLastMatch < inputLength)
+                        {
+                            const CharCount tailLen = inputLength - endOfLastMatch;
+                            memcpy(dst, inputBuf + endOfLastMatch, static_cast<size_t>(tailLen) * sizeof(char16));
+                            dst += tailLen;
+                        }
+                    }
+                    Assert(static_cast<CharCount>(dst - builder.DangerousGetWritableBuffer()) == totalLen);
+                    result = builder.ToString();
+                    handledFast = true;
+                }
+            }
+
+            if (!handledFast)
+            {
+                if (searchLength == 0)
+                {
+                    tempAlloc.Ensure();
+                    positions = AnewArray(tempAlloc.alloc, CharCount, matchCount);
+                    for (CharCount i = 0; i < matchCount; i++)
+                    {
+                        positions[i] = i;
                     }
                 }
 
-                endOfLastMatch = position + searchLength;
-            }
+                // Stable copy of the replacement text. Append can flatten the
+                // JavascriptString, so the $ scan must not hold its GetString() pointer.
+                const CharCount replaceLength = (replacefn == nullptr) ? pinnedReplace->GetLength() : 0;
+                char16* replaceBuf = nullptr;
+                if (replacefn == nullptr && replaceLength != 0)
+                {
+                    tempAlloc.Ensure();
+                    replaceBuf = AnewArray(tempAlloc.alloc, char16, replaceLength);
+                    const char16* src = pinnedReplace->GetString();
+                    memcpy(replaceBuf, src, static_cast<size_t>(replaceLength) * sizeof(char16));
+                }
 
-            if (endOfLastMatch < inputLength)
-            {
-                builder.Append(input, endOfLastMatch, inputLength - endOfLastMatch);
-            }
+                CompoundString::Builder<64 * sizeof(void *) / sizeof(char16)> builder(scriptContext);
+                CharCount endOfLastMatch = 0;
 
-            result = builder.ToString();
+                for (CharCount n = 0; n < matchCount; n++)
+                {
+                    const CharCount position = positions[n];
+                    JavascriptString* functionalReplacement = nullptr;
+
+                    if (replacefn != nullptr)
+                    {
+                        ThreadContext* threadContext = scriptContext->GetThreadContext();
+                        JavascriptString* curSearch = pinnedSearch;
+                        JavascriptString* curInput = pinnedInput;
+                        Var replaceVar = threadContext->ExecuteImplicitCall(replacefn, ImplicitCall_Accessor,
+                            [threadContext, replacefn, scriptContext, curSearch, position, curInput]() -> Js::Var
+                            {
+                                Var pThis = scriptContext->GetLibrary()->GetUndefined();
+                                return CALL_FUNCTION(
+                                    threadContext,
+                                    replacefn,
+                                    CallInfo(4),
+                                    pThis,
+                                    curSearch,
+                                    JavascriptNumber::ToVar((int)position, scriptContext),
+                                    curInput);
+                            });
+                        functionalReplacement = JavascriptConversion::ToString(replaceVar, scriptContext);
+                    }
+
+                    if (position > endOfLastMatch)
+                    {
+                        builder.Append(pinnedInput, endOfLastMatch, position - endOfLastMatch);
+                    }
+
+                    if (replacefn != nullptr)
+                    {
+                        if (functionalReplacement->GetLength() != 0)
+                        {
+                            builder.Append(functionalReplacement);
+                        }
+                    }
+                    else if (replaceLength != 0)
+                    {
+                        // Same empty-capture GetSubstitution as RegexHelper::StringReplace,
+                        // per match. $$ -> $, $& -> matched text, $` -> prefix, $' -> suffix.
+                        // $1, $<name>, and any other $ escape stay literal, including the $.
+                        // The default arm must ++j so the character after $ is not parsed again.
+                        CharCount i = 0;
+                        CharCount j = 0;
+                        for (; j < replaceLength; ++j)
+                        {
+                            if (replaceBuf[j] == _u('$') && j + 1 < replaceLength)
+                            {
+                                switch (replaceBuf[j + 1])
+                                {
+                                case _u('$'):
+                                    ++j;
+                                    builder.Append(pinnedReplace, i, j - i);
+                                    i = j + 1;
+                                    break;
+
+                                case _u('&'):
+                                    builder.Append(pinnedReplace, i, j - i);
+                                    builder.Append(searchLength == 0
+                                        ? scriptContext->GetLibrary()->GetEmptyString()
+                                        : VarTo<JavascriptString>(JavascriptString::SubstringCore(
+                                            pinnedInput, (int)position, (int)searchLength, scriptContext)));
+                                    ++j;
+                                    i = j + 1;
+                                    break;
+
+                                case _u('`'):
+                                    builder.Append(pinnedReplace, i, j - i);
+                                    if (position != 0)
+                                    {
+                                        builder.Append(pinnedInput, 0, position);
+                                    }
+                                    ++j;
+                                    i = j + 1;
+                                    break;
+
+                                case _u('\''):
+                                    builder.Append(pinnedReplace, i, j - i);
+                                    if (position + searchLength < inputLength)
+                                    {
+                                        builder.Append(pinnedInput, position + searchLength, inputLength - position - searchLength);
+                                    }
+                                    ++j;
+                                    i = j + 1;
+                                    break;
+
+                                default:
+                                    ++j;
+                                    break;
+                                }
+                            }
+                        }
+                        if (i < replaceLength)
+                        {
+                            builder.Append(pinnedReplace, i, replaceLength - i);
+                        }
+                    }
+
+                    endOfLastMatch = position + searchLength;
+                }
+
+                if (endOfLastMatch < inputLength)
+                {
+                    builder.Append(pinnedInput, endOfLastMatch, inputLength - endOfLastMatch);
+                }
+
+                result = builder.ToString();
+            }
         }
+
+        LEAVE_PINNED_SCOPE();
+        LEAVE_PINNED_SCOPE();
+        LEAVE_PINNED_SCOPE();
         return result;
     }
 
@@ -2516,7 +2664,7 @@ case_2:
         {
             return scriptContext->GetLibrary()->GetEmptyString();
         }
-        return RegexHelper::StringReplace(searchStr, input, replace);
+        return StringReplaceLiteral(searchStr, input, replace, scriptContext);
     }
 
     Var JavascriptString::SplitSymbolFallback(ScriptContext* scriptContext, JavascriptString* input, JavascriptRegExp* regExp, CharCount limit, bool noResult)
@@ -2541,7 +2689,7 @@ case_2:
         {
             return scriptContext->GetLibrary()->CreateArray(0);
         }
-        return RegexHelper::StringSplit(separator, input, limit);
+        return StringSplitLiteral(separator, input, limit, scriptContext);
     }
 
     template<int argCount>
@@ -2702,9 +2850,115 @@ case_2:
                     return ary;
                 }
 
-                return RegexHelper::StringSplit(separator, input, limit);
+                return StringSplitLiteral(separator, input, limit, scriptContext);
             }
         }
+    }
+
+    Var JavascriptString::StringSplitLiteral(JavascriptString* separator, JavascriptString* input, CharCount limit, ScriptContext* scriptContext)
+    {
+        Assert(limit > 0);
+        JavascriptLibrary* const library = scriptContext->GetLibrary();
+        const CharCount inputLen = input->GetLength();
+        const CharCount sepLen = separator->GetLength();
+
+        if (sepLen == 0)
+        {
+            const CharCount count = min(inputLen, limit);
+            JavascriptArray* ary = library->CreateArray(count);
+            if (count > 0)
+            {
+                ENTER_PINNED_SCOPE(JavascriptString, pinnedInput);
+                pinnedInput = input;
+                const char16* inputBuf = pinnedInput->GetString();
+                CharStringCache& charCache = library->GetCharStringCache();
+                for (CharCount i = 0; i < count; i++)
+                {
+                    ary->DirectSetItemAt(i, charCache.GetStringForChar(inputBuf[i]));
+                }
+                LEAVE_PINNED_SCOPE();
+            }
+            return ary;
+        }
+
+        if (sepLen > inputLen)
+        {
+            JavascriptArray* ary = library->CreateArray(1);
+            ary->DirectSetItemAt(0, static_cast<Var>(input));
+            return ary;
+        }
+
+        JavascriptArray* ary = nullptr;
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedInput);
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedSep);
+        pinnedInput = input;
+        pinnedSep = separator;
+
+        const char16* const inputBuf = pinnedInput->GetString();
+        const char16* const sepBuf = pinnedSep->GetString();
+        const CharCount firstMatch = (sepLen == 1)
+            ? FindChar16Forward(inputBuf, inputLen, sepBuf[0], 0)
+            : FindSubstr16Forward(inputBuf, inputLen, sepBuf, sepLen, 0);
+
+        if (firstMatch == k_InvalidCharCount)
+        {
+            ary = library->CreateArray(1);
+            ary->DirectSetItemAt(0, static_cast<Var>(pinnedInput));
+        }
+        else
+        {
+            uint32 initialCapacity = 16;
+            if (limit < 16)
+            {
+                initialCapacity = limit;
+            }
+            else if (inputLen >= 512)
+            {
+                initialCapacity = 64;
+            }
+
+            ary = library->CreateArray(0, initialCapacity);
+            JavascriptString* const emptyStr = library->GetEmptyString();
+            CharStringCache& charCache = library->GetCharStringCache();
+
+            auto makeSegment = [&](CharCount start, CharCount segLen) -> JavascriptString*
+            {
+                if (segLen == 0)
+                {
+                    return emptyStr;
+                }
+                if (segLen == 1)
+                {
+                    return charCache.GetStringForChar(inputBuf[start]);
+                }
+                return SubString::New(pinnedInput, start, segLen);
+            };
+
+            CharCount i = 0;
+            CharCount prevOffset = 0;
+            CharCount matchPos = firstMatch;
+            for (;;)
+            {
+                ary->DirectSetItemAt(i++, makeSegment(prevOffset, matchPos - prevOffset));
+                prevOffset = matchPos + sepLen;
+                if (i >= limit)
+                {
+                    break;
+                }
+                matchPos = (sepLen == 1)
+                    ? FindChar16Forward(inputBuf, inputLen, sepBuf[0], prevOffset)
+                    : FindSubstr16Forward(inputBuf, inputLen, sepBuf, sepLen, prevOffset);
+                if (matchPos == k_InvalidCharCount)
+                {
+                    ary->DirectSetItemAt(i++, makeSegment(prevOffset, inputLen - prevOffset));
+                    break;
+                }
+            }
+        }
+
+        LEAVE_PINNED_SCOPE();
+        LEAVE_PINNED_SCOPE();
+        return ary;
     }
 
     Var JavascriptString::EntrySubstring(RecyclableObject* function, CallInfo callInfo, ...)
@@ -4499,56 +4753,995 @@ case_2:
         return true;
     }
 
-    uint JavascriptString::strstr(JavascriptString *string, JavascriptString *substring, bool useBoyerMoore, uint start)
+    // Ownership & GC lifetime record (doc/memory-management.md section 3):
+    //   - Allocation domain & borrows: `FindChar16*` / `FindSubstr16*` operate purely on
+    //     borrowed `const char16*` pointers into already-finalized `JavascriptString` buffers
+    //     with zero heap allocations and zero GC triggers.
+    //   - Caller pinning: Callers (`IndexOf`, `EntryLastIndexOf`, `strstr`,
+    //     `StringReplaceLiteral`, `DoStringReplaceAll`, `StringSplitLiteral`) pin all
+    //     `JavascriptString*` inputs with `ENTER_PINNED_SCOPE` across `GetString()`
+    //     (which can flatten virtual strings and trigger GC) and across result allocation.
+    //   - Bounds invariant: Every SIMD vector load of width W (`8`, `16`, or `32` char16s)
+    //     is strictly guarded so `p + W <= end` (forward) or `p >= haystack` and
+    //     `p + offset + W <= haystack + haystackLen` (reverse/2-anchor), guaranteeing
+    //     zero reads before `haystack` or at/past `haystack + haystackLen`.
+    static inline unsigned CountTrailingZeros32(uint32 value)
     {
-        uint i;
+        Assert(value != 0);
+#if defined(_MSC_VER) && !defined(__clang__)
+        unsigned long index = 0;
+        _BitScanForward(&index, value);
+        return static_cast<unsigned>(index);
+#else
+        return static_cast<unsigned>(__builtin_ctz(value));
+#endif
+    }
 
-        const char16 *stringOrig = string->GetString();
-        uint stringLenOrig = string->GetLength();
-        const char16 *stringSz = stringOrig + start;
-        const char16 *substringSz = substring->GetString();
-        uint stringLen = stringLenOrig - start;
-        uint substringLen = substring->GetLength();
+    static inline unsigned CountLeadingZeros32(uint32 value)
+    {
+        Assert(value != 0);
+#if defined(_MSC_VER) && !defined(__clang__)
+        unsigned long index = 0;
+        _BitScanReverse(&index, value);
+        return 31u - static_cast<unsigned>(index);
+#else
+        return static_cast<unsigned>(__builtin_clz(value));
+#endif
+    }
 
-        if (useBoyerMoore && substringLen > 2)
+#if defined(CHAKRA_STRING_SEARCH_NEON)
+    static inline unsigned CountTrailingZeros64(uint64 value)
+    {
+        Assert(value != 0);
+#if defined(_MSC_VER) && !defined(__clang__)
+        unsigned long index = 0;
+        _BitScanForward64(&index, value);
+        return static_cast<unsigned>(index);
+#else
+        return static_cast<unsigned>(__builtin_ctzll(value));
+#endif
+    }
+
+    static inline unsigned CountLeadingZeros64(uint64 value)
+    {
+        Assert(value != 0);
+#if defined(_MSC_VER) && !defined(__clang__)
+        unsigned long index = 0;
+        _BitScanReverse64(&index, value);
+        return 63u - static_cast<unsigned>(index);
+#else
+        return static_cast<unsigned>(__builtin_clzll(value));
+#endif
+    }
+
+    static inline uint64 NeonMask8(uint16x8_t cmp)
+    {
+        return vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(cmp, 4)), 0);
+    }
+#endif
+
+#if defined(CHAKRA_STRING_SEARCH_SSE2)
+    static inline __m128i LoadChar16x8U(const char16* p)
+    {
+#if defined(_MSC_VER) && !defined(__clang__)
+        return _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+#else
+        __m128i v;
+        memcpy(&v, p, sizeof(v));
+        return v;
+#endif
+    }
+#endif
+
+    static inline bool VerifySubstrMatch(const char16* cand, const char16* needle, charcount_t needleLen)
+    {
+        Assert(needleLen >= 2);
+        if (cand[0] != needle[0] || cand[1] != needle[1])
         {
-            JmpTable jmpTable;
-            bool fAsciiJumpTable = BuildLastCharForwardBoyerMooreTable(jmpTable, substringSz, substringLen);
-            if (fAsciiJumpTable)
+            return false;
+        }
+        if (needleLen == 2)
+        {
+            return true;
+        }
+        if (needleLen <= 8)
+        {
+            for (charcount_t k = 2; k < needleLen; ++k)
             {
-                int result = IndexOfUsingJmpTable(jmpTable, stringOrig, stringLenOrig, substringSz, substringLen, start);
-                if (result != -1)
+                if (cand[k] != needle[k])
                 {
-                    return result;
+                    return false;
+                }
+            }
+            return true;
+        }
+        return memcmp(cand + 2, needle + 2, static_cast<size_t>(needleLen - 2) * sizeof(char16)) == 0;
+    }
+
+    static inline unsigned AsciiCharRank(char16 ch)
+    {
+        // Approximate frequency rank (lower = rarer, 0 = non-ASCII / rarest, 255 = most common).
+        static const uint8 k_AsciiFreqRank[128] = {
+            0,   0,   0,   0,   0,   0,   0,   0,   0,   10,  15,  0,   0,   10,  0,   0,
+            0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
+            250, 5,   10,  5,   5,   5,   5,   10,  15,  15,  10,  10,  40,  20,  45,  25,
+            30,  30,  25,  25,  25,  25,  25,  25,  25,  25,  20,  20,  15,  25,  15,  10,
+            10,  120, 40,  70,  80,  150, 50,  50,  90,  115, 20,  30,  85,  65,  110, 115,
+            55,  15,  105, 110, 130, 65,  35,  50,  20,  50,  15,  10,  10,  10,  25,  30,
+            5,   180, 55,  95,  110, 220, 70,  65,  130, 175, 25,  40,  120, 85,  165, 175,
+            75,  20,  160, 165, 195, 95,  45,  70,  25,  70,  20,  10,  10,  10,  5,   0
+        };
+        return (ch < 0x80u) ? static_cast<unsigned>(k_AsciiFreqRank[ch]) : 0u;
+    }
+
+    static inline void ChooseTwoAnchors(const char16* needle, charcount_t needleLen, charcount_t& outA1, charcount_t& outA2)
+    {
+        Assert(needleLen >= 2);
+        if (needleLen == 2)
+        {
+            outA1 = 0;
+            outA2 = 1;
+            return;
+        }
+
+        const charcount_t scanLimit = min(needleLen, static_cast<charcount_t>(64));
+        charcount_t best1 = 0;
+        unsigned rank1 = AsciiCharRank(needle[0]);
+        for (charcount_t k = 1; k < scanLimit; ++k)
+        {
+            const unsigned r = AsciiCharRank(needle[k]);
+            if (r < rank1)
+            {
+                rank1 = r;
+                best1 = k;
+            }
+        }
+        if (needleLen > scanLimit)
+        {
+            const unsigned rLast = AsciiCharRank(needle[needleLen - 1]);
+            if (rLast < rank1)
+            {
+                rank1 = rLast;
+                best1 = needleLen - 1;
+            }
+        }
+
+        charcount_t best2 = (best1 == 0) ? (needleLen - 1) : 0;
+        unsigned rank2 = AsciiCharRank(needle[best2]);
+        bool foundDifferent = (needle[best2] != needle[best1]);
+        for (charcount_t k = 0; k < scanLimit; ++k)
+        {
+            if (k == best1 || needle[k] == needle[best1])
+            {
+                continue;
+            }
+            const unsigned r = AsciiCharRank(needle[k]);
+            if (!foundDifferent || r < rank2)
+            {
+                foundDifferent = true;
+                rank2 = r;
+                best2 = k;
+            }
+        }
+        if (needleLen > scanLimit && (needleLen - 1) != best1 && needle[needleLen - 1] != needle[best1])
+        {
+            const unsigned rLast = AsciiCharRank(needle[needleLen - 1]);
+            if (!foundDifferent || rLast < rank2)
+            {
+                best2 = needleLen - 1;
+            }
+        }
+
+        if (best1 <= best2)
+        {
+            outA1 = best1;
+            outA2 = best2;
+        }
+        else
+        {
+            outA1 = best2;
+            outA2 = best1;
+        }
+    }
+
+    template <bool Reverse>
+    static charcount_t TwoWaySearch(
+        const char16* haystack,
+        charcount_t haystackLen,
+        const char16* needle,
+        charcount_t needleLen,
+        charcount_t startOrMaxPos)
+    {
+        Assert(needleLen >= 2);
+        const charcount_t m = needleLen;
+        const charcount_t hayViewLen = Reverse ? (startOrMaxPos + m) : (haystackLen - startOrMaxPos);
+        if (hayViewLen < m)
+        {
+            return k_InvalidCharCount;
+        }
+        Assert(Reverse ? (hayViewLen <= haystackLen) : (startOrMaxPos <= haystackLen));
+
+        auto getN = [needle, m](charcount_t idx) -> char16
+        {
+            return Reverse ? needle[m - 1 - idx] : needle[idx];
+        };
+        auto getH = [haystack, hayViewLen, startOrMaxPos](charcount_t idx) -> char16
+        {
+            return Reverse ? haystack[hayViewLen - 1 - idx] : haystack[startOrMaxPos + idx];
+        };
+
+        auto maximalSuffix = [&](bool reverseOrder, int64& outMs, charcount_t& outPeriod)
+        {
+            int64 ms = -1;
+            int64 j = 0;
+            charcount_t k = 1;
+            charcount_t p = 1;
+            while (j + static_cast<int64>(k) < static_cast<int64>(m))
+            {
+                const char16 a = getN(static_cast<charcount_t>(j + k));
+                const char16 b = getN(static_cast<charcount_t>(ms + k));
+                const bool lt = reverseOrder ? (a > b) : (a < b);
+                if (lt)
+                {
+                    j += k;
+                    k = 1;
+                    p = static_cast<charcount_t>(j - ms);
+                }
+                else if (a == b)
+                {
+                    if (k != p)
+                    {
+                        ++k;
+                    }
+                    else
+                    {
+                        j += p;
+                        k = 1;
+                    }
                 }
                 else
                 {
-                    return (uint)-1;
+                    ms = j;
+                    j = ms + 1;
+                    k = 1;
+                    p = 1;
                 }
             }
-        }
+            outMs = ms;
+            outPeriod = p;
+        };
 
-        if (stringLen >= substringLen)
+        int64 ms1 = -1, ms2 = -1;
+        charcount_t p1 = 1, p2 = 1;
+        maximalSuffix(false, ms1, p1);
+        maximalSuffix(true, ms2, p2);
+
+        const int64 ell = (ms1 > ms2) ? ms1 : ms2;
+        charcount_t per = (ms1 > ms2) ? p1 : p2;
+        const charcount_t uLen = static_cast<charcount_t>(ell + 1);
+
+        bool isPeriodic = (uLen <= per && per + uLen <= m);
+        if (isPeriodic)
         {
-            // If substring is empty, it matches anything...
-            if (substringLen == 0)
+            for (charcount_t idx = 0; idx < uLen; ++idx)
             {
-                return 0;
-            }
-            for (i = 0; i <= stringLen - substringLen; i++)
-            {
-                // Quick check for first character.
-                if (stringSz[i] == substringSz[0])
+                if (getN(idx) != getN(per + idx))
                 {
-                    if (substringLen == 1 || wmemcmp(stringSz + i + 1, substringSz + 1, (substringLen - 1)) == 0)
-                    {
-                        return i + start;
-                    }
+                    isPeriodic = false;
+                    break;
                 }
             }
         }
 
-        return (uint)-1;
+        if (isPeriodic)
+        {
+            charcount_t j = 0;
+            charcount_t memory = 0;
+            while (j <= hayViewLen - m)
+            {
+                charcount_t i = (uLen > memory) ? uLen : memory;
+                while (i < m && getN(i) == getH(j + i))
+                {
+                    ++i;
+                }
+                if (i < m)
+                {
+                    j += (i - uLen) + 1;
+                    memory = 0;
+                }
+                else
+                {
+                    int64 k = static_cast<int64>(uLen) - 1;
+                    while (k >= static_cast<int64>(memory) &&
+                           getN(static_cast<charcount_t>(k)) == getH(j + static_cast<charcount_t>(k)))
+                    {
+                        --k;
+                    }
+                    if (k < static_cast<int64>(memory))
+                    {
+                        return Reverse ? (startOrMaxPos - j) : (startOrMaxPos + j);
+                    }
+                    j += per;
+                    memory = m - per;
+                }
+            }
+        }
+        else
+        {
+            per = max(uLen, m - uLen) + 1;
+            charcount_t j = 0;
+            while (j <= hayViewLen - m)
+            {
+                charcount_t i = uLen;
+                while (i < m && getN(i) == getH(j + i))
+                {
+                    ++i;
+                }
+                if (i < m)
+                {
+                    j += (i - uLen) + 1;
+                }
+                else
+                {
+                    int64 k = static_cast<int64>(uLen) - 1;
+                    while (k >= 0 &&
+                           getN(static_cast<charcount_t>(k)) == getH(j + static_cast<charcount_t>(k)))
+                    {
+                        --k;
+                    }
+                    if (k < 0)
+                    {
+                        return Reverse ? (startOrMaxPos - j) : (startOrMaxPos + j);
+                    }
+                    j += per;
+                }
+            }
+        }
+
+        return k_InvalidCharCount;
+    }
+
+    charcount_t JavascriptString::FindChar16Forward(const char16* haystack, charcount_t len, char16 ch, charcount_t startPos)
+    {
+        if (startPos >= len)
+        {
+            return k_InvalidCharCount;
+        }
+
+        const char16* p = haystack + startPos;
+        const char16* const end = haystack + len;
+
+#if defined(CHAKRA_STRING_SEARCH_NEON)
+        const uint16x8_t vCh = vdupq_n_u16(static_cast<uint16_t>(ch));
+        if (p + 8 <= end)
+        {
+            const uint16x8_t m0 = vceqq_u16(vld1q_u16(reinterpret_cast<const uint16_t*>(p)), vCh);
+            const uint64 k0 = NeonMask8(m0);
+            if (k0 != 0)
+            {
+                return static_cast<charcount_t>((p - haystack) + (CountTrailingZeros64(k0) >> 3));
+            }
+            p += 8;
+        }
+        while (p + 32 <= end)
+        {
+            const uint16_t* up = reinterpret_cast<const uint16_t*>(p);
+            const uint16x8_t m0 = vceqq_u16(vld1q_u16(up), vCh);
+            const uint16x8_t m1 = vceqq_u16(vld1q_u16(up + 8), vCh);
+            const uint16x8_t m2 = vceqq_u16(vld1q_u16(up + 16), vCh);
+            const uint16x8_t m3 = vceqq_u16(vld1q_u16(up + 24), vCh);
+            const uint16x8_t mAll = vorrq_u16(vorrq_u16(m0, m1), vorrq_u16(m2, m3));
+            if (vmaxvq_u32(vreinterpretq_u32_u16(mAll)) != 0)
+            {
+                const uint64 k0 = NeonMask8(m0);
+                if (k0 != 0) return static_cast<charcount_t>((p - haystack) + (CountTrailingZeros64(k0) >> 3));
+                const uint64 k1 = NeonMask8(m1);
+                if (k1 != 0) return static_cast<charcount_t>((p - haystack) + 8 + (CountTrailingZeros64(k1) >> 3));
+                const uint64 k2 = NeonMask8(m2);
+                if (k2 != 0) return static_cast<charcount_t>((p - haystack) + 16 + (CountTrailingZeros64(k2) >> 3));
+                const uint64 k3 = NeonMask8(m3);
+                return static_cast<charcount_t>((p - haystack) + 24 + (CountTrailingZeros64(k3) >> 3));
+            }
+            p += 32;
+        }
+        if (p + 16 <= end)
+        {
+            const uint16_t* up = reinterpret_cast<const uint16_t*>(p);
+            const uint16x8_t m0 = vceqq_u16(vld1q_u16(up), vCh);
+            const uint16x8_t m1 = vceqq_u16(vld1q_u16(up + 8), vCh);
+            const uint16x8_t mAll = vorrq_u16(m0, m1);
+            if (vmaxvq_u32(vreinterpretq_u32_u16(mAll)) != 0)
+            {
+                const uint64 k0 = NeonMask8(m0);
+                if (k0 != 0) return static_cast<charcount_t>((p - haystack) + (CountTrailingZeros64(k0) >> 3));
+                const uint64 k1 = NeonMask8(m1);
+                return static_cast<charcount_t>((p - haystack) + 8 + (CountTrailingZeros64(k1) >> 3));
+            }
+            p += 16;
+        }
+        if (p + 8 <= end)
+        {
+            const uint16x8_t m0 = vceqq_u16(vld1q_u16(reinterpret_cast<const uint16_t*>(p)), vCh);
+            const uint64 k0 = NeonMask8(m0);
+            if (k0 != 0)
+            {
+                return static_cast<charcount_t>((p - haystack) + (CountTrailingZeros64(k0) >> 3));
+            }
+            p += 8;
+        }
+#elif defined(CHAKRA_STRING_SEARCH_SSE2)
+        const __m128i vCh = _mm_set1_epi16(static_cast<short>(ch));
+        if (p + 8 <= end)
+        {
+            const int mask0 = _mm_movemask_epi8(_mm_cmpeq_epi16(LoadChar16x8U(p), vCh));
+            if (mask0 != 0)
+            {
+                return static_cast<charcount_t>((p - haystack) + (CountTrailingZeros32(static_cast<uint32>(mask0)) >> 1));
+            }
+            p += 8;
+        }
+        while (p + 32 <= end)
+        {
+            const __m128i m0 = _mm_cmpeq_epi16(LoadChar16x8U(p), vCh);
+            const __m128i m1 = _mm_cmpeq_epi16(LoadChar16x8U(p + 8), vCh);
+            const __m128i m2 = _mm_cmpeq_epi16(LoadChar16x8U(p + 16), vCh);
+            const __m128i m3 = _mm_cmpeq_epi16(LoadChar16x8U(p + 24), vCh);
+            const __m128i mAll = _mm_or_si128(_mm_or_si128(m0, m1), _mm_or_si128(m2, m3));
+            if (_mm_movemask_epi8(mAll) != 0)
+            {
+                const int mask0 = _mm_movemask_epi8(m0);
+                if (mask0 != 0) return static_cast<charcount_t>((p - haystack) + (CountTrailingZeros32(static_cast<uint32>(mask0)) >> 1));
+                const int mask1 = _mm_movemask_epi8(m1);
+                if (mask1 != 0) return static_cast<charcount_t>((p - haystack) + 8 + (CountTrailingZeros32(static_cast<uint32>(mask1)) >> 1));
+                const int mask2 = _mm_movemask_epi8(m2);
+                if (mask2 != 0) return static_cast<charcount_t>((p - haystack) + 16 + (CountTrailingZeros32(static_cast<uint32>(mask2)) >> 1));
+                const int mask3 = _mm_movemask_epi8(m3);
+                return static_cast<charcount_t>((p - haystack) + 24 + (CountTrailingZeros32(static_cast<uint32>(mask3)) >> 1));
+            }
+            p += 32;
+        }
+        if (p + 16 <= end)
+        {
+            const __m128i m0 = _mm_cmpeq_epi16(LoadChar16x8U(p), vCh);
+            const __m128i m1 = _mm_cmpeq_epi16(LoadChar16x8U(p + 8), vCh);
+            if (_mm_movemask_epi8(_mm_or_si128(m0, m1)) != 0)
+            {
+                const int mask0 = _mm_movemask_epi8(m0);
+                if (mask0 != 0) return static_cast<charcount_t>((p - haystack) + (CountTrailingZeros32(static_cast<uint32>(mask0)) >> 1));
+                const int mask1 = _mm_movemask_epi8(m1);
+                return static_cast<charcount_t>((p - haystack) + 8 + (CountTrailingZeros32(static_cast<uint32>(mask1)) >> 1));
+            }
+            p += 16;
+        }
+        if (p + 8 <= end)
+        {
+            const int mask0 = _mm_movemask_epi8(_mm_cmpeq_epi16(LoadChar16x8U(p), vCh));
+            if (mask0 != 0)
+            {
+                return static_cast<charcount_t>((p - haystack) + (CountTrailingZeros32(static_cast<uint32>(mask0)) >> 1));
+            }
+            p += 8;
+        }
+#endif
+
+        while (p < end)
+        {
+            if (*p == ch)
+            {
+                return static_cast<charcount_t>(p - haystack);
+            }
+            ++p;
+        }
+        return k_InvalidCharCount;
+    }
+
+    charcount_t JavascriptString::FindChar16Backward(const char16* haystack, charcount_t count, char16 ch)
+    {
+        if (count == 0)
+        {
+            return k_InvalidCharCount;
+        }
+
+        const char16* p = haystack + count;
+
+#if defined(CHAKRA_STRING_SEARCH_NEON)
+        const uint16x8_t vCh = vdupq_n_u16(static_cast<uint16_t>(ch));
+        while (static_cast<size_t>(p - haystack) >= 32)
+        {
+            p -= 32;
+            const uint16_t* up = reinterpret_cast<const uint16_t*>(p);
+            const uint16x8_t m0 = vceqq_u16(vld1q_u16(up), vCh);
+            const uint16x8_t m1 = vceqq_u16(vld1q_u16(up + 8), vCh);
+            const uint16x8_t m2 = vceqq_u16(vld1q_u16(up + 16), vCh);
+            const uint16x8_t m3 = vceqq_u16(vld1q_u16(up + 24), vCh);
+            const uint16x8_t mAll = vorrq_u16(vorrq_u16(m0, m1), vorrq_u16(m2, m3));
+            if (vmaxvq_u32(vreinterpretq_u32_u16(mAll)) != 0)
+            {
+                const uint64 k3 = NeonMask8(m3);
+                if (k3 != 0) return static_cast<charcount_t>((p - haystack) + 24 + (7u - (CountLeadingZeros64(k3) >> 3)));
+                const uint64 k2 = NeonMask8(m2);
+                if (k2 != 0) return static_cast<charcount_t>((p - haystack) + 16 + (7u - (CountLeadingZeros64(k2) >> 3)));
+                const uint64 k1 = NeonMask8(m1);
+                if (k1 != 0) return static_cast<charcount_t>((p - haystack) + 8 + (7u - (CountLeadingZeros64(k1) >> 3)));
+                const uint64 k0 = NeonMask8(m0);
+                return static_cast<charcount_t>((p - haystack) + (7u - (CountLeadingZeros64(k0) >> 3)));
+            }
+        }
+        if (static_cast<size_t>(p - haystack) >= 16)
+        {
+            p -= 16;
+            const uint16_t* up = reinterpret_cast<const uint16_t*>(p);
+            const uint16x8_t m0 = vceqq_u16(vld1q_u16(up), vCh);
+            const uint16x8_t m1 = vceqq_u16(vld1q_u16(up + 8), vCh);
+            if (vmaxvq_u32(vreinterpretq_u32_u16(vorrq_u16(m0, m1))) != 0)
+            {
+                const uint64 k1 = NeonMask8(m1);
+                if (k1 != 0) return static_cast<charcount_t>((p - haystack) + 8 + (7u - (CountLeadingZeros64(k1) >> 3)));
+                const uint64 k0 = NeonMask8(m0);
+                return static_cast<charcount_t>((p - haystack) + (7u - (CountLeadingZeros64(k0) >> 3)));
+            }
+        }
+        if (static_cast<size_t>(p - haystack) >= 8)
+        {
+            p -= 8;
+            const uint16x8_t m0 = vceqq_u16(vld1q_u16(reinterpret_cast<const uint16_t*>(p)), vCh);
+            const uint64 k0 = NeonMask8(m0);
+            if (k0 != 0)
+            {
+                return static_cast<charcount_t>((p - haystack) + (7u - (CountLeadingZeros64(k0) >> 3)));
+            }
+        }
+#elif defined(CHAKRA_STRING_SEARCH_SSE2)
+        const __m128i vCh = _mm_set1_epi16(static_cast<short>(ch));
+        while (static_cast<size_t>(p - haystack) >= 32)
+        {
+            p -= 32;
+            const __m128i m0 = _mm_cmpeq_epi16(LoadChar16x8U(p), vCh);
+            const __m128i m1 = _mm_cmpeq_epi16(LoadChar16x8U(p + 8), vCh);
+            const __m128i m2 = _mm_cmpeq_epi16(LoadChar16x8U(p + 16), vCh);
+            const __m128i m3 = _mm_cmpeq_epi16(LoadChar16x8U(p + 24), vCh);
+            const __m128i mAll = _mm_or_si128(_mm_or_si128(m0, m1), _mm_or_si128(m2, m3));
+            if (_mm_movemask_epi8(mAll) != 0)
+            {
+                const uint32 mask3 = static_cast<uint32>(_mm_movemask_epi8(m3)) & 0xFFFFu;
+                if (mask3 != 0) return static_cast<charcount_t>((p - haystack) + 24 + ((31u - CountLeadingZeros32(mask3)) >> 1));
+                const uint32 mask2 = static_cast<uint32>(_mm_movemask_epi8(m2)) & 0xFFFFu;
+                if (mask2 != 0) return static_cast<charcount_t>((p - haystack) + 16 + ((31u - CountLeadingZeros32(mask2)) >> 1));
+                const uint32 mask1 = static_cast<uint32>(_mm_movemask_epi8(m1)) & 0xFFFFu;
+                if (mask1 != 0) return static_cast<charcount_t>((p - haystack) + 8 + ((31u - CountLeadingZeros32(mask1)) >> 1));
+                const uint32 mask0 = static_cast<uint32>(_mm_movemask_epi8(m0)) & 0xFFFFu;
+                return static_cast<charcount_t>((p - haystack) + ((31u - CountLeadingZeros32(mask0)) >> 1));
+            }
+        }
+        if (static_cast<size_t>(p - haystack) >= 16)
+        {
+            p -= 16;
+            const __m128i m0 = _mm_cmpeq_epi16(LoadChar16x8U(p), vCh);
+            const __m128i m1 = _mm_cmpeq_epi16(LoadChar16x8U(p + 8), vCh);
+            if (_mm_movemask_epi8(_mm_or_si128(m0, m1)) != 0)
+            {
+                const uint32 mask1 = static_cast<uint32>(_mm_movemask_epi8(m1)) & 0xFFFFu;
+                if (mask1 != 0) return static_cast<charcount_t>((p - haystack) + 8 + ((31u - CountLeadingZeros32(mask1)) >> 1));
+                const uint32 mask0 = static_cast<uint32>(_mm_movemask_epi8(m0)) & 0xFFFFu;
+                return static_cast<charcount_t>((p - haystack) + ((31u - CountLeadingZeros32(mask0)) >> 1));
+            }
+        }
+        if (static_cast<size_t>(p - haystack) >= 8)
+        {
+            p -= 8;
+            const uint32 mask0 = static_cast<uint32>(_mm_movemask_epi8(_mm_cmpeq_epi16(LoadChar16x8U(p), vCh))) & 0xFFFFu;
+            if (mask0 != 0)
+            {
+                return static_cast<charcount_t>((p - haystack) + ((31u - CountLeadingZeros32(mask0)) >> 1));
+            }
+        }
+#endif
+
+        while (p > haystack)
+        {
+            --p;
+            if (*p == ch)
+            {
+                return static_cast<charcount_t>(p - haystack);
+            }
+        }
+        return k_InvalidCharCount;
+    }
+
+    charcount_t JavascriptString::FindSubstr16Forward(
+        const char16* haystack,
+        charcount_t haystackLen,
+        const char16* needle,
+        charcount_t needleLen,
+        charcount_t startPos)
+    {
+        if (needleLen == 0)
+        {
+            return (startPos <= haystackLen) ? startPos : k_InvalidCharCount;
+        }
+        if (startPos > haystackLen || needleLen > haystackLen - startPos)
+        {
+            return k_InvalidCharCount;
+        }
+        if (needleLen == 1)
+        {
+            return FindChar16Forward(haystack, haystackLen, needle[0], startPos);
+        }
+
+        charcount_t a1 = 0, a2 = needleLen - 1;
+        ChooseTwoAnchors(needle, needleLen, a1, a2);
+        const char16 c1 = needle[a1];
+        const char16 c2 = needle[a2];
+        const char16* const startPtr = haystack + startPos;
+        const char16* const limit = haystack + (haystackLen - needleLen) + 1;
+        const char16* p = startPtr;
+        size_t falsePositives = 0;
+
+#if defined(CHAKRA_STRING_SEARCH_NEON)
+        const uint16x8_t vA1 = vdupq_n_u16(static_cast<uint16_t>(c1));
+        const uint16x8_t vA2 = vdupq_n_u16(static_cast<uint16_t>(c2));
+        while (p + 16 <= limit)
+        {
+            const uint16_t* u0 = reinterpret_cast<const uint16_t*>(p + a1);
+            const uint16_t* u1 = reinterpret_cast<const uint16_t*>(p + a2);
+            const uint16x8_t eqA = vandq_u16(vceqq_u16(vld1q_u16(u0), vA1), vceqq_u16(vld1q_u16(u1), vA2));
+            const uint16x8_t eqB = vandq_u16(vceqq_u16(vld1q_u16(u0 + 8), vA1), vceqq_u16(vld1q_u16(u1 + 8), vA2));
+            if (vmaxvq_u32(vreinterpretq_u32_u16(vorrq_u16(eqA, eqB))) != 0)
+            {
+                uint64 k0 = NeonMask8(eqA);
+                while (k0 != 0)
+                {
+                    const unsigned lane = CountTrailingZeros64(k0) >> 3;
+                    const char16* cand = p + lane;
+                    if (VerifySubstrMatch(cand, needle, needleLen))
+                    {
+                        return static_cast<charcount_t>(cand - haystack);
+                    }
+                    ++falsePositives;
+                    k0 &= ~(0xFFULL << (lane * 8));
+                }
+                uint64 k1 = NeonMask8(eqB);
+                while (k1 != 0)
+                {
+                    const unsigned lane = CountTrailingZeros64(k1) >> 3;
+                    const char16* cand = p + 8 + lane;
+                    if (VerifySubstrMatch(cand, needle, needleLen))
+                    {
+                        return static_cast<charcount_t>(cand - haystack);
+                    }
+                    ++falsePositives;
+                    k1 &= ~(0xFFULL << (lane * 8));
+                }
+                if (falsePositives > 64 && falsePositives * 8 > static_cast<size_t>(p - startPtr))
+                {
+                    const char16* nextStart = p + 16;
+                    if (nextStart >= limit)
+                    {
+                        return k_InvalidCharCount;
+                    }
+                    return TwoWaySearch<false>(haystack, haystackLen, needle, needleLen, static_cast<charcount_t>(nextStart - haystack));
+                }
+            }
+            p += 16;
+        }
+        if (p + 8 <= limit)
+        {
+            const uint16_t* u0 = reinterpret_cast<const uint16_t*>(p + a1);
+            const uint16_t* u1 = reinterpret_cast<const uint16_t*>(p + a2);
+            const uint16x8_t eqA = vandq_u16(vceqq_u16(vld1q_u16(u0), vA1), vceqq_u16(vld1q_u16(u1), vA2));
+            uint64 k0 = NeonMask8(eqA);
+            while (k0 != 0)
+            {
+                const unsigned lane = CountTrailingZeros64(k0) >> 3;
+                const char16* cand = p + lane;
+                if (VerifySubstrMatch(cand, needle, needleLen))
+                {
+                    return static_cast<charcount_t>(cand - haystack);
+                }
+                k0 &= ~(0xFFULL << (lane * 8));
+            }
+            p += 8;
+        }
+#elif defined(CHAKRA_STRING_SEARCH_SSE2)
+        const __m128i vA1 = _mm_set1_epi16(static_cast<short>(c1));
+        const __m128i vA2 = _mm_set1_epi16(static_cast<short>(c2));
+        while (p + 16 <= limit)
+        {
+            const __m128i eqA = _mm_and_si128(_mm_cmpeq_epi16(LoadChar16x8U(p + a1), vA1), _mm_cmpeq_epi16(LoadChar16x8U(p + a2), vA2));
+            const __m128i eqB = _mm_and_si128(_mm_cmpeq_epi16(LoadChar16x8U(p + a1 + 8), vA1), _mm_cmpeq_epi16(LoadChar16x8U(p + a2 + 8), vA2));
+            if (_mm_movemask_epi8(_mm_or_si128(eqA, eqB)) != 0)
+            {
+                uint32 mask0 = static_cast<uint32>(_mm_movemask_epi8(eqA)) & 0xFFFFu;
+                while (mask0 != 0)
+                {
+                    const unsigned lane = CountTrailingZeros32(mask0) >> 1;
+                    const char16* cand = p + lane;
+                    if (VerifySubstrMatch(cand, needle, needleLen))
+                    {
+                        return static_cast<charcount_t>(cand - haystack);
+                    }
+                    ++falsePositives;
+                    mask0 &= ~(0x3u << (lane * 2));
+                }
+                uint32 mask1 = static_cast<uint32>(_mm_movemask_epi8(eqB)) & 0xFFFFu;
+                while (mask1 != 0)
+                {
+                    const unsigned lane = CountTrailingZeros32(mask1) >> 1;
+                    const char16* cand = p + 8 + lane;
+                    if (VerifySubstrMatch(cand, needle, needleLen))
+                    {
+                        return static_cast<charcount_t>(cand - haystack);
+                    }
+                    ++falsePositives;
+                    mask1 &= ~(0x3u << (lane * 2));
+                }
+                if (falsePositives > 64 && falsePositives * 8 > static_cast<size_t>(p - startPtr))
+                {
+                    const char16* nextStart = p + 16;
+                    if (nextStart >= limit)
+                    {
+                        return k_InvalidCharCount;
+                    }
+                    return TwoWaySearch<false>(haystack, haystackLen, needle, needleLen, static_cast<charcount_t>(nextStart - haystack));
+                }
+            }
+            p += 16;
+        }
+        if (p + 8 <= limit)
+        {
+            const __m128i eqA = _mm_and_si128(_mm_cmpeq_epi16(LoadChar16x8U(p + a1), vA1), _mm_cmpeq_epi16(LoadChar16x8U(p + a2), vA2));
+            uint32 mask0 = static_cast<uint32>(_mm_movemask_epi8(eqA)) & 0xFFFFu;
+            while (mask0 != 0)
+            {
+                const unsigned lane = CountTrailingZeros32(mask0) >> 1;
+                const char16* cand = p + lane;
+                if (VerifySubstrMatch(cand, needle, needleLen))
+                {
+                    return static_cast<charcount_t>(cand - haystack);
+                }
+                mask0 &= ~(0x3u << (lane * 2));
+            }
+            p += 8;
+        }
+#endif
+
+        while (p < limit)
+        {
+            if (p[a1] == c1 && p[a2] == c2)
+            {
+                if (VerifySubstrMatch(p, needle, needleLen))
+                {
+                    return static_cast<charcount_t>(p - haystack);
+                }
+                ++falsePositives;
+                if (falsePositives > 64 && falsePositives * 8 > static_cast<size_t>(p - startPtr))
+                {
+                    const char16* nextStart = p + 1;
+                    if (nextStart >= limit)
+                    {
+                        return k_InvalidCharCount;
+                    }
+                    return TwoWaySearch<false>(haystack, haystackLen, needle, needleLen, static_cast<charcount_t>(nextStart - haystack));
+                }
+            }
+            ++p;
+        }
+        return k_InvalidCharCount;
+    }
+
+    charcount_t JavascriptString::FindSubstr16Reverse(
+        const char16* haystack,
+        charcount_t haystackLen,
+        const char16* needle,
+        charcount_t needleLen,
+        charcount_t maxStartPos)
+    {
+        if (needleLen == 0)
+        {
+            return min(maxStartPos, haystackLen);
+        }
+        if (needleLen > haystackLen)
+        {
+            return k_InvalidCharCount;
+        }
+        const charcount_t clampedMax = min(maxStartPos, haystackLen - needleLen);
+        if (needleLen == 1)
+        {
+            return FindChar16Backward(haystack, clampedMax + 1, needle[0]);
+        }
+
+        charcount_t a1 = 0, a2 = needleLen - 1;
+        ChooseTwoAnchors(needle, needleLen, a1, a2);
+        const char16 c1 = needle[a1];
+        const char16 c2 = needle[a2];
+        const char16* const endPtr = haystack + clampedMax + 1;
+        const char16* p = endPtr;
+        size_t falsePositives = 0;
+
+#if defined(CHAKRA_STRING_SEARCH_NEON)
+        const uint16x8_t vA1 = vdupq_n_u16(static_cast<uint16_t>(c1));
+        const uint16x8_t vA2 = vdupq_n_u16(static_cast<uint16_t>(c2));
+        while (static_cast<size_t>(p - haystack) >= 16)
+        {
+            p -= 16;
+            const uint16_t* u0 = reinterpret_cast<const uint16_t*>(p + a1);
+            const uint16_t* u1 = reinterpret_cast<const uint16_t*>(p + a2);
+            const uint16x8_t eqA = vandq_u16(vceqq_u16(vld1q_u16(u0), vA1), vceqq_u16(vld1q_u16(u1), vA2));
+            const uint16x8_t eqB = vandq_u16(vceqq_u16(vld1q_u16(u0 + 8), vA1), vceqq_u16(vld1q_u16(u1 + 8), vA2));
+            if (vmaxvq_u32(vreinterpretq_u32_u16(vorrq_u16(eqA, eqB))) != 0)
+            {
+                uint64 k1 = NeonMask8(eqB);
+                while (k1 != 0)
+                {
+                    const unsigned lane = 7u - (CountLeadingZeros64(k1) >> 3);
+                    const char16* cand = p + 8 + lane;
+                    if (VerifySubstrMatch(cand, needle, needleLen))
+                    {
+                        return static_cast<charcount_t>(cand - haystack);
+                    }
+                    ++falsePositives;
+                    k1 &= ~(0xFFULL << (lane * 8));
+                }
+                uint64 k0 = NeonMask8(eqA);
+                while (k0 != 0)
+                {
+                    const unsigned lane = 7u - (CountLeadingZeros64(k0) >> 3);
+                    const char16* cand = p + lane;
+                    if (VerifySubstrMatch(cand, needle, needleLen))
+                    {
+                        return static_cast<charcount_t>(cand - haystack);
+                    }
+                    ++falsePositives;
+                    k0 &= ~(0xFFULL << (lane * 8));
+                }
+                if (falsePositives > 64 && falsePositives * 8 > static_cast<size_t>(endPtr - p))
+                {
+                    if (p == haystack)
+                    {
+                        return k_InvalidCharCount;
+                    }
+                    return TwoWaySearch<true>(haystack, haystackLen, needle, needleLen, static_cast<charcount_t>((p - haystack) - 1));
+                }
+            }
+        }
+        if (static_cast<size_t>(p - haystack) >= 8)
+        {
+            p -= 8;
+            const uint16_t* u0 = reinterpret_cast<const uint16_t*>(p + a1);
+            const uint16_t* u1 = reinterpret_cast<const uint16_t*>(p + a2);
+            const uint16x8_t eqA = vandq_u16(vceqq_u16(vld1q_u16(u0), vA1), vceqq_u16(vld1q_u16(u1), vA2));
+            uint64 k0 = NeonMask8(eqA);
+            while (k0 != 0)
+            {
+                const unsigned lane = 7u - (CountLeadingZeros64(k0) >> 3);
+                const char16* cand = p + lane;
+                if (VerifySubstrMatch(cand, needle, needleLen))
+                {
+                    return static_cast<charcount_t>(cand - haystack);
+                }
+                k0 &= ~(0xFFULL << (lane * 8));
+            }
+        }
+#elif defined(CHAKRA_STRING_SEARCH_SSE2)
+        const __m128i vA1 = _mm_set1_epi16(static_cast<short>(c1));
+        const __m128i vA2 = _mm_set1_epi16(static_cast<short>(c2));
+        while (static_cast<size_t>(p - haystack) >= 16)
+        {
+            p -= 16;
+            const __m128i eqA = _mm_and_si128(_mm_cmpeq_epi16(LoadChar16x8U(p + a1), vA1), _mm_cmpeq_epi16(LoadChar16x8U(p + a2), vA2));
+            const __m128i eqB = _mm_and_si128(_mm_cmpeq_epi16(LoadChar16x8U(p + a1 + 8), vA1), _mm_cmpeq_epi16(LoadChar16x8U(p + a2 + 8), vA2));
+            if (_mm_movemask_epi8(_mm_or_si128(eqA, eqB)) != 0)
+            {
+                uint32 mask1 = static_cast<uint32>(_mm_movemask_epi8(eqB)) & 0xFFFFu;
+                while (mask1 != 0)
+                {
+                    const unsigned lane = (31u - CountLeadingZeros32(mask1)) >> 1;
+                    const char16* cand = p + 8 + lane;
+                    if (VerifySubstrMatch(cand, needle, needleLen))
+                    {
+                        return static_cast<charcount_t>(cand - haystack);
+                    }
+                    ++falsePositives;
+                    mask1 &= ~(0x3u << (lane * 2));
+                }
+                uint32 mask0 = static_cast<uint32>(_mm_movemask_epi8(eqA)) & 0xFFFFu;
+                while (mask0 != 0)
+                {
+                    const unsigned lane = (31u - CountLeadingZeros32(mask0)) >> 1;
+                    const char16* cand = p + lane;
+                    if (VerifySubstrMatch(cand, needle, needleLen))
+                    {
+                        return static_cast<charcount_t>(cand - haystack);
+                    }
+                    ++falsePositives;
+                    mask0 &= ~(0x3u << (lane * 2));
+                }
+                if (falsePositives > 64 && falsePositives * 8 > static_cast<size_t>(endPtr - p))
+                {
+                    if (p == haystack)
+                    {
+                        return k_InvalidCharCount;
+                    }
+                    return TwoWaySearch<true>(haystack, haystackLen, needle, needleLen, static_cast<charcount_t>((p - haystack) - 1));
+                }
+            }
+        }
+        if (static_cast<size_t>(p - haystack) >= 8)
+        {
+            p -= 8;
+            const __m128i eqA = _mm_and_si128(_mm_cmpeq_epi16(LoadChar16x8U(p + a1), vA1), _mm_cmpeq_epi16(LoadChar16x8U(p + a2), vA2));
+            uint32 mask0 = static_cast<uint32>(_mm_movemask_epi8(eqA)) & 0xFFFFu;
+            while (mask0 != 0)
+            {
+                const unsigned lane = (31u - CountLeadingZeros32(mask0)) >> 1;
+                const char16* cand = p + lane;
+                if (VerifySubstrMatch(cand, needle, needleLen))
+                {
+                    return static_cast<charcount_t>(cand - haystack);
+                }
+                mask0 &= ~(0x3u << (lane * 2));
+            }
+        }
+#endif
+
+        while (p > haystack)
+        {
+            --p;
+            if (p[a1] == c1 && p[a2] == c2)
+            {
+                if (VerifySubstrMatch(p, needle, needleLen))
+                {
+                    return static_cast<charcount_t>(p - haystack);
+                }
+                ++falsePositives;
+                if (falsePositives > 64 && falsePositives * 8 > static_cast<size_t>(endPtr - p))
+                {
+                    if (p == haystack)
+                    {
+                        return k_InvalidCharCount;
+                    }
+                    return TwoWaySearch<true>(haystack, haystackLen, needle, needleLen, static_cast<charcount_t>((p - haystack) - 1));
+                }
+            }
+        }
+        return k_InvalidCharCount;
+    }
+
+    uint JavascriptString::strstr(JavascriptString *string, JavascriptString *substring, bool useBoyerMoore, uint start)
+    {
+        UNREFERENCED_PARAMETER(useBoyerMoore);
+
+        const uint stringLenOrig = string->GetLength();
+        const uint substringLen = substring->GetLength();
+        if (start > stringLenOrig || substringLen > stringLenOrig - start)
+        {
+            return (uint)-1;
+        }
+        if (substringLen == 0)
+        {
+            // Preserve legacy strstr contract: empty needle returns 0 when start <= stringLenOrig.
+            return 0;
+        }
+
+        uint result = (uint)-1;
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedString);
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedSubstring);
+        pinnedString = string;
+        pinnedSubstring = substring;
+
+        const char16* stringOrig = pinnedString->GetString();
+        const char16* substringSz = pinnedSubstring->GetString();
+        const charcount_t found = (substringLen == 1)
+            ? FindChar16Forward(stringOrig, stringLenOrig, substringSz[0], start)
+            : FindSubstr16Forward(stringOrig, stringLenOrig, substringSz, substringLen, start);
+        if (found != k_InvalidCharCount)
+        {
+            result = found;
+        }
+
+        LEAVE_PINNED_SCOPE();
+        LEAVE_PINNED_SCOPE();
+        return result;
     }
 
     int JavascriptString::strcmp(JavascriptString *string1, JavascriptString *string2)

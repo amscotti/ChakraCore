@@ -141,6 +141,11 @@ namespace Js
         static uint strstr(JavascriptString *string, JavascriptString *substring, bool useBoyerMoore, uint start=0);
         static int strcmp(JavascriptString *string1, JavascriptString *string2);
 
+        static charcount_t FindChar16Forward(const char16* haystack, charcount_t len, char16 ch, charcount_t startPos = 0);
+        static charcount_t FindChar16Backward(const char16* haystack, charcount_t count, char16 ch);
+        static charcount_t FindSubstr16Forward(const char16* haystack, charcount_t haystackLen, const char16* needle, charcount_t needleLen, charcount_t startPos = 0);
+        static charcount_t FindSubstr16Reverse(const char16* haystack, charcount_t haystackLen, const char16* needle, charcount_t needleLen, charcount_t maxStartPos);
+
     private:
         char16* GetSzCopy();   // get a copy of the inner string without compacting the chunks
 
@@ -362,6 +367,8 @@ namespace Js
         static Var DoStringReplace(Arguments& args, CallInfo& callInfo, JavascriptString* input, ScriptContext* scriptContext);
         static Var DoStringReplaceAll(JavascriptString* input, JavascriptString* search, Var replaceValue, ScriptContext* scriptContext);
         static Var DoStringSplit(Arguments& args, CallInfo& callInfo, JavascriptString* input, ScriptContext* scriptContext);
+        static Var StringReplaceLiteral(JavascriptString* match, JavascriptString* input, JavascriptString* replace, ScriptContext* scriptContext);
+        static Var StringSplitLiteral(JavascriptString* separator, JavascriptString* input, CharCount limit, ScriptContext* scriptContext);
         template<int argCount, typename FallbackFn>
         static Var DelegateToRegExSymbolFunction(ArgumentReader &args, PropertyId symbolPropertyId, FallbackFn fallback, PCWSTR varName, ScriptContext* scriptContext);
         static Var GetRegExSymbolFunction(Var regExp, PropertyId propertyId, ScriptContext* scriptContext);

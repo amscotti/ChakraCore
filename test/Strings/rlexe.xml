@@ -297,4 +297,16 @@
       <compile-flags>-CollectGarbage -args summary -endargs</compile-flags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>string_search_simd_spec.js</files>
+      <compile-flags>-args summary -endargs</compile-flags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>string_search_simd_spec.js</files>
+      <compile-flags>-CollectGarbage -args summary -endargs</compile-flags>
+    </default>
+  </test>
 </regress-exe>
