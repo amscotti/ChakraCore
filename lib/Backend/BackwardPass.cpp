@@ -11,6 +11,8 @@
 BackwardPass::BackwardPass(Func * func, GlobOpt * globOpt, Js::Phase tag)
     : func(func), globOpt(globOpt), tag(tag), currentPrePassLoop(nullptr), tempAlloc(nullptr),
     preOpBailOutInstrToProcess(nullptr),
+    nonZeroTestedSym(nullptr),
+    nonZeroTestedZeroSucc(nullptr),
     isCollectionPass(false), currentRegion(nullptr),
     collectionPassSubPhase(CollectionPassSubPhase::None),
     isLoopPrepass(false)
@@ -1714,6 +1716,8 @@ BackwardPass::OptBlock(BasicBlock * block)
     if(DoTrackNegativeZero())
     {
         negativeZeroDoesNotMatterBySymId->ClearAll();
+        nonZeroTestedSym = nullptr;
+        nonZeroTestedZeroSucc = nullptr;
     }
     if (DoTrackBitOpsOrNumber())
     {
@@ -6694,6 +6698,11 @@ BackwardPass::TrackIntUsage(IR::Instr *const instr)
         return;
     }
 
+    StackSym *const testedSym = this->nonZeroTestedSym;
+    BasicBlock *const testedZeroSucc = this->nonZeroTestedZeroSucc;
+    this->nonZeroTestedSym = nullptr;
+    this->nonZeroTestedZeroSucc = nullptr;
+
     StackSym *const dstSym = IR::RegOpnd::TryGetStackSym(instr->GetDst());
     bool ignoreIntOverflowCandidate = false;
     if(dstSym)
@@ -6701,6 +6710,26 @@ BackwardPass::TrackIntUsage(IR::Instr *const instr)
         // For a dst where the def is in this block, transfer the current info into the instruction
         if(trackNegativeZero)
         {
+            if (testedSym != nullptr &&
+                this->tag == Js::BackwardPhase &&
+                opcode == Js::OpCode::Ld_A &&
+                !instr->HasBailOutInfo() &&
+                !instr->HasAnyImplicitCalls() &&
+                instr->GetSrc2() == nullptr &&
+                IR::RegOpnd::TryGetStackSym(instr->GetSrc1()) == testedSym)
+            {
+                if (testedZeroSucc->upwardExposedUses != nullptr &&
+                    !testedZeroSucc->upwardExposedUses->Test(dstSym->m_id))
+                {
+                    this->negativeZeroDoesNotMatterBySymId->Set(dstSym->m_id);
+                }
+                if (dstSym != testedSym)
+                {
+                    this->nonZeroTestedSym = testedSym;
+                    this->nonZeroTestedZeroSucc = testedZeroSucc;
+                }
+            }
+
             if (negativeZeroDoesNotMatterBySymId->Test(dstSym->m_id))
             {
                 instr->ignoreNegativeZero = true;
@@ -6999,6 +7028,55 @@ BackwardPass::TrackIntUsage(IR::Instr *const instr)
             case Js::OpCode::StElemI_A_Strict:
                 // There is an implicit ToString on the index operand, which doesn't differentiate -0 from +0
                 SetNegativeZeroDoesNotMatterIfLastUse(instr->GetDst()->AsIndirOpnd()->GetIndexOpnd());
+                break;
+
+            case Js::OpCode::BrTrue_A:
+            case Js::OpCode::BrFalse_A:
+                if (this->tag == Js::BackwardPhase)
+                {
+                    // BrTrue_A / BrFalse_A branch identically for +0 and -0. On the non-zero edge,
+                    // condSym cannot be -0; if condSym is also dead in the zero successor, -0 cannot be observed.
+                    StackSym *const condSym = IR::RegOpnd::TryGetStackSym(instr->GetSrc1());
+                    if (condSym && this->currentBlock->GetSuccList()->Count() <= 2)
+                    {
+                        BasicBlock *const targetBlock = instr->AsBranchInstr()->GetTarget()->GetBasicBlock();
+                        BasicBlock *zeroSucc = nullptr;
+                        if (opcode == Js::OpCode::BrFalse_A)
+                        {
+                            zeroSucc = targetBlock;
+                        }
+                        else
+                        {
+                            FOREACH_SUCCESSOR_BLOCK(succ, this->currentBlock)
+                            {
+                                if (succ != targetBlock)
+                                {
+                                    zeroSucc = succ;
+                                    break;
+                                }
+                            }
+                            NEXT_SUCCESSOR_BLOCK;
+                            if (zeroSucc == nullptr)
+                            {
+                                zeroSucc = targetBlock;
+                            }
+                        }
+
+                        if (zeroSucc != nullptr && zeroSucc->upwardExposedUses != nullptr)
+                        {
+                            if (!zeroSucc->upwardExposedUses->Test(condSym->m_id))
+                            {
+                                this->negativeZeroDoesNotMatterBySymId->Set(condSym->m_id);
+                            }
+                            this->nonZeroTestedSym = condSym;
+                            this->nonZeroTestedZeroSucc = zeroSucc;
+                        }
+                    }
+                }
+                else
+                {
+                    SetNegativeZeroDoesNotMatterIfLastUse(instr->GetSrc1());
+                }
                 break;
         }
     }

@@ -1966,6 +1966,10 @@ IRBuilder::BuildReg2(Js::OpCode newOpcode, uint32 offset, Js::RegSlot R0, Js::Re
         dstOpnd->SetValueType(ValueType::String);
         break;
 
+    case Js::OpCode::ImportCall:
+        m_func->DisableCanDoInlineArgOpt();
+        break;
+
     case Js::OpCode::Yield:
         // Jitting Loop Bodies containing Yield is not possible, blocked at callsites of GenerateLoopBody
         AssertMsg(!this->IsLoopBody(), "Attempting to JIT loop body containing Yield");
@@ -2249,6 +2253,10 @@ IRBuilder::BuildReg3(Js::OpCode newOpcode, uint32 offset, Js::RegSlot dstRegSlot
         {
             dstSym->m_isNotNumber = true;
         }
+        break;
+
+    case Js::OpCode::ImportCallWithOptions:
+        m_func->DisableCanDoInlineArgOpt();
         break;
     }
 }

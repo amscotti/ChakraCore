@@ -7442,26 +7442,16 @@ LowererMD::GenerateSmIntPairTest(
     // s1 = EOR s1, AtomTag_Pair  ------ compare the tags together to the expected tag pair
     // CBNZ s1, $fail
 
-    // s1 = MOV src1
-
-    instr = IR::Instr::New(Js::OpCode::MOV, opndReg, opndSrc1, this->m_func);
+    // s1 = LSR src1, VarTag_Shift
+    instr = IR::Instr::New(Js::OpCode::LSR, opndReg, opndSrc1, IR::IntConstOpnd::New(Js::VarTag_Shift, TyUint8, this->m_func, true), this->m_func);
     instrInsert->InsertBefore(instr);
+    Legalize(instr);
 
-    // s1 = LSR s1, VarTag_Shift
-
-    instr = IR::Instr::New(Js::OpCode::LSR, opndReg, opndReg, IR::IntConstOpnd::New(Js::VarTag_Shift, TyUint8, this->m_func, true), this->m_func);
-    instrInsert->InsertBefore(instr);
-
-    // s2 = MOV src2
-
+    // s2 = LSR src2, 32
     IR::Opnd * opndReg1 = IR::RegOpnd::New(TyMachReg, this->m_func);
-    instr = IR::Instr::New(Js::OpCode::MOV, opndReg1, opndSrc2, this->m_func);
+    instr = IR::Instr::New(Js::OpCode::LSR, opndReg1, opndSrc2, IR::IntConstOpnd::New(32, TyUint8, this->m_func, true), this->m_func);
     instrInsert->InsertBefore(instr);
-
-    // s2 = LSR s2, 32
-
-    instr = IR::Instr::New(Js::OpCode::LSR, opndReg1, opndReg1, IR::IntConstOpnd::New(32, TyUint8, this->m_func, true), this->m_func);
-    instrInsert->InsertBefore(instr);
+    Legalize(instr);
 
     // s1 = ORR s1, s2
 
@@ -7501,13 +7491,10 @@ bool LowererMD::GenerateObjectTest(IR::Opnd * opndSrc, IR::Instr * insertInstr, 
 
     IR::Opnd  * opndReg = IR::RegOpnd::New(TyMachReg, this->m_func);
 
-    // s1 = MOV src1 - Move to a temporary
-    IR::Instr * instr   = IR::Instr::New(Js::OpCode::MOV, opndReg, opndSrc, this->m_func);
+    // s1 = UBFX src1, #VarTag_Shift, #64 - VarTag_Shift
+    IR::Instr * instr = IR::Instr::New(Js::OpCode::UBFX, opndReg, opndSrc, IR::IntConstOpnd::New(BITFIELD(Js::VarTag_Shift, 64 - Js::VarTag_Shift), TyMachReg, this->m_func), this->m_func);
     insertInstr->InsertBefore(instr);
-
-    // s1 = UBFX s1, s1, #VarTag_Shift, #64 - VarTag_Shift
-    instr = IR::Instr::New(Js::OpCode::UBFX, opndReg, opndReg, IR::IntConstOpnd::New(BITFIELD(Js::VarTag_Shift, 64 - Js::VarTag_Shift), TyMachReg, this->m_func), this->m_func);
-    insertInstr->InsertBefore(instr);
+    Legalize(instr);
 
     if (fContinueLabel)
     {
@@ -7837,20 +7824,17 @@ void LowererMD::GenerateSmIntTest(IR::Opnd *opndSrc, IR::Instr *insertInstr, IR:
     AssertMsg(opndSrc->GetSize() == MachPtr, "64-bit register required");
 
     IR::Opnd  * opndReg = IR::RegOpnd::New(TyMachReg, this->m_func);
+    IR::Instr * const prevBeforeInsert = insertInstr->m_prev;
 
-    // s1 = MOV src1 - Move to a temporary
-    IR::Instr * instr   = IR::Instr::New(Js::OpCode::MOV, opndReg, opndSrc, this->m_func);
+    // s1 = UBFX src1, VarTag_Shift, 64 - VarTag_Shift
+    IR::Instr * instr = IR::Instr::New(Js::OpCode::UBFX, opndReg, opndSrc, IR::IntConstOpnd::New(BITFIELD(Js::VarTag_Shift, 64 - Js::VarTag_Shift), TyMachReg, this->m_func), this->m_func);
     insertInstr->InsertBefore(instr);
+    Legalize(instr);
 
     if (instrFirst)
     {
-        *instrFirst = instr;
+        *instrFirst = prevBeforeInsert ? prevBeforeInsert->m_next : instr;
     }
-
-    // s1 = UBFX s1, VarTag_Shift, 64 - VarTag_Shift
-    instr = IR::Instr::New(Js::OpCode::UBFX, opndReg, opndReg, IR::IntConstOpnd::New(BITFIELD(Js::VarTag_Shift, 64 - Js::VarTag_Shift), TyMachReg, this->m_func), this->m_func);
-    insertInstr->InsertBefore(instr);
-    Legalize(instr);
 
     // s1 = EOR s1, AtomTag
     instr = IR::Instr::New(Js::OpCode::EOR, opndReg, opndReg, IR::IntConstOpnd::New(Js::AtomTag, TyInt32, this->m_func, /* dontEncode = */ true), this->m_func);
@@ -8129,12 +8113,9 @@ LowererMD::LoadCheckedFloat(
     GenerateFloatTest(opndOrig, instrInsert, labelHelper, checkForNullInLoopBody);
 
     IR::RegOpnd *s2 = IR::RegOpnd::New(TyMachReg, this->m_func);
-    IR::Instr   *mov = IR::Instr::New(Js::OpCode::MOV, s2, opndOrig, this->m_func);
-    instrInsert->InsertBefore(mov);
-
     IR::Instr   *eorTag = IR::Instr::New(Js::OpCode::EOR,
         s2,
-        s2,
+        opndOrig,
         IR::IntConstOpnd::New(Js::FloatTag_Value,
             TyMachReg,
             this->m_func,
@@ -8944,12 +8925,28 @@ LowererMD::EmitInt4Instr(IR::Instr *instr)
         break;
 
     case Js::OpCode::BrEq_I4:
-        instr->m_opcode = Js::OpCode::BEQ;
-        goto br2_Common;
-
     case Js::OpCode::BrNeq_I4:
-        instr->m_opcode = Js::OpCode::BNE;
+    {
+        IR::Opnd *const cmpSrc1 = instr->GetSrc1();
+        IR::Opnd *const cmpSrc2 = instr->GetSrc2();
+        if (cmpSrc2->IsImmediateOpnd() && cmpSrc2->GetImmediateValue(instr->m_func) == 0 &&
+            !cmpSrc1->IsImmediateOpnd() && cmpSrc1->GetSize() == 4)
+        {
+            instr->UnlinkSrc2();
+            instr->m_opcode = (instr->m_opcode == Js::OpCode::BrEq_I4) ? Js::OpCode::CBZ : Js::OpCode::CBNZ;
+            break;
+        }
+        if (cmpSrc1->IsImmediateOpnd() && cmpSrc1->GetImmediateValue(instr->m_func) == 0 &&
+            !cmpSrc2->IsImmediateOpnd() && cmpSrc2->GetSize() == 4)
+        {
+            instr->UnlinkSrc1();
+            instr->SetSrc1(instr->UnlinkSrc2());
+            instr->m_opcode = (instr->m_opcode == Js::OpCode::BrEq_I4) ? Js::OpCode::CBZ : Js::OpCode::CBNZ;
+            break;
+        }
+        instr->m_opcode = (instr->m_opcode == Js::OpCode::BrEq_I4) ? Js::OpCode::BEQ : Js::OpCode::BNE;
         goto br2_Common;
+    }
 
     case Js::OpCode::BrGt_I4:
         instr->m_opcode = Js::OpCode::BGT;

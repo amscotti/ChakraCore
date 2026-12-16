@@ -567,7 +567,7 @@ void LegalizeMD::LegalizeImmed(
 {
     const bool fPostRegAlloc = instr->m_func->ShouldLegalizePostRegAlloc();
 
-    int size = instr->GetDst()->GetSize();
+    int size = instr->GetDst() ? instr->GetDst()->GetSize() : instr->GetSrc1()->GetSize();
     if (!(((forms & L_ImmLog12) && EncoderMD::CanEncodeLogicalConst(immed, size)) ||
          ((forms & L_ImmU12) && IS_CONST_UINT12(immed)) ||
          ((forms & L_ImmU12Lsl12) && IS_CONST_UINT12LSL12(immed)) ||

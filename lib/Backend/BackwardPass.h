@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 class BackwardPass
@@ -195,6 +196,8 @@ private:
     Region * currentRegion;
     IR::Instr *  currentInstr;
     IR::Instr * preOpBailOutInstrToProcess;
+    StackSym * nonZeroTestedSym;
+    BasicBlock * nonZeroTestedZeroSucc;
     BVSparse<JitArenaAllocator> * negativeZeroDoesNotMatterBySymId;
     BVSparse<JitArenaAllocator> * symUsedOnlyForBitOpsBySymId;
     BVSparse<JitArenaAllocator> * symUsedOnlyForNumberBySymId;

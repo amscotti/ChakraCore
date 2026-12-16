@@ -3032,33 +3032,29 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
             break;
 
         case Js::OpCode::ImportCall:
-        {
-            IR::Opnd *src1Opnd = instr->UnlinkSrc1();
-            IR::Opnd *functionObjOpnd = nullptr;
-            m_lowererMD.LoadFunctionObjectOpnd(instr, functionObjOpnd);
-
-            LoadScriptContext(instr);
-            m_lowererMD.LoadHelperArgument(instr, src1Opnd);
-            m_lowererMD.LoadHelperArgument(instr, functionObjOpnd);
-            m_lowererMD.ChangeToHelperCall(instr, IR::HelperImportCall);
-
-            break;
-        }
-
         case Js::OpCode::ImportCallWithOptions:
         {
-            // Reg3: dst = OP_ImportCallWithOptions(function, specifier(R1),
-            // options(R2), scriptContext), mirroring ImportCall above.
+            // Both ImportCall (Reg2: specifier) and ImportCallWithOptions
+            // (Reg3: specifier, options) must resolve module specifiers
+            // relative to the owning JS function (including when inlined).
+            bool hasOptions = (instr->m_opcode == Js::OpCode::ImportCallWithOptions);
             IR::Opnd *src1Opnd = instr->UnlinkSrc1();
-            IR::Opnd *src2Opnd = instr->UnlinkSrc2();
-            IR::Opnd *functionObjOpnd = nullptr;
-            m_lowererMD.LoadFunctionObjectOpnd(instr, functionObjOpnd);
+            IR::Opnd *src2Opnd = hasOptions ? instr->UnlinkSrc2() : nullptr;
+
+            IR::Opnd *rawFuncObjOpnd = this->GetFuncObjectOpnd(instr);
+            IR::RegOpnd *functionObjOpnd = IR::RegOpnd::New(rawFuncObjOpnd->GetType(), instr->m_func);
+            Lowerer::InsertMove(functionObjOpnd, rawFuncObjOpnd, instr);
 
             LoadScriptContext(instr);
-            m_lowererMD.LoadHelperArgument(instr, src2Opnd);
+            if (hasOptions)
+            {
+                m_lowererMD.LoadHelperArgument(instr, src2Opnd);
+            }
             m_lowererMD.LoadHelperArgument(instr, src1Opnd);
             m_lowererMD.LoadHelperArgument(instr, functionObjOpnd);
-            m_lowererMD.ChangeToHelperCall(instr, IR::HelperImportCallWithOptions);
+            m_lowererMD.ChangeToHelperCall(
+                instr,
+                hasOptions ? IR::HelperImportCallWithOptions : IR::HelperImportCall);
 
             break;
         }
@@ -14127,6 +14123,14 @@ Lowerer::GetFuncObjectOpnd(IR::Instr* insertBeforeInstr)
     {
         paramOpnd = func->GetInlineeFunctionObjectSlotOpnd();
     }
+    else if (func->IsLoopBody())
+    {
+        // Loop bodies receive InterpreterStackFrame* in param slot 0; its function field
+        // already holds the real ScriptFunction* (including for generator/async frames).
+        Assert(func->GetLoopParamSym());
+        IR::RegOpnd *frameOpnd = IR::RegOpnd::New(func->GetLoopParamSym(), TyMachReg, func);
+        return IR::IndirOpnd::New(frameOpnd, Js::InterpreterStackFrame::GetOffsetOfFunction(), TyMachPtr, func);
+    }
     else
     {
 #if defined(_M_ARM32_OR_ARM64)
@@ -16454,6 +16458,24 @@ IR::BranchInstr *Lowerer::InsertCompareBranch(
                 {
                     goto Default;
                 }
+#ifdef _M_ARM64
+                if (compareSrc1->GetSize() == 4 || compareSrc1->GetSize() == 8)
+                {
+                    if (!compareSrc2->IsInUse())
+                    {
+                        compareSrc2->Free(func);
+                    }
+                    const int32 signBit = (compareSrc1->GetSize() * 8) - 1;
+                    IR::BranchInstr *const branchInstr = IR::BranchInstr::New(
+                        branchOpCode == Js::OpCode::BrGe_A ? Js::OpCode::TBZ : Js::OpCode::TBNZ,
+                        target,
+                        func);
+                    branchInstr->SetSrc1(compareSrc1);
+                    branchInstr->SetSrc2(IR::IntConstOpnd::New(signBit, TyMachReg, func));
+                    insertBeforeInstr->InsertBefore(branchInstr);
+                    return branchInstr;
+                }
+#endif
                 branchOpCode = LowererMD::MDCompareWithZeroBranchOpcode(branchOpCode);
             }
             if(!compareSrc2->IsInUse())
