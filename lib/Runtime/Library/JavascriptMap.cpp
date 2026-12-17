@@ -291,15 +291,18 @@ namespace Js
 
         void Clear()
         {
-            this->count = 0;
-            this->tombstones = 0;
-            if (this->capacity > 64)
+            if (this->capacity > kMinCapacity)
             {
-                this->slots = RecyclerNewArrayZ(this->recycler, FlatMapSlot, kMinCapacity);
+                FlatMapSlot* newSlots = RecyclerNewArrayZ(this->recycler, FlatMapSlot, kMinCapacity);
+                this->slots = newSlots;
                 this->capacity = kMinCapacity;
+                this->count = 0;
+                this->tombstones = 0;
             }
             else
             {
+                this->count = 0;
+                this->tombstones = 0;
                 FlatMapSlot* localSlots = this->slots;
                 const uint32 cap = this->capacity;
                 for (uint32 i = 0; i < cap; i++)
@@ -1087,17 +1090,18 @@ JavascriptMap::Clear()
 {
     JS_REENTRANCY_LOCK(jsReentLock, this->GetScriptContext()->GetThreadContext());
 
-    list.Clear();
-
     switch (this->kind)
     {
     case MapKind::EmptyMap:
+        list.Clear();
         return;
     case MapKind::SimpleVarMap:
         this->u.simpleVarMap->Clear();
+        list.Clear();
         return;
     case MapKind::ComplexVarMap:
         this->u.complexVarMap->Clear();
+        list.Clear();
         return;
     default:
         Assume(UNREACHED);

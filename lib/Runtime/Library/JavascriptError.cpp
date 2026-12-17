@@ -415,6 +415,10 @@ namespace Js
                 JavascriptError::ThrowTypeError(scriptContext, JSERR_CantAssignToReadOnly);
             }
         }
+        if (VarIs<JavascriptError>(thisObj))
+        {
+            UnsafeVarTo<JavascriptError>(thisObj)->SetStackPropertyRedefined(true);
+        }
 
         return scriptContext->GetLibrary()->GetUndefined();
     }
@@ -438,16 +442,22 @@ namespace Js
 
         if (!isError)
         {
-            if (VarIs<JavascriptProxy>(target) || !target->IsExtensible())
+            if (VarIs<JavascriptProxy>(target))
             {
                 JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotExtensible, _u("stack"));
             }
 
             PropertyDescriptor existingDesc;
-            if (JavascriptOperators::GetOwnPropertyDescriptor(target, PropertyIds::stack, scriptContext, &existingDesc) &&
-                !existingDesc.IsConfigurable())
+            if (JavascriptOperators::GetOwnPropertyDescriptor(target, PropertyIds::stack, scriptContext, &existingDesc))
             {
-                JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotConfigurable, _u("stack"));
+                if (!existingDesc.IsConfigurable())
+                {
+                    JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotConfigurable, _u("stack"));
+                }
+            }
+            else if (!target->IsExtensible())
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotExtensible, _u("stack"));
             }
         }
         else
@@ -494,12 +504,9 @@ namespace Js
 
         if (isError)
         {
-            target->SetInternalProperty(InternalPropertyIds::StackTrace, stackTrace, PropertyOperationFlags::PropertyOperation_Force, NULL);
-            target->SetInternalProperty(InternalPropertyIds::StackTraceCache, NULL, PropertyOperationFlags::PropertyOperation_Force, NULL);
-            VarTo<JavascriptError>(target)->SetStackPropertyRedefined(true);
-
             PropertyDescriptor postDesc;
-            if (JavascriptOperators::GetOwnPropertyDescriptor(target, PropertyIds::stack, scriptContext, &postDesc))
+            const bool hasPostDesc = JavascriptOperators::GetOwnPropertyDescriptor(target, PropertyIds::stack, scriptContext, &postDesc);
+            if (hasPostDesc)
             {
                 if (postDesc.IsAccessorDescriptor())
                 {
@@ -507,17 +514,28 @@ namespace Js
                     {
                         JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotConfigurable, _u("stack"));
                     }
+                }
+                else if (!postDesc.IsWritable())
+                {
+                    JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotWritable, _u("stack"));
+                }
+
+                if (postDesc.IsConfigurable())
+                {
                     if (!target->DeleteProperty(PropertyIds::stack, PropertyOperation_StrictMode))
                     {
                         JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotConfigurable, _u("stack"));
                     }
+                    target->SetInternalProperty(InternalPropertyIds::StackTrace, stackTrace, PropertyOperationFlags::PropertyOperation_Force, NULL);
+                    target->SetInternalProperty(InternalPropertyIds::StackTraceCache, NULL, PropertyOperationFlags::PropertyOperation_Force, NULL);
+                    VarTo<JavascriptError>(target)->SetStackPropertyRedefined(true);
                 }
                 else
                 {
-                    if (!postDesc.IsWritable())
-                    {
-                        JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotWritable, _u("stack"));
-                    }
+                    target->SetInternalProperty(InternalPropertyIds::StackTrace, stackTrace, PropertyOperationFlags::PropertyOperation_Force, NULL);
+                    target->SetInternalProperty(InternalPropertyIds::StackTraceCache, NULL, PropertyOperationFlags::PropertyOperation_Force, NULL);
+                    VarTo<JavascriptError>(target)->SetStackPropertyRedefined(true);
+
                     Var formatted = JavascriptExceptionOperators::FormatStackTrace(target, scriptContext);
                     if (!JavascriptOperators::SetProperty(target, target, PropertyIds::stack, formatted, scriptContext, PropertyOperation_StrictMode))
                     {
@@ -525,10 +543,24 @@ namespace Js
                     }
                 }
             }
+            else
+            {
+                target->SetInternalProperty(InternalPropertyIds::StackTrace, stackTrace, PropertyOperationFlags::PropertyOperation_Force, NULL);
+                target->SetInternalProperty(InternalPropertyIds::StackTraceCache, NULL, PropertyOperationFlags::PropertyOperation_Force, NULL);
+                VarTo<JavascriptError>(target)->SetStackPropertyRedefined(true);
+            }
         }
         else
         {
-            if (!target->IsExtensible())
+            PropertyDescriptor postDesc;
+            if (JavascriptOperators::GetOwnPropertyDescriptor(target, PropertyIds::stack, scriptContext, &postDesc))
+            {
+                if (!postDesc.IsConfigurable())
+                {
+                    JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotConfigurable, _u("stack"));
+                }
+            }
+            else if (!target->IsExtensible())
             {
                 JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotExtensible, _u("stack"));
             }

@@ -841,6 +841,11 @@ namespace Js
             this->ClearScriptContextCaches();
         }
 
+        if (this->smallIntStrings)
+        {
+            this->smallIntStrings.Unroot(this->GetRecycler());
+        }
+
 #ifdef INTL_ICU
         this->ClearTemporalTzCalendarCache();
 #endif
@@ -1969,11 +1974,10 @@ namespace Js
     //     held via `RecyclerRootPtr` on `ScriptContext` (`smallIntStrings`).
     //   Domain / allocator: This context's `Recycler` (`RecyclerNewArrayZ`). Elements are
     //     write-barriered `Field(JavascriptString*)` slots pointing to Recycler `LiteralString`s.
-    //   Owner & cycle-breaking release: `ScriptContext` owns the root; `ClearScriptContextCaches()`
-    //     unroots it before every GC mark (`PreCollectionCallBack`) and on `InternalClose()` so
-    //     cached `JavascriptString -> StaticType -> JavascriptLibrary` references never pin an
-    //     otherwise unreachable `JavascriptLibrary` / `JsrtContext` across GC, and
-    //     `ShutdownClearSourceLists()` unroots it before `~ScriptContext()` runs.
+    //   Owner & cycle-breaking release: `ScriptContext` owns the root; `InternalClose()` and
+    //     `ShutdownClearSourceLists()` unroot it on close/teardown so cached
+    //     `JavascriptString -> StaticType -> JavascriptLibrary` references never pin a closed
+    //     `JavascriptLibrary` / `JsrtContext`, while staying warm across ordinary GCs while open.
     //   Reentrancy & GC safety: `Int32ToStringSlow` allocates first; `pinnedStr` is pinned via
     //     `ENTER_PINNED_SCOPE` across `RecyclerNewArrayZ` so a GC during table allocation keeps
     //     `pinnedStr` alive, and `Root()` runs only when `!IsClosed()`.
@@ -5280,11 +5284,6 @@ ExitTempAllocator:
 
     void ScriptContext::ClearScriptContextCaches()
     {
-        if (this->smallIntStrings)
-        {
-            this->smallIntStrings.Unroot(this->GetRecycler());
-        }
-
         // Prevent reentrancy for the following work, which is not required to be done on every call to this function including
         // reentrant calls
         if (this->isPerformingNonreentrantWork || !this->hasUsedInlineCache)

@@ -289,15 +289,18 @@ namespace Js
 
         void Clear()
         {
-            this->count = 0;
-            this->tombstones = 0;
-            if (this->capacity > 64)
+            if (this->capacity > kMinCapacity)
             {
-                this->slots = RecyclerNewArrayZ(this->recycler, FlatSetSlot, kMinCapacity);
+                FlatSetSlot* newSlots = RecyclerNewArrayZ(this->recycler, FlatSetSlot, kMinCapacity);
+                this->slots = newSlots;
                 this->capacity = kMinCapacity;
+                this->count = 0;
+                this->tombstones = 0;
             }
             else
             {
+                this->count = 0;
+                this->tombstones = 0;
                 FlatSetSlot* localSlots = this->slots;
                 const uint32 cap = this->capacity;
                 for (uint32 i = 0; i < cap; i++)
@@ -1428,19 +1431,22 @@ JavascriptSet::Add(Var value)
 void JavascriptSet::Clear()
 {
     JS_REENTRANCY_LOCK(jsReentLock, this->GetScriptContext()->GetThreadContext());
-    this->list.Clear();
     switch (this->kind)
     {
     case SetKind::EmptySet:
+        this->list.Clear();
         return;
     case SetKind::IntSet:
         this->u.intSet->ClearAll();
+        this->list.Clear();
         return;
     case SetKind::SimpleVarSet:
         this->u.simpleVarSet->Clear();
+        this->list.Clear();
         return;
     case SetKind::ComplexVarSet:
         this->u.complexVarSet->Clear();
+        this->list.Clear();
         return;
     default:
         Assume(UNREACHED);

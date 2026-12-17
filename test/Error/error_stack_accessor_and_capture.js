@@ -222,7 +222,10 @@ var tests = [
             }
 
             assert.throws(function () { capture(Object.preventExtensions({})); }, TypeError);
-            assert.throws(function () { capture(Object.preventExtensions({ stack: "x" })); }, TypeError);
+            var nonExtWithStack = Object.preventExtensions({ stack: "x" });
+            assert.areEqual(undefined, capture(nonExtWithStack));
+            assert.isTrue("get" in Object.getOwnPropertyDescriptor(nonExtWithStack, "stack"));
+            assert.isTrue(nonExtWithStack.stack.indexOf("Error") === 0);
             assert.throws(function () { capture(new Proxy({}, {})); }, TypeError);
 
             var nc = {};
@@ -247,10 +250,10 @@ var tests = [
             assert.isTrue(obj.stack.indexOf("CustomObj: boom") === 0);
             assert.isTrue(obj.stack.indexOf("\n") > 0);
 
-            // Assignment override on non-Error object (including non-string)
+            // Assignment override on non-Error object (including non-string) defines own data property
             obj.stack = "override";
             assert.areEqual("override", obj.stack);
-            assert.isTrue("get" in Object.getOwnPropertyDescriptor(obj, "stack"));
+            assert.isTrue("value" in Object.getOwnPropertyDescriptor(obj, "stack"));
             obj.stack = 123;
             assert.areEqual(123, obj.stack);
 

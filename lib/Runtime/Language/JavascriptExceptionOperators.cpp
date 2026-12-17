@@ -1549,9 +1549,20 @@ namespace Js
 
         if (IsErrorInstance(targetObject))
         {
-            if (!resetStack && JavascriptOperators::HasOwnProperty(obj, PropertyIds::stack, &scriptContext, nullptr))
+            if (!resetStack)
             {
-                return; // we don't want to overwrite an existing own "stack" property
+                if (JavascriptOperators::HasOwnProperty(obj, PropertyIds::stack, &scriptContext, nullptr) ||
+                    UnsafeVarTo<JavascriptError>(obj)->IsStackPropertyRedefined())
+                {
+                    return;
+                }
+
+                Var existingStack = nullptr;
+                if ((obj->GetInternalProperty(obj, InternalPropertyIds::StackTrace, &existingStack, NULL, &scriptContext) && existingStack != nullptr) ||
+                    (obj->GetInternalProperty(obj, InternalPropertyIds::StackTraceCache, &existingStack, NULL, &scriptContext) && existingStack != nullptr))
+                {
+                    return;
+                }
             }
 
             // TC39 Error.prototype.stack: store [[ErrorData]] via internal properties only
@@ -1663,6 +1674,69 @@ namespace Js
         }
     }
 
+    static JavascriptString* FormatStackHeader(RecyclableObject* obj, ScriptContext* scriptContext)
+    {
+        Var toStringVal = nullptr;
+        if (JavascriptOperators::GetPropertyNoCache(obj, PropertyIds::toString, &toStringVal, scriptContext) &&
+            toStringVal != nullptr &&
+            JavascriptConversion::IsCallable(toStringVal) &&
+            toStringVal != scriptContext->GetLibrary()->GetObjectToStringFunction() &&
+            toStringVal != obj->GetScriptContext()->GetLibrary()->GetObjectToStringFunction())
+        {
+            RecyclableObject* toStringFn = UnsafeVarTo<RecyclableObject>(toStringVal);
+            ThreadContext* threadContext = scriptContext->GetThreadContext();
+            Var result = threadContext->ExecuteImplicitCall(toStringFn, ImplicitCall_ToPrimitive, [=]() -> Js::Var
+            {
+                return CALL_FUNCTION(threadContext, toStringFn, CallInfo(CallFlags_Value, 1), obj);
+            });
+            if (result == nullptr)
+            {
+                return scriptContext->GetLibrary()->GetEmptyString();
+            }
+            if (TaggedInt::Is(result) || !JavascriptOperators::IsObjectType(JavascriptOperators::GetTypeId(result)))
+            {
+                return JavascriptConversion::ToString(result, scriptContext);
+            }
+            return JavascriptConversion::ToString(obj, scriptContext);
+        }
+
+        Var value = nullptr;
+        JavascriptString* nameStr = nullptr;
+        if (JavascriptOperators::GetPropertyNoCache(obj, PropertyIds::name, &value, scriptContext) &&
+            JavascriptOperators::GetTypeId(value) != TypeIds_Undefined)
+        {
+            nameStr = JavascriptConversion::ToString(value, scriptContext);
+        }
+        else
+        {
+            nameStr = scriptContext->GetLibrary()->CreateStringFromCppLiteral(_u("Error"));
+        }
+
+        JavascriptString* msgStr = nullptr;
+        if (JavascriptOperators::GetPropertyNoCache(obj, PropertyIds::message, &value, scriptContext) &&
+            JavascriptOperators::GetTypeId(value) != TypeIds_Undefined)
+        {
+            msgStr = JavascriptConversion::ToString(value, scriptContext);
+        }
+        else
+        {
+            msgStr = scriptContext->GetLibrary()->GetEmptyString();
+        }
+
+        const charcount_t nameLen = nameStr->GetLength();
+        const charcount_t msgLen = msgStr->GetLength();
+        if (nameLen > 0 && msgLen > 0)
+        {
+            nameStr = JavascriptString::Concat(nameStr, scriptContext->GetLibrary()->CreateStringFromCppLiteral(_u(": ")));
+            return JavascriptString::Concat(nameStr, msgStr);
+        }
+        if (msgLen > 0)
+        {
+            return msgStr;
+        }
+        return nameStr;
+    }
+
     Var JavascriptExceptionOperators::FormatStackTrace(RecyclableObject* obj, ScriptContext* scriptContext)
     {
         Assert(obj != nullptr);
@@ -1671,26 +1745,20 @@ namespace Js
         Var cache = nullptr;
         if (obj->GetInternalProperty(obj, InternalPropertyIds::StackTraceCache, (Var*)&cache, NULL, scriptContext) && cache != nullptr)
         {
-            return cache;
+            return CrossSite::MarshalVar(scriptContext, cache);
         }
 
         Js::JavascriptExceptionContext::StackTrace* stackTrace = nullptr;
-        if (!obj->GetInternalProperty(obj, InternalPropertyIds::StackTrace, (Js::Var*)&stackTrace, NULL, scriptContext) ||
-            stackTrace == nullptr)
-        {
-            JavascriptString* fallbackMessage = JavascriptConversion::ToString(obj, scriptContext);
-            obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, fallbackMessage, PropertyOperationFlags::PropertyOperation_Force, NULL);
-            return fallbackMessage;
-        }
+        obj->GetInternalProperty(obj, InternalPropertyIds::StackTrace, (Js::Var*)&stackTrace, NULL, scriptContext);
 
-        // Invoke ToString outside the OOM-swallowing block so user getters/toString exceptions propagate.
+        // Invoke header formatting outside the OOM-swallowing block so user getters/toString exceptions propagate.
         // Re-acquire StackTrace afterward in case user code mutated stack data (e.g. Error.captureStackTrace).
-        JavascriptString* stringMessage = JavascriptConversion::ToString(obj, scriptContext);
+        JavascriptString* stringMessage = FormatStackHeader(obj, scriptContext);
 
         if (!obj->GetInternalProperty(obj, InternalPropertyIds::StackTrace, (Js::Var*)&stackTrace, NULL, scriptContext) ||
             stackTrace == nullptr)
         {
-            obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, stringMessage, PropertyOperationFlags::PropertyOperation_Force, NULL);
+            obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, CrossSite::MarshalVar(obj->GetScriptContext(), stringMessage), PropertyOperationFlags::PropertyOperation_Force, NULL);
             return stringMessage;
         }
 
@@ -1708,7 +1776,7 @@ namespace Js
         }
         END_TRANSLATE_EXCEPTION_AND_ERROROBJECT_TO_HRESULT_INSCRIPT(hr);
 
-        obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, stringMessage, PropertyOperationFlags::PropertyOperation_Force, NULL);
+        obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, CrossSite::MarshalVar(obj->GetScriptContext(), stringMessage), PropertyOperationFlags::PropertyOperation_Force, NULL);
         return stringMessage;
     }
 
@@ -1730,7 +1798,7 @@ namespace Js
         Var cache = nullptr;
         if (obj->GetInternalProperty(obj, InternalPropertyIds::StackTraceCache, (Var*)&cache, NULL, scriptContext) && cache != nullptr)
         {
-            return cache;
+            return CrossSite::MarshalVar(scriptContext, cache);
         }
 
         Js::JavascriptExceptionContext::StackTrace* stackTrace = nullptr;
@@ -1741,6 +1809,36 @@ namespace Js
         }
 
         return FormatStackTrace(obj, scriptContext);
+    }
+
+    static void DefineOrSetOwnStackProperty(RecyclableObject* obj, Var val, ScriptContext* scriptContext)
+    {
+        PropertyDescriptor existingDesc;
+        if (!JavascriptOperators::GetOwnPropertyDescriptor(obj, PropertyIds::stack, scriptContext, &existingDesc) ||
+            existingDesc.IsAccessorDescriptor())
+        {
+            PropertyDescriptor newDesc;
+            newDesc.SetValue(val);
+            newDesc.SetWritable(true);
+            newDesc.SetEnumerable(true);
+            newDesc.SetConfigurable(true);
+            if (!JavascriptObject::DefineOwnPropertyHelper(obj, PropertyIds::stack, newDesc, scriptContext, /* throwOnError = */ true))
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_DefineProperty_NotExtensible, _u("stack"));
+            }
+        }
+        else
+        {
+            if (!JavascriptOperators::SetProperty(obj, obj, PropertyIds::stack, val, scriptContext, PropertyOperation_StrictMode))
+            {
+                JavascriptError::ThrowTypeError(scriptContext, JSERR_CantAssignToReadOnly);
+            }
+        }
+
+        if (VarIs<JavascriptError>(obj))
+        {
+            UnsafeVarTo<JavascriptError>(obj)->SetStackPropertyRedefined(true);
+        }
     }
 
     Var JavascriptExceptionOperators::CaptureStackTraceSetter(RecyclableObject* function, CallInfo callInfo, ...)
@@ -1758,11 +1856,7 @@ namespace Js
 
         RecyclableObject* obj = VarTo<RecyclableObject>(args[0]);
         Var val = args.Info.Count > 1 ? args[1] : scriptContext->GetLibrary()->GetUndefined();
-        obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, val, PropertyOperationFlags::PropertyOperation_Force, NULL);
-        if (VarIs<JavascriptError>(obj))
-        {
-            UnsafeVarTo<JavascriptError>(obj)->SetStackPropertyRedefined(true);
-        }
+        DefineOrSetOwnStackProperty(obj, val, scriptContext);
 
         return scriptContext->GetLibrary()->GetUndefined();
     }
@@ -1786,14 +1880,10 @@ namespace Js
         RecyclableObject *obj = VarTo<RecyclableObject>(args[0]);
 
         // If an argument was passed to the accessor, it is being called as a setter.
-        // Set the internal StackTraceCache property accordingly.
+        // Define/update an own data property instead of writing raw user Vars into StackTraceCache.
         if (args.Info.Count > 1)
         {
-            obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, args[1], PropertyOperationFlags::PropertyOperation_Force, NULL);
-            if (VarIs<JavascriptError>(obj))
-            {
-                ((JavascriptError *)obj)->SetStackPropertyRedefined(true);
-            }
+            DefineOrSetOwnStackProperty(obj, args[1], scriptContext);
             return scriptContext->GetLibrary()->GetEmptyString();
         }
 
@@ -1802,7 +1892,7 @@ namespace Js
         Var cache = NULL;
         if (obj->GetInternalProperty(obj,InternalPropertyIds::StackTraceCache, (Var*)&cache, NULL, scriptContext) && cache)
         {
-            return cache;
+            return CrossSite::MarshalVar(scriptContext, cache);
         }
 
         if (IsErrorInstance(obj))
@@ -1818,7 +1908,7 @@ namespace Js
             if (!obj->GetInternalProperty(obj,InternalPropertyIds::StackTrace, (Js::Var*) &stackTrace, NULL, scriptContext) ||
                 stackTrace == nullptr)
             {
-                obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, stringMessage, PropertyOperationFlags::PropertyOperation_Force, NULL);
+                obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, CrossSite::MarshalVar(obj->GetScriptContext(), stringMessage), PropertyOperationFlags::PropertyOperation_Force, NULL);
                 return stringMessage;
             }
 
@@ -1830,7 +1920,7 @@ namespace Js
         }
         END_TRANSLATE_EXCEPTION_AND_ERROROBJECT_TO_HRESULT_INSCRIPT(hr);
 
-        obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, stringMessage, PropertyOperationFlags::PropertyOperation_Force, NULL);
+        obj->SetInternalProperty(InternalPropertyIds::StackTraceCache, CrossSite::MarshalVar(obj->GetScriptContext(), stringMessage), PropertyOperationFlags::PropertyOperation_Force, NULL);
         return stringMessage;
     }
 
@@ -1867,10 +1957,19 @@ namespace Js
                 case TypeIds_Number:
                 case TypeIds_Int64Number:
                 case TypeIds_UInt64Number:
+                {
                     double value = JavascriptConversion::ToNumber(var, scriptContext);
-                    limit = JavascriptNumber::IsNan(value) ? 0 :
-                        (NumberUtilities::IsFinite(value) ? JavascriptConversion::ToUInt32(var, scriptContext) : MaxStackTraceLimit);
+                    if (!checkIsError && !(value > 0))
+                    {
+                        limit = 0;
+                    }
+                    else
+                    {
+                        limit = JavascriptNumber::IsNan(value) ? 0 :
+                            (NumberUtilities::IsFinite(value) ? JavascriptConversion::ToUInt32(var, scriptContext) : MaxStackTraceLimit);
+                    }
                     break;
+                }
                 }
             }
             if (hr == VBSERR_OutOfStack)

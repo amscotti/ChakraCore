@@ -641,15 +641,14 @@ fn decodeBase64Impl(
                 if (!@reduce(.And, all_ok)) break;
 
                 if (write_dst) {
-                    const p0 = pack12FromAscii(c0, c62, c63);
-                    const p1 = pack12FromAscii(c1, c62, c63);
-                    const p2 = pack12FromAscii(c2, c62, c63);
-                    const p3 = pack12FromAscii(c3, c62, c63);
+                    const b0: [16]u8 = pack12FromAscii(c0, c62, c63);
+                    const b1: [16]u8 = pack12FromAscii(c1, c62, c63);
+                    const b2: [16]u8 = pack12FromAscii(c2, c62, c63);
+                    const b3: [16]u8 = pack12FromAscii(c3, c62, c63);
 
-                    @as(*align(1) @Vector(16, u8), @ptrCast(d + written)).* = p0;
-                    @as(*align(1) @Vector(16, u8), @ptrCast(d + written + 12)).* = p1;
-                    @as(*align(1) @Vector(16, u8), @ptrCast(d + written + 24)).* = p2;
-                    const b3: [16]u8 = p3;
+                    @as(*align(1) [12]u8, @ptrCast(d + written)).* = b0[0..12].*;
+                    @as(*align(1) [12]u8, @ptrCast(d + written + 12)).* = b1[0..12].*;
+                    @as(*align(1) [12]u8, @ptrCast(d + written + 24)).* = b2[0..12].*;
                     @as(*align(1) [12]u8, @ptrCast(d + written + 36)).* = b3[0..12].*;
                 }
 

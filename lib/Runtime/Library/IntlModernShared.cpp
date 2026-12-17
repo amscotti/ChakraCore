@@ -1711,29 +1711,34 @@ namespace Js
                         DynamicObject* intlObj = (library != nullptr) ? library->GetIntlObject() : nullptr;
                         if (intlObj != nullptr)
                         {
-                            Var platformVar = JavascriptOperators::GetPropertyNoCache(intlObj, PropertyIds::platform, scriptContext);
-                            if (VarIs<RecyclableObject>(platformVar))
+                            bool hasPlatformResult = false;
+                            Var res = nullptr;
+                            BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
                             {
-                                RecyclableObject* platformObj = VarTo<RecyclableObject>(platformVar);
-                                PropertyId availPid = scriptContext->GetOrAddPropertyIdTracked(
-                                    hookName, static_cast<charcount_t>(wcslen(hookName)));
-                                Var fnVar = JavascriptOperators::GetPropertyNoCache(platformObj, availPid, scriptContext);
-                                if (VarIs<JavascriptFunction>(fnVar))
+                                Var platformVar = JavascriptOperators::GetPropertyNoCache(intlObj, PropertyIds::platform, scriptContext);
+                                if (VarIs<RecyclableObject>(platformVar))
                                 {
-                                    JavascriptFunction* fn = VarTo<JavascriptFunction>(fnVar);
-                                    JavascriptString* tagStr = CreateAsciiString(bcp47NoExt, tagLen, scriptContext);
-                                    Var callArgs[] = { platformObj, tagStr };
-                                    Var res = nullptr;
-                                    BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
+                                    RecyclableObject* platformObj = VarTo<RecyclableObject>(platformVar);
+                                    PropertyId availPid = scriptContext->GetOrAddPropertyIdTracked(
+                                        hookName, static_cast<charcount_t>(wcslen(hookName)));
+                                    Var fnVar = JavascriptOperators::GetPropertyNoCache(platformObj, availPid, scriptContext);
+                                    if (VarIs<JavascriptFunction>(fnVar))
                                     {
+                                        JavascriptFunction* fn = VarTo<JavascriptFunction>(fnVar);
+                                        JavascriptString* tagStr = CreateAsciiString(bcp47NoExt, tagLen, scriptContext);
+                                        Var callArgs[] = { platformObj, tagStr };
                                         res = JavascriptFunction::CallFunction<true>(
                                             fn,
                                             fn->GetEntryPoint(),
                                             Arguments(CallInfo(CallFlags_Value, _countof(callArgs)), callArgs));
+                                        hasPlatformResult = true;
                                     }
-                                    END_SAFE_REENTRANT_CALL
-                                    return JavascriptConversion::ToBoolean(res, scriptContext) != FALSE;
                                 }
+                            }
+                            END_SAFE_REENTRANT_CALL
+                            if (hasPlatformResult)
+                            {
+                                return JavascriptConversion::ToBoolean(res, scriptContext) != FALSE;
                             }
                         }
                     }
@@ -3241,33 +3246,33 @@ namespace Js
                 DynamicObject* intlObj = (library != nullptr) ? library->GetIntlObject() : nullptr;
                 if (intlObj != nullptr)
                 {
-                    Var platformVar = JavascriptOperators::GetPropertyNoCache(intlObj, PropertyIds::platform, scriptContext);
-                    if (VarIs<RecyclableObject>(platformVar))
+                    Var res = nullptr;
+                    BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
                     {
-                        RecyclableObject* platformObj = VarTo<RecyclableObject>(platformVar);
-                        PropertyId defPid = scriptContext->GetOrAddPropertyIdTracked(_u("getDefaultLocale"), 16);
-                        Var fnVar = JavascriptOperators::GetPropertyNoCache(platformObj, defPid, scriptContext);
-                        if (VarIs<JavascriptFunction>(fnVar))
+                        Var platformVar = JavascriptOperators::GetPropertyNoCache(intlObj, PropertyIds::platform, scriptContext);
+                        if (VarIs<RecyclableObject>(platformVar))
                         {
-                            JavascriptFunction* fn = VarTo<JavascriptFunction>(fnVar);
-                            Var callArgs[] = { platformObj };
-                            Var res = nullptr;
-                            BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
+                            RecyclableObject* platformObj = VarTo<RecyclableObject>(platformVar);
+                            PropertyId defPid = scriptContext->GetOrAddPropertyIdTracked(_u("getDefaultLocale"), 16);
+                            Var fnVar = JavascriptOperators::GetPropertyNoCache(platformObj, defPid, scriptContext);
+                            if (VarIs<JavascriptFunction>(fnVar))
                             {
+                                JavascriptFunction* fn = VarTo<JavascriptFunction>(fnVar);
+                                Var callArgs[] = { platformObj };
                                 res = JavascriptFunction::CallFunction<true>(
                                     fn,
                                     fn->GetEntryPoint(),
                                     Arguments(CallInfo(CallFlags_Value, _countof(callArgs)), callArgs));
                             }
-                            END_SAFE_REENTRANT_CALL
-                            if (VarIs<JavascriptString>(res))
-                            {
-                                JavascriptString* defStr = UnsafeVarTo<JavascriptString>(res);
-                                if (defStr->GetLength() > 0)
-                                {
-                                    return defStr;
-                                }
-                            }
+                        }
+                    }
+                    END_SAFE_REENTRANT_CALL
+                    if (VarIs<JavascriptString>(res))
+                    {
+                        JavascriptString* defStr = UnsafeVarTo<JavascriptString>(res);
+                        if (defStr->GetLength() > 0)
+                        {
+                            return defStr;
                         }
                     }
                 }
