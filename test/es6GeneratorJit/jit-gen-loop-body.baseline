@@ -16,8 +16,6 @@ Loop 3 completed
 ---EndBackEnd---
 ---BeginBackEnd: function: value---
 ---EndBackEnd---
----BeginBackEnd: function: value---
----EndBackEnd---
 Loop 4 k = 80
 ---BeginBackEnd: function: basicGenerator, loop:4---
 ---EndBackEnd---

@@ -93,6 +93,8 @@ GROUP_MAP = {
     "napi_get_prototype": "A2",
     "napi_object_freeze": "A2",
     "napi_object_seal": "A2",
+    "node_api_create_object_with_properties": "A2 (`NAPI_EXPERIMENTAL`)",
+    "node_api_set_prototype": "A2 (`NAPI_EXPERIMENTAL`)",
     "napi_create_function": "A2",
     "napi_get_cb_info": "A2",
     "napi_get_new_target": "A2",
@@ -126,6 +128,7 @@ GROUP_MAP = {
     "napi_unwrap": "A3",
     "napi_remove_wrap": "A3",
     "napi_add_finalizer": "A3",
+    "node_api_post_finalizer": "A3 (`NAPI_EXPERIMENTAL`)",
     "napi_type_tag_object": "A3",
     "napi_check_object_type_tag": "A3",
     "napi_set_instance_data": "A3",
@@ -156,6 +159,9 @@ GROUP_MAP = {
     "napi_is_arraybuffer": "A5",
     "napi_is_typedarray": "A5",
     "napi_is_dataview": "A5",
+    "node_api_create_external_sharedarraybuffer": "A5 (`NAPI_EXPERIMENTAL`)",
+    "node_api_create_sharedarraybuffer": "A5 (`NAPI_EXPERIMENTAL`)",
+    "node_api_is_sharedarraybuffer": "A5 (`NAPI_EXPERIMENTAL`)",
     # A6 Script/promise/version
     "napi_create_promise": "A6",
     "napi_is_promise": "A6",
@@ -210,14 +216,14 @@ HEADER_FILES = ["js_native_api.h", "js_native_api_types.h", "node_api.h", "node_
 # they contribute 0 declarations (and to keep "every header" literal).
 API_HEADERS = ["js_native_api.h", "node_api.h"]
 
-# Plan expectation (§1.1 / Q1.1): 123 + 32 = 155 at NAPI_VERSION=10.
-EXPECTED_JS = 123
+# Plan expectation (§1.1 / Q1.1 + N-P1-5): 129 + 32 = 161 at NAPI_VERSION=10
+# with NAPI_EXPERIMENTAL defined.
+EXPECTED_JS = 129
 EXPECTED_NODE = 32
 
-# Macros considered defined when evaluating visibility at NAPI_VERSION=10
-# with NAPI_EXPERIMENTAL undefined and NODE_API_NO_EXTERNAL_BUFFERS_ALLOWED
-# undefined (provider never defines either; see plan §1.1/PR-2).
-DEFINED_TRUE = {"NAPI_VERSION", "NAPI_VERSION_EXPERIMENTAL"}
+# Macros considered defined when evaluating visibility at NAPI_VERSION=10 +
+# NAPI_EXPERIMENTAL with NODE_API_NO_EXTERNAL_BUFFERS_ALLOWED undefined.
+DEFINED_TRUE = {"NAPI_VERSION", "NAPI_VERSION_EXPERIMENTAL", "NAPI_EXPERIMENTAL"}
 NAPI_VERSION = 10
 
 _DECL_RE = re.compile(
@@ -413,24 +419,26 @@ def render_inventory(visible, excluded, totals):
     out.append("## Summary")
     out.append("")
     out.append(f"- `js_native_api.h`: {js_visible} symbols visible at "
-               f"`NAPI_VERSION={NAPI_VERSION}` ({js_total} total declarations; "
+               f"`NAPI_VERSION={NAPI_VERSION}` + `NAPI_EXPERIMENTAL` ({js_total} total declarations; "
                f"{len(js_excl)} excluded: {breakdown(js_excl)}).")
     out.append(f"- `node_api.h`: {node_visible} symbols visible at "
                f"`NAPI_VERSION={NAPI_VERSION}` ({node_total} total declarations; "
                f"{len(node_excl)} excluded: {breakdown(node_excl)}).")
-    out.append(f"- Provider target at v{NAPI_VERSION}: **{js_visible + node_visible} symbols** "
+    out.append(f"- Provider target at v{NAPI_VERSION} + `NAPI_EXPERIMENTAL`: **{js_visible + node_visible} symbols** "
                f"(expected {EXPECTED_JS} + {EXPECTED_NODE} = "
                f"{EXPECTED_JS + EXPECTED_NODE}).")
     out.append("")
-    out.append("Visibility rule: a declaration is listed iff it is outside "
-               "`NAPI_EXPERIMENTAL` blocks, with `NAPI_EXPERIMENTAL` undefined and "
+    out.append("Visibility rule: includes all declarations at "
+               f"`NAPI_VERSION={NAPI_VERSION}` plus the 6 `NAPI_EXPERIMENTAL` "
+               "declarations in `js_native_api.h`, with "
                "`NODE_API_NO_EXTERNAL_BUFFERS_ALLOWED` undefined "
                "(the provider never defines it, so "
-               "`napi_create_external_arraybuffer` and "
+               "`napi_create_external_arraybuffer`, "
+               "`node_api_create_external_sharedarraybuffer`, and "
                "`napi_create_external_buffer` are included). "
                "`#if NAPI_VERSION >= 2/3/4/5/6/7/8/9/10` blocks are included at v10.")
     out.append("")
-    out.append(f"## Inventory ({len(visible_sorted)} symbols at `NAPI_VERSION={NAPI_VERSION}`)")
+    out.append(f"## Inventory ({len(visible_sorted)} symbols at `NAPI_VERSION={NAPI_VERSION}` + `NAPI_EXPERIMENTAL`)")
     out.append("")
     out.append("| Symbol | Header | Group |")
     out.append("|---|---|---|")
@@ -438,7 +446,7 @@ def render_inventory(visible, excluded, totals):
         group = GROUP_MAP.get(name, "?unmapped?")
         out.append(f"| `{name}` | `{header}` | {group} |")
     out.append("")
-    out.append(f"## Excluded at `NAPI_VERSION={NAPI_VERSION}` (for audit)")
+    out.append(f"## Excluded at `NAPI_VERSION={NAPI_VERSION}` + `NAPI_EXPERIMENTAL` (for audit)")
     out.append("")
     out.append("| Symbol | Header | Reason |")
     out.append("|---|---|---|")

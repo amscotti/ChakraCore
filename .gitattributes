@@ -47,3 +47,7 @@ test/Strings/charCodeAt.js whitespace=cr-at-eol
 tools/bench/results/perf-updates/c10/ttd-*.txt whitespace=-blank-at-eol
 tools/bench/results/perf-updates/c11/proxy-prototype-before.txt whitespace=-blank-at-eol
 tools/bench/results/perf-updates/c11/wrapper-prototypes-*.txt whitespace=-blank-at-eol
+# Byte-exact ESM import text/bytes fixtures (preserve UTF-8 BOM + LF on Windows).
+test/es6module/import_text_and_bytes_bom.txt binary
+test/es6module/import_text_and_bytes_empty.png binary
+test/es6module/import_text_and_bytes_raw.png binary

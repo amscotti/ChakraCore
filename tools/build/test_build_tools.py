@@ -2953,11 +2953,11 @@ class WorkflowHardeningTests(unittest.TestCase):
         # 6. Linux CI regression baseline & Node-API probe count parity
         self.assertEqual(
             check_regression_linux.RECORDED_BASELINE,
-            {"interpreted": (2996, 0), "dynapogo": (2456, 0)},
+            {"interpreted": (3074, 0), "dynapogo": (2531, 0)},
         )
         zig_linux_yml = (repo / ".github" / "workflows" / "zig-linux.yml").read_text(encoding="utf-8")
-        self.assertIn('test "$probe_count" -eq 20', zig_linux_yml)
-        self.assertIn("probes=20/20", zig_linux_yml)
+        self.assertIn('test "$probe_count" -eq 21', zig_linux_yml)
+        self.assertIn("probes=21/21", zig_linux_yml)
         rlexedirs = (repo / "test" / "rlexedirs.xml").read_text(encoding="utf-8")
         self.assertIn("<files>wasm.simd</files>\n    <tags>require_wasm,exclude_serialized,require_backend</tags>", rlexedirs)
 

@@ -1142,6 +1142,107 @@ int main() {
     std::printf("phaseN1: done\n");
   }
 
+  /* ========== N2: TSFN concurrent finalize & reentrant loop hooks (CX-1/CX-10) ========== */
+  {
+    std::printf("phaseN2 TSFN concurrent finalize & reentrant loop hooks: ...\n");
+    FakeHost host;
+    chakra_nodeapi_host_services svc = ServicesFor(&host, false);
+    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "n2",
+                                             &svc, &host);
+    Check(env != nullptr, "N2 create env");
+    napi_value name = NapiStr(env, "n2-tsfn");
+    napi_value direct_js_fn = EvalJS(env, "(function(){})");
+    Check(name != nullptr && direct_js_fn != nullptr, "N2 JS func ready");
+
+    /* (a) Concurrent finalize stress: workers race call/acquire/release
+     * against env-thread release + task pump so DropTsfnRef cannot free
+     * TsfnState while st->mutex is still locked (CX-1). */
+    for (int iter = 0; iter < 80; ++iter) {
+      napi_threadsafe_function tsfn = nullptr;
+      CheckStatus(napi_create_threadsafe_function(
+                      env, direct_js_fn, nullptr, name, 0, 1, nullptr,
+                      nullptr, nullptr, nullptr, &tsfn),
+                  napi_ok, "N2 create tsfn");
+      std::atomic<bool> go{false};
+      std::thread w1([&]() {
+        while (!go.load(std::memory_order_acquire)) {}
+        for (int k = 0; k < 4; ++k) {
+          (void)napi_call_threadsafe_function(tsfn, nullptr,
+                                              napi_tsfn_nonblocking);
+        }
+      });
+      std::thread w2([&]() {
+        while (!go.load(std::memory_order_acquire)) {}
+        if (napi_acquire_threadsafe_function(tsfn) == napi_ok) {
+          (void)napi_release_threadsafe_function(tsfn, napi_tsfn_release);
+        }
+      });
+      go.store(true, std::memory_order_release);
+      CheckStatus(napi_release_threadsafe_function(tsfn, napi_tsfn_abort),
+                  napi_ok, "N2 env release abort");
+      w1.join();
+      w2.join();
+      WaitFor(&host, [&]() { return NodeApiAsync_TsfnCount(env) == 0; });
+      Check(NodeApiAsync_TsfnCount(env) == 0, "N2 iteration finalized");
+    }
+
+    /* (b) Reentrant loop hooks (CX-10): ref_loop/unref_loop call back into
+     * TSFN API on the same handle without deadlocking on st->mutex. */
+    struct ReentrantCtx {
+      FakeHost* host;
+      napi_threadsafe_function tsfn;
+      int ref_hook_calls;
+      int unref_hook_calls;
+    } rctx{&host, nullptr, 0, 0};
+
+    chakra_nodeapi_host_services rsvc = ServicesFor(&host, false);
+    rsvc.ref_loop = [](void* raw) {
+      auto* rc = static_cast<ReentrantCtx*>(raw);
+      rc->ref_hook_calls++;
+      if (rc->tsfn != nullptr) {
+        (void)napi_call_threadsafe_function(rc->tsfn, nullptr,
+                                            napi_tsfn_nonblocking);
+      }
+    };
+    rsvc.unref_loop = [](void* raw) {
+      auto* rc = static_cast<ReentrantCtx*>(raw);
+      rc->unref_hook_calls++;
+      if (rc->tsfn != nullptr) {
+        (void)napi_call_threadsafe_function(rc->tsfn, nullptr,
+                                            napi_tsfn_nonblocking);
+      }
+    };
+    napi_env renv = chakra_nodeapi_create_env(g_runtime, g_context, "n2r",
+                                              &rsvc, &rctx);
+    Check(renv != nullptr, "N2 create reentrant env");
+    napi_value rname = NapiStr(renv, "n2r-tsfn");
+    napi_value rfn = EvalJS(renv, "(function(){})");
+    napi_threadsafe_function rtsfn = nullptr;
+    CheckStatus(napi_create_threadsafe_function(
+                    renv, rfn, nullptr, rname, 0, 1, nullptr, nullptr, nullptr,
+                    nullptr, &rtsfn),
+                napi_ok, "N2 create reentrant tsfn");
+    Check(rctx.ref_hook_calls == 1, "N2 ref_loop hook ran on create");
+    rctx.tsfn = rtsfn;
+    /* Start unreffed so explicit ref->unref transitions hit both hooks. */
+    CheckStatus(napi_unref_threadsafe_function(renv, rtsfn), napi_ok,
+                "N2 initial unref ok");
+    CheckStatus(napi_ref_threadsafe_function(renv, rtsfn), napi_ok,
+                "N2 reentrant ref ok");
+    CheckStatus(napi_unref_threadsafe_function(renv, rtsfn), napi_ok,
+                "N2 reentrant unref ok");
+    Check(rctx.ref_hook_calls == 2, "N2 ref_loop hook ran twice (create + ref)");
+    Check(rctx.unref_hook_calls == 2, "N2 unref_loop hook ran twice");
+    CheckStatus(napi_release_threadsafe_function(rtsfn, napi_tsfn_abort),
+                napi_ok, "N2 release reentrant tsfn");
+    WaitFor(&host, [&]() { return NodeApiAsync_TsfnCount(renv) == 0; });
+
+    chakra_nodeapi_destroy_env(renv);
+    chakra_nodeapi_destroy_env(env);
+    Check(WaitWorkers(&host), "N2 workers exited");
+    std::printf("phaseN2: done\n");
+  }
+
   /* Final quiet: no workers/tasks remain anywhere (all hosts destroyed). */
   std::printf("async_probe: %d checks, %d failures\n", g_checks, g_failures);
   ShutdownEngine();

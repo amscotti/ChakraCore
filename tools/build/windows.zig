@@ -1442,7 +1442,7 @@ pub fn build(b: *std.Build) void {
 
         const exports_gen_check = b.addSystemCommand(&.{python});
         exports_gen_check.addFileArg(b.path("tools/build/gen_nodeapi_exports.py"));
-        exports_gen_check.addArg("--self-test");
+        exports_gen_check.addArg("--check");
         exports_gen_check.stdio = .inherit;
 
         const exports_check = b.addSystemCommand(&.{python});

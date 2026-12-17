@@ -15,8 +15,6 @@ Loop 3 completed
 ---EndBackEnd---
 ---BeginBackEnd: function: value---
 ---EndBackEnd---
----BeginBackEnd: function: value---
----EndBackEnd---
 Loop 4 k = 160
 ---BeginBackEnd: function: Module code, loop:4---
 ---EndBackEnd---

@@ -268,6 +268,19 @@ void DropTsfnRef(TsfnState* st) {
   }
 }
 
+// Ownership record (doc/memory-management.md s3):
+// Resource: native ref on heap-allocated TsfnState acquired via LookupTsfn.
+// Invariant: ScopedTsfnRef is declared outside st->mutex so C++ reverse-order
+// destruction unlocks st->mutex before DropTsfnRef(st) can delete st on the
+// 1->0 transition (CX-1).
+struct ScopedTsfnRef {
+  TsfnState* st;
+  explicit ScopedTsfnRef(TsfnState* s) : st(s) {}
+  ~ScopedTsfnRef() { DropTsfnRef(st); }
+  ScopedTsfnRef(const ScopedTsfnRef&) = delete;
+  ScopedTsfnRef& operator=(const ScopedTsfnRef&) = delete;
+};
+
 void DropWorkRef(AsyncWork* w) {
   if (w == nullptr) return;
   if (w->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
@@ -1509,6 +1522,7 @@ napi_status NAPI_CDECL napi_call_threadsafe_function(
   bool needs_drop = false;
   TsfnState* st = LookupTsfn(func, &needs_drop);
   if (st == nullptr) return napi_generic_failure; /* stale (G3) */
+  ScopedTsfnRef op_ref(st);
   /* Fast fail on finalized/thread death before locking (serialized
    * re-check under the mutex below). */
   /* Enqueue with queue-full / blocking discipline. */
@@ -1544,14 +1558,12 @@ napi_status NAPI_CDECL napi_call_threadsafe_function(
       });
     }
     if (wait_result != napi_ok) {
-      DropTsfnRef(st);
       return wait_result;
     }
     /* Allocate the item. OOM => generic_failure (NOT queue_full). */
     try {
       item = new TsfnItem();
     } catch (...) {
-      DropTsfnRef(st);
       return napi_generic_failure;
     }
     item->data = data;
@@ -1559,7 +1571,6 @@ napi_status NAPI_CDECL napi_call_threadsafe_function(
       st->queue.push_back(item);
     } catch (...) {
       delete item;
-      DropTsfnRef(st);
       return napi_generic_failure;
     }
     st->state_refs.fetch_add(1, std::memory_order_acq_rel); /* item ref */
@@ -1620,11 +1631,9 @@ napi_status NAPI_CDECL napi_call_threadsafe_function(
           st->cv.notify_all();
         }
       }
-      DropTsfnRef(st); /* op ref */
       return napi_generic_failure;
     }
   }
-  DropTsfnRef(st); /* op ref (item ref held by queue) */
   return napi_ok;
 }
 
@@ -1634,16 +1643,15 @@ napi_status NAPI_CDECL napi_acquire_threadsafe_function(
   bool needs_drop = false;
   TsfnState* st = LookupTsfn(func, &needs_drop);
   if (st == nullptr) return napi_generic_failure; /* stale (G3) */
+  ScopedTsfnRef op_ref(st);
   {
     std::lock_guard<std::mutex> lk(st->mutex);
     if (st->closing || st->finalized ||
         st->thread_count.load(std::memory_order_acquire) <= 0) {
-      DropTsfnRef(st);
       return napi_generic_failure;
     }
     st->thread_count.fetch_add(1, std::memory_order_acq_rel);
   }
-  DropTsfnRef(st);
   return napi_ok;
 }
 
@@ -1655,16 +1663,15 @@ napi_status NAPI_CDECL napi_release_threadsafe_function(
   bool needs_drop = false;
   TsfnState* st = LookupTsfn(func, &needs_drop);
   if (st == nullptr) return napi_generic_failure; /* stale (G3) */
+  ScopedTsfnRef op_ref(st);
   bool reached_zero = false;
   {
     std::lock_guard<std::mutex> lk(st->mutex);
     if (st->finalized) {
-      DropTsfnRef(st);
       return napi_generic_failure;
     }
     int64_t before = st->thread_count.load(std::memory_order_acquire);
     if (before <= 0) {
-      DropTsfnRef(st);
       return napi_generic_failure; /* underflow (double release) */
     }
     st->thread_count.store(before - 1, std::memory_order_release);
@@ -1687,7 +1694,6 @@ napi_status NAPI_CDECL napi_release_threadsafe_function(
      * unscheduled; teardown (if any) or the last drop owns cleanup.
      * Release still returns ok (the count transition succeeded). */
   }
-  DropTsfnRef(st);
   return napi_ok;
 }
 
@@ -1716,23 +1722,22 @@ napi_status NAPI_CDECL napi_ref_threadsafe_function(
         "napi_ref_threadsafe_function: unknown TSFN");
     return napi_invalid_arg;
   }
+  ScopedTsfnRef op_ref(st);
   if (st->env != env) {
-    DropTsfnRef(st);
     nodeapi::SetLastError(env, napi_invalid_arg,
         "napi_ref_threadsafe_function: cross-env TSFN");
     return napi_invalid_arg;
   }
   AsyncStateImpl* ast = LookupState(env);
   if (ast == nullptr) {
-    DropTsfnRef(st);
     nodeapi::SetLastError(env, napi_invalid_arg,
         "napi_ref_threadsafe_function: no async state");
     return napi_invalid_arg;
   }
+  bool call_ref_loop = false;
   {
     std::lock_guard<std::mutex> lk(st->mutex);
     if (st->closing || st->finalized) {
-      DropTsfnRef(st);
       nodeapi::SetLastError(env, napi_generic_failure,
           "napi_ref_threadsafe_function: TSFN finalized");
       return napi_generic_failure;
@@ -1740,17 +1745,17 @@ napi_status NAPI_CDECL napi_ref_threadsafe_function(
     if (!st->is_ref) {
       st->is_ref = true;
       if (ast->loop_ref_count == 0) {
-        if (svc.ref_loop != nullptr) {
-          try {
-            svc.ref_loop(host_ctx);
-          } catch (...) {
-          }
-        }
+        call_ref_loop = (svc.ref_loop != nullptr);
       }
       ast->loop_ref_count++;
     }
   }
-  DropTsfnRef(st);
+  if (call_ref_loop) {
+    try {
+      svc.ref_loop(host_ctx);
+    } catch (...) {
+    }
+  }
   nodeapi::ClearLastError(env);
   return napi_ok;
 }
@@ -1780,23 +1785,22 @@ napi_status NAPI_CDECL napi_unref_threadsafe_function(
         "napi_unref_threadsafe_function: unknown TSFN");
     return napi_invalid_arg;
   }
+  ScopedTsfnRef op_ref(st);
   if (st->env != env) {
-    DropTsfnRef(st);
     nodeapi::SetLastError(env, napi_invalid_arg,
         "napi_unref_threadsafe_function: cross-env TSFN");
     return napi_invalid_arg;
   }
   AsyncStateImpl* ast = LookupState(env);
   if (ast == nullptr) {
-    DropTsfnRef(st);
     nodeapi::SetLastError(env, napi_invalid_arg,
         "napi_unref_threadsafe_function: no async state");
     return napi_invalid_arg;
   }
+  bool call_unref_loop = false;
   {
     std::lock_guard<std::mutex> lk(st->mutex);
     if (st->closing || st->finalized) {
-      DropTsfnRef(st);
       nodeapi::SetLastError(env, napi_generic_failure,
           "napi_unref_threadsafe_function: TSFN finalized");
       return napi_generic_failure;
@@ -1805,14 +1809,16 @@ napi_status NAPI_CDECL napi_unref_threadsafe_function(
       st->is_ref = false;
       if (ast->loop_ref_count > 0) ast->loop_ref_count--;
       if (ast->loop_ref_count == 0 && svc.unref_loop != nullptr) {
-        try {
-          svc.unref_loop(host_ctx);
-        } catch (...) {
-        }
+        call_unref_loop = true;
       }
     }
   }
-  DropTsfnRef(st);
+  if (call_unref_loop) {
+    try {
+      svc.unref_loop(host_ctx);
+    } catch (...) {
+    }
+  }
   nodeapi::ClearLastError(env);
   return napi_ok;
 }
