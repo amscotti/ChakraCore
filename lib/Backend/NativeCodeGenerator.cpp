@@ -644,16 +644,26 @@ void NativeCodeGenerator::GenerateLoopBody(Js::FunctionBody * fn, Js::LoopHeader
     if (fn->IsWasmFunction())
     {
         Js::AsmJsFunctionInfo* asmInfo = fn->GetAsmJsFunctionInfo();
-        if (asmInfo != nullptr &&
-            (asmInfo->HasTailCall()
-#if !defined(_M_ARM64)
-             || asmInfo->CallsMultiValue() ||
-             (asmInfo->GetWasmSignature() != nullptr && asmInfo->GetWasmSignature()->IsMultiValue())
-#endif
-             ))
+        if (asmInfo != nullptr)
         {
-            loopHeader->isUnjittable = true;
-            return;
+            const bool isMultiValue =
+                asmInfo->CallsMultiValue() ||
+                (asmInfo->GetWasmSignature() != nullptr && asmInfo->GetWasmSignature()->IsMultiValue());
+#if defined(_M_ARM64) && !defined(_WIN32)
+            const bool allowMultiValue =
+#if ENABLE_OOP_NATIVE_CODEGEN
+                !JITManager::GetJITManager()->IsOOPJITEnabled();
+#else
+                true;
+#endif
+#else
+            const bool allowMultiValue = false;
+#endif
+            if (asmInfo->HasTailCall() || (isMultiValue && !allowMultiValue))
+            {
+                loopHeader->isUnjittable = true;
+                return;
+            }
         }
     }
 #endif

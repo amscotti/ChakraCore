@@ -122,6 +122,7 @@ LOCAL_LABEL(AsmJsJitCallCopy):
 NESTED_END AsmJsJitCall, _TEXT
 
 #if defined(ENABLE_WASM) || defined(WASM_ARM64_PORT)
+#if defined(__APPLE__)
 ;;============================================================================================================
 ; WasmMultiCallInterpreterStub: bridge from JIT internal multi-value WASM call
 ; (I_CallMulti -> AsmJsCallI) to C++ interpreter fallback when the callee is
@@ -139,4 +140,27 @@ NESTED_ENTRY WasmMultiCallInterpreterStub, _TEXT, NoHandler
     EPILOG_RESTORE_REG_PAIR_INDEXED  fp, lr, 16
     ret
 NESTED_END WasmMultiCallInterpreterStub, _TEXT
+#else
+;;============================================================================================================
+; WasmMultiCallInterpreterStub (Linux ARM64 AAPCS64, HomeJsCallArgs is a no-op):
+; Caller presents:
+;   x0 = ScriptFunction* func
+;   x1 = uint64* retBuf
+;   x3..x7 = wasm args 0..4
+;   [sp + 0..] = wasm overflow args 5+
+; Calls WasmMultiCallInterpreterBridge(func, retBuf, regArgs, stackOverflow).
+;;============================================================================================================
+NESTED_ENTRY WasmMultiCallInterpreterStub, _TEXT, NoHandler
+    mov     x9, sp              ; caller sp (overflow args 5+ start at [x9 + 0])
+    PROLOG_SAVE_REG_PAIR_INDEXED  fp, lr, -(16+48)
+    stp     x3, x4, [sp, #16]   ; regArgs[0..1]
+    stp     x5, x6, [sp, #32]   ; regArgs[2..3]
+    str     x7,     [sp, #48]   ; regArgs[4]
+    add     x2, sp, #16         ; x2 = regArgs
+    mov     x3, x9              ; x3 = stackOverflow
+    bl      C_FUNC(WasmMultiCallInterpreterBridge)
+    EPILOG_RESTORE_REG_PAIR_INDEXED  fp, lr, (16+48)
+    ret
+NESTED_END WasmMultiCallInterpreterStub, _TEXT
+#endif
 #endif

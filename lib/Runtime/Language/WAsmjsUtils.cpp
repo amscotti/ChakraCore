@@ -161,7 +161,16 @@ namespace WAsmJs
             if (info != nullptr)
             {
 #if defined(_M_ARM64)
-                if (info->HasTailCall()
+                const Wasm::WasmSignature* wasmSig = info->GetWasmSignature();
+                const bool isMultiValue = (wasmSig != nullptr && wasmSig->IsMultiValue()) || info->CallsMultiValue();
+#if defined(_WIN32)
+                const bool disableMultiValueJit = true;
+#elif ENABLE_OOP_NATIVE_CODEGEN
+                const bool disableMultiValueJit = JITManager::GetJITManager()->IsOOPJITEnabled();
+#else
+                const bool disableMultiValueJit = false;
+#endif
+                if ((disableMultiValueJit && isMultiValue) || info->HasTailCall()
 #ifdef ENABLE_WASM_SIMD
                     || info->HasJsV128Import()
 #endif

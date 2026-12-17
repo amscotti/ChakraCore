@@ -520,7 +520,7 @@ namespace Js
             case Wasm::WasmTypes::F64:
             {
                 double d = 0.0;
-                __builtin_memcpy(&d, &raw, sizeof(double));
+                memcpy(&d, &raw, sizeof(double));
                 element = JavascriptNumber::NewWithCheck(d, scriptContext);
                 break;
             }
@@ -528,7 +528,7 @@ namespace Js
             {
                 float f = 0.0f;
                 const uint32 bits32 = (uint32)raw;
-                __builtin_memcpy(&f, &bits32, sizeof(float));
+                memcpy(&f, &bits32, sizeof(float));
                 element = JavascriptNumber::NewWithCheck(f, scriptContext);
                 break;
             }
@@ -744,6 +744,7 @@ namespace Js
         return returnValue;
     }
 #elif defined(_M_ARM64)
+#if !defined(_WIN32)
     // Bridge to JIT-compiled wasm/asm.js code (Thunks.S AsmJsJitCall).
     // Copies the 16-aligned slot image below its CFI-tracked bridge frame, loads
     // x0-x7 (+ [sp] overflow), calls the entrypoint, and writes x0/d0 to outRet.
@@ -755,9 +756,19 @@ namespace Js
     // - Allocation domain: `layout` is stack-local _alloca memory in this C++
     //   frame (after PROBE_STACK_CALL covers argSize + retBufBytes + MinStackDefault);
     //   `retBuf` belongs to the caller JIT frame (conservatively scanned stack).
+    // - ABI & borrow validity: on Apple (`__APPLE__`), `slotImage` points to the
+    //   caller's homed stack slot image ([func][retBuf][gap][wasm args...]). On
+    //   Linux ARM64 AAPCS64 (`!__APPLE__`, where HomeJsCallArgs is a no-op),
+    //   WasmMultiCallInterpreterStub spills `x3..x7` into its own frame (`regArgs[0..4]`)
+    //   and passes the pre-frame caller `sp` (`stackOverflow`) for overflow args 5+;
+    //   both borrows are valid across the synchronous call into AsmJsInterpreterMulti.
     // - Reentrancy: AsmJsInterpreterMulti may invoke reentrant JS imports / GC;
-    //   only stack slotImage values and retBuf are read/written.
+    //   only stack arg slots and retBuf are read/written.
+#if defined(__APPLE__)
     extern "C" void WasmMultiCallInterpreterBridge(ScriptFunction* func, uint64* retBuf, const uint64* slotImage)
+#else
+    extern "C" void WasmMultiCallInterpreterBridge(ScriptFunction* func, uint64* retBuf, const uint64* regArgs, const uint64* stackOverflow)
+#endif
     {
         ScriptContext* scriptContext = func->GetScriptContext();
         FunctionBody* body = func->GetFunctionBody();
@@ -799,11 +810,20 @@ namespace Js
         Assert(info->GetArgByteSize() == (int)info->GetArgCount() * MachPtr);
         for (uint32 k = 0; k < info->GetArgCount(); ++k)
         {
-            *(uint64*)((byte*)layout + sizeof(Js::JavascriptFunction*) + k * MachPtr) = slotImage[3 + k];
+#if defined(__APPLE__)
+            const uint64 argVal = slotImage[3 + k];
+#else
+            const uint64 argVal = k < 5 ? regArgs[k] : stackOverflow[k - 5];
+#endif
+            *(uint64*)((byte*)layout + sizeof(Js::JavascriptFunction*) + k * MachPtr) = argVal;
         }
         memset(retBuf, 0, retBufBytes);
         InterpreterStackFrame::AsmJsInterpreterMulti(layout, retBuf);
     }
+#endif
+#endif // !defined(_WIN32)
+
+#ifdef ENABLE_WASM
 
     // Ownership & reentrancy record (doc/memory-management.md):
     // - Allocation domain: `collected` is a Recycler-managed Field(Var) array
@@ -875,7 +895,7 @@ namespace Js
                 {
                     float v = (float)JavascriptConversion::ToNumber(elem, scriptContext);
                     uint32 bits32 = 0;
-                    __builtin_memcpy(&bits32, &v, sizeof(float));
+                    memcpy(&bits32, &v, sizeof(float));
                     slot[0] = (uint64)bits32;
                     break;
                 }
@@ -883,7 +903,7 @@ namespace Js
                 {
                     double v = JavascriptConversion::ToNumber(elem, scriptContext);
                     uint64 bits64 = 0;
-                    __builtin_memcpy(&bits64, &v, sizeof(double));
+                    memcpy(&bits64, &v, sizeof(double));
                     slot[0] = bits64;
                     break;
                 }
@@ -930,6 +950,10 @@ namespace Js
     //   <-> JS calls and C++ unwinds while standard stack probes bound recursion.
     JavascriptMethod ResolveAsmJsJitEntryPoint(ScriptFunction* func)
     {
+#if defined(_WIN32)
+        (void)func;
+        return nullptr;
+#else
         if (func == nullptr)
         {
             return nullptr;
@@ -983,11 +1007,17 @@ namespace Js
             return nullptr;
         }
         return jsMethod;
+#endif
     }
 
 #ifdef ENABLE_WASM
     JavascriptMethod WasmMultiCallGetEntryPoint(ScriptFunction* func)
     {
+#if defined(_WIN32)
+        (void)func;
+        AssertOrFailFast(UNREACHED);
+        return nullptr;
+#else
         JavascriptMethod jitEntry = ResolveAsmJsJitEntryPoint(func);
         if (jitEntry != nullptr)
         {
@@ -1006,6 +1036,7 @@ namespace Js
             }
         }
         return (JavascriptMethod)&WasmMultiCallInterpreterStub;
+#endif
     }
 #endif
 
@@ -1049,7 +1080,15 @@ namespace Js
             Assert(internalArgv != nullptr);
             memcpy(base + 3 * MachPtr, (const byte*)internalArgv + MachPtr, internalArgBytes);
         }
+#if !defined(_WIN32)
         AsmJsJitCall((void*)jsMethod, (void*)base, (size_t)slotImageBytes, outRet);
+#else
+        (void)jsMethod;
+        (void)base;
+        (void)slotImageBytes;
+        (void)outRet;
+        AssertOrFailFast(UNREACHED);
+#endif
     }
 
     void InvokeAsmJsJitSlotImage(

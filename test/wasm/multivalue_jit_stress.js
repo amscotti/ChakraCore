@@ -10,6 +10,7 @@
 // 3. Nested direct + call_indirect multi-value calls + multi-value loop params + 12-result tuple
 // 4. JS import iterable unpack (reentrant memory.grow, GC churn, IteratorClose errors)
 // 5. Multi-value recursion, stack overflow, and mid-chain trap unwind recovery
+// 6. Hot JITted WASM caller invoking interpreted multi-value WASM callees (0, 5, 8 params) via WasmMultiCallInterpreterStub
 
 function assert(cond, msg) {
   if (!cond) {
@@ -53,6 +54,7 @@ const kExprBrIf = 0x0d;
 const kExprReturn = 0x0f;
 const kExprCall = 0x10;
 const kExprCallIndirect = 0x11;
+const kExprReturnCall = 0x12;
 const kExprDrop = 0x1a;
 const kExprLocalGet = 0x20;
 const kExprLocalSet = 0x21;
@@ -170,6 +172,13 @@ function buildStressModule() {
   const tUnpackDriver = addType([kWasmI32, kWasmI32], [kWasmI32, kWasmI64, kWasmF32, kWasmF64, kWasmFuncRef, kWasmExternRef]);
   const tRecFib = addType([kWasmI32], [kWasmI32, kWasmI64]);
   const tDivZero = addType([kWasmI32], [kWasmI32, kWasmI64]);
+  const tInterp0 = addType([], [kWasmI32, kWasmI64]);
+  const tInterp5 = addType([kWasmI32, kWasmI64, kWasmF32, kWasmF64, kWasmI32], [kWasmI32, kWasmI64, kWasmF64]);
+  const tInterp8 = addType(
+    [kWasmI32, kWasmI32, kWasmI32, kWasmI32, kWasmI32, kWasmI32, kWasmI64, kWasmF64],
+    [kWasmI32, kWasmI64, kWasmF64]
+  );
+  const tInterpCaller = addType([kWasmI32, kWasmF64], [kWasmI32, kWasmI64, kWasmF64]);
 
   // Function indices:
   // 0: import env.unpack (tUnpack)
@@ -358,6 +367,71 @@ function buildStressModule() {
     kExprI32Const, ...sleb(100), kExprLocalGet, 0, kExprI32DivS,
     kExprI64Const, ...sleb(77),
   ], "divZeroDirect");
+  // 17..22: interpreted multi-value callees (HasTailCall forces interpreter-only)
+  const fLeaf0 = addFunc(tInterp0, [], [
+    kExprI32Const, ...sleb(41),
+    kExprI64Const, ...sleb(1000),
+  ]);
+  const fInterp0 = addFunc(tInterp0, [], [
+    kExprReturnCall, ...uleb(fLeaf0),
+  ]);
+  const fLeaf5 = addFunc(tInterp5, [], [
+    kExprLocalGet, 0, kExprLocalGet, 4, kExprI32Add,
+    kExprLocalGet, 1, kExprI64Const, ...sleb(50), kExprI64Add,
+    kExprLocalGet, 2, kExprF64PromoteF32, kExprLocalGet, 3, kExprF64Add,
+  ]);
+  const fInterp5 = addFunc(tInterp5, [], [
+    kExprLocalGet, 0, kExprLocalGet, 1, kExprLocalGet, 2, kExprLocalGet, 3, kExprLocalGet, 4,
+    kExprReturnCall, ...uleb(fLeaf5),
+  ]);
+  const fLeaf8 = addFunc(tInterp8, [], [
+    kExprLocalGet, 0, kExprLocalGet, 1, kExprI32Add,
+    kExprLocalGet, 2, kExprLocalGet, 3, kExprI32Add,
+    kExprLocalGet, 4, kExprLocalGet, 5, kExprI32Add,
+    kExprI32Add, kExprI32Add,
+    kExprLocalGet, 6, kExprI64Const, ...sleb(200), kExprI64Add,
+    kExprLocalGet, 7, kExprF64Const, ...f64Bytes(1.5), kExprF64Add,
+  ]);
+  const fInterp8 = addFunc(tInterp8, [], [
+    kExprLocalGet, 0, kExprLocalGet, 1, kExprLocalGet, 2, kExprLocalGet, 3,
+    kExprLocalGet, 4, kExprLocalGet, 5, kExprLocalGet, 6, kExprLocalGet, 7,
+    kExprReturnCall, ...uleb(fLeaf8),
+  ]);
+  // 23: interpCaller(n, x) -> (9*n + 56, 2*n + 1560, 2*x + 3.25)
+  // Locals: 2=r0i, 3=r0l, 4=r5i, 5=r5l, 6=r5d, 7=r8i, 8=r8l, 9=r8d
+  addFunc(tInterpCaller, [
+    [1, kWasmI32], [1, kWasmI64],
+    [1, kWasmI32], [1, kWasmI64], [1, kWasmF64],
+    [1, kWasmI32], [1, kWasmI64], [1, kWasmF64],
+  ], [
+    kExprCall, ...uleb(fInterp0),
+    kExprLocalSet, 3,
+    kExprLocalSet, 2,
+    kExprLocalGet, 0,
+    kExprLocalGet, 0, kExprI64ExtendI32S, kExprI64Const, ...sleb(10), kExprI64Add,
+    kExprF32Const, ...f32Bytes(1.5),
+    kExprLocalGet, 1,
+    kExprLocalGet, 0, kExprI32Const, 2, kExprI32Mul,
+    kExprCall, ...uleb(fInterp5),
+    kExprLocalSet, 6,
+    kExprLocalSet, 5,
+    kExprLocalSet, 4,
+    kExprLocalGet, 0,
+    kExprLocalGet, 0, kExprI32Const, 1, kExprI32Add,
+    kExprLocalGet, 0, kExprI32Const, 2, kExprI32Add,
+    kExprLocalGet, 0, kExprI32Const, 3, kExprI32Add,
+    kExprLocalGet, 0, kExprI32Const, 4, kExprI32Add,
+    kExprLocalGet, 0, kExprI32Const, 5, kExprI32Add,
+    kExprLocalGet, 0, kExprI64ExtendI32S, kExprI64Const, ...sleb(300), kExprI64Add,
+    kExprLocalGet, 1, kExprF64Const, ...f64Bytes(0.25), kExprF64Add,
+    kExprCall, ...uleb(fInterp8),
+    kExprLocalSet, 9,
+    kExprLocalSet, 8,
+    kExprLocalSet, 7,
+    kExprLocalGet, 2, kExprLocalGet, 4, kExprI32Add, kExprLocalGet, 7, kExprI32Add,
+    kExprLocalGet, 3, kExprLocalGet, 5, kExprI64Add, kExprLocalGet, 8, kExprI64Add,
+    kExprLocalGet, 6, kExprLocalGet, 9, kExprF64Add,
+  ], "interpCaller");
 
   exports.push([...strBytes("mem"), 0x02, 0x00]);
 
@@ -544,6 +618,13 @@ assertEq(postFNext, 233n, "post-overflow recFib(12).1");
 const [okI, okL] = exp.divZeroDirect(5);
 assertEq(okI, 20, "post-trap divZeroDirect.0");
 assertEq(okL, 77n, "post-trap divZeroDirect.1");
+
+for (let i = 0; i < 250; i++) {
+  const [ic0, ic1, ic2] = exp.interpCaller(i, i * 0.5);
+  assertEq(ic0, 9 * i + 56, "interpCaller i32 iter " + i);
+  assertEq(ic1, 2n * BigInt(i) + 1560n, "interpCaller i64 iter " + i);
+  assertEq(ic2, i + 3.25, "interpCaller f64 iter " + i);
+}
 
 if (typeof CollectGarbage === "function") CollectGarbage();
 print("PASS");

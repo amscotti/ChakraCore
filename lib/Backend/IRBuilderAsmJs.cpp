@@ -13,7 +13,7 @@ void
 IRBuilderAsmJs::InitWasmMultiValueState()
 {
 #if defined(ENABLE_WASM) && defined(_M_ARM64)
-    if (!m_func->GetJITFunctionBody()->IsWasmFunction())
+    if (!m_func->GetJITFunctionBody()->IsWasmFunction() || JITManager::GetJITManager()->IsOOPJITEnabled())
     {
         return;
     }
@@ -159,6 +159,7 @@ IRBuilderAsmJs::EmitWasmMultiValueReadback(uint32 offset, uint32 callSiteIdx)
 {
 #if defined(ENABLE_WASM) && defined(_M_ARM64)
     AssertOrFailFast(m_callsMultiValue && m_callerMultiRetBufSym != nullptr);
+    AssertOrFailFast(!JITManager::GetJITManager()->IsOOPJITEnabled());
     Js::FunctionBody * fnBody = reinterpret_cast<Js::FunctionBody *>(m_func->GetJITFunctionBody()->GetAddr());
     Js::AsmJsFunctionInfo * wasmFuncInfo = fnBody->GetAsmJsFunctionInfo();
     const Js::AsmJsFunctionInfo::WasmMultiRetCallSite & callSite = wasmFuncInfo->GetMultiRetCallSite(callSiteIdx);

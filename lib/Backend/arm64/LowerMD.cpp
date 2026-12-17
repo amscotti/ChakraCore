@@ -817,6 +817,7 @@ LowererMD::LowerAsmJsCallI(IR::Instr * callInstr)
     // is a dead def the allocator can clobber (Octane zlib SIGSEGV).
     IR::RegOpnd * x16Opnd = IR::RegOpnd::New(nullptr, RegR16, TyMachPtr, m_func);
     IR::RegOpnd * x0Opnd = IR::RegOpnd::New(nullptr, RegR0, TyMachPtr, m_func);
+    x0Opnd->m_isCallArg = true;
     Lowerer::InsertMove(x16Opnd, entryPointOpnd, callInstr);
     Lowerer::InsertMove(x0Opnd, functionObjOpnd, callInstr);
     callInstr->SetSrc1(x16Opnd);
@@ -5544,7 +5545,7 @@ LowererMD::LowerRet(IR::Instr * retInstr)
 #if defined(ENABLE_WASM)
     if (m_func->GetJITFunctionBody()->IsAsmJsMode() && !m_func->IsLoopBody())
     {
-        if (m_func->GetJITFunctionBody()->IsWasmFunction())
+        if (m_func->GetJITFunctionBody()->IsWasmFunction() && !JITManager::GetJITManager()->IsOOPJITEnabled())
         {
             Js::FunctionBody * fnBody = reinterpret_cast<Js::FunctionBody *>(m_func->GetJITFunctionBody()->GetAddr());
             Js::AsmJsFunctionInfo * wasmInfo = fnBody != nullptr ? fnBody->GetAsmJsFunctionInfo() : nullptr;
@@ -9278,12 +9279,23 @@ LowererMD::LowerInt4RemWithBailOut(
     Assert(src1->IsInt32());
     Assert(src2->IsInt32());
 
-    if ((bailOutKind & IR::BailOutOnDivByZero) && src2->IsRegOpnd())
+    if (bailOutKind & IR::BailOutOnDivByZero)
     {
-        // JS x % 0 yields NaN, so bail out if divisor is 0.
-        IR::BranchInstr * cbzInstr = IR::BranchInstr::New(Js::OpCode::CBZ, bailOutLabel, instr->m_func);
-        cbzInstr->SetSrc1(src2);
-        instr->InsertBefore(cbzInstr);
+        if (src2->IsIntConstOpnd())
+        {
+            if (src2->AsIntConstOpnd()->AsInt32() == 0)
+            {
+                // JS x % 0 yields NaN, so bail out if divisor is 0.
+                m_lowerer->InsertBranch(LowererMD::MDUncondBranchOpcode, bailOutLabel, instr);
+            }
+        }
+        else if (src2->IsRegOpnd())
+        {
+            // JS x % 0 yields NaN, so bail out if divisor is 0.
+            IR::BranchInstr * cbzInstr = IR::BranchInstr::New(Js::OpCode::CBZ, bailOutLabel, instr->m_func);
+            cbzInstr->SetSrc1(src2);
+            instr->InsertBefore(cbzInstr);
+        }
     }
 
     // Fast path for non-negative dividend with positive power-of-2 divisor:
@@ -9940,8 +9952,8 @@ LowererMD::FinishFastFloatToInt32Round(
     // to this bailout. Pass the bailoutLabel to GenerateFunction so that it may use the label as the collectRuntimeStatsLabel.
     this->m_lowerer->GenerateBailOut(instr, nullptr, nullptr, sharedBailout ? bailoutLabel : nullptr);
 
-    // MOV dst, intOpnd64(TyInt32)
-    IR::Instr * movInstr = IR::Instr::New(Js::OpCode::MOV, dst, intOpnd64->UseWithNewType(TyInt32, this->m_func), this->m_func);
+    // MOV_TRUNC dst, intOpnd64(TyInt32) so coalescing with intOpnd64 still clears the upper 32 bits.
+    IR::Instr * movInstr = IR::Instr::New(Js::OpCode::MOV_TRUNC, dst, intOpnd64->UseWithNewType(TyInt32, this->m_func), this->m_func);
     doneLabel->InsertAfter(movInstr);
 }
 
