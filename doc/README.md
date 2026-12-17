@@ -1,10 +1,10 @@
 # ChakraCore Documentation
 
-For `modernize/baseline` Waves 1-4 (`2026-12-14`: `2202/0` `test`, `2254/0` `debug-static`, `694/0` `check-fulljit` / `1007/0` `--all-jit-suites`, `407/407` interp & `280/407` JIT WASM P1 with `0` `jit-debug` assertions, `99.80%` ES2025 `80,383/80,544` & `99.13%` broad `92,332/93,141` JIT / `99.79%` `80,377/80,544` & `99.12%` `92,326/93,141` `-nonative`, `intl402` `99.65%` `6,740/6,764` broad & `99.84%` `2,548/2,552` ES2025, `64/64` `release-jit` suites, Wave 3b cross-engine vs Node `v26.5.0`: SunSpider `150.0` ms `0.783x` / Kraken `950.0` ms `0.479x` / Octane `634,823` `0.486x` / JetStream `3,431.7` `0.419x`) and `modernize/performance-updates` (2026-12-12), start with the
+For `modernize/baseline` Waves 1-12 (`2026-12-17`, HEAD `21d6a465a`: `2234/0` `test`, `2286/0` `debug-static`, `707/0` `check-fulljit` / `1024/0` `--all-jit-suites`, `726/0` `jit-debug`, `407/407` interp & `280/407` JIT WASM P1 with `0` `jit-debug` assertions, `168` Node-API exports, `284` libChakraCore exports with `0` leaked, Wave 10 full Test262 `99.82%` broad `92,974/93,141` & `99.80%` ES2025 `80,379/80,544` / `--intl402` `99.82%` `99,724/99,905` [`intl402` `2,550/2,552` ES2025, `0` genuine engine defects], Wave 12 focused Test262 `441/0`, Wave 10 micro `1.3336x` Node `v26.5.0` & macro SunSpider `0.752x` / Kraken `0.496x` / Octane `0.507x` / JetStream `0.428x`), start with the
+[Waves 5-12 & Audit certification](open-cards.md#38-waves-5-12--independent-multi-model-audit-certification-2026-12-15-to-2026-12-17),
 [Waves 1-4 certification](open-cards.md#37-waves-1-4-final-integration--macos-arm64-certification-2026-12-14),
 [integrated results](performance-updates.md#integrated-results),
-[verification matrix](open-cards.md#368-integrated-results) and
-[reproduction steps](performance-updates.md#reproducing-the-checks).
+and [reproduction steps](performance-updates.md#reproducing-the-checks).
 The comparison baseline is `989480b1a`. The original engine and legacy
 build inventory remains pinned to `97e68c917`. See
 [vision-and-roadmap.md](vision-and-roadmap.md) for strategic positioning and

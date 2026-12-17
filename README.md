@@ -27,25 +27,25 @@ and copy operations. It also corrects observable ECMAScript behavior:
   additional edge cases. Text snapshot replay accepts older Symbol and Proxy
   records [with limitations](doc/performance-updates.md#runtime-behavior-after-c13).
 
-### macOS ARM64 results (2026-12-14, Waves 1-4 on `modernize/baseline`)
+### macOS ARM64 results (2026-12-17, Waves 1-12 & independent audits on `modernize/baseline`)
 
-Compared with `fcbfe1834` (`modernize/baseline` pre-Wave 1) and Wave 3b (`8ea5aee09`, with Wave 1 building on `989480b1a`) on the same machine:
+Certified on `modernize/baseline` at `21d6a465a` (Waves 1-12, including independent multi-model audit remediation Passes 1-3B; full Test262 and cross-engine benchmark sweeps measured at Wave 10 `a7dd0c828` with focused Wave 12 Test262 `441/0` and `release-jit` smoke `8/8`):
 
 | Check | Result |
 |---|---|
-| Regression suites (2026-12-14) | 2,202 `test`, 2,254 `debug-static` and 1,007 FullJIT (`jit -Dwasm=true` `--all-jit-suites`; 694 default pin) tests passed; `check-gcstress` and `check-nodeapi` (`162/162`) passed |
-| Release and sanitizer checks (2026-12-14) | `release-shared` and `release-jit -Dwasm=true` `check` passed (`check_perf_smoke` 8/8). ASan and UBSan each passed 35/35 `test` and 37/37 `jit -Dwasm=true` checks (plus 3/3 native C++ suites linked against sanitized `libChakraCore.dylib`). |
-| Test262 (`-nonative` & JIT, 2026-12-14) | `-nonative` full corpus: 92,326 passed, 815 failed, 902 skipped (99.12% broad; 80,377/80,544 = 99.79% ES2025 edition, 0 non-`waitAsync` regressions vs Wave 3b). Full JIT: 92,332 passed, 809 failed (99.13% broad; 80,383/80,544 = 99.80% ES2025, 0 non-`waitAsync` diffs vs `-nonative`). `intl402`: 6,740/6,764 broad (99.65%), 2,548/2,552 ES2025 (99.84%). |
-| WebAssembly P1 (2026-12-14) | 407/407 interpreter and 280/407 JIT (including `jit-debug` with 0 assertions, resolving `IR.cpp:1472 IsValidBailOutKindAndBits`), plus Wave 4 `W7-JIT` IRBuilder multi-value return capture & ARM64 JIT tier-up |
-| Benchmarks (2026-12-14) | `check_perf_smoke` 8/8 PASS and `tools/bench/run.py --tier jit` 64/64 applicable suites PASS on `release-jit`. Wave 3b `release-jit` A/B vs `8a8314719` (190 ops): `0.7490` geomean (`-25.1%`, 0 checksum mismatches); Wave 3b cross-engine vs Node `v26.5.0`: SunSpider 150.0 ms (`0.783x` Node), Kraken 950.0 ms (`0.479x` Node), Octane 634,823 (`0.486x` Node), JetStream 3,431.7 (`0.419x` Node), Micro `1.800x` Node (`46/190 <= Node`, `89/190 <= 1.5x Node`). |
+| Regression & exports (2026-12-17, `21d6a465a`) | 2,234 `test`, 2,286 `debug-static`, 1,024 FullJIT (`jit -Dwasm=true` `--all-jit-suites`; 707 default pin, 726 `jit-debug`), 168 Node-API symbols, and 284 `libChakraCore.dylib` exports (`0` leaked under `-fvisibility=hidden`) passed |
+| Release, package & sanitizers | `release-jit` passed `check-perf-smoke` (`8/8`, `j++/++j 1.00x`) and `check-package` (`6/6`). ASan & UBSan passed 37/37 `jit -Dwasm=true` checks at Wave 11 (`4e1d3fa8b`). |
+| Test262 (JIT `out/jit/bin/ch`) | Wave 10 full corpus: `92,974 / 93,141` (**99.82%** broad), `80,379 / 80,544` (**99.80%** ES2025), `--intl402` `99,724 / 99,905` (**99.82%**; `intl402` slice `6,742 / 6,764` `99.67%`, ES2025 `2,550 / 2,552` `99.92%`, `0` genuine engine defects). Wave 12 focused Test262 (decorators, `import-defer`, `source-phase-imports`, `AbstractModuleSource`, `ShadowRealm`, `Error`): **441/0**. |
+| WebAssembly P1 (2026-12-17) | 407/407 interpreter and 280/407 JIT (`0` `jit-debug` assertions), including ARM64 WASM multi-value JIT capture and Linux/Windows portability hardening |
+| Benchmarks (`release-jit` vs Node `v26.5.0`) | Wave 10 190-op micro geomean: **1.3336x** (`50_array` **0.9429x**, `60/190 <= Node`, `102/190 <= 1.5x Node`); Wave 11 spot check `1.3677x`. Wave 10 macro suites vs Node: SunSpider 152.0 ms (`0.752x`), Kraken 937.0 ms (`0.496x`), Octane 643,553 (`0.507x`), JetStream 3,395.0 (`0.428x`). |
 
 Five-pair interleaved microbenchmarks vs `modernize/baseline` (`989480b1a`, 2026-12-13) measured a `-30.7%` geometric mean across `172` ops and `-39.4%` across `18` number-formatting ops (e.g. `-44.3%` integer `join`, `-94.0%` `Int32Array.slice`, `-82.7%` `toFixed(2)`). The post-review array spread fix reduced `[...a]` (`arr.spread.copy`, 15 isolated pairs) from `+4.2%` to `-0.1%` (`89.48` -> `89.38` ms, `0.999x`).
 
 These measurements reflect Waves 1-4 integration on `modernize/baseline` (superseding the
 [earlier ES2025 edition result](doc/q3-es2026-wave3.md) of 80,195/80,544 = 99.57%
 at `Q3`, and building on the [integrated working tree](doc/performance-updates.md#integrated-results)).
-**Native Linux x64 and Windows x64 verification are pending.** See the
-[verification matrix](doc/open-cards.md#37-waves-1-4-final-integration--macos-arm64-certification-2026-12-14),
+**Native Linux x64 and Windows x64 certification are deferred.** See the
+[Waves 5-12 verification matrix](doc/open-cards.md#38-waves-5-12--independent-multi-model-audit-certification-2026-12-15-to-2026-12-17),
 [reproduction steps](doc/performance-updates.md#reproducing-the-checks),
 [Linux runbook](doc/linux-handoff.md) and [Windows runbook](doc/windows-handoff.md).
 
@@ -57,15 +57,23 @@ Its focus is embedding: hosts control module loading, scheduling and native
 services through C interfaces.
 
 - **JavaScript:** [Explicit resource management](doc/c31-explicit-resource-management.md),
-  iterator helpers, `Array.fromAsync`, `Math.sumPrecise`, raw JSON and
-  `Uint8Array` Base64/hex conversions.
+  Stage 3 Decorators + `Symbol.metadata` + `accessor`, `ShadowRealm`,
+  `import defer`, `import source` / `%AbstractModuleSource%`, `import` `text`/`bytes`
+  modules, `Error.prototype.stack` / `Error.captureStackTrace`, iterator
+  helpers, `Array.fromAsync`, `Math.sumPrecise`, raw JSON and `Uint8Array`
+  Base64/hex conversions.
 - **Internationalization and time:** Native ICU-backed `Intl` and `Temporal`,
   including calendars, time zones and date/time formatting.
+- **Runtime & Math:** Freestanding Dragonbox double-to-`char16` formatting,
+  `__uint128_t` BigInt Karatsuba, NEON/SSE2 string search/case SIMD, and
+  `Array`/`TypedArray`/`Map`/`Set`/`Object`/`Promise` fast paths.
 - **WebAssembly:** Bulk memory, multi-value returns, BigInt/i64 integration,
   fixed-width SIMD, reference types, tail calls and extended constants.
 - **Embedding and packaging:** JsRT BigInt and synthetic modules, promise
-  hooks, inspector profiling, heap snapshots, a [Node-API provider](#node-api-provider-libchakranodeapi)
-  and [relocatable SDK packages](doc/b5-package.md) for CMake, pkg-config and Zig.
+  hooks, inspector profiling, heap snapshots, `-fvisibility=hidden` export
+  hygiene (`284` exports, `0` leaked), a [Node-API provider](#node-api-provider-libchakranodeapi)
+  (`libChakraNodeApi` + static `libChakraNodeApi.a`) and
+  [relocatable SDK packages](doc/b5-package.md) for CMake, pkg-config and Zig.
 - **Codecs:** [ZigCodec](lib/ZigCodec/zig_codec.zig) handles binary64 parsing,
   Base64/hex, UTF-8/CESU-8 and URI conversion behind C interfaces.
 
@@ -106,7 +114,7 @@ All active platform builds use the Zig `0.17.0` front end pinned in [mise.toml](
 
 | Platform | Target / Toolchain | Default Install | Verification & Handoff |
 |---|---|---|---|
-| **macOS ARM64** | `aarch64-macos.26.0`, Xcode 26.5 SDK, Homebrew `icu4c` | `zig-out/` (`out/<profile>/`) | [Waves 1-4 results](#macos-arm64-results-2026-12-14-waves-1-4-on-modernizebaseline); CI [.github/workflows/zig-macos.yml](.github/workflows/zig-macos.yml) |
+| **macOS ARM64** | `aarch64-macos.26.0`, Xcode 26.5 SDK, Homebrew `icu4c` | `zig-out/` (`out/<profile>/`) | [Waves 5-12 results](#macos-arm64-results-2026-12-17-waves-1-12--independent-audits-on-modernizebaseline); CI [.github/workflows/zig-macos.yml](.github/workflows/zig-macos.yml) |
 | **Linux x64** | `x86_64-linux-gnu` (Ubuntu 24.04: `glibc 2.39`, `ICU 74`, `clang` for sanitizers) | `zig-out/` (`out/<profile>/`) | Native verification pending; [Linux runbook](doc/linux-handoff.md) §0A; CI [.github/workflows/zig-linux.yml](.github/workflows/zig-linux.yml) |
 | **Windows x64** | `x86_64-windows-msvc`, VS 2022 Build Tools + Win10/11 SDK (`ml64.exe` only; no `midl.exe`/`mc.exe`), `vcpkg` `icu:x64-windows` | `zig-out\` (`out\<profile>\`) | `B6` bring-up + `VS_VERSION_INFO`/`debug-static` fixes landed, awaiting native certification; runbook [doc/windows-handoff.md](doc/windows-handoff.md); CI [.github/workflows/zig-windows.yml](.github/workflows/zig-windows.yml) |
 
@@ -114,8 +122,8 @@ All active platform builds use the Zig `0.17.0` front end pinned in [mise.toml](
 
 ```sh
 mise exec -- zig build                              # default (test) profile -> zig-out/
-mise exec -- zig build check                        # regression (2202/0) + bytecode + native + smoke + metadata + selftest
-mise exec -- zig build -Dprofile=debug-static check # static Debug archive + 8/8 native suites (2254/0)
+mise exec -- zig build check                        # regression (2234/0) + bytecode + native + smoke + metadata + selftest
+mise exec -- zig build -Dprofile=debug-static check # static Debug archive + 8/8 native suites (2286/0)
 mise exec -- zig build -Dprofile=release-shared check
 mise exec -- zig build -Dprofile=release-jit -Dwasm=true check
 mise exec -- zig build -Dprofile=release-shared check-package
@@ -170,10 +178,12 @@ Once built, you have a few options for how you can use ChakraCore:
 
 ChakraCore on this branch can host multiple Node-API addons in one
 process through a separate shared library, `libChakraNodeApi`,
-implemented on ChakraCore's JsRT C API. The provider **implements the
-Node-API v10 engine surface (`js_native_api.h`, 123 symbols) plus the
-plan §4 Table B functions (`node_api.h`, 32 symbols) under the §3.2 host
-contract**. This does not provide a Node.js runtime: there is no
+implemented on ChakraCore's JsRT C API (plus a static `libChakraNodeApi.a`
+archive on Unix). The provider **implements the
+Node-API v10 engine surface (`js_native_api.h`, 123 symbols), the
+plan §4 Table B functions (`node_api.h`, 32 symbols), and the 6
+`NAPI_EXPERIMENTAL` v10 symbols under the §3.2 host
+contract** (`168` total exports). This does not provide a Node.js runtime: there is no
 `require`/CommonJS resolution, `process`, Node built-ins, timers, a
 `node` executable, or npm, and the provider must never be described as
 Node runtime compatibility. Addons requesting `NAPI_VERSION` >
@@ -191,13 +201,13 @@ probe-backed record):
   coexisting `napi_env` instances on the same `(runtime, context)` so
   cross-addon `napi_is_buffer` checks pass); `typeof Buffer ===
   'undefined'`.
-- `NAPI_EXPERIMENTAL` declarations from Node `26.5.0` headers
+- Selected `NAPI_EXPERIMENTAL` declarations from Node `26.5.0` headers
   (`node_api_post_finalizer`, `node_api_set_prototype`,
   `node_api_create_object_with_properties`, and
-  `node_api_{create,is,create_external}_sharedarraybuffer`) are not
-  exported at `NAPI_VERSION=10`. (All stable typed-array types --
-  including `Float16Array` via `napi_float16_array`, `BigInt64Array`,
-  and `BigUint64Array` -- are wired directly through Phase-3 JsRT.)
+  `node_api_{create,is,create_external}_sharedarraybuffer`) are exported
+  as part of the `168`-symbol provider ABI; all stable typed-array types
+  (including `Float16Array` via `napi_float16_array`, `BigInt64Array`,
+  and `BigUint64Array`) are wired directly through Phase-3 JsRT.
 - External Latin-1 / UTF-16 string creation
   (`node_api_create_external_string_{latin1,utf16}`) always copies into
   ChakraCore's Recycler string heap (`*copied = true`) and invokes the
@@ -214,7 +224,7 @@ probe-backed record):
   provided by the host (and operate as safe bookkeeping otherwise), complementing
   native JsRT `JsGet/SetContinuationPreservedEmbedderData` and `JsSetPromiseHook`.
 
-Build and gate the provider (`libChakraNodeApi` + `ch-nodeapi` + `check-nodeapi` verifying exactly `155` `napi_*`/`node_api_*` + `7` host = `162` exports on shared profiles `test`, `jit`, and `release-shared`):
+Build and gate the provider (`libChakraNodeApi` + `ch-nodeapi` + `check-nodeapi` verifying exactly `161` `napi_*`/`node_api_*` + `7` host = `168` exports on shared profiles `test`, `jit`, and `release-shared`):
 
 ```sh
 mise exec -- zig build libChakraNodeApi ch-nodeapi check-nodeapi
