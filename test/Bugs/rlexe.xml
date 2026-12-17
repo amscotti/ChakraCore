@@ -668,4 +668,15 @@
       <compile-flags>-CollectGarbage</compile-flags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>opus_pass1_negzero_trycatch.js</files>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>opus_pass1_negzero_trycatch.js</files>
+      <compile-flags>-bgjit- -mic:1 -off:simplejit</compile-flags>
+    </default>
+  </test>
 </regress-exe>

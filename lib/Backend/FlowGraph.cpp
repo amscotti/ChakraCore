@@ -4986,10 +4986,12 @@ BasicBlock::MergePredBlocksValueMaps(GlobOpt* globOpt)
         return;
     }
 
+    Loop *const implicitCallsLoop = globOpt->GetImplicitCallsLoop(this);
     const bool skipLandingPadReuse =
-        globOpt->GetImplicitCallsLoop(this) != nullptr &&
-        globOpt->func->HasProfileInfo() &&
-        globOpt->func->GetReadOnlyProfileInfo()->IsArrayCheckHoistDisabled(true);
+        implicitCallsLoop != nullptr &&
+        (!globOpt->ImplicitCallFlagsAllowOpts(implicitCallsLoop) ||
+         (globOpt->func->HasProfileInfo() &&
+          globOpt->func->GetReadOnlyProfileInfo()->IsArrayCheckHoistDisabled(true)));
     const bool canReuseSinglePredBlockData = this->loop == nullptr && !skipLandingPadReuse;
 
     BVSparse<JitArenaAllocator> symsRequiringCompensation(globOpt->tempAlloc);

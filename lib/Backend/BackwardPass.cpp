@@ -6669,6 +6669,40 @@ BackwardPass::RemoveNegativeZeroBailout(IR::Instr* instr)
     }
 }
 
+static bool
+IsWriteThroughSymOrVarEquivInRegion(Region *region, StackSym *sym)
+{
+    if (!region || !sym || region->GetType() == RegionTypeRoot)
+    {
+        return false;
+    }
+
+    Region *selfOrFirstTryAncestor = region->GetSelfOrFirstTryAncestor();
+    if (!selfOrFirstTryAncestor)
+    {
+        return false;
+    }
+    Assert(selfOrFirstTryAncestor->GetType() == RegionTypeTry);
+    BVSparse<JitArenaAllocator> *writeThroughSet = selfOrFirstTryAncestor->writeThroughSymbolsSet;
+    if (!writeThroughSet)
+    {
+        return false;
+    }
+    if (writeThroughSet->Test(sym->m_id))
+    {
+        return true;
+    }
+    if (sym->HasByteCodeRegSlot() && sym->IsTypeSpec())
+    {
+        StackSym *varSym = sym->GetVarEquivSym(nullptr);
+        if (varSym && writeThroughSet->Test(varSym->m_id))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void
 BackwardPass::TrackIntUsage(IR::Instr *const instr)
 {
@@ -6716,7 +6750,8 @@ BackwardPass::TrackIntUsage(IR::Instr *const instr)
                 !instr->HasBailOutInfo() &&
                 !instr->HasAnyImplicitCalls() &&
                 instr->GetSrc2() == nullptr &&
-                IR::RegOpnd::TryGetStackSym(instr->GetSrc1()) == testedSym)
+                IR::RegOpnd::TryGetStackSym(instr->GetSrc1()) == testedSym &&
+                !IsWriteThroughSymOrVarEquivInRegion(this->currentRegion, dstSym))
             {
                 if (testedZeroSucc->upwardExposedUses != nullptr &&
                     !testedZeroSucc->upwardExposedUses->Test(dstSym->m_id))
@@ -7062,7 +7097,9 @@ BackwardPass::TrackIntUsage(IR::Instr *const instr)
                             }
                         }
 
-                        if (zeroSucc != nullptr && zeroSucc->upwardExposedUses != nullptr)
+                        if (zeroSucc != nullptr &&
+                            zeroSucc->upwardExposedUses != nullptr &&
+                            !IsWriteThroughSymOrVarEquivInRegion(this->currentRegion, condSym))
                         {
                             if (!zeroSucc->upwardExposedUses->Test(condSym->m_id))
                             {
@@ -7447,7 +7484,9 @@ void
 BackwardPass::SetNegativeZeroDoesNotMatterIfLastUse(IR::Opnd *const opnd)
 {
     StackSym *const stackSym = IR::RegOpnd::TryGetStackSym(opnd);
-    if(stackSym && !currentBlock->upwardExposedUses->Test(stackSym->m_id))
+    if (stackSym &&
+        !currentBlock->upwardExposedUses->Test(stackSym->m_id) &&
+        !IsWriteThroughSymOrVarEquivInRegion(this->currentRegion, stackSym))
     {
         negativeZeroDoesNotMatterBySymId->Set(stackSym->m_id);
     }
