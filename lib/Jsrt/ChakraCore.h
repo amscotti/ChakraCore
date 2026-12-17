@@ -1133,9 +1133,15 @@ CHAKRA_API
 /// <remarks>
 ///     Requires an active script context. The finalizeCallback runs once when the
 ///     last reference to the underlying shared contents is released (from any
-///     runtime or content handle).
+///     runtime or content handle). Because that final release may occur during
+///     a GC sweep on any thread (including a foreign runtime's GC or
+///     <c>JsReleaseSharedArrayBufferContentHandle</c>), <c>finalizeCallback</c> must
+///     be thread-safe and must not touch JS or call JsRT APIs.
+///     When <c>byteLength</c> is non-zero, <c>data</c> should be 8-byte aligned so
+///     <c>Atomics</c> operations on 32-bit/64-bit TypedArray views do not fault on
+///     strict-alignment architectures such as ARM64.
 /// </remarks>
-/// <param name="data">The backing storage pointer (may be null only if byteLength is 0).</param>
+/// <param name="data">The backing storage pointer (may be null only if byteLength is 0; should be 8-byte aligned when non-null).</param>
 /// <param name="byteLength">The length in bytes of the backing storage.</param>
 /// <param name="finalizeCallback">Optional callback invoked when the last shared reference is released.</param>
 /// <param name="callbackState">User state pointer passed to finalizeCallback.</param>
@@ -2600,6 +2606,12 @@ typedef enum _JsRuntimeOption
 /// <summary>
 ///     Sets a runtime configuration option.
 /// </summary>
+/// <remarks>
+///     <c>JsRuntimeOptionErrorStackTraceEnabled</c>, <c>JsRuntimeOptionErrorStackTraceLimit</c>,
+///     <c>JsRuntimeOptionRegexBacktrackLimit</c>, and <c>JsRuntimeOptionMaxStackSize</c>
+///     validate runtime thread affinity and return <c>JsErrorWrongThread</c> if called from
+///     a thread that cannot bind <c>runtime</c>.
+/// </remarks>
 /// <param name="runtime">The runtime handle to configure.</param>
 /// <param name="option">The option identifier from <c>JsRuntimeOption</c>.</param>
 /// <param name="value">The new option value.</param>
@@ -2632,10 +2644,15 @@ JsGetRuntimeOption(
 ///     <c>Atomics.waitAsync</c> waiter belonging to the registered runtime is woken.
 /// </summary>
 /// <remarks>
-///     Invoked from the notifying agent's thread without holding any waiter-list lock.
-///     The callback must not call into JS or JsRT directly on the foreign thread; it should
-///     post a thread-safe wakeup notification to the registrant runtime's event loop, which
-///     then calls <c>JsProcessCrossAgentWakeups</c> on the registrant's thread.
+///     Invoked from the notifying agent's thread without holding any waiter-list lock,
+///     while holding internal callback-registration synchronization.
+///     Consequently, the callback MUST be non-blocking (it must not wait synchronously
+///     on the registrant runtime's thread, which may be calling
+///     <c>JsSetCrossAgentWakeupCallback</c> or <c>JsDisposeRuntime</c>) and MUST NOT
+///     call into JS or JsRT APIs on the foreign thread. It should only post a
+///     thread-safe, non-blocking wakeup notification to the registrant runtime's
+///     event loop, which then calls <c>JsProcessCrossAgentWakeups</c> on the
+///     registrant's thread.
 /// </remarks>
 /// <param name="callbackState">Host-supplied state pointer passed to <c>JsSetCrossAgentWakeupCallback</c>.</param>
 typedef void (CHAKRA_CALLBACK *JsCrossAgentWakeupCallback)(
@@ -2645,11 +2662,15 @@ typedef void (CHAKRA_CALLBACK *JsCrossAgentWakeupCallback)(
 ///     Registers or clears a direct cross-agent <c>Atomics.waitAsync</c> wakeup hook on a runtime.
 /// </summary>
 /// <remarks>
+///     Requires valid runtime thread affinity (returns <c>JsErrorWrongThread</c> if
+///     <c>runtime</c> is currently bound to another thread).
 ///     When a non-null callback is registered, cross-runtime <c>Atomics.waitAsync</c> waiters
 ///     on this runtime do not start the 2 ms host-timer polling loop (one-shot finite timeout
 ///     tasks are still scheduled if a timer continuation callback is present). Clearing the
 ///     callback with <c>(nullptr, nullptr)</c> synchronizes with any in-flight foreign callback
-///     so <c>callbackState</c> can be freed safely upon return.
+///     under internal synchronization so <c>callbackState</c> can be freed safely upon return;
+///     because that synchronization is held across the callback invocation,
+///     <c>wakeupCallback</c> must be non-blocking and must not call JsRT.
 /// </remarks>
 /// <param name="runtime">The runtime handle whose wakeup hook is configured.</param>
 /// <param name="wakeupCallback">Wakeup callback, or <c>nullptr</c> to clear.</param>

@@ -596,6 +596,13 @@ static void noop_js_cb(napi_env env, void* data, void* hint) {
   (void)hint;
 }
 
+static void self_reposting_cb(napi_env env, void* data, void* hint) {
+  (void)hint;
+  int* count = (int*)data;
+  (*count)++;
+  (void)node_api_post_finalizer(env, self_reposting_cb, data, NULL);
+}
+
 static napi_value js_mark_executed(napi_env env, napi_callback_info info) {
   (void)info;
   napi_value undef = NULL;
@@ -716,6 +723,29 @@ PROBE_OPTNONE static void test_post_finalizer(JsRuntimeHandle rt, JsContextRef c
   /* Calling node_api_post_finalizer on destroyed env fails cleanly */
   check_status(node_api_post_finalizer(env, noop_js_cb, NULL, NULL),
                napi_invalid_arg, "post_fin: destroyed env returns invalid_arg");
+
+  /* Self-reposting posted finalizer must be bounded during destroy_env (2A-9) */
+  {
+    TestLoop loop2;
+    memset(&loop2, 0, sizeof(loop2));
+    chakra_nodeapi_host_services svcs2;
+    memset(&svcs2, 0, sizeof(svcs2));
+    svcs2.struct_size = sizeof(svcs2);
+    svcs2.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    svcs2.post_task = test_post_task;
+
+    napi_env env2 = chakra_nodeapi_create_env(rt, ctx, "repost.js", &svcs2, &loop2);
+    check(env2 != NULL, "post_fin: create_env for repost bound");
+    check_status(chakra_nodeapi_set_module_api_version(env2, 10), napi_ok,
+                 "post_fin: set version 10 for repost bound");
+    int repost_count = 0;
+    check_status(node_api_post_finalizer(env2, self_reposting_cb, &repost_count, NULL),
+                 napi_ok, "post_fin: enqueue self-reposting finalizer");
+    chakra_nodeapi_destroy_env(env2);
+    check(repost_count == 64,
+          "post_fin: self-reposting teardown drain bounded at 64 passes");
+    drain_loop_all(&loop2);
+  }
 }
 
 /* ---- Test 4 & 5: node_api_is_sharedarraybuffer & node_api_create_sharedarraybuffer ---- */

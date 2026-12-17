@@ -335,6 +335,93 @@ namespace JsrtH1ErgonomicsTests
 
         H1E_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));
         H1E_CHECK_EC(JsDisposeRuntime(runtime));
+
+        // 2A-6 / 2A-7 hardening checks:
+        // (a) Thread-affinity rejection on ErrorStackTraceEnabled / RegexBacktrackLimit /
+        //     MaxStackSize when bound to another thread, while single-threaded calls with
+        //     no active context still succeed.
+        // (b) Error.stackTraceLimit snapshot walk handles sibling contexts & ShadowRealm
+        //     isolation safely without corrupting scriptContextList on reentrant setters.
+        {
+            JsRuntimeHandle rt2 = JS_INVALID_REFERENCE;
+            JsContextRef ctxA = JS_INVALID_REFERENCE;
+            JsContextRef ctxB = JS_INVALID_REFERENCE;
+            H1E_CHECK_EC(JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &rt2));
+
+            // Single-threaded calls with no active context must succeed.
+            H1E_CHECK_EC(JsSetRuntimeOption(rt2, JsRuntimeOptionErrorStackTraceEnabled, 0));
+            H1E_CHECK_EC(JsSetRuntimeOption(rt2, JsRuntimeOptionErrorStackTraceEnabled, 1));
+            H1E_CHECK_EC(JsSetRuntimeOption(rt2, JsRuntimeOptionRegexBacktrackLimit, 321));
+            H1E_CHECK_EC(JsSetRuntimeOption(rt2, JsRuntimeOptionMaxStackSize, 128ULL * 1024ULL));
+            H1E_CHECK_EC(JsSetRuntimeOption(rt2, JsRuntimeOptionMaxStackSize, 0));
+
+            H1E_CHECK_EC(JsCreateContext(rt2, &ctxA));
+            H1E_CHECK_EC(JsCreateContext(rt2, &ctxB));
+            H1E_CHECK_EC(JsSetCurrentContext(ctxA));
+
+            JsErrorCode wtEn = JsNoError;
+            JsErrorCode wtRe = JsNoError;
+            JsErrorCode wtSt = JsNoError;
+            std::thread tWrong([rt2, &wtEn, &wtRe, &wtSt]() {
+                wtEn = JsSetRuntimeOption(rt2, JsRuntimeOptionErrorStackTraceEnabled, 0);
+                wtRe = JsSetRuntimeOption(rt2, JsRuntimeOptionRegexBacktrackLimit, 999);
+                wtSt = JsSetRuntimeOption(rt2, JsRuntimeOptionMaxStackSize, 256ULL * 1024ULL);
+            });
+            tWrong.join();
+            H1E_CHECK(wtEn == JsErrorWrongThread, "ErrorStackTraceEnabled wrong thread rejected");
+            H1E_CHECK(wtRe == JsErrorWrongThread, "RegexBacktrackLimit wrong thread rejected");
+            H1E_CHECK(wtSt == JsErrorWrongThread, "MaxStackSize wrong thread rejected");
+
+            uint64_t optVal = 0;
+            H1E_CHECK_EC(JsGetRuntimeOption(rt2, JsRuntimeOptionErrorStackTraceEnabled, &optVal));
+            H1E_CHECK(optVal == 1, "ErrorStackTraceEnabled unmutated after wrong-thread rejection");
+            H1E_CHECK_EC(JsGetRuntimeOption(rt2, JsRuntimeOptionRegexBacktrackLimit, &optVal));
+            H1E_CHECK(optVal == 321, "RegexBacktrackLimit unmutated after wrong-thread rejection");
+            H1E_CHECK_EC(JsGetRuntimeOption(rt2, JsRuntimeOptionMaxStackSize, &optVal));
+            H1E_CHECK(optVal == 0, "MaxStackSize unmutated after wrong-thread rejection");
+
+            // Reentrant setter in ctxA that creates a ShadowRealm (mutating scriptContextList)
+            // while propagating ErrorStackTraceLimit across ctxA and ctxB.
+            JsValueRef rVal = JS_INVALID_REFERENCE;
+            H1E_CHECK(EvalUtf8(
+                "var __sr = (typeof ShadowRealm === 'function') ? new ShadowRealm() : null;"
+                "var __setterCalls = 0;"
+                "Object.defineProperty(Error, 'stackTraceLimit', {"
+                "  configurable: true,"
+                "  set: function(v) {"
+                "    __setterCalls++;"
+                "    if (typeof ShadowRealm === 'function') { new ShadowRealm(); }"
+                "    Error.__lastLimit = v;"
+                "  },"
+                "  get: function() { return Error.__lastLimit; }"
+                "}); true;",
+                "opt_snapshot_setter.js", &rVal) == 0, "install list-mutating setter");
+            H1E_CHECK_EC(JsSetRuntimeOption(rt2, JsRuntimeOptionErrorStackTraceLimit, 7));
+
+            H1E_CHECK(EvalUtf8("__setterCalls === 1 && Error.__lastLimit === 7", "opt_snap_a.js", &rVal) == 0,
+                "verify ctxA setter ran once");
+            bool snapAOk = false;
+            H1E_CHECK_EC(JsBooleanToBool(rVal, &snapAOk));
+            H1E_CHECK(snapAOk, "ctxA setter updated safely");
+
+            // ShadowRealm inner Error.stackTraceLimit must remain isolated at default 10.
+            H1E_CHECK(EvalUtf8("(__sr === null) ? true : (__sr.evaluate('Error.stackTraceLimit') === 10);",
+                "opt_snap_sr.js", &rVal) == 0, "check ShadowRealm Error.stackTraceLimit");
+            bool srOk = false;
+            H1E_CHECK_EC(JsBooleanToBool(rVal, &srOk));
+            H1E_CHECK(srOk, "ShadowRealm inner Error.stackTraceLimit skipped");
+
+            // Sibling ctxB was also updated.
+            H1E_CHECK_EC(JsSetCurrentContext(ctxB));
+            H1E_CHECK(EvalUtf8("Error.stackTraceLimit === 7", "opt_snap_b.js", &rVal) == 0, "check ctxB limit");
+            bool snapBOk = false;
+            H1E_CHECK_EC(JsBooleanToBool(rVal, &snapBOk));
+            H1E_CHECK(snapBOk, "sibling ctxB Error.stackTraceLimit updated to 7");
+
+            H1E_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));
+            H1E_CHECK_EC(JsDisposeRuntime(rt2));
+        }
+
         return 0;
     }
 
@@ -533,6 +620,93 @@ namespace JsrtH1ErgonomicsTests
 
         H1E_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));
         H1E_CHECK_EC(JsDisposeRuntime(runtime));
+
+        // 2A-6 / 2A-7 hardening checks:
+        // (a) Thread-affinity rejection on ErrorStackTraceEnabled / RegexBacktrackLimit /
+        //     MaxStackSize when bound to another thread, while single-threaded calls with
+        //     no active context still succeed.
+        // (b) Error.stackTraceLimit snapshot walk handles sibling contexts & ShadowRealm
+        //     isolation safely without corrupting scriptContextList on reentrant setters.
+        {
+            JsRuntimeHandle rt2 = JS_INVALID_REFERENCE;
+            JsContextRef ctxA = JS_INVALID_REFERENCE;
+            JsContextRef ctxB = JS_INVALID_REFERENCE;
+            H1E_CHECK_EC(JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &rt2));
+
+            // Single-threaded calls with no active context must succeed.
+            H1E_CHECK_EC(JsSetRuntimeOption(rt2, JsRuntimeOptionErrorStackTraceEnabled, 0));
+            H1E_CHECK_EC(JsSetRuntimeOption(rt2, JsRuntimeOptionErrorStackTraceEnabled, 1));
+            H1E_CHECK_EC(JsSetRuntimeOption(rt2, JsRuntimeOptionRegexBacktrackLimit, 321));
+            H1E_CHECK_EC(JsSetRuntimeOption(rt2, JsRuntimeOptionMaxStackSize, 128ULL * 1024ULL));
+            H1E_CHECK_EC(JsSetRuntimeOption(rt2, JsRuntimeOptionMaxStackSize, 0));
+
+            H1E_CHECK_EC(JsCreateContext(rt2, &ctxA));
+            H1E_CHECK_EC(JsCreateContext(rt2, &ctxB));
+            H1E_CHECK_EC(JsSetCurrentContext(ctxA));
+
+            JsErrorCode wtEn = JsNoError;
+            JsErrorCode wtRe = JsNoError;
+            JsErrorCode wtSt = JsNoError;
+            std::thread tWrong([rt2, &wtEn, &wtRe, &wtSt]() {
+                wtEn = JsSetRuntimeOption(rt2, JsRuntimeOptionErrorStackTraceEnabled, 0);
+                wtRe = JsSetRuntimeOption(rt2, JsRuntimeOptionRegexBacktrackLimit, 999);
+                wtSt = JsSetRuntimeOption(rt2, JsRuntimeOptionMaxStackSize, 256ULL * 1024ULL);
+            });
+            tWrong.join();
+            H1E_CHECK(wtEn == JsErrorWrongThread, "ErrorStackTraceEnabled wrong thread rejected");
+            H1E_CHECK(wtRe == JsErrorWrongThread, "RegexBacktrackLimit wrong thread rejected");
+            H1E_CHECK(wtSt == JsErrorWrongThread, "MaxStackSize wrong thread rejected");
+
+            uint64_t optVal = 0;
+            H1E_CHECK_EC(JsGetRuntimeOption(rt2, JsRuntimeOptionErrorStackTraceEnabled, &optVal));
+            H1E_CHECK(optVal == 1, "ErrorStackTraceEnabled unmutated after wrong-thread rejection");
+            H1E_CHECK_EC(JsGetRuntimeOption(rt2, JsRuntimeOptionRegexBacktrackLimit, &optVal));
+            H1E_CHECK(optVal == 321, "RegexBacktrackLimit unmutated after wrong-thread rejection");
+            H1E_CHECK_EC(JsGetRuntimeOption(rt2, JsRuntimeOptionMaxStackSize, &optVal));
+            H1E_CHECK(optVal == 0, "MaxStackSize unmutated after wrong-thread rejection");
+
+            // Reentrant setter in ctxA that creates a ShadowRealm (mutating scriptContextList)
+            // while propagating ErrorStackTraceLimit across ctxA and ctxB.
+            JsValueRef rVal = JS_INVALID_REFERENCE;
+            H1E_CHECK(EvalUtf8(
+                "var __sr = (typeof ShadowRealm === 'function') ? new ShadowRealm() : null;"
+                "var __setterCalls = 0;"
+                "Object.defineProperty(Error, 'stackTraceLimit', {"
+                "  configurable: true,"
+                "  set: function(v) {"
+                "    __setterCalls++;"
+                "    if (typeof ShadowRealm === 'function') { new ShadowRealm(); }"
+                "    Error.__lastLimit = v;"
+                "  },"
+                "  get: function() { return Error.__lastLimit; }"
+                "}); true;",
+                "opt_snapshot_setter.js", &rVal) == 0, "install list-mutating setter");
+            H1E_CHECK_EC(JsSetRuntimeOption(rt2, JsRuntimeOptionErrorStackTraceLimit, 7));
+
+            H1E_CHECK(EvalUtf8("__setterCalls === 1 && Error.__lastLimit === 7", "opt_snap_a.js", &rVal) == 0,
+                "verify ctxA setter ran once");
+            bool snapAOk = false;
+            H1E_CHECK_EC(JsBooleanToBool(rVal, &snapAOk));
+            H1E_CHECK(snapAOk, "ctxA setter updated safely");
+
+            // ShadowRealm inner Error.stackTraceLimit must remain isolated at default 10.
+            H1E_CHECK(EvalUtf8("(__sr === null) ? true : (__sr.evaluate('Error.stackTraceLimit') === 10);",
+                "opt_snap_sr.js", &rVal) == 0, "check ShadowRealm Error.stackTraceLimit");
+            bool srOk = false;
+            H1E_CHECK_EC(JsBooleanToBool(rVal, &srOk));
+            H1E_CHECK(srOk, "ShadowRealm inner Error.stackTraceLimit skipped");
+
+            // Sibling ctxB was also updated.
+            H1E_CHECK_EC(JsSetCurrentContext(ctxB));
+            H1E_CHECK(EvalUtf8("Error.stackTraceLimit === 7", "opt_snap_b.js", &rVal) == 0, "check ctxB limit");
+            bool snapBOk = false;
+            H1E_CHECK_EC(JsBooleanToBool(rVal, &snapBOk));
+            H1E_CHECK(snapBOk, "sibling ctxB Error.stackTraceLimit updated to 7");
+
+            H1E_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));
+            H1E_CHECK_EC(JsDisposeRuntime(rt2));
+        }
+
         return 0;
     }
 
@@ -655,6 +829,18 @@ namespace JsrtH1ErgonomicsTests
             H1E_CHECK_EC(JsSetPromiseContinuationCallback(EnqueueMicrotask, &queuesA));
             H1E_CHECK_EC(JsSetTimerContinuationCallback(EnqueueTimer, &queuesA));
             H1E_CHECK_EC(JsSetCrossAgentWakeupCallback(rtA, OnCrossAgentWakeup, &syncState));
+
+            // 2A-6: Calling JsSetCrossAgentWakeupCallback from another thread while
+            // rtA is active on this thread must fail with JsErrorWrongThread.
+            {
+                JsErrorCode wrongCbEc = JsNoError;
+                std::thread wrongCbThread([rtA, &wrongCbEc]() {
+                    wrongCbEc = JsSetCrossAgentWakeupCallback(rtA, nullptr, nullptr);
+                });
+                wrongCbThread.join();
+                H1E_CHECK(wrongCbEc == JsErrorWrongThread,
+                    "JsSetCrossAgentWakeupCallback from wrong thread rejected");
+            }
 
             JsValueRef sabVal = JS_INVALID_REFERENCE;
             H1E_CHECK(EvalUtf8(

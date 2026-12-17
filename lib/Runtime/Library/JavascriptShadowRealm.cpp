@@ -197,23 +197,6 @@ namespace Js
             }
         }
 
-        ThreadContext* threadContext = selfContext->GetThreadContext();
-        if (threadContext == nullptr)
-        {
-            return nullptr;
-        }
-
-        for (ScriptContext* sc = threadContext->GetScriptContextList(); sc != nullptr; sc = sc->next)
-        {
-            if (!sc->IsClosed() &&
-                !sc->IsShadowRealm() &&
-                sc->GetHostScriptContext() != nullptr &&
-                sc->GetLibrary() != nullptr)
-            {
-                return sc->GetLibrary();
-            }
-        }
-
         return nullptr;
     }
 

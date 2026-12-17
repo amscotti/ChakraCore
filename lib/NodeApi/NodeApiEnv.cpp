@@ -1197,6 +1197,13 @@ void DrainPostedFinalizersOneBatch(napi_env env_value) {
   env->posted_finalizers.clear();
   ContextGuard guard(env_value);
   (void)guard.entered();
+  JsContextRef active_ctx = JS_INVALID_REFERENCE;
+  if (JsGetCurrentContext(&active_ctx) != JsNoError ||
+      active_ctx != env->context) {
+    SetLastError(env_value, napi_generic_failure,
+                 "posted finalizer: failed to enter context");
+    return;
+  }
   for (const auto& item : batch) {
     InvokePostedFinalizerWithScope(env_value, item.cb, item.data, item.hint);
   }
@@ -1204,7 +1211,8 @@ void DrainPostedFinalizersOneBatch(napi_env env_value) {
 
 void DrainPostedFinalizersUntilEmpty(napi_env env_value) {
   if (!env_value) return;
-  for (;;) {
+  static constexpr int kMaxTeardownDrainPasses = 64;
+  for (int pass = 0; pass < kMaxTeardownDrainPasses; ++pass) {
     NodeEnv* env = nullptr;
     if (!LookupLiveEnvForOwner(static_cast<void*>(env_value), &env) ||
         env == nullptr || env->state == EnvState::Dead) {
@@ -1215,6 +1223,15 @@ void DrainPostedFinalizersUntilEmpty(napi_env env_value) {
       return;
     }
     DrainPostedFinalizersOneBatch(env_value);
+  }
+  NodeEnv* env = nullptr;
+  if (LookupLiveEnvForOwner(static_cast<void*>(env_value), &env) &&
+      env != nullptr && env->state != EnvState::Dead &&
+      !env->posted_finalizers.empty()) {
+    env->posted_finalizers.clear();
+    env->posted_finalizer_scheduled = false;
+    SetLastError(env_value, napi_generic_failure,
+                 "posted finalizer: teardown drain exceeded pass bound");
   }
 }
 

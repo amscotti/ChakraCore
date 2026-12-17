@@ -158,11 +158,11 @@ JsErrorCode CreateContextCore(_In_ JsRuntimeHandle runtimeHandle, _In_ TTDRecord
         Js::JavascriptFunction * errorCtor = sc->GetLibrary()->GetErrorConstructor();
         if (errorCtor != nullptr)
         {
-            Js::JavascriptOperators::OP_SetProperty(
-                errorCtor,
+            errorCtor->SetPropertyWithAttributes(
                 Js::PropertyIds::stackTraceLimit,
                 Js::JavascriptNumber::ToVar(threadContext->GetErrorStackTraceLimit(), sc),
-                sc);
+                PropertyConfigurable | PropertyWritable | PropertyEnumerable,
+                nullptr);
         }
     }
 
@@ -5783,6 +5783,114 @@ JsExecuteBackgroundParse_Experimental(
     }
 }
 
+template <class Fn>
+static JsErrorCode WithRuntimeThreadScope(ThreadContext * threadContext, Fn fn)
+{
+    if (threadContext->IsThreadBound() && ThreadContext::GetContextForCurrentThread() != threadContext)
+    {
+        return JsErrorWrongThread;
+    }
+    ThreadContextScope scope(threadContext);
+    if (!scope.IsValid())
+    {
+        return JsErrorWrongThread;
+    }
+    return fn();
+}
+
+struct PinnedLibrarySnapshot
+{
+    static const size_t InlineCapacity = 16;
+    Recycler * recycler = nullptr;
+    Js::JavascriptLibrary * inlineLibs[InlineCapacity];
+    Js::JavascriptLibrary ** heapLibs = nullptr;
+    size_t count = 0;
+    size_t heapCapacity = 0;
+
+    explicit PinnedLibrarySnapshot(Recycler * r) : recycler(r) {}
+
+    ~PinnedLibrarySnapshot()
+    {
+        Js::JavascriptLibrary ** arr = (heapLibs != nullptr) ? heapLibs : inlineLibs;
+        if (recycler != nullptr)
+        {
+            for (size_t i = 0; i < count; i++)
+            {
+                if (arr[i] != nullptr)
+                {
+                    recycler->RootRelease(arr[i]);
+                }
+            }
+        }
+        if (heapLibs != nullptr)
+        {
+            HeapDeleteArray(heapCapacity, heapLibs);
+            heapLibs = nullptr;
+        }
+    }
+
+    PinnedLibrarySnapshot(const PinnedLibrarySnapshot&) = delete;
+    PinnedLibrarySnapshot& operator=(const PinnedLibrarySnapshot&) = delete;
+
+    Js::JavascriptLibrary * Get(size_t index) const
+    {
+        Js::JavascriptLibrary * const * arr = (heapLibs != nullptr) ? heapLibs : inlineLibs;
+        return arr[index];
+    }
+
+    JsErrorCode Add(Js::JavascriptLibrary * lib)
+    {
+        if (lib == nullptr || recycler == nullptr)
+        {
+            return JsNoError;
+        }
+        if (heapLibs == nullptr)
+        {
+            if (count < InlineCapacity)
+            {
+                recycler->RootAddRef(lib);
+                inlineLibs[count++] = lib;
+                return JsNoError;
+            }
+            size_t newCap = InlineCapacity * 2;
+            Js::JavascriptLibrary ** buf = HeapNewNoThrowArray(Js::JavascriptLibrary *, newCap);
+            if (buf == nullptr)
+            {
+                return JsErrorOutOfMemory;
+            }
+            for (size_t i = 0; i < count; i++)
+            {
+                buf[i] = inlineLibs[i];
+            }
+            heapLibs = buf;
+            heapCapacity = newCap;
+        }
+        else if (count >= heapCapacity)
+        {
+            if (heapCapacity > (SIZE_MAX / 2))
+            {
+                return JsErrorOutOfMemory;
+            }
+            size_t newCap = heapCapacity * 2;
+            Js::JavascriptLibrary ** buf = HeapNewNoThrowArray(Js::JavascriptLibrary *, newCap);
+            if (buf == nullptr)
+            {
+                return JsErrorOutOfMemory;
+            }
+            for (size_t i = 0; i < count; i++)
+            {
+                buf[i] = heapLibs[i];
+            }
+            HeapDeleteArray(heapCapacity, heapLibs);
+            heapLibs = buf;
+            heapCapacity = newCap;
+        }
+        recycler->RootAddRef(lib);
+        heapLibs[count++] = lib;
+        return JsNoError;
+    }
+};
+
 CHAKRA_API JsSetRuntimeOption(
     _In_ JsRuntimeHandle runtime,
     _In_ JsRuntimeOption option,
@@ -5799,8 +5907,10 @@ CHAKRA_API JsSetRuntimeOption(
         {
             return JsErrorInvalidArgument;
         }
-        threadContext->SetIsErrorStackTraceEnabled(value != 0);
-        return JsNoError;
+        return WithRuntimeThreadScope(threadContext, [&]() -> JsErrorCode {
+            threadContext->SetIsErrorStackTraceEnabled(value != 0);
+            return JsNoError;
+        });
 
     case JsRuntimeOptionErrorStackTraceLimit:
     {
@@ -5808,22 +5918,43 @@ CHAKRA_API JsSetRuntimeOption(
         {
             return JsErrorInvalidArgument;
         }
-        if (threadContext->IsThreadBound() && ThreadContext::GetContextForCurrentThread() != threadContext)
-        {
-            return JsErrorWrongThread;
-        }
-        ThreadContextScope scope(threadContext);
-        if (!scope.IsValid())
-        {
-            return JsErrorWrongThread;
-        }
-        const uint32 limit = static_cast<uint32>(value);
-        threadContext->SetErrorStackTraceLimit(limit);
-        for (Js::ScriptContext * sc = threadContext->GetScriptContextList(); sc != nullptr; sc = sc->next)
-        {
-            if (!sc->IsClosed() && sc->GetLibrary() != nullptr)
+        return WithRuntimeThreadScope(threadContext, [&]() -> JsErrorCode {
+            const uint32 limit = static_cast<uint32>(value);
+            threadContext->SetErrorStackTraceLimit(limit);
+
+            // Snapshot and pin live non-closed, non-ShadowRealm contexts BEFORE
+            // touching Error.stackTraceLimit so user-defined setters cannot
+            // mutate scriptContextList or collect a sibling context mid-walk.
+            PinnedLibrarySnapshot snapshot(threadContext->GetRecycler());
+            try
             {
-                Js::JavascriptFunction * errorCtor = sc->GetLibrary()->GetErrorConstructor();
+                AUTO_NESTED_HANDLED_EXCEPTION_TYPE(ExceptionType_OutOfMemory);
+                for (Js::ScriptContext * sc = threadContext->GetScriptContextList(); sc != nullptr; sc = sc->next)
+                {
+                    if (!sc->IsClosed() && !sc->IsShadowRealm() && sc->IsRegistered() && sc->GetLibrary() != nullptr)
+                    {
+                        JsErrorCode snapErr = snapshot.Add(sc->GetLibrary());
+                        if (snapErr != JsNoError)
+                        {
+                            return snapErr;
+                        }
+                    }
+                }
+            }
+            catch (Js::OutOfMemoryException)
+            {
+                return JsErrorOutOfMemory;
+            }
+
+            for (size_t i = 0; i < snapshot.count; i++)
+            {
+                Js::JavascriptLibrary * lib = snapshot.Get(i);
+                Js::ScriptContext * sc = lib->GetScriptContext();
+                if (sc == nullptr || sc->IsClosed() || sc->IsShadowRealm() || !sc->IsRegistered())
+                {
+                    continue;
+                }
+                Js::JavascriptFunction * errorCtor = lib->GetErrorConstructor();
                 if (errorCtor != nullptr)
                 {
                     JsErrorCode errCode = JsNoError;
@@ -5877,13 +6008,15 @@ CHAKRA_API JsSetRuntimeOption(
                     }
                 }
             }
-        }
-        return JsNoError;
+            return JsNoError;
+        });
     }
 
     case JsRuntimeOptionRegexBacktrackLimit:
-        threadContext->SetRegexBacktrackLimit(value);
-        return JsNoError;
+        return WithRuntimeThreadScope(threadContext, [&]() -> JsErrorCode {
+            threadContext->SetRegexBacktrackLimit(value);
+            return JsNoError;
+        });
 
     case JsRuntimeOptionMemoryLimit:
         if (value > static_cast<uint64_t>(SIZE_MAX))
@@ -5900,8 +6033,10 @@ CHAKRA_API JsSetRuntimeOption(
         {
             return JsErrorInvalidArgument;
         }
-        threadContext->SetMaxStackSize(static_cast<size_t>(value));
-        return JsNoError;
+        return WithRuntimeThreadScope(threadContext, [&]() -> JsErrorCode {
+            threadContext->SetMaxStackSize(static_cast<size_t>(value));
+            return JsNoError;
+        });
     }
 
     default:
@@ -5962,14 +6097,21 @@ CHAKRA_API JsSetCrossAgentWakeupCallback(
     VALIDATE_INCOMING_RUNTIME_HANDLE(runtime);
 
     ThreadContext * threadContext = JsrtRuntime::FromHandle(runtime)->GetThreadContext();
-    threadContext->SetCrossAgentWakeupCallback(wakeupCallback, callbackState);
-    return JsNoError;
+    return WithRuntimeThreadScope(threadContext, [&]() -> JsErrorCode {
+        threadContext->SetCrossAgentWakeupCallback(wakeupCallback, callbackState);
+        return JsNoError;
+    });
 }
 
 CHAKRA_API JsProcessCrossAgentWakeups(void)
 {
     return ContextAPIWrapper_NoRecord<true>([&](Js::ScriptContext * scriptContext) -> JsErrorCode {
-        scriptContext->GetThreadContext()->ProcessCrossAgentWakeups();
+        ThreadContext * threadContext = scriptContext->GetThreadContext();
+        if (threadContext == nullptr || ThreadContext::GetContextForCurrentThread() != threadContext)
+        {
+            return JsErrorWrongThread;
+        }
+        threadContext->ProcessCrossAgentWakeups();
         return JsNoError;
     });
 }

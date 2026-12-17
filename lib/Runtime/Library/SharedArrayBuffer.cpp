@@ -1452,54 +1452,141 @@ namespace Js
 #endif
     }
 
+    namespace
+    {
+        // Thread-local OOM spill buffer for ForeignWakeupBatch when HeapNewNoThrowArray
+        // fails while WaiterList::csForAccess is held. Owned exclusively by the batch
+        // on the current thread and drained strictly after csForAccess is released.
+        static const size_t kForeignWakeupSpillCapacity = 256;
+        thread_local ForeignWakeupBatch* t_foreignWakeupSpillOwner = nullptr;
+        thread_local CrossAgentWakeupHandle* t_foreignWakeupSpillHandles[kForeignWakeupSpillCapacity] = {};
+        thread_local size_t t_foreignWakeupSpillCount = 0;
+
+        bool ContainsForeignWakeupHandle(const ForeignWakeupBatch* batch, const CrossAgentWakeupHandle* handle)
+        {
+            for (size_t i = 0; i < batch->inlineCount; i++)
+            {
+                if (batch->inlineHandles[i] == handle)
+                {
+                    return true;
+                }
+            }
+            for (size_t i = 0; i < batch->overflowCount; i++)
+            {
+                if (batch->overflowHandles[i] == handle)
+                {
+                    return true;
+                }
+            }
+            if (t_foreignWakeupSpillOwner == batch)
+            {
+                for (size_t i = 0; i < t_foreignWakeupSpillCount; i++)
+                {
+                    if (t_foreignWakeupSpillHandles[i] == handle)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        bool TryAddForeignWakeupHandle(ForeignWakeupBatch* batch, CrossAgentWakeupHandle* handle)
+        {
+            if (handle == nullptr || ContainsForeignWakeupHandle(batch, handle))
+            {
+                return true;
+            }
+            if (batch->inlineCount < ForeignWakeupBatch::InlineCapacity)
+            {
+                batch->inlineHandles[batch->inlineCount++] = handle;
+                handle->AddRef();
+                return true;
+            }
+            if (batch->overflowCount >= batch->overflowCapacity)
+            {
+                size_t newCapacity = (batch->overflowCapacity == 0)
+                    ? ForeignWakeupBatch::InlineCapacity
+                    : (batch->overflowCapacity <= (SIZE_MAX / 2) ? batch->overflowCapacity * 2 : batch->overflowCapacity);
+                CrossAgentWakeupHandle** newBuf = nullptr;
+                if (newCapacity > batch->overflowCount)
+                {
+                    newBuf = HeapNewNoThrowArray(CrossAgentWakeupHandle*, newCapacity);
+                }
+                if (newBuf == nullptr && batch->overflowCount < SIZE_MAX)
+                {
+                    newCapacity = batch->overflowCount + 1;
+                    newBuf = HeapNewNoThrowArray(CrossAgentWakeupHandle*, newCapacity);
+                }
+                if (newBuf != nullptr)
+                {
+                    if (batch->overflowHandles != nullptr)
+                    {
+                        js_memcpy_s(newBuf, newCapacity * sizeof(CrossAgentWakeupHandle*), batch->overflowHandles, batch->overflowCount * sizeof(CrossAgentWakeupHandle*));
+                        HeapDeleteArray(batch->overflowCapacity, batch->overflowHandles);
+                    }
+                    batch->overflowHandles = newBuf;
+                    batch->overflowCapacity = newCapacity;
+                }
+            }
+            if (batch->overflowCount < batch->overflowCapacity)
+            {
+                batch->overflowHandles[batch->overflowCount++] = handle;
+                handle->AddRef();
+                return true;
+            }
+            if ((t_foreignWakeupSpillOwner == nullptr || t_foreignWakeupSpillOwner == batch) &&
+                t_foreignWakeupSpillCount < kForeignWakeupSpillCapacity)
+            {
+                t_foreignWakeupSpillOwner = batch;
+                t_foreignWakeupSpillHandles[t_foreignWakeupSpillCount++] = handle;
+                handle->AddRef();
+                return true;
+            }
+            return false;
+        }
+
+        void InvokeAndReleaseWakeupHandle(CrossAgentWakeupHandle* handle)
+        {
+            if (handle == nullptr)
+            {
+                return;
+            }
+            {
+                AutoCriticalSection lock(&handle->cs);
+                if (!handle->disposed && handle->callback != nullptr)
+                {
+                    handle->callback(handle->callbackState);
+                }
+            }
+            handle->Release();
+        }
+
+        void InvokeAndReleaseSpillHandles(ForeignWakeupBatch* batch)
+        {
+            if (t_foreignWakeupSpillOwner != batch)
+            {
+                return;
+            }
+            CrossAgentWakeupHandle* localHandles[kForeignWakeupSpillCapacity];
+            const size_t count = t_foreignWakeupSpillCount;
+            for (size_t i = 0; i < count; i++)
+            {
+                localHandles[i] = t_foreignWakeupSpillHandles[i];
+                t_foreignWakeupSpillHandles[i] = nullptr;
+            }
+            t_foreignWakeupSpillCount = 0;
+            t_foreignWakeupSpillOwner = nullptr;
+            for (size_t i = 0; i < count; i++)
+            {
+                InvokeAndReleaseWakeupHandle(localHandles[i]);
+            }
+        }
+    }
+
     void ForeignWakeupBatch::Add(CrossAgentWakeupHandle* handle)
     {
-        if (handle == nullptr)
-        {
-            return;
-        }
-        for (size_t i = 0; i < inlineCount; i++)
-        {
-            if (inlineHandles[i] == handle)
-            {
-                return;
-            }
-        }
-        for (size_t i = 0; i < overflowCount; i++)
-        {
-            if (overflowHandles[i] == handle)
-            {
-                return;
-            }
-        }
-        if (inlineCount < InlineCapacity)
-        {
-            inlineHandles[inlineCount++] = handle;
-            handle->AddRef();
-            return;
-        }
-        if (overflowCount >= overflowCapacity)
-        {
-            size_t newCapacity = (overflowCapacity == 0) ? InlineCapacity : (overflowCapacity <= (SIZE_MAX / 2) ? overflowCapacity * 2 : overflowCapacity);
-            if (newCapacity <= overflowCount)
-            {
-                return;
-            }
-            CrossAgentWakeupHandle** newBuf = HeapNewNoThrowArray(CrossAgentWakeupHandle*, newCapacity);
-            if (newBuf == nullptr)
-            {
-                return;
-            }
-            if (overflowHandles != nullptr)
-            {
-                js_memcpy_s(newBuf, newCapacity * sizeof(CrossAgentWakeupHandle*), overflowHandles, overflowCount * sizeof(CrossAgentWakeupHandle*));
-                HeapDeleteArray(overflowCapacity, overflowHandles);
-            }
-            overflowHandles = newBuf;
-            overflowCapacity = newCapacity;
-        }
-        overflowHandles[overflowCount++] = handle;
-        handle->AddRef();
+        (void)TryAddForeignWakeupHandle(this, handle);
     }
 
     void ForeignWakeupBatch::InvokeAndRelease()
@@ -1508,17 +1595,7 @@ namespace Js
         {
             CrossAgentWakeupHandle* handle = inlineHandles[i];
             inlineHandles[i] = nullptr;
-            if (handle != nullptr)
-            {
-                {
-                    AutoCriticalSection lock(&handle->cs);
-                    if (!handle->disposed && handle->callback != nullptr)
-                    {
-                        handle->callback(handle->callbackState);
-                    }
-                }
-                handle->Release();
-            }
+            InvokeAndReleaseWakeupHandle(handle);
         }
         inlineCount = 0;
 
@@ -1528,22 +1605,17 @@ namespace Js
             {
                 CrossAgentWakeupHandle* handle = overflowHandles[i];
                 overflowHandles[i] = nullptr;
-                if (handle != nullptr)
-                {
-                    {
-                        AutoCriticalSection lock(&handle->cs);
-                        if (!handle->disposed && handle->callback != nullptr)
-                        {
-                            handle->callback(handle->callbackState);
-                        }
-                    }
-                    handle->Release();
-                }
+                InvokeAndReleaseWakeupHandle(handle);
             }
             HeapDeleteArray(overflowCapacity, overflowHandles);
             overflowHandles = nullptr;
             overflowCount = 0;
             overflowCapacity = 0;
+        }
+
+        if (t_foreignWakeupSpillOwner == this)
+        {
+            InvokeAndReleaseSpillHandles(this);
         }
     }
 
@@ -1573,6 +1645,20 @@ namespace Js
             overflowHandles = nullptr;
             overflowCount = 0;
             overflowCapacity = 0;
+        }
+
+        if (t_foreignWakeupSpillOwner == this)
+        {
+            for (size_t i = 0; i < t_foreignWakeupSpillCount; i++)
+            {
+                if (t_foreignWakeupSpillHandles[i] != nullptr)
+                {
+                    t_foreignWakeupSpillHandles[i]->Release();
+                    t_foreignWakeupSpillHandles[i] = nullptr;
+                }
+            }
+            t_foreignWakeupSpillCount = 0;
+            t_foreignWakeupSpillOwner = nullptr;
         }
     }
 
@@ -1638,6 +1724,16 @@ namespace Js
                 // and the promise may resolve "timed-out" after this notify
                 // returned 1 -- the spec's own concurrent-timeout ambiguity.)
                 AtomicsAsyncWaiterRegistration* registration = agent.asyncRegistration;
+                if (foreignWakeups != nullptr && registration->wakeupHandle != nullptr)
+                {
+                    // Retain the handle BEFORE chaining/unlinking under this CS so
+                    // registration cannot be freed until our ref is acquired; the
+                    // callback runs strictly AFTER WaiterList::csForAccess is released.
+                    if (!TryAddForeignWakeupHandle(foreignWakeups, registration->wakeupHandle))
+                    {
+                        break;
+                    }
+                }
                 // Chain the token BEFORE the latch sequence so this token's
                 // own writes are complete when linked = false lands. The
                 // passNext stamp on the previous sibling happens after that
@@ -1652,13 +1748,6 @@ namespace Js
                     prevLatched->passNext = registration;
                 }
                 prevLatched = registration;
-                if (foreignWakeups != nullptr && registration->wakeupHandle != nullptr)
-                {
-                    // Retain the handle BEFORE clearing linked under this CS so
-                    // registration cannot be freed until our ref is acquired; the
-                    // callback runs strictly AFTER WaiterList::csForAccess is released.
-                    foreignWakeups->Add(registration->wakeupHandle);
-                }
                 InterlockedExchangeAdd(&registration->wakeRequested, 1L);
                 m_waiters->RemoveAt(i);
                 registration->linked = false;
