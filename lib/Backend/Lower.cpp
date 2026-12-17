@@ -1963,7 +1963,7 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
             argSym->m_isOrphanedArg = true;
             if (instr->m_opcode == Js::OpCode::ArgOut_A && instr->GetSrc1()->IsInt32())
             {
-                ConvertInt32ArgOutToVar(instr);
+                ConvertInt32ArgOutToVar(instr, false);
             }
             this->m_lowererMD.ChangeToAssign(instr);
         }
@@ -3041,7 +3041,7 @@ Lowerer::LowerRange(IR::Instr *instrStart, IR::Instr *instrEnd, bool defaultDoFa
             IR::Opnd *src1Opnd = instr->UnlinkSrc1();
             IR::Opnd *src2Opnd = hasOptions ? instr->UnlinkSrc2() : nullptr;
 
-            IR::Opnd *rawFuncObjOpnd = this->GetFuncObjectOpnd(instr);
+            IR::Opnd *rawFuncObjOpnd = this->GetFuncObjectOpnd(instr, /*unwrapCoroutine=*/false);
             IR::RegOpnd *functionObjOpnd = IR::RegOpnd::New(rawFuncObjOpnd->GetType(), instr->m_func);
             Lowerer::InsertMove(functionObjOpnd, rawFuncObjOpnd, instr);
 
@@ -12766,7 +12766,7 @@ Lowerer::LowerCallDirect(IR::Instr * instr)
         IR::Instr *argInstr = argLinkSym->m_instrDef;
         if (argInstr->m_opcode == Js::OpCode::ArgOut_A && argInstr->GetSrc1()->IsInt32())
         {
-            ConvertInt32ArgOutToVar(argInstr);
+            ConvertInt32ArgOutToVar(argInstr, false);
         }
         argLink = argInstr->GetSrc2();
     }
@@ -14115,7 +14115,7 @@ void Lowerer::LowerBailOnCreatedMissingValue(IR::Instr *const instr, const bool 
 
 
 IR::Opnd*
-Lowerer::GetFuncObjectOpnd(IR::Instr* insertBeforeInstr)
+Lowerer::GetFuncObjectOpnd(IR::Instr* insertBeforeInstr, bool unwrapCoroutine)
 {
     Func * func = insertBeforeInstr->m_func;
     IR::Opnd *paramOpnd = nullptr;
@@ -14125,11 +14125,12 @@ Lowerer::GetFuncObjectOpnd(IR::Instr* insertBeforeInstr)
     }
     else if (func->IsLoopBody())
     {
-        // Loop bodies receive InterpreterStackFrame* in param slot 0; its function field
-        // already holds the real ScriptFunction* (including for generator/async frames).
+        // Loop bodies receive InterpreterStackFrame* in param slot 0; InterpreterStackFrame::function
+        // holds GeneratorVirtualScriptFunction* for generator/async frames, so fall through to
+        // unwrap the real ScriptFunction* when unwrapCoroutine is true.
         Assert(func->GetLoopParamSym());
         IR::RegOpnd *frameOpnd = IR::RegOpnd::New(func->GetLoopParamSym(), TyMachReg, func);
-        return IR::IndirOpnd::New(frameOpnd, Js::InterpreterStackFrame::GetOffsetOfFunction(), TyMachPtr, func);
+        paramOpnd = IR::IndirOpnd::New(frameOpnd, Js::InterpreterStackFrame::GetOffsetOfFunction(), TyMachPtr, func);
     }
     else
     {
@@ -14143,7 +14144,7 @@ Lowerer::GetFuncObjectOpnd(IR::Instr* insertBeforeInstr)
         paramOpnd = IR::SymOpnd::New(paramSym, TyMachReg, this->m_func);
     }
 
-    if (func->GetJITFunctionBody()->IsCoroutine())
+    if (unwrapCoroutine && func->GetJITFunctionBody()->IsCoroutine())
     {
         // the function object for generator calls is a GeneratorVirtualScriptFunction object
         // and we need to return the real JavascriptGeneratorFunction object so grab it before
@@ -18874,6 +18875,8 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
     bool isNativeArrayLoad = !isTypeof && !ldElem->DoStackArgsOpt() && initialBaseValueType.IsLikelyNativeArray();
     bool isKnownNumberElem = false;
     IR::Opnd * origTypeofDst = nullptr;
+    IR::RegOpnd *const origBaseOpnd = indirOpnd->GetBaseOpnd();
+    IR::RegOpnd *const origIndexOpnd = indirOpnd->GetIndexOpnd();
     if (isTypeof)
     {
         origTypeofDst = ldElem->UnlinkDst();
@@ -19003,18 +19006,21 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
                 {
                     if (isTypeof)
                     {
-                        dst = restoreTypeofDst();
-                    }
-                    IR::Opnd * constOpnd = nullptr;
-                    if (dst->IsFloat())
-                    {
-                        constOpnd = IR::FloatConstOpnd::New(Js::JavascriptNumber::NaN, TyFloat64, m_func);
+                        restoreTypeofDst();
                     }
                     else
                     {
-                        constOpnd = IR::IntConstOpnd::New(0, TyInt32, this->m_func, true);
+                        IR::Opnd * constOpnd = nullptr;
+                        if (dst->IsFloat())
+                        {
+                            constOpnd = IR::FloatConstOpnd::New(Js::JavascriptNumber::NaN, TyFloat64, m_func);
+                        }
+                        else
+                        {
+                            constOpnd = IR::IntConstOpnd::New(0, TyInt32, this->m_func, true);
+                        }
+                        InsertMove(dst, constOpnd, ldElem);
                     }
-                    InsertMove(dst, constOpnd, ldElem);
 
                     ldElem->FreeSrc1();
                     ldElem->FreeDst();
@@ -19340,14 +19346,25 @@ Lowerer::GenerateFastLdElemI(IR::Instr *& ldElem, bool *instrIsInHelperBlockRef)
         IR::Opnd * elemDst = restoreTypeofDst();
         if (emittedFastPath)
         {
+            if (ldElem->HasBailOutInfo() &&
+                ldElem->GetByteCodeOffset() != Js::Constants::NoByteCodeOffset &&
+                ldElem->GetBailOutInfo()->bailOutOffset <= ldElem->GetByteCodeOffset() &&
+                (origTypeofDst->IsEqual(origBaseOpnd) || (origIndexOpnd && origTypeofDst->IsEqual(origIndexOpnd))))
+            {
+                IR::Instr *instrSink = ldElem->SinkDst(Js::OpCode::Ld_A);
+                instrSink->Unlink();
+                labelFallThru->InsertAfter(instrSink);
+                LowererMD::ChangeToAssign(instrSink);
+                origTypeofDst = ldElem->GetDst();
+            }
             ldElem->InsertBefore(labelFastSuccess);
             if (isKnownNumberElem)
             {
-                this->LoadTypeDisplayString(origTypeofDst, Js::TypeIds_Number, ldElem);
+                this->LoadTypeDisplayString(origTypeofDst->Copy(this->m_func), Js::TypeIds_Number, ldElem);
             }
             else
             {
-                IR::Instr * typeofInstr = IR::Instr::New(Js::OpCode::Typeof, origTypeofDst, elemDst, this->m_func);
+                IR::Instr * typeofInstr = IR::Instr::New(Js::OpCode::Typeof, origTypeofDst->Copy(this->m_func), elemDst, this->m_func);
                 typeofInstr->SetByteCodeOffset(ldElem);
                 ldElem->InsertBefore(typeofInstr);
                 if (ldElem->HasBailOutInfo() && BailOutInfo::IsBailOutOnImplicitCalls(ldElem->GetBailOutKind()))
@@ -21775,7 +21792,7 @@ void Lowerer::GenerateFastArrayIsIn(IR::Instr * instr)
 
     IR::RegOpnd* headLengthOpnd = IR::RegOpnd::New(TyUint32, this->m_func);
     InsertMove(headLengthOpnd, IR::IndirOpnd::New(headSegmentOpnd, Js::SparseArraySegmentBase::GetOffsetOfLength(), TyUint32, this->m_func), instr);
-    InsertCompareBranch(src1Untagged, headLengthOpnd, Js::OpCode::BrUnGe_A, oobLabel, instr);
+    InsertCompareBranch(src1Untagged, headLengthOpnd, Js::OpCode::BrGe_A, true /* isUnsigned */, oobLabel, instr);
 
     InsertCompareBranch(
         IR::IndirOpnd::New(arrayOpnd, 0, TyMachPtr, instr->m_func),
@@ -21906,6 +21923,8 @@ bool Lowerer::TryGenerateFastArrayPushPop(IR::Instr * callInstr, ushort callFlag
         callInstr->isCtorCall ||
         (callFlags & (Js::CallFlags_New | Js::CallFlags_ExtraArg | Js::CallFlags_NewTarget)) != 0 ||
         callInstr->HasBailOutInfo() ||
+        callInstr->IsJitProfilingInstr() ||
+        m_func->IsSimpleJit() ||
         m_func->IsJitInDebugMode())
     {
         return false;
@@ -21995,6 +22014,24 @@ bool Lowerer::TryGenerateFastArrayPushPop(IR::Instr * callInstr, ushort callFlag
     }
 
     const bool isPush = (totalArgSlots == 2);
+    const Js::BuiltinFunction expectedBuiltin = isPush
+        ? Js::BuiltinFunction::JavascriptArray_Push
+        : Js::BuiltinFunction::JavascriptArray_Pop;
+    auto isExpectedCallee = [expectedBuiltin](IR::Instr *call) -> bool
+    {
+        IR::Opnd *callSrc1 = call->GetSrc1();
+        if (call->m_opcode == Js::OpCode::CallI)
+        {
+            return Func::GetBuiltInIndex(callSrc1) == expectedBuiltin;
+        }
+        if (callSrc1 && callSrc1->IsAddrOpnd() && callSrc1->AsAddrOpnd()->m_isFunction && callSrc1->AsAddrOpnd()->m_metadata != nullptr)
+        {
+            const FixedFieldInfo *fixedField = static_cast<const FixedFieldInfo *>(callSrc1->AsAddrOpnd()->m_metadata);
+            return Js::JavascriptLibrary::GetBuiltInForFuncInfo(fixedField->GetLocalFuncId()) == expectedBuiltin;
+        }
+        return false;
+    };
+
     if (isPush)
     {
         if (callInstr->GetDst() != nullptr)
@@ -22006,14 +22043,11 @@ bool Lowerer::TryGenerateFastArrayPushPop(IR::Instr * callInstr, ushort callFlag
         {
             return false;
         }
-        if (callInstr->m_opcode == Js::OpCode::CallI)
+        if (!isExpectedCallee(callInstr))
         {
-            if (Func::GetBuiltInIndex(callInstr->GetSrc1()) != Js::BuiltinFunction::JavascriptArray_Push)
-            {
-                return false;
-            }
+            return false;
         }
-        else if (!arg0Src->GetValueType().IsLikelyArray())
+        if (callInstr->m_opcode == Js::OpCode::CallIFixed && !arg0Src->GetValueType().IsLikelyArray())
         {
             return false;
         }
@@ -22024,14 +22058,11 @@ bool Lowerer::TryGenerateFastArrayPushPop(IR::Instr * callInstr, ushort callFlag
         {
             return false;
         }
-        if (callInstr->m_opcode == Js::OpCode::CallI)
+        if (!isExpectedCallee(callInstr))
         {
-            if (Func::GetBuiltInIndex(callInstr->GetSrc1()) != Js::BuiltinFunction::JavascriptArray_Pop)
-            {
-                return false;
-            }
+            return false;
         }
-        else if (!arg0Src->GetValueType().IsLikelyArray())
+        if (callInstr->m_opcode == Js::OpCode::CallIFixed && !arg0Src->GetValueType().IsLikelyArray())
         {
             return false;
         }
@@ -22066,10 +22097,6 @@ bool Lowerer::TryGenerateFastArrayPushPop(IR::Instr * callInstr, ushort callFlag
 
     IR::Instr *const insertBefore = IR::BranchInstr::New(LowererMD::MDUncondBranchOpcode, labelDone, this->m_func);
     labelHelper->InsertBefore(insertBefore);
-
-    const Js::BuiltinFunction expectedBuiltin = isPush
-        ? Js::BuiltinFunction::JavascriptArray_Push
-        : Js::BuiltinFunction::JavascriptArray_Pop;
 
     // Runtime check that callee is still the built-in Array.prototype.push/pop.
     {
@@ -22141,7 +22168,7 @@ bool Lowerer::TryGenerateFastArrayPushPop(IR::Instr * callInstr, ushort callFlag
 
             IR::RegOpnd *varSegSizeReg = IR::RegOpnd::New(TyUint32, this->m_func);
             InsertMove(varSegSizeReg, IR::IndirOpnd::New(varHeadReg, Js::SparseArraySegmentBase::GetOffsetOfSize(), TyUint32, this->m_func), insertBefore);
-            InsertCompareBranch(varLenReg, varSegSizeReg, Js::OpCode::BrUnGe_A, labelHelper, insertBefore);
+            InsertCompareBranch(varLenReg, varSegSizeReg, Js::OpCode::BrGe_A, true /* isUnsigned */, labelHelper, insertBefore);
 
             IR::IndirOpnd *varElemIndir = IR::IndirOpnd::New(varHeadReg, varLenReg, LowererMD::GetDefaultIndirScale(), TyVar, this->m_func);
             varElemIndir->SetOffset(offsetof(Js::SparseArraySegment<Js::Var>, elements));
@@ -22198,7 +22225,7 @@ bool Lowerer::TryGenerateFastArrayPushPop(IR::Instr * callInstr, ushort callFlag
 
             IR::RegOpnd *intSegSizeReg = IR::RegOpnd::New(TyUint32, this->m_func);
             InsertMove(intSegSizeReg, IR::IndirOpnd::New(intHeadReg, Js::SparseArraySegmentBase::GetOffsetOfSize(), TyUint32, this->m_func), insertBefore);
-            InsertCompareBranch(intLenReg, intSegSizeReg, Js::OpCode::BrUnGe_A, labelHelper, insertBefore);
+            InsertCompareBranch(intLenReg, intSegSizeReg, Js::OpCode::BrGe_A, true /* isUnsigned */, labelHelper, insertBefore);
 
             IR::IndirOpnd *intElemIndir = IR::IndirOpnd::New(intHeadReg, intLenReg, IndirScale4, TyInt32, this->m_func);
             intElemIndir->SetOffset(offsetof(Js::SparseArraySegment<int32>, elements));
@@ -22429,7 +22456,7 @@ Lowerer::RelocateCallDirectToHelperPath(IR::Instr* argoutInlineSpecialized, IR::
         labelHelper->InsertAfter(argInstr);
         if (argInstr->GetSrc1()->IsInt32())
         {
-            ConvertInt32ArgOutToVar(argInstr);
+            ConvertInt32ArgOutToVar(argInstr, true);
         }
 
         linkOpnd = argInstr->GetSrc2();
@@ -22446,7 +22473,7 @@ Lowerer::RelocateCallDirectToHelperPath(IR::Instr* argoutInlineSpecialized, IR::
 }
 
 void
-Lowerer::ConvertInt32ArgOutToVar(IR::Instr *argInstr)
+Lowerer::ConvertInt32ArgOutToVar(IR::Instr *argInstr, bool isHelper)
 {
     Assert(argInstr->m_opcode == Js::OpCode::ArgOut_A);
     Assert(argInstr->GetSrc1()->IsInt32());
@@ -22462,7 +22489,7 @@ Lowerer::ConvertInt32ArgOutToVar(IR::Instr *argInstr)
     IR::Instr *toVarInstr = IR::Instr::New(Js::OpCode::ToVar, varOpnd, intSrc, this->m_func);
     argInstr->SetSrc1(varOpnd);
     argInstr->InsertBefore(toVarInstr);
-    m_lowererMD.EmitLoadVar(toVarInstr, false, false);
+    m_lowererMD.EmitLoadVar(toVarInstr, false, isHelper);
 }
 
 bool
@@ -23072,7 +23099,15 @@ Lowerer::GenerateFastCharAt(Js::BuiltinFunction index, IR::Opnd *dst, IR::Opnd *
         if (srcIndex->IsInt32())
         {
             r2 = IR::RegOpnd::New(TyUint32, this->m_func);
+#if TARGET_64
+            // Zero-extend 32-bit index to 64-bit via MOV_TRUNC so Peeps cannot delete a coalesced self-move
+            // and leave non-zero upper 32 bits before [r1 + r2*2] / PoisonStringLoad.
+            IR::Instr *movInstr = IR::Instr::New(Js::OpCode::MOV_TRUNC, r2, srcIndex, this->m_func);
+            insertInstr->InsertBefore(movInstr);
+            LowererMD::Legalize(movInstr);
+#else
             InsertMove(r2, srcIndex, insertInstr);
+#endif
         }
         else
         {

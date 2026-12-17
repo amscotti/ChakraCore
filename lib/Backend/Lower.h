@@ -548,7 +548,7 @@ private:
     bool            GenerateFastInlineStringCharCodeAt(IR::Instr* instr, Js::BuiltinFunction index, IR::Instr **verifyNextRef = nullptr);
     bool            CanBypassCharCodeAtFromVar(IR::Instr *const fromVarInstr) const;
     void            LowerInt32FromVar(IR::Instr *instr);
-    void            ConvertInt32ArgOutToVar(IR::Instr *argInstr);
+    void            ConvertInt32ArgOutToVar(IR::Instr *argInstr, bool isHelper);
     bool            GenerateFastInlineStringReplace(IR::Instr* instr);
     void            GenerateFastInlineIsArray(IR::Instr * instr);
     void            GenerateFastInlineHasOwnProperty(IR::Instr * instr);
@@ -602,7 +602,7 @@ private:
     void            LowerBailOnInvalidatedArrayLength(IR::Instr *const instr, const bool isInHelperBlock);
     void            LowerBailOnCreatedMissingValue(IR::Instr *const instr, const bool isInHelperBlock);
     void            LowerBoundCheck(IR::Instr *const instr);
-    IR::Opnd*       GetFuncObjectOpnd(IR::Instr* insertBeforeInstr);
+    IR::Opnd*       GetFuncObjectOpnd(IR::Instr* insertBeforeInstr, bool unwrapCoroutine = true);
     IR::Instr*      LoadFuncExpression(IR::Instr *instrFuncExpr);
 
     IR::Instr *     LowerBailTarget(IR::Instr * instr);

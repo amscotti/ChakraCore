@@ -1145,6 +1145,18 @@ LowererMD::MDBranchOpcode(Js::OpCode opcode)
     case Js::OpCode::BrNotLt_A:
         return Js::OpCode::JGE;
 
+    case Js::OpCode::BrUnLt_A:
+        return Js::OpCode::JB;
+
+    case Js::OpCode::BrUnLe_A:
+        return Js::OpCode::JBE;
+
+    case Js::OpCode::BrUnGt_A:
+        return Js::OpCode::JA;
+
+    case Js::OpCode::BrUnGe_A:
+        return Js::OpCode::JAE;
+
     default:
         AssertMsg(0, "Branch opcode has no MD mapping");
         return opcode;
@@ -1189,18 +1201,22 @@ LowererMD::MDUnsignedBranchOpcode(Js::OpCode opcode)
 
     case Js::OpCode::BrLt_A:
     case Js::OpCode::BrNotGe_A:
+    case Js::OpCode::BrUnLt_A:
         return Js::OpCode::JB;
 
     case Js::OpCode::BrLe_A:
     case Js::OpCode::BrNotGt_A:
+    case Js::OpCode::BrUnLe_A:
         return Js::OpCode::JBE;
 
     case Js::OpCode::BrGt_A:
     case Js::OpCode::BrNotLe_A:
+    case Js::OpCode::BrUnGt_A:
         return Js::OpCode::JA;
 
     case Js::OpCode::BrGe_A:
     case Js::OpCode::BrNotLt_A:
+    case Js::OpCode::BrUnGe_A:
         return Js::OpCode::JAE;
 
     default:

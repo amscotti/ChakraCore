@@ -6099,7 +6099,7 @@ LowererMD::LowerInt4RemWithBailOut(
     Assert(instr);
     Assert(instr->m_opcode == Js::OpCode::Rem_I4);
     Assert(!instr->HasBailOutInfo());
-    Assert(bailOutKind & IR::BailOutOnResultConditions);
+    Assert(bailOutKind & (IR::BailOutOnResultConditions | IR::BailOutOnDivSrcConditions));
     Assert(bailOutLabel);
     Assert(instr->m_next == bailOutLabel);
     Assert(skipBailOutLabel);
@@ -6111,6 +6111,22 @@ LowererMD::LowerInt4RemWithBailOut(
     Assert(dst->IsInt32());
     Assert(src1->IsInt32());
     Assert(src2->IsInt32());
+
+    if (bailOutKind & IR::BailOutOnDivByZero)
+    {
+        // JS x % 0 yields NaN, so bail out if divisor is 0 (ARM32 SDIV returns 0 without trapping).
+        if (src2->IsIntConstOpnd())
+        {
+            if (src2->AsIntConstOpnd()->AsInt32() == 0)
+            {
+                instr->InsertBefore(IR::BranchInstr::New(Js::OpCode::B, bailOutLabel, instr->m_func));
+            }
+        }
+        else
+        {
+            m_lowerer->InsertTestBranch(src2, src2, Js::OpCode::BrEq_A, bailOutLabel, instr);
+        }
+    }
 
     //Lower the instruction
     EmitInt4Instr(instr);
@@ -6147,6 +6163,10 @@ LowererMD::LowerInt4RemWithBailOut(
 
         branchInstr = IR::BranchInstr::New(Js::OpCode::BPL, skipBailOutLabel, instr->m_func);
         bailOutLabel->InsertBefore(branchInstr);
+    }
+    else
+    {
+        bailOutLabel->InsertBefore(IR::BranchInstr::New(Js::OpCode::B, skipBailOutLabel, instr->m_func));
     }
     // Fall through to bailOutLabel
 }
