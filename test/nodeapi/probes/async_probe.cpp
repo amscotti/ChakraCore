@@ -154,6 +154,8 @@ struct FakeHost {
   bool cancel_called = false; /* under m */
   /* Fake uv_loop pointer (opaque; provider never dereferences it). */
   void* loop_ptr = reinterpret_cast<void*>(0x1A2B3C4D5E6F);
+  std::function<void()> on_ref_loop;
+  std::function<void()> on_unref_loop;
 };
 
 bool HostPostTask(void* ctx, void (*fn)(void*), void* arg) {
@@ -195,11 +197,15 @@ void HostCancelWork(void* ctx, void* arg) {
 }
 
 void HostRefLoop(void* ctx) {
-  static_cast<FakeHost*>(ctx)->ref_calls.fetch_add(1, std::memory_order_relaxed);
+  auto* h = static_cast<FakeHost*>(ctx);
+  h->ref_calls.fetch_add(1, std::memory_order_relaxed);
+  if (h->on_ref_loop) h->on_ref_loop();
 }
 
 void HostUnrefLoop(void* ctx) {
-  static_cast<FakeHost*>(ctx)->unref_calls.fetch_add(1, std::memory_order_relaxed);
+  auto* h = static_cast<FakeHost*>(ctx);
+  h->unref_calls.fetch_add(1, std::memory_order_relaxed);
+  if (h->on_unref_loop) h->on_unref_loop();
 }
 
 chakra_nodeapi_host_services ServicesFor(FakeHost* h, bool with_uv) {
@@ -1188,42 +1194,35 @@ int main() {
 
     /* (b) Reentrant loop hooks (CX-10): ref_loop/unref_loop call back into
      * TSFN API on the same handle without deadlocking on st->mutex. */
-    struct ReentrantCtx {
-      FakeHost* host;
-      napi_threadsafe_function tsfn;
-      int ref_hook_calls;
-      int unref_hook_calls;
-    } rctx{&host, nullptr, 0, 0};
-
-    chakra_nodeapi_host_services rsvc = ServicesFor(&host, false);
-    rsvc.ref_loop = [](void* raw) {
-      auto* rc = static_cast<ReentrantCtx*>(raw);
-      rc->ref_hook_calls++;
-      if (rc->tsfn != nullptr) {
-        (void)napi_call_threadsafe_function(rc->tsfn, nullptr,
+    FakeHost rhost;
+    chakra_nodeapi_host_services rsvc = ServicesFor(&rhost, false);
+    napi_threadsafe_function rtsfn = nullptr;
+    int ref_hook_calls = 0;
+    int unref_hook_calls = 0;
+    rhost.on_ref_loop = [&]() {
+      ref_hook_calls++;
+      if (rtsfn != nullptr) {
+        (void)napi_call_threadsafe_function(rtsfn, nullptr,
                                             napi_tsfn_nonblocking);
       }
     };
-    rsvc.unref_loop = [](void* raw) {
-      auto* rc = static_cast<ReentrantCtx*>(raw);
-      rc->unref_hook_calls++;
-      if (rc->tsfn != nullptr) {
-        (void)napi_call_threadsafe_function(rc->tsfn, nullptr,
+    rhost.on_unref_loop = [&]() {
+      unref_hook_calls++;
+      if (rtsfn != nullptr) {
+        (void)napi_call_threadsafe_function(rtsfn, nullptr,
                                             napi_tsfn_nonblocking);
       }
     };
     napi_env renv = chakra_nodeapi_create_env(g_runtime, g_context, "n2r",
-                                              &rsvc, &rctx);
+                                              &rsvc, &rhost);
     Check(renv != nullptr, "N2 create reentrant env");
     napi_value rname = NapiStr(renv, "n2r-tsfn");
     napi_value rfn = EvalJS(renv, "(function(){})");
-    napi_threadsafe_function rtsfn = nullptr;
     CheckStatus(napi_create_threadsafe_function(
                     renv, rfn, nullptr, rname, 0, 1, nullptr, nullptr, nullptr,
                     nullptr, &rtsfn),
                 napi_ok, "N2 create reentrant tsfn");
-    Check(rctx.ref_hook_calls == 1, "N2 ref_loop hook ran on create");
-    rctx.tsfn = rtsfn;
+    Check(ref_hook_calls == 1, "N2 ref_loop hook ran on create");
     /* Start unreffed so explicit ref->unref transitions hit both hooks. */
     CheckStatus(napi_unref_threadsafe_function(renv, rtsfn), napi_ok,
                 "N2 initial unref ok");
@@ -1231,15 +1230,18 @@ int main() {
                 "N2 reentrant ref ok");
     CheckStatus(napi_unref_threadsafe_function(renv, rtsfn), napi_ok,
                 "N2 reentrant unref ok");
-    Check(rctx.ref_hook_calls == 2, "N2 ref_loop hook ran twice (create + ref)");
-    Check(rctx.unref_hook_calls == 2, "N2 unref_loop hook ran twice");
+    Check(ref_hook_calls == 2, "N2 ref_loop hook ran twice (create + ref)");
+    Check(unref_hook_calls == 2, "N2 unref_loop hook ran twice");
+    rhost.on_ref_loop = nullptr;
+    rhost.on_unref_loop = nullptr;
     CheckStatus(napi_release_threadsafe_function(rtsfn, napi_tsfn_abort),
                 napi_ok, "N2 release reentrant tsfn");
-    WaitFor(&host, [&]() { return NodeApiAsync_TsfnCount(renv) == 0; });
+    WaitFor(&rhost, [&]() { return NodeApiAsync_TsfnCount(renv) == 0; });
 
     chakra_nodeapi_destroy_env(renv);
     chakra_nodeapi_destroy_env(env);
     Check(WaitWorkers(&host), "N2 workers exited");
+    Check(WaitWorkers(&rhost), "N2 reentrant workers exited");
     std::printf("phaseN2: done\n");
   }
 
