@@ -4786,6 +4786,10 @@ ParseNodePtr Parser::ParseTerm(BOOL fAllowCall,
             }
             if (buildAST)
             {
+                if (pnodeExpr != nullptr && pnodeExpr->nop == knopClassDecl)
+                {
+                    pnodeExpr->AsParseNodeClass()->SetHasNamedEvaluationHint(false);
+                }
                 pnode = CreateCallNode(knopNew, pnodeExpr, nullptr);
                 pnode->ichMin = ichMin;
             }
@@ -4878,7 +4882,10 @@ ParseNodePtr Parser::ParseTerm(BOOL fAllowCall,
 
     case tkAt:
     {
+        BOOL strictSave = m_fUseStrictMode;
+        m_fUseStrictMode = TRUE;
         ParseNodePtr pnodeDecorators = ParseDecoratorList<buildAST>(false);
+        m_fUseStrictMode = strictSave;
         if (m_token.tk != tkCLASS)
         {
             Error(ERRsyntax);
@@ -6592,6 +6599,10 @@ ParseNodePtr Parser::ParseMemberList(LPCOLESTR pNameHint, uint32* pNameHintLengt
                     else if (pnodeExpr->nop == knopClassDecl)
                     {
                         funcNode = pnodeExpr->AsParseNodeClass()->pnodeConstructor;
+                        if (isComputedName)
+                        {
+                            pnodeExpr->AsParseNodeClass()->SetHasNamedEvaluationHint(false);
+                        }
                     }
                     if (funcNode && funcNode->pnodeName == nullptr && isComputedName)
                     {
@@ -11696,6 +11707,7 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
                         pnodeCtor->hint = fieldHintText;
                         pnodeCtor->hintLength = fieldHintLength;
                         pnodeCtor->hintOffset = 0;
+                        pnodeInitExpr->AsParseNodeClass()->SetHasNamedEvaluationHint(true);
                     }
                 }
 
@@ -12212,6 +12224,7 @@ ParseNodeClass * Parser::ParseClassDecl(BOOL isDeclaration, LPCOLESTR pNameHint,
         pnodeClass->hasDecorators = thisClassHasDecorators;
         pnodeClass->hasAutoAccessors = thisClassHasAutoAccessors;
         pnodeClass->isDefaultModuleExport = false;
+        pnodeClass->hasNamedEvaluationHint = (!isDeclaration && name == nullptr && pNameHint != nullptr && nameHintLength > nameHintOffset);
     }
     FinishParseBlock(pnodeBlock);
 
@@ -13421,14 +13434,18 @@ ParseNodePtr Parser::ParseExpr(int oplMin,
                         }
                     }
                 }
-                else if (pnode2->nop == knopClassDecl &&
-                         (pnode1->nop == knopDot || pnode1->nop == knopIndex || (pnode1->nop == knopName && fIsParen)))
+                else if (pnode2->nop == knopClassDecl)
                 {
-                    Assert(pnode2->AsParseNodeClass()->pnodeConstructor);
-
-                    if (!pnode2->AsParseNodeClass()->pnodeConstructor->pid)
+                    if (nop != knopAsg ||
+                        pnode1->nop == knopDot || pnode1->nop == knopIndex || (pnode1->nop == knopName && fIsParen))
                     {
-                        pnode2->AsParseNodeClass()->pnodeConstructor->isNameIdentifierRef = false;
+                        Assert(pnode2->AsParseNodeClass()->pnodeConstructor);
+
+                        if (nop == knopAsg && !pnode2->AsParseNodeClass()->pnodeConstructor->pid)
+                        {
+                            pnode2->AsParseNodeClass()->pnodeConstructor->isNameIdentifierRef = false;
+                        }
+                        pnode2->AsParseNodeClass()->SetHasNamedEvaluationHint(false);
                     }
                 }
                 else if (pnode1->nop == knopName && nop == knopIn &&
@@ -14446,7 +14463,10 @@ LRestart:
 
     case tkAt:
     {
+        BOOL strictSave = m_fUseStrictMode;
+        m_fUseStrictMode = TRUE;
         ParseNodePtr pnodeDecorators = ParseDecoratorList<buildAST>(false);
+        m_fUseStrictMode = strictSave;
         if (m_token.tk == tkCLASS)
         {
             if (labelledStatement)

@@ -312,7 +312,8 @@ namespace Js
             JavascriptArray* protoExtraInits,
             JavascriptArray* staticExtraInits,
             JavascriptArray* classExtraInits,
-            JavascriptArray* fieldInits)
+            JavascriptArray* fieldInits,
+            JavascriptArray* fieldExtraInits)
             : DynamicObject(type)
             , metadata(metadata)
             , elements(elements)
@@ -320,6 +321,7 @@ namespace Js
             , staticExtraInits(staticExtraInits)
             , classExtraInits(classExtraInits)
             , fieldInits(fieldInits)
+            , fieldExtraInits(fieldExtraInits)
         {
         }
 
@@ -329,6 +331,7 @@ namespace Js
         Field(JavascriptArray*) staticExtraInits;
         Field(JavascriptArray*) classExtraInits;
         Field(JavascriptArray*) fieldInits;
+        Field(JavascriptArray*) fieldExtraInits;
     };
 
     class DecoratorRuntime

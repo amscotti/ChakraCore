@@ -897,7 +897,7 @@ namespace Js
         awaitObjectType = DynamicType::New(
             scriptContext,
             TypeIds_AwaitObject,
-            objectPrototype,
+            GetNull(),
             nullptr,
             awaitObjectHandler,
             true,
@@ -3999,16 +3999,11 @@ namespace Js
 
     bool JavascriptLibrary::InitializeWebAssemblyModulePrototype(DynamicObject* prototype, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode)
     {
-        typeHandler->Convert(prototype, mode, 2);
+        typeHandler->Convert(prototype, mode, 1);
 
         JavascriptLibrary* library = prototype->GetLibrary();
-        ScriptContext* scriptContext = prototype->GetScriptContext();
 
         library->AddMember(prototype, PropertyIds::constructor, library->webAssemblyModuleConstructor);
-        if (scriptContext->GetConfig()->IsES6ToStringTagEnabled())
-        {
-            library->AddMember(prototype, PropertyIds::_symbolToStringTag, library->CreateStringFromCppLiteral(_u("WebAssembly.Module")), PropertyConfigurable);
-        }
         prototype->SetHasNoEnumerableProperties(true);
 
         return true;
@@ -9999,12 +9994,15 @@ namespace Js
             if (VarIs<JavascriptSymbol>(keyOrName))
             {
                 const PropertyRecord* rec = UnsafeVarTo<JavascriptSymbol>(keyOrName)->GetValue();
-                str->AppendChars(_u("["), 1);
-                if (!rec->HasNoDescription() && rec->GetLength() > 0)
+                if (!rec->HasNoDescription())
                 {
-                    str->AppendChars(rec->GetBuffer(), rec->GetLength());
+                    str->AppendChars(_u("["), 1);
+                    if (rec->GetLength() > 0)
+                    {
+                        str->AppendChars(rec->GetBuffer(), rec->GetLength());
+                    }
+                    str->AppendChars(_u("]"), 1);
                 }
-                str->AppendChars(_u("]"), 1);
             }
             else
             {
@@ -10356,6 +10354,7 @@ namespace Js
             library->CreateArray(0),
             library->CreateArray(0),
             library->CreateArray(0),
+            library->CreateArray(0),
             library->CreateArray(0));
     }
 
@@ -10427,148 +10426,183 @@ namespace Js
         };
 
         uint32 elemCount = state->elements->GetLength();
-        for (uint32 i = 0; i < elemCount; i++)
+        for (int pass = 0; pass < 4; pass++)
         {
-            Var recVar = nullptr;
-            if (!state->elements->DirectGetItemAt(i, &recVar))
+            for (uint32 i = 0; i < elemCount; i++)
             {
-                continue;
-            }
-            DecoratorElementRecord* elem = static_cast<DecoratorElementRecord*>(UnsafeVarTo<RecyclableObject>(recVar));
-            Var targetObj = elem->isStatic ? origF : proto;
-
-            Var currentVal = elem->value;
-            Var currentGet = nullptr;
-            Var currentSet = nullptr;
-
-            if (elem->elemKind == 4)
-            {
-                // Auto-accessor: value holds the backing WeakMap slot.
-                Var accSlot = elem->value;
-                JavascriptString* getName = FormatAccessorFunctionName(_u("get "), 4, elem->keyOrName, scriptContext);
-                JavascriptString* setName = FormatAccessorFunctionName(_u("set "), 4, elem->keyOrName, scriptContext);
-                currentGet = library->CreateDecoratorHelperFunction(
-                    accSlot, DecoratorHelperKind::AutoAccessorGet, 0, getName);
-                currentSet = library->CreateDecoratorHelperFunction(
-                    accSlot, DecoratorHelperKind::AutoAccessorSet, 1, setName);
-            }
-
-            if (VarIs<JavascriptArray>(elem->decs))
-            {
-                JavascriptArray* decs = UnsafeVarTo<JavascriptArray>(elem->decs);
-                uint32 decLen = decs->GetLength();
-                DynamicObject* accessObj = CreateAccessObject(
-                    elem->elemKind, elem->isPrivate, elem->keyOrName, elem->brand, library, scriptContext);
-                JavascriptArray* extraInits = elem->isStatic ? state->staticExtraInits : state->protoExtraInits;
-                JavascriptArray* fieldInits = (elem->elemKind == 3 || elem->elemKind == 4)
-                    ? library->CreateArray(0)
-                    : nullptr;
-
-                for (uint32 j = decLen; j > 0; j--)
+                Var recVar = nullptr;
+                if (!state->elements->DirectGetItemAt(i, &recVar))
                 {
-                    Var dec = nullptr;
-                    decs->DirectGetItemAt(j - 1, &dec);
-                    if (!JavascriptConversion::IsCallable(dec))
-                    {
-                        JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedFunction, _u("decorator"));
-                    }
+                    continue;
+                }
+                DecoratorElementRecord* elem = static_cast<DecoratorElementRecord*>(UnsafeVarTo<RecyclableObject>(recVar));
+                const bool isFieldOrAccessor = (elem->elemKind == 3 || elem->elemKind == 4);
+                bool match = false;
+                if (pass == 0)
+                {
+                    match = elem->isStatic && !isFieldOrAccessor;
+                }
+                else if (pass == 1)
+                {
+                    match = !elem->isStatic && !isFieldOrAccessor;
+                }
+                else if (pass == 2)
+                {
+                    match = elem->isStatic && isFieldOrAccessor;
+                }
+                else
+                {
+                    match = !elem->isStatic && isFieldOrAccessor;
+                }
+                if (!match)
+                {
+                    continue;
+                }
 
-                    if (elem->elemKind == 4)
-                    {
-                        DynamicObject* valObj = library->CreateObject();
-                        JavascriptOperators::InitProperty(valObj, PropertyIds::get, currentGet);
-                        JavascriptOperators::InitProperty(valObj, PropertyIds::set, currentSet);
-                        currentVal = valObj;
-                    }
+                Var targetObj = elem->isStatic ? origF : proto;
 
-                    DecoratorHelperFunction* addInitFn = library->CreateDecoratorHelperFunction(
-                        extraInits,
-                        DecoratorHelperKind::AddInitializer,
-                        1,
-                        library->CreateStringFromCppLiteral(_u("addInitializer")));
-                    DynamicObject* ctx = CreateDecoratorContextObject(
-                        kindNames[elem->elemKind],
-                        elem->keyOrName,
-                        true,
-                        elem->isStatic,
-                        elem->isPrivate,
-                        accessObj,
-                        addInitFn,
-                        state->metadata,
-                        library,
-                        scriptContext);
+                Var currentVal = elem->value;
+                Var currentGet = nullptr;
+                Var currentSet = nullptr;
 
-                    Var res = nullptr;
-                    {
-                        ScopedFinishAddInitializer finishGuard{ addInitFn };
-                        Var callArgs[3] = { undefinedVar, currentVal, ctx };
-                        res = CallDecoratorCallable(dec, 3, callArgs, scriptContext);
-                    }
+                if (elem->elemKind == 4)
+                {
+                    // Auto-accessor: value holds the backing WeakMap slot.
+                    Var accSlot = elem->value;
+                    JavascriptString* getName = FormatAccessorFunctionName(_u("get "), 4, elem->keyOrName, scriptContext);
+                    JavascriptString* setName = FormatAccessorFunctionName(_u("set "), 4, elem->keyOrName, scriptContext);
+                    currentGet = library->CreateDecoratorHelperFunction(
+                        accSlot, DecoratorHelperKind::AutoAccessorGet, 0, getName);
+                    currentSet = library->CreateDecoratorHelperFunction(
+                        accSlot, DecoratorHelperKind::AutoAccessorSet, 1, setName);
+                }
 
-                    if (!JavascriptOperators::IsUndefined(res))
+                if (VarIs<JavascriptArray>(elem->decs))
+                {
+                    JavascriptArray* decs = UnsafeVarTo<JavascriptArray>(elem->decs);
+                    uint32 decLen = decs->GetLength();
+                    JavascriptArray* extraInits = isFieldOrAccessor
+                        ? library->CreateArray(0)
+                        : static_cast<JavascriptArray*>(elem->isStatic ? state->staticExtraInits : state->protoExtraInits);
+                    JavascriptArray* fieldInits = isFieldOrAccessor
+                        ? library->CreateArray(0)
+                        : nullptr;
+
+                    for (uint32 j = decLen; j > 0; j--)
                     {
-                        if (elem->elemKind <= 2)
+                        Var dec = nullptr;
+                        decs->DirectGetItemAt(j - 1, &dec);
+                        if (!JavascriptConversion::IsCallable(dec))
                         {
-                            if (!JavascriptConversion::IsCallable(res))
-                            {
-                                JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedFunction, _u("decorator"));
-                            }
-                            currentVal = res;
+                            JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedFunction, _u("decorator"));
                         }
-                        else if (elem->elemKind == 3)
+
+                        if (elem->elemKind == 4)
                         {
-                            if (!JavascriptConversion::IsCallable(res))
-                            {
-                                JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedFunction, _u("decorator"));
-                            }
-                            fieldInits->DirectSetItemAt(fieldInits->GetLength(), res);
+                            DynamicObject* valObj = library->CreateObject();
+                            JavascriptOperators::InitProperty(valObj, PropertyIds::get, currentGet);
+                            JavascriptOperators::InitProperty(valObj, PropertyIds::set, currentSet);
+                            currentVal = valObj;
                         }
-                        else // elemKind == 4 (accessor)
+
+                        DynamicObject* accessObj = CreateAccessObject(
+                            elem->elemKind, elem->isPrivate, elem->keyOrName, elem->brand, library, scriptContext);
+                        DecoratorHelperFunction* addInitFn = library->CreateDecoratorHelperFunction(
+                            extraInits,
+                            DecoratorHelperKind::AddInitializer,
+                            1,
+                            library->CreateStringFromCppLiteral(_u("addInitializer")));
+                        DynamicObject* ctx = CreateDecoratorContextObject(
+                            kindNames[elem->elemKind],
+                            elem->keyOrName,
+                            true,
+                            elem->isStatic,
+                            elem->isPrivate,
+                            accessObj,
+                            addInitFn,
+                            state->metadata,
+                            library,
+                            scriptContext);
+
+                        Var res = nullptr;
                         {
-                            if (!JavascriptOperators::IsObject(res))
+                            ScopedFinishAddInitializer finishGuard{ addInitFn };
+                            Var callArgs[3] = { undefinedVar, currentVal, ctx };
+                            res = CallDecoratorCallable(dec, 3, callArgs, scriptContext);
+                        }
+
+                        if (!JavascriptOperators::IsUndefined(res))
+                        {
+                            if (elem->elemKind <= 2)
                             {
-                                JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedObject, _u("decorator"));
-                            }
-                            RecyclableObject* resObj = UnsafeVarTo<RecyclableObject>(res);
-                            Var newGet = JavascriptOperators::GetProperty(resObj, PropertyIds::get, scriptContext);
-                            if (!JavascriptOperators::IsUndefined(newGet))
-                            {
-                                if (!JavascriptConversion::IsCallable(newGet))
+                                if (!JavascriptConversion::IsCallable(res))
                                 {
-                                    JavascriptError::ThrowTypeError(scriptContext, JSERR_Property_NeedFunction, _u("get"));
+                                    JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedFunction, _u("decorator"));
                                 }
-                                currentGet = newGet;
+                                currentVal = res;
                             }
-                            Var newSet = JavascriptOperators::GetProperty(resObj, PropertyIds::set, scriptContext);
-                            if (!JavascriptOperators::IsUndefined(newSet))
+                            else if (elem->elemKind == 3)
                             {
-                                if (!JavascriptConversion::IsCallable(newSet))
+                                if (!JavascriptConversion::IsCallable(res))
                                 {
-                                    JavascriptError::ThrowTypeError(scriptContext, JSERR_Property_NeedFunction, _u("set"));
+                                    JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedFunction, _u("decorator"));
                                 }
-                                currentSet = newSet;
+                                fieldInits->DirectSetItemAt(fieldInits->GetLength(), res);
                             }
-                            Var newInit = JavascriptOperators::GetProperty(
-                                resObj, scriptContext->GetOrAddPropertyIdTracked(_u("init")), scriptContext);
-                            if (!JavascriptOperators::IsUndefined(newInit))
+                            else // elemKind == 4 (accessor)
                             {
-                                if (!JavascriptConversion::IsCallable(newInit))
+                                if (!JavascriptOperators::IsObject(res))
                                 {
-                                    JavascriptError::ThrowTypeError(scriptContext, JSERR_Property_NeedFunction, _u("init"));
+                                    JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedObject, _u("decorator"));
                                 }
-                                fieldInits->DirectSetItemAt(fieldInits->GetLength(), newInit);
+                                RecyclableObject* resObj = UnsafeVarTo<RecyclableObject>(res);
+                                Var newGet = JavascriptOperators::GetProperty(resObj, PropertyIds::get, scriptContext);
+                                if (!JavascriptOperators::IsUndefined(newGet))
+                                {
+                                    if (!JavascriptConversion::IsCallable(newGet))
+                                    {
+                                        JavascriptError::ThrowTypeError(scriptContext, JSERR_Property_NeedFunction, _u("get"));
+                                    }
+                                    currentGet = newGet;
+                                }
+                                Var newSet = JavascriptOperators::GetProperty(resObj, PropertyIds::set, scriptContext);
+                                if (!JavascriptOperators::IsUndefined(newSet))
+                                {
+                                    if (!JavascriptConversion::IsCallable(newSet))
+                                    {
+                                        JavascriptError::ThrowTypeError(scriptContext, JSERR_Property_NeedFunction, _u("set"));
+                                    }
+                                    currentSet = newSet;
+                                }
+                                Var newInit = JavascriptOperators::GetProperty(
+                                    resObj, scriptContext->GetOrAddPropertyIdTracked(_u("init")), scriptContext);
+                                if (!JavascriptOperators::IsUndefined(newInit))
+                                {
+                                    if (!JavascriptConversion::IsCallable(newInit))
+                                    {
+                                        JavascriptError::ThrowTypeError(scriptContext, JSERR_Property_NeedFunction, _u("init"));
+                                    }
+                                    fieldInits->DirectSetItemAt(fieldInits->GetLength(), newInit);
+                                }
                             }
+                        }
+                    }
+
+                    if (elem->decFieldIndex >= 0)
+                    {
+                        if (fieldInits != nullptr && fieldInits->GetLength() > 0)
+                        {
+                            state->fieldInits->DirectSetItemAt(static_cast<uint32>(elem->decFieldIndex), fieldInits);
+                        }
+                        if (isFieldOrAccessor && extraInits->GetLength() > 0)
+                        {
+                            state->fieldExtraInits->DirectSetItemAt(static_cast<uint32>(elem->decFieldIndex), extraInits);
                         }
                     }
                 }
 
-                if (fieldInits != nullptr && fieldInits->GetLength() > 0 && elem->decFieldIndex >= 0)
-                {
-                    state->fieldInits->DirectSetItemAt(static_cast<uint32>(elem->decFieldIndex), fieldInits);
-                }
+                InstallDecoratedElement(elem, targetObj, currentVal, currentGet, currentSet, scriptContext);
             }
-
-            InstallDecoratedElement(elem, targetObj, currentVal, currentGet, currentSet, scriptContext);
         }
 
         return state->protoExtraInits;
@@ -10584,11 +10618,27 @@ namespace Js
 
         DecoratorClassState* state = VarTo<DecoratorClassState>(args[1]);
         Var currentF = args[2];
-        Var className = JavascriptOperators::IsNull(args[3])
-            ? JavascriptString::NewCopySz(_u("default"), scriptContext)
-            : args[3];
-        Var classDecsVar = args[4];
         Var undefinedVar = library->GetUndefined();
+        Var className = args[3];
+        if (JavascriptOperators::IsNull(className))
+        {
+            className = JavascriptString::NewCopySz(_u("default"), scriptContext);
+        }
+        else if (VarIs<JavascriptBoolean>(className) && UnsafeVarTo<JavascriptBoolean>(className)->GetValue())
+        {
+            ScriptFunction* origFn = VarTo<ScriptFunction>(currentF);
+            charcount_t shortLen = 0;
+            const char16* shortName = origFn->GetFunctionProxy()->GetShortDisplayName(&shortLen);
+            if (shortName != nullptr && !origFn->GetFunctionProxy()->GetIsAnonymousFunction())
+            {
+                className = JavascriptString::NewCopyBuffer(shortName, shortLen, scriptContext);
+            }
+            else
+            {
+                className = undefinedVar;
+            }
+        }
+        Var classDecsVar = args[4];
 
         if (VarIs<JavascriptArray>(classDecsVar))
         {
@@ -10629,9 +10679,9 @@ namespace Js
 
                 if (!JavascriptOperators::IsUndefined(res))
                 {
-                    if (!JavascriptConversion::IsCallable(res))
+                    if (!JavascriptOperators::IsConstructor(res))
                     {
-                        JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedFunction, _u("decorator"));
+                        JavascriptError::ThrowTypeError(scriptContext, JSERR_NeedConstructor, _u("decorator"));
                     }
                     currentF = res;
                 }
@@ -10663,6 +10713,14 @@ namespace Js
 
         Var thisVal = args[1];
         Var initsOrState = args[2];
+        if (!TaggedInt::Is(args[3]))
+        {
+            DecoratorClassState* state = VarTo<DecoratorClassState>(initsOrState);
+            JavascriptArray* pair = library->CreateArray(2);
+            pair->DirectSetItemAt(0, static_cast<Var>(state->fieldInits));
+            pair->DirectSetItemAt(1, static_cast<Var>(state->fieldExtraInits));
+            return pair;
+        }
         int32 kindFlag = TaggedInt::ToInt32(args[3]);
         JavascriptArray* inits = nullptr;
         Var retVal = library->GetUndefined();
@@ -10678,10 +10736,6 @@ namespace Js
         {
             DecoratorClassState* state = VarTo<DecoratorClassState>(initsOrState);
             inits = (kindFlag == 1) ? state->staticExtraInits : state->classExtraInits;
-            if (kindFlag == 1)
-            {
-                retVal = state->fieldInits;
-            }
         }
 
         if (inits != nullptr)
@@ -10706,19 +10760,28 @@ namespace Js
         PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
         ARGUMENTS(args, callInfo);
         ScriptContext* scriptContext = function->GetScriptContext();
-        Assert(args.Info.Count >= 5);
+        Assert(args.Info.Count >= 4);
 
         Var thisVal = args[1];
-        Var fieldInitsArrVar = args[2];
+        Var fieldInitsPairVar = args[2];
         int32 decFieldIndex = TaggedInt::ToInt32(args[3]);
-        Var val = args[4];
+        const bool isExtraInit = (args.Info.Count < 5);
+        Var val = isExtraInit ? scriptContext->GetLibrary()->GetUndefined() : args[4];
 
-        if (decFieldIndex < 0 || !VarIs<JavascriptArray>(fieldInitsArrVar))
+        if (decFieldIndex < 0 || !VarIs<JavascriptArray>(fieldInitsPairVar))
         {
             return val;
         }
 
-        JavascriptArray* fieldInitsArr = UnsafeVarTo<JavascriptArray>(fieldInitsArrVar);
+        JavascriptArray* pairArr = UnsafeVarTo<JavascriptArray>(fieldInitsPairVar);
+        Var slotArrVar = nullptr;
+        if (!pairArr->DirectGetItemAt(isExtraInit ? 1u : 0u, &slotArrVar) ||
+            !VarIs<JavascriptArray>(slotArrVar))
+        {
+            return val;
+        }
+
+        JavascriptArray* fieldInitsArr = UnsafeVarTo<JavascriptArray>(slotArrVar);
         Var perFieldVar = nullptr;
         if (!fieldInitsArr->DirectGetItemAt(static_cast<uint32>(decFieldIndex), &perFieldVar) ||
             !VarIs<JavascriptArray>(perFieldVar))
@@ -10733,8 +10796,16 @@ namespace Js
             Var initFn = nullptr;
             if (perField->DirectGetItemAt(i, &initFn) && !JavascriptOperators::IsUndefined(initFn))
             {
-                Var callArgs[2] = { thisVal, val };
-                val = CallDecoratorCallable(initFn, 2, callArgs, scriptContext);
+                if (isExtraInit)
+                {
+                    Var callArgs[1] = { thisVal };
+                    CallDecoratorCallable(initFn, 1, callArgs, scriptContext);
+                }
+                else
+                {
+                    Var callArgs[2] = { thisVal, val };
+                    val = CallDecoratorCallable(initFn, 2, callArgs, scriptContext);
+                }
             }
         }
 

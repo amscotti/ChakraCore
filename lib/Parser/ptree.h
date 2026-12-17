@@ -854,9 +854,12 @@ public:
     }
 
     bool isDefaultModuleExport;
+    bool hasNamedEvaluationHint;
 
     void SetIsDefaultModuleExport(bool set) { isDefaultModuleExport = set; }
     bool IsDefaultModuleExport() const { return isDefaultModuleExport; }
+    void SetHasNamedEvaluationHint(bool set) { hasNamedEvaluationHint = set; }
+    bool HasNamedEvaluationHint() const { return hasNamedEvaluationHint; }
 
     DISABLE_SELF_CAST(ParseNodeClass);
 };

@@ -419,9 +419,18 @@ namespace Js
         HRESULT hr = NOERROR;
         SetWasParsed();
         ImportModuleListsFromParser();
-        if (HasPendingSourceDynamicImports())
+        const bool hadPendingSource = HasPendingSourceDynamicImports();
+        if (hadPendingSource)
         {
             CompletePendingSourceDynamicImports();
+        }
+        if (hadPendingSource &&
+            !isRootModule &&
+            parentModuleList == nullptr &&
+            promise == nullptr &&
+            !HasPendingDeferredDynamicImports())
+        {
+            return NOERROR;
         }
         hr = ResolveExternalModuleDependencies();
 
@@ -510,6 +519,24 @@ namespace Js
                 this->pendingDeferredPromises = RecyclerNew(recycler, ModulePromiseList, recycler);
             }
             this->pendingDeferredPromises->Add(importPromise);
+            if (this->WasParsed() && !this->ParentsNotified() && this->childrenModuleSet == nullptr && this->errorObject == nullptr)
+            {
+                HRESULT depHr = ResolveExternalModuleDependencies();
+                if (SUCCEEDED(depHr))
+                {
+                    PrepareForModuleDeclarationInitialization();
+                }
+                else
+                {
+                    this->ReleaseParserResourcesForHierarchy();
+                    Var errObj = this->errorObject;
+                    if (errObj == nullptr)
+                    {
+                        errObj = scriptContext->GetLibrary()->CreateURIError();
+                    }
+                    RejectPendingDeferredDynamicImports(errObj);
+                }
+            }
             return JavascriptPromise::CreatePassThroughPromise(importPromise, scriptContext);
         }
 
@@ -518,6 +545,27 @@ namespace Js
         {
             promise = JavascriptPromise::CreateEnginePromise(scriptContext);
             this->SetPromise(promise);
+        }
+
+        if (this->WasParsed() && !this->ParentsNotified() && this->childrenModuleSet == nullptr && this->errorObject == nullptr)
+        {
+            HRESULT depHr = ResolveExternalModuleDependencies();
+            if (SUCCEEDED(depHr))
+            {
+                PrepareForModuleDeclarationInitialization();
+            }
+            else
+            {
+                this->ReleaseParserResourcesForHierarchy();
+                Var errObj = this->errorObject;
+                if (errObj == nullptr)
+                {
+                    errObj = scriptContext->GetLibrary()->CreateURIError();
+                }
+                RejectPendingDeferredDynamicImports(errObj);
+                SourceTextModuleRecord::ResolveOrRejectDynamicImportPromise(false, errObj, scriptContext, this, false);
+            }
+            return JavascriptPromise::CreatePassThroughPromise(promise, scriptContext);
         }
 
         if (this->ParentsNotified())
@@ -1084,6 +1132,10 @@ namespace Js
         {
             return true;
         }
+        if (this->requestedModuleList != nullptr && this->requestedModuleList->Count() > 0 && this->childrenModuleSet == nullptr)
+        {
+            return false;
+        }
         bool result = true;
         confirmedReady = true;
         if (childrenModuleSet != nullptr)
@@ -1128,6 +1180,7 @@ namespace Js
 
         HRESULT hr = NOERROR;
         Var hostErrorFromDependent = nullptr;
+        ModuleRecordList* deferredSourceChildren = nullptr;
         if (requestedModuleList != nullptr)
         {
             EnsureChildModuleSet(scriptContext);
@@ -1179,6 +1232,18 @@ namespace Js
                     {
                         OUTPUT_TRACE_DEBUGONLY(Js::ModulePhase, _u("\t>SetParent in (%s)\n"), moduleRecord->GetSpecifierSz());
                         moduleRecord->SetParent(this, moduleRequestKey);
+                        if (moduleRecord->WasParsed() &&
+                            !moduleRecord->ParentsNotified() &&
+                            moduleRecord->childrenModuleSet == nullptr &&
+                            moduleRecord->errorObject == nullptr)
+                        {
+                            if (deferredSourceChildren == nullptr)
+                            {
+                                Recycler* recycler = scriptContext->GetRecycler();
+                                deferredSourceChildren = RecyclerNew(recycler, ModuleRecordList, recycler);
+                            }
+                            deferredSourceChildren->Add(moduleRecord);
+                        }
                     }
                     else
                     {
@@ -1189,6 +1254,37 @@ namespace Js
                 }
                 return false;
             });
+
+            if (SUCCEEDED(hr) && deferredSourceChildren != nullptr)
+            {
+                // Resolve/notify source-only parsed children only AFTER MapUntil finishes adding
+                // all sibling children to this->childrenModuleSet, so synchronous child notification
+                // cannot trigger this->ConfirmChildrenParsed() before later imports are registered.
+                for (int i = 0; i < deferredSourceChildren->Count(); ++i)
+                {
+                    SourceTextModuleRecord* childRecord = deferredSourceChildren->Item(i);
+                    if (childRecord->WasParsed() &&
+                        !childRecord->ParentsNotified() &&
+                        childRecord->childrenModuleSet == nullptr &&
+                        childRecord->errorObject == nullptr)
+                    {
+                        hr = childRecord->ResolveExternalModuleDependencies();
+                        if (SUCCEEDED(hr))
+                        {
+                            hr = childRecord->PrepareForModuleDeclarationInitialization();
+                        }
+                        else
+                        {
+                            childRecord->ReleaseParserResourcesForHierarchy();
+                        }
+                        if (FAILED(hr))
+                        {
+                            hostErrorFromDependent = childRecord->GetErrorObject();
+                            break;
+                        }
+                    }
+                }
+            }
 
             if (FAILED(hr))
             {

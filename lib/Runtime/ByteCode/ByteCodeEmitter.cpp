@@ -465,7 +465,7 @@ static void EmitImportCall(ParseNode *args, ParseNodeCall *callNode, ByteCodeGen
             byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdUndef, optionsReg);
             byteCodeGenerator->Writer()->Reg1(Js::OpCode::NewAwaitObject, markerReg);
             uint cacheId = funcInfo->FindOrAddInlineCacheId(markerReg, Js::PropertyIds::value, false, true);
-            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::StFld, optionsReg, markerReg, cacheId);
+            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::InitFld, optionsReg, markerReg, cacheId);
             funcInfo->ReleaseTmpRegister(optionsReg);
         }
         else
@@ -477,14 +477,14 @@ static void EmitImportCall(ParseNode *args, ParseNodeCall *callNode, ByteCodeGen
             specifierLocation = specifierNode->location;
             byteCodeGenerator->Writer()->Reg1(Js::OpCode::NewAwaitObject, markerReg);
             uint cacheId = funcInfo->FindOrAddInlineCacheId(markerReg, Js::PropertyIds::value, false, true);
-            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::StFld, optionsNode->location, markerReg, cacheId);
+            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::InitFld, optionsNode->location, markerReg, cacheId);
         }
         if (callNode->isSourceImportCall)
         {
             Js::RegSlot flagReg = funcInfo->AcquireTmpRegister();
             byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdTrue, flagReg);
             uint doneCacheId = funcInfo->FindOrAddInlineCacheId(markerReg, Js::PropertyIds::done, false, true);
-            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::StFld, flagReg, markerReg, doneCacheId);
+            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::InitFld, flagReg, markerReg, doneCacheId);
             funcInfo->ReleaseTmpRegister(flagReg);
         }
         if (args->nop != knopList)
@@ -3266,6 +3266,19 @@ void ByteCodeGenerator::EmitClassFieldInitializerCalls(ParseNode * pnodeFields, 
             EndStatement(pnodeCall);
         }
 
+        if (decFieldIndex >= 0 && pnodeDecInits != nullptr)
+        {
+            Js::RegSlot idxConst = funcInfo->constantToRegister.Lookup(static_cast<uint>(decFieldIndex), Js::Constants::NoRegister);
+            Assert(idxConst != Js::Constants::NoRegister);
+            Js::RegSlot finitsReg = funcInfo->AcquireTmpRegister();
+            this->EmitPropLoad(finitsReg, pnodeDecInits->sym, pnodeDecInits->pid, funcInfo, /*skipUseBeforeDeclarationCheck*/ true);
+            Js::RegSlot extraResReg = funcInfo->AcquireTmpRegister();
+            Js::RegSlot extraArgs[3] = { thisLocation, finitsReg, idxConst };
+            EmitDecLibCall(extraResReg, _u("__decRunFieldInits"), 3, extraArgs, this, funcInfo);
+            funcInfo->ReleaseTmpRegister(extraResReg);
+            funcInfo->ReleaseTmpRegister(finitsReg);
+        }
+
         if (pnodeFields->nop != knopList)
         {
             break;
@@ -3410,6 +3423,19 @@ void ByteCodeGenerator::EmitStaticClassFieldDefinition(ParseNode * pnodeField, J
     {
         funcInfo->ReleaseLoc(pnodeCall);
         EndStatement(pnodeCall);
+    }
+
+    if (decFieldIndex >= 0 && pnodeDecInits != nullptr)
+    {
+        Js::RegSlot idxConst = funcInfo->constantToRegister.Lookup(static_cast<uint>(decFieldIndex), Js::Constants::NoRegister);
+        Assert(idxConst != Js::Constants::NoRegister);
+        Js::RegSlot finitsReg = funcInfo->AcquireTmpRegister();
+        this->EmitPropLoad(finitsReg, pnodeDecInits->sym, pnodeDecInits->pid, funcInfo, /*skipUseBeforeDeclarationCheck*/ true);
+        Js::RegSlot extraResReg = funcInfo->AcquireTmpRegister();
+        Js::RegSlot extraArgs[3] = { classLocation, finitsReg, idxConst };
+        EmitDecLibCall(extraResReg, _u("__decRunFieldInits"), 3, extraArgs, this, funcInfo);
+        funcInfo->ReleaseTmpRegister(extraResReg);
+        funcInfo->ReleaseTmpRegister(finitsReg);
     }
 }
 
@@ -9177,9 +9203,9 @@ void EmitAssignment(
             Js::RegSlot wrapperReg = funcInfo->AcquireTmpRegister();
             byteCodeGenerator->Writer()->Reg1(Js::OpCode::NewAwaitObject, wrapperReg);
             uint baseCacheId = funcInfo->FindOrAddInlineCacheId(wrapperReg, Js::PropertyIds::value, false, true);
-            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::StFld, targetLocation, wrapperReg, baseCacheId);
+            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::InitFld, targetLocation, wrapperReg, baseCacheId);
             uint recvCacheId = funcInfo->FindOrAddInlineCacheId(wrapperReg, Js::PropertyIds::done, false, true);
-            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::StFld, receiverReg, wrapperReg, recvCacheId);
+            byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::InitFld, receiverReg, wrapperReg, recvCacheId);
             byteCodeGenerator->Writer()->Element(
                 ByteCodeGenerator::GetStElemIOpCode(funcInfo),
                 rhsLocation, wrapperReg, keyLocation);
@@ -14106,6 +14132,21 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
                 /*skipUseBeforeDeclarationCheck*/ true);
         }
         funcInfo->ReleaseTmpRegister(pinitsResReg);
+
+        if (pnodeClass->pnodeFieldInits != nullptr)
+        {
+            Js::RegSlot falseReg = funcInfo->AcquireTmpRegister();
+            byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdFalse, falseReg);
+            Js::RegSlot finitsResReg = funcInfo->AcquireTmpRegister();
+            Js::RegSlot getFinitsArgs[3] = { origClassLoc, decStateLoc, falseReg };
+            EmitDecLibCall(finitsResReg, _u("__decRunInits"), 3, getFinitsArgs, byteCodeGenerator, funcInfo);
+            byteCodeGenerator->EmitPropStore(
+                finitsResReg, pnodeClass->pnodeFieldInits->sym, pnodeClass->pnodeFieldInits->pid, funcInfo,
+                /*isLetDecl*/ true, /*isConstDecl*/ false, /*isFncDeclVar*/ false,
+                /*skipUseBeforeDeclarationCheck*/ true);
+            funcInfo->ReleaseTmpRegister(finitsResReg);
+            funcInfo->ReleaseTmpRegister(falseReg);
+        }
     }
 
     // S1 static private methods/accessors: install each brand on the
@@ -14133,6 +14174,12 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
         {
             classNameTmpReg = funcInfo->AcquireTmpRegister();
             byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdC_A_Null, classNameTmpReg);
+            classNameArgReg = classNameTmpReg;
+        }
+        else if (pnodeClass->HasNamedEvaluationHint())
+        {
+            classNameTmpReg = funcInfo->AcquireTmpRegister();
+            byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdTrue, classNameTmpReg);
             classNameArgReg = classNameTmpReg;
         }
         else
@@ -14182,13 +14229,6 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
         Js::RegSlot finitsResReg = funcInfo->AcquireTmpRegister();
         Js::RegSlot staticInitArgs[3] = { origClassLoc, decStateLoc, oneConst };
         EmitDecLibCall(finitsResReg, _u("__decRunInits"), 3, staticInitArgs, byteCodeGenerator, funcInfo);
-        if (pnodeClass->pnodeFieldInits != nullptr)
-        {
-            byteCodeGenerator->EmitPropStore(
-                finitsResReg, pnodeClass->pnodeFieldInits->sym, pnodeClass->pnodeFieldInits->pid, funcInfo,
-                /*isLetDecl*/ true, /*isConstDecl*/ false, /*isFncDeclVar*/ false,
-                /*skipUseBeforeDeclarationCheck*/ true);
-        }
         funcInfo->ReleaseTmpRegister(finitsResReg);
     }
 

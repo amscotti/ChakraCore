@@ -248,11 +248,11 @@ function maybeGC() {
         "key:method",
         "eval:setter",
         "eval:acc",
-        "apply:field:A2",
-        "apply:field:A1",
         "apply:staticGetter",
         "apply:methodDec",
         "apply:setter",
+        "apply:field:A2",
+        "apply:field:A1",
         "apply:accessor:count",
         "apply:classDec2",
         "apply:classDec1",
@@ -260,12 +260,12 @@ function maybeGC() {
         "staticBlock:false:Box",
         "classInit2:wrapped",
         "classInit1:wrapped",
-        "protoInit:field:A2",
-        "protoInit:field:A1",
         "protoInit:method:true",
         "expr:a",
         "fieldInit:A2:init",
         "fieldInit:A1:init[A2]",
+        "protoInit:field:A2",
+        "protoInit:field:A1",
         "expr:count",
         "accInit:10"
     ], "exact decorator evaluation, application, and initializer order");
@@ -406,14 +406,17 @@ function maybeGC() {
     }
     var d = new DerivedWithArrow(true);
     assertEq(d.acc, 7, "derived arrow super() runs auto-accessor");
-    assertArrayEq(superLog, ["proto:base", "proto:base", "accInit", "afterSuper"], "arrow super() initializer order");
+    assertArrayEq(superLog, ["proto:base", "accInit", "proto:base", "afterSuper"], "arrow super() initializer order");
 
-    // Anonymous class expression context.name === undefined, extends null metadata prototype === null.
+    // NamedEvaluation class expression context.name === "Anon", parenthesized === undefined, extends null metadata prototype === null.
     var anonName = "unset";
     function captureAnon(v, ctx) { anonName = ctx.name; }
     var Anon = @captureAnon class extends null {};
-    assertEq(anonName, undefined, "anonymous class expression context.name is undefined");
+    assertEq(anonName, "Anon", "NamedEvaluation class expression context.name is Anon");
     assertEq(Object.getPrototypeOf(Anon[Symbol.metadata]), null, "extends null metadata has null proto");
+    anonName = "unset";
+    void (@captureAnon class extends null {});
+    assertEq(anonName, undefined, "parenthesized anonymous class expression context.name is undefined");
 
     // Invalid superclass Symbol.metadata throws TypeError.
     function noop() {}
@@ -456,6 +459,7 @@ function maybeGC() {
         "class C { accessor async x; }",
         "class C { \\u0061ccessor x = 1; }",
         "class C { @yield m() {} }",
+        "function ok() { function d(v) { return v; } var yield = d; return @yield class Y {}; }",
         "function* g() { @yield class C {} }",
         "async function f() { @await class C {} }",
         "class C { static { @await class D {} } }"
@@ -467,8 +471,7 @@ function maybeGC() {
         })(invalidScripts[i]);
     }
 
-    // Valid sloppy @yield class vs parenthesized in generator/async.
-    eval("function ok() { function d(v) { return v; } var yield = d; return @yield class Y {}; } ok();");
+    // Strict mode applies to class decorators (ES2025 11.2.2); parenthesized decorators in generator/async & private decorator access.
     eval("function* okG() { yield @((v) => v) class G {}; }");
     eval("async function okA() { return @(await Promise.resolve((v) => v)) class A {}; }");
     eval("class PrivOuter { static #d(v) { return v; } m() { return @PrivOuter.#d class Inner {}; } } new PrivOuter().m();");

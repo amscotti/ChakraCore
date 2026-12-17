@@ -113,8 +113,11 @@ namespace Js
         if (exportedNames != nullptr)
         {
             exportedNames->Map([&](PropertyId propertyId) {
-                JavascriptString* propertyString = scriptContext->GetPropertyString(propertyId);
-                sortedExportedNames->Add(propertyString);
+                if (!(this->isDeferred && propertyId == PropertyIds::then))
+                {
+                    JavascriptString* propertyString = scriptContext->GetPropertyString(propertyId);
+                    sortedExportedNames->Add(propertyString);
+                }
                 if (!moduleRecord->ResolveExport(propertyId, nullptr, &moduleNameRecord))
                 {
                     // ignore ambiguous resolution.
