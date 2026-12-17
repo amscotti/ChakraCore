@@ -1197,7 +1197,12 @@ namespace Js
                 if (!itemFound)
                 {
                     Var attributes = BuildModuleAttributesObject(requestEntry.attributes);
-                    hr = scriptContext->GetHostScriptContext()->FetchImportedModule(this, moduleName, attributes, &moduleRecordBase);
+                    LEAVE_SCRIPT_IF_ACTIVE(scriptContext,
+                    {
+                        BEGIN_TRANSLATE_TO_HRESULT(static_cast<ExceptionType>(ExceptionType_OutOfMemory | ExceptionType_StackOverflow));
+                        hr = scriptContext->GetHostScriptContext()->FetchImportedModule(this, moduleName, attributes, &moduleRecordBase);
+                        END_TRANSLATE_EXCEPTION_TO_HRESULT(hr);
+                    });
                     if (hr == E_NOTIMPL)
                     {
                         // The request carries import attributes but the host
