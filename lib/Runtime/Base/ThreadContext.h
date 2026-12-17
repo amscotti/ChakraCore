@@ -503,10 +503,25 @@ public:
         return GetSymbolAsyncDisposePropertyRecord()->GetPropertyId();
     }
 
+    Js::PropertyRecord const * GetSymbolMetadataPropertyRecord()
+    {
+        if (!symbolMetadataPropertyRecord)
+        {
+            symbolMetadataPropertyRecord = this->UncheckedAddPropertyId(_u("Symbol.metadata"), _countof(_u("Symbol.metadata")) - 1, true, true);
+        }
+        return symbolMetadataPropertyRecord;
+    }
+
+    Js::PropertyId GetSymbolMetadataPropertyId()
+    {
+        return GetSymbolMetadataPropertyRecord()->GetPropertyId();
+    }
+
 private:
     const Js::PropertyRecord * emptyStringPropertyRecord;
     const Js::PropertyRecord * symbolDisposePropertyRecord;
     const Js::PropertyRecord * symbolAsyncDisposePropertyRecord;
+    const Js::PropertyRecord * symbolMetadataPropertyRecord;
     bool noScriptScope;
     uint32 nextRealmId;
 

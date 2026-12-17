@@ -52,6 +52,10 @@ namespace TTD
                     {
                         newPropertyRecord = threadContext->GetSymbolAsyncDisposePropertyRecord();
                     }
+                    else if(plen == (int32)(_countof(_u("Symbol.metadata")) - 1) && wmemcmp(pname, _u("Symbol.metadata"), plen) == 0)
+                    {
+                        newPropertyRecord = threadContext->GetSymbolMetadataPropertyRecord();
+                    }
                 }
                 if(newPropertyRecord == nullptr)
                 {

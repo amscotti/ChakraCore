@@ -227,6 +227,7 @@ ThreadContext::ThreadContext(AllocationPolicyManager * allocationPolicyManager, 
     , emptyStringPropertyRecord(nullptr)
     , symbolDisposePropertyRecord(nullptr)
     , symbolAsyncDisposePropertyRecord(nullptr)
+    , symbolMetadataPropertyRecord(nullptr)
     , recyclerTelemetryHostInterface(this)
     , reentrancySafeOrHandled(false)
     , isInReentrancySafeRegion(false)

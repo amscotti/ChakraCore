@@ -120,6 +120,7 @@
               "asyncIterator": "symbol <large string>",
               "dispose": "symbol <large string>",
               "asyncDispose": "symbol <large string>",
+              "metadata": "symbol <large string>",
               "species": "symbol <large string>",
               "toPrimitive": "symbol <large string>",
               "toStringTag": "symbol <large string>",

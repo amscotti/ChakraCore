@@ -1486,7 +1486,7 @@ namespace Js
 
     PropertyId JavascriptLibraryBase::GetSymbolMetadataPropertyId()
     {
-        return symbolMetadata->GetValue()->GetPropertyId();
+        return scriptContext->GetThreadContext()->GetSymbolMetadataPropertyId();
     }
 
     void JavascriptLibraryBase::Finalize(bool isShutdown)
@@ -1571,26 +1571,7 @@ namespace Js
         symbolUnscopables = CreateSymbol(BuiltInPropertyRecords::_symbolUnscopables);
         symbolDispose = scriptContext->GetSymbol(scriptContext->GetThreadContext()->GetSymbolDisposePropertyRecord());
         symbolAsyncDispose = scriptContext->GetSymbol(scriptContext->GetThreadContext()->GetSymbolAsyncDisposePropertyRecord());
-        {
-            const PropertyRecord* metadataPropRecord = nullptr;
-            for (ScriptContext* existingCtx = scriptContext->GetThreadContext()->GetScriptContextList();
-                 existingCtx != nullptr;
-                 existingCtx = existingCtx->next)
-            {
-                if (existingCtx != scriptContext && !existingCtx->IsClosed() &&
-                    existingCtx->GetLibrary() != nullptr && existingCtx->GetLibrary()->GetSymbolMetadata() != nullptr)
-                {
-                    metadataPropRecord = existingCtx->GetLibrary()->GetSymbolMetadata()->GetValue();
-                    break;
-                }
-            }
-            if (metadataPropRecord == nullptr)
-            {
-                metadataPropRecord = scriptContext->GetThreadContext()->UncheckedAddPropertyId(
-                    _u("Symbol.metadata"), _countof(_u("Symbol.metadata")) - 1, true, true);
-            }
-            symbolMetadata = scriptContext->GetSymbol(metadataPropRecord);
-        }
+        symbolMetadata = scriptContext->GetSymbol(scriptContext->GetThreadContext()->GetSymbolMetadataPropertyRecord());
 
         if (scriptContext->GetConfig()->IsES6RegExSymbolsEnabled())
         {
