@@ -364,6 +364,18 @@ namespace Js
         static Var EntryDecCreateAutoAccessor(RecyclableObject* function, CallInfo callInfo, ...);
     };
 
+    class EvalRuntime
+    {
+    public:
+        class EntryInfo
+        {
+        public:
+            static FunctionInfo MakeStrictEnvironment;
+        };
+
+        static Var EntryMakeStrictEnvironment(RecyclableObject* function, CallInfo callInfo, ...);
+    };
+
     class JavascriptLibrary : public JavascriptLibraryBase
     {
         friend class EditAndContinue;

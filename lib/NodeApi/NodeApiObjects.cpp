@@ -883,12 +883,19 @@ napi_status NAPI_CDECL node_api_create_object_with_properties(
   }
   ScratchRoot obj_root(obj);
 
-  if (prototype_or_null != nullptr) {
-    ScratchRoot proto_root(ToJs(prototype_or_null));
-    e = JsSetPrototype(obj, ToJs(prototype_or_null));
+  // Node-API contract: a NULL prototype_or_null is converted to JS null
+  // (null prototype), not left as Object.prototype.
+  JsValueRef protoValue = ToJs(prototype_or_null);
+  if (prototype_or_null == nullptr) {
+    e = JsGetNullValue(&protoValue);
     if (e != JsNoError) {
-      return MapJsError(env, e, "create_object_with_properties: JsSetPrototype");
+      return MapJsError(env, e, "create_object_with_properties: get null");
     }
+  }
+  ScratchRoot proto_root(protoValue);
+  e = JsSetPrototype(obj, protoValue);
+  if (e != JsNoError) {
+    return MapJsError(env, e, "create_object_with_properties: JsSetPrototype");
   }
 
   if (property_count > 0) {
@@ -1786,12 +1793,11 @@ napi_status NAPI_CDECL NodeApiObjects_SetPrototype(napi_env env,
   JsValueType pt = JsUndefined;
   JsErrorCode te = JsGetValueType(ToJs(prototype), &pt);
   if (te != JsNoError) return MapJsError(env, te, "set_prototype: proto type");
-  if (pt != JsNull &&
-      (pt == JsUndefined || pt == JsNumber || pt == JsString ||
-       pt == JsBoolean || pt == JsSymbol || pt == JsBigInt)) {
-    nodeapi::SetLastError(env, napi_invalid_arg,
-                          "set_prototype: prototype must be an object or null");
-    return napi_invalid_arg;
+  if (pt != JsNull && pt != JsObject && pt != JsFunction) {
+    // Node-API follows Object.setPrototypeOf: a non-object, non-null value
+    // is a successful no-op that leaves the existing prototype unchanged.
+    nodeapi::ClearLastError(env);
+    return napi_ok;
   }
   ScratchRoot proto_root(ToJs(prototype));
   JsErrorCode e = JsSetPrototype(ToJs(obj), ToJs(prototype));

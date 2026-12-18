@@ -2273,6 +2273,23 @@ JsIsDetachedArrayBuffer(
     _Out_ bool *isDetached);
 
 /// <summary>
+///     Creates an immutable ArrayBuffer of the given byte length.
+/// </summary>
+/// <remarks>
+///     Requires an active script context. The returned buffer's
+///     &lt;c&gt;immutable&lt;/c&gt; slot is true and it cannot be detached or resized.
+/// </remarks>
+/// <param name="byteLength">The number of bytes in the ArrayBuffer.</param>
+/// <param name="result">The new immutable ArrayBuffer object.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsCreateImmutableArrayBuffer(
+    _In_ unsigned int byteLength,
+    _Out_ JsValueRef *result);
+
+/// <summary>
 ///     Deletes the value at the specified index of an object and returns the
 ///     [[Delete]] boolean result (matching JavaScript delete semantics).
 /// </summary>

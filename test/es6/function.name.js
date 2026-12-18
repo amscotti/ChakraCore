@@ -190,14 +190,14 @@ var tests = [
             assert.areEqual("index1", o.index1.name);
             assert.areEqual("index2",o.index2.name);
             assert.areEqual("5", o[5].name, "when our name has brackets return the computed name")
-            assert.areEqual("b",a[1].name,"expressions are not evaluated, default to expression name");
-            assert.areEqual("c",a[2].name,"expressions are not evaluated, default to expression name");
-            assert.areEqual("1.2",a[1.2].name,"constants are the given numeric literal");
+            assert.areEqual("",a[1].name,"member assignment does not name an anonymous function");
+            assert.areEqual("",a[2].name,"member assignment does not name an anonymous function");
+            assert.areEqual("",a[1.2].name,"member assignment does not name an anonymous function");
             var o = { 1.4 : function() {} };
             assert.areEqual("1.4",o[1.4].name,"constants are the given numeric literal");
             assert.areEqual("",a[3].name,"expressions are not evaluated, default to empty string since it lacks a variable name");
-            assert.areEqual("4",a[4].name,"constants are the given numeric literal");
-            assert.areEqual("5",a[5].name,"constants are the given numeric literal");
+            assert.areEqual("",a[4].name,"member assignment does not name an anonymous function");
+            assert.areEqual("",a[5].name,"member assignment does not name an anonymous function");
             assert.areEqual("",a[7].name,"expressions are not evaluated, default to empty string since it lacks a variable name");
        }
     },
@@ -558,7 +558,7 @@ var tests = [
             assert.areEqual("[Symbol.toPrimitive]",o[Symbol.toPrimitive].name,
             "9.2.11.4 SetFunctionName: If Type(name) is Symbol, then let name be the concatenation of \"[\", description, and \"]\"");
             assert.areEqual("", o[Symbol.unscopables].name, "computed property names are not bound to index yet and builtin symbols are not bound to a name so they are empty strings");
-            assert.areEqual("sym2", o[sym2].name, "computed property names are not bound to index yet");
+            assert.areEqual("", o[sym2].name, "computed member assignment does not name an anonymous function");
             assert.areEqual("bear", o[sym3].name, "if the function already has a name don't overwrite it");
             assert.areEqual("", o[sym4].name, "empty symbols have empty string as a name");
        }
@@ -594,8 +594,8 @@ var tests = [
             var c = { "hello\0 foo" : function() {} }
             assert.areEqual(str, o[str].name);
             assert.areEqual("h\0h", o["h\0h"].name);
-            assert.areEqual("hello\0 foo", a["hello\0 foo"].name);
-            assert.areEqual("hello\0 foo", b["hello\0 foo"].name);
+            assert.areEqual("", a["hello\0 foo"].name);
+            assert.areEqual("", b["hello\0 foo"].name);
             assert.areEqual("hello\0 foo", c["hello\0 foo"].name);
             var d = { "goo.\0d" : function() {} }
             var e = { "g\0oo\0.d" : function() {} }

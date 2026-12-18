@@ -2670,7 +2670,7 @@ namespace Js
         for (ModuleAttributeEntry* entry = attributes->head; entry != nullptr; entry = entry->next)
         {
             PropertyId propertyId = EnsurePropertyIdForIdentifier(entry->key);
-            JavascriptString* value = JavascriptString::NewCopySz(entry->value->Psz(), scriptContext);
+            JavascriptString* value = JavascriptString::NewCopyBuffer(entry->value->Psz(), entry->value->Cch(), scriptContext);
             JavascriptOperators::SetProperty(attributesObject, attributesObject, propertyId, value, scriptContext, PropertyOperation_None);
         }
         return attributesObject;

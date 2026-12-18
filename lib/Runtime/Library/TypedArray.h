@@ -174,7 +174,7 @@ namespace Js
         static HRESULT GetBuffer(Var aValue, ArrayBuffer** outBuffer, uint32* outOffset, uint32* outLength);
         static TypedArrayBase * ValidateTypedArray(Var aValue, ScriptContext *scriptContext, LPCWSTR apiName, bool writeAccess = false);
         static TypedArrayBase * ValidateTypedArray(Arguments &args, ScriptContext *scriptContext, LPCWSTR apiName, bool writeAccess = false);
-        static Var TypedArrayCreate(Var constructor, Arguments *args, uint32 length, ScriptContext *scriptContext, bool writeAccess = false);
+        static Var TypedArrayCreate(Var constructor, Arguments *args, uint64 length, ScriptContext *scriptContext, bool writeAccess = false);
         // Same element type and length. Does not read constructor or @@species.
         static TypedArrayBase* CreateSameType(TypedArrayBase* exemplar, uint32 length);
 
@@ -279,6 +279,7 @@ namespace Js
 
         void SetObject(RecyclableObject* arraySource, uint32 targetLength, uint32 offset = 0);
         void SetObjectNoDetachCheck(RecyclableObject* arraySource, uint32 targetLength, uint32 offset = 0);
+        void SetObjectNoDetachCheck(RecyclableObject* arraySource, uint32 targetLength, uint32 offset, uint32 sourceLength);
         void Set(TypedArrayBase* typedArraySource, uint32 offset = 0);
 
         virtual BOOL GetDiagValueString(StringBuilder<ArenaAllocator>* stringBuilder, ScriptContext* requestContext) override;

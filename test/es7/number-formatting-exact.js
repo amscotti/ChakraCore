@@ -25,6 +25,18 @@ function exactRadixString(value, radix) {
     return (negative ? "-" : "") + out;
 }
 
+function parseRadixBigInt(value, radix) {
+    var digits = "0123456789abcdefghijklmnopqrstuvwxyz";
+    var n = 0n;
+    var r = BigInt(radix);
+    for (var i = 0; i < value.length; i++) {
+        var digit = digits.indexOf(value.charAt(i));
+        assert.isTrue(digit >= 0 && digit < radix, "valid digit in " + value);
+        n = n * r + BigInt(digit);
+    }
+    return n;
+}
+
 var tests = [
     {
         name: "toFixed uses the exact decimal expansion",
@@ -85,20 +97,31 @@ var tests = [
         }
     },
     {
-        name: "Number.prototype.toString(radix) converts the integer part exactly",
+        name: "Number.prototype.toString(radix) roundtrips integer values with minimal digits",
         body() {
             var values = [1e20, 1e100, 1e308, Math.pow(2, 64) + 4096, 34376060434654027776];
             for (var i = 0; i < values.length; i++) {
                 for (var radix = 2; radix <= 36; radix++) {
                     if (radix === 10) {
-                        // Radix 10 uses the shortest round-trip path, not the
-                        // exact integer conversion.
                         assert.strictEqual(String(values[i]), values[i].toString(10));
                         continue;
                     }
-                    assert.strictEqual(exactRadixString(values[i], radix),
-                        values[i].toString(radix),
-                        "value " + values[i] + " radix " + radix);
+                    var s = values[i].toString(radix);
+                    var exact = exactRadixString(values[i], radix);
+                    assert.isTrue(s.indexOf(".") === -1 && s.indexOf("-") === -1,
+                        "integer value formatting has no fraction for value " + values[i] + " radix " + radix);
+                    assert.strictEqual(values[i], Number(parseRadixBigInt(s, radix)),
+                        "roundtrip failed for value " + values[i] + " radix " + radix);
+                    if ((radix & (radix - 1)) === 0) {
+                        // Power-of-two bases preserve the exact integer value.
+                        assert.strictEqual(exact, s,
+                            "exact conversion mismatch for value " + values[i] + " radix " + radix);
+                    } else {
+                        // The shortest roundtripping form must not be longer
+                        // than the exact integer expansion.
+                        assert.isTrue(s.length <= exact.length,
+                            "non-minimal output for value " + values[i] + " radix " + radix);
+                    }
                 }
             }
             assert.strictEqual("0.1", (0.5).toString(2));

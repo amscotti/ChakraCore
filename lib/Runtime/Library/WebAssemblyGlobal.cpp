@@ -162,8 +162,7 @@ WebAssemblyGlobal::NewInstance(RecyclableObject* function, CallInfo callInfo, ..
         wasmType = Wasm::WasmTypes::F64;
     }
     else if (Wasm::ReferenceTypes::IsEnabled() &&
-        (JavascriptOperators::StrictEqualString(valueTypeStr, library->CreateStringFromCppLiteral(_u("funcref"))) ||
-         JavascriptOperators::StrictEqualString(valueTypeStr, library->CreateStringFromCppLiteral(_u("anyfunc")))))
+        JavascriptOperators::StrictEqualString(valueTypeStr, library->CreateStringFromCppLiteral(_u("anyfunc"))))
     {
         wasmType = Wasm::WasmTypes::FuncRef;
     }

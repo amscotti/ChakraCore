@@ -47,6 +47,8 @@ namespace Js
     NoProfileFunctionInfo JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_ArrayCreateDataPropertyOrThrow(FORCE_NO_WRITE_BARRIER_TAG(JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_ArrayCreateDataPropertyOrThrow));
     NoProfileFunctionInfo JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_ArrayIndexOf(FORCE_NO_WRITE_BARRIER_TAG(JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_ArrayIndexOf));
     NoProfileFunctionInfo JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_ArrayIncludes(FORCE_NO_WRITE_BARRIER_TAG(JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_ArrayIncludes));
+    NoProfileFunctionInfo JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_InitArrayIterator(FORCE_NO_WRITE_BARRIER_TAG(JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_InitArrayIterator));
+    NoProfileFunctionInfo JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_IsArrayIterator(FORCE_NO_WRITE_BARRIER_TAG(JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_IsArrayIterator));
 
     void JsBuiltInEngineInterfaceExtensionObject::Initialize()
     {
@@ -466,6 +468,42 @@ namespace Js
         }
 
         return obj;
+    }
+
+    Var JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_InitArrayIterator(RecyclableObject *function, CallInfo callInfo, ...)
+    {
+        EngineInterfaceObject_CommonFunctionProlog(function, callInfo);
+        AssertOrFailFast(callInfo.Count == 2);
+
+        Var objVar = args.Values[1];
+        if (!VarIs<DynamicObject>(objVar))
+        {
+            JavascriptError::ThrowTypeError(scriptContext, JSERR_FunctionArgument_NeedObject, _u("ArrayIterator"));
+        }
+        DynamicObject* obj = UnsafeVarTo<DynamicObject>(objVar);
+        // Store an unforgeable own internal slot (not exposed to property
+        // access, enumeration, prototype lookup, or proxies) as the brand.
+        obj->SetInternalProperty(InternalPropertyIds::HiddenObject, TaggedInt::ToVarUnchecked(1), PropertyOperation_Force, nullptr);
+        return objVar;
+    }
+
+    Var JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_IsArrayIterator(RecyclableObject *function, CallInfo callInfo, ...)
+    {
+        EngineInterfaceObject_CommonFunctionProlog(function, callInfo);
+        AssertOrFailFast(callInfo.Count == 2);
+
+        Var objVar = args.Values[1];
+        bool isIterator = false;
+        if (VarIs<DynamicObject>(objVar))
+        {
+            DynamicObject* obj = UnsafeVarTo<DynamicObject>(objVar);
+            Var marker = nullptr;
+            if (obj->GetInternalProperty(obj, InternalPropertyIds::HiddenObject, &marker, nullptr, scriptContext))
+            {
+                isIterator = (marker == TaggedInt::ToVarUnchecked(1));
+            }
+        }
+        return scriptContext->GetLibrary()->GetTrueOrFalse(isIterator);
     }
 
     Var JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_ArraySpeciesCreate(RecyclableObject *function, CallInfo callInfo, ...)

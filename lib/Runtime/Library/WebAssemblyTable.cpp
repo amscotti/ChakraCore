@@ -57,11 +57,6 @@ WebAssemblyTable::NewInstance(RecyclableObject* function, CallInfo callInfo, ...
         elementType = Wasm::WasmTypes::FuncRef;
     }
     else if (Wasm::ReferenceTypes::IsEnabled() &&
-        JavascriptOperators::StrictEqualString(elementStr, library->CreateStringFromCppLiteral(_u("funcref"))))
-    {
-        elementType = Wasm::WasmTypes::FuncRef;
-    }
-    else if (Wasm::ReferenceTypes::IsEnabled() &&
         JavascriptOperators::StrictEqualString(elementStr, library->CreateStringFromCppLiteral(_u("externref"))))
     {
         elementType = Wasm::WasmTypes::ExternRef;

@@ -1276,7 +1276,10 @@ namespace Js
 #ifdef PROFILE_TYPES
         instance->GetScriptContext()->convertPathToDictionaryExtensionsCount++;
 #endif
-        if (!CanConvertToSimpleDictionaryType())
+        // Objects with indexed properties (objectArray) must not share a
+        // non-extensible type handler with instances having distinct indexed
+        // property state; mirror Seal/Freeze and convert them per-object.
+        if (instance->HasObjectArray() || !CanConvertToSimpleDictionaryType())
         {
             return ConvertToDictionaryType(instance)->PreventExtensions(instance);
         }

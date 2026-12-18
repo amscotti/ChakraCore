@@ -6358,7 +6358,7 @@ namespace Js
     bool JavascriptLibrary::InitializeChakraLibraryObject(DynamicObject * chakraLibraryObject, DeferredTypeHandlerBase * typeHandler, DeferredInitializeMode mode)
     {
         JavascriptLibrary* library = chakraLibraryObject->GetLibrary();
-        typeHandler->Convert(chakraLibraryObject, mode, 18);
+        typeHandler->Convert(chakraLibraryObject, mode, 21);
         ScriptContext* scriptContext = chakraLibraryObject->GetScriptContext();
 
         Field(JavascriptFunction*)* builtinFuncs = library->GetBuiltinFunctions();
@@ -6385,6 +6385,9 @@ namespace Js
         library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("__decRunFieldInits")), &DecoratorRuntime::EntryInfo::DecRunFieldInits, 4);
         library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("__decInitAutoAccessor")), &DecoratorRuntime::EntryInfo::DecInitAutoAccessor, 3);
         library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("__decCreateAutoAccessor")), &DecoratorRuntime::EntryInfo::DecCreateAutoAccessor, 5);
+        library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("__strictEvalEnv")), &EvalRuntime::EntryInfo::MakeStrictEnvironment, 1);
+        library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("IsArrayIterator")), &JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_IsArrayIterator, 1);
+        library->AddFunctionToLibraryObject(chakraLibraryObject, scriptContext->GetOrAddPropertyIdTracked(_u("InitArrayIteratorBrand")), &JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_InitArrayIterator, 1);
 
         return true;
     }
@@ -9937,6 +9940,9 @@ namespace Js
     FunctionInfo DecoratorRuntime::EntryInfo::DecCreateAutoAccessor(
         FORCE_NO_WRITE_BARRIER_TAG(DecoratorRuntime::EntryDecCreateAutoAccessor), FunctionInfo::Attributes::ErrorOnNew);
 
+    FunctionInfo EvalRuntime::EntryInfo::MakeStrictEnvironment(
+        FORCE_NO_WRITE_BARRIER_TAG(EvalRuntime::EntryMakeStrictEnvironment), FunctionInfo::Attributes::ErrorOnNew);
+
     template <> bool VarIsImpl<DecoratorHelperFunction>(RecyclableObject* obj)
     {
         if (VarIs<JavascriptFunction>(obj))
@@ -10285,6 +10291,26 @@ namespace Js
             Assert(false);
             return undefinedVar;
         }
+    }
+
+    Var EvalRuntime::EntryMakeStrictEnvironment(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        Assert(args.Info.Count >= 2);
+        FrameDisplay* environment = (FrameDisplay*)args[1];
+        uint16 length = environment->GetLength();
+        // Clone the caller's scope list (same Scope object pointers) but mark
+        // the frame display strict, so direct eval in strict class computed
+        // names/decorator expressions parses its body with strict semantics.
+        FrameDisplay* strictEnvironment = RecyclerNewPlus(
+            scriptContext->GetRecycler(), length * sizeof(void*), FrameDisplay, length, true);
+        for (uint16 i = 0; i < length; i++)
+        {
+            strictEnvironment->SetItem(i, environment->GetItem(i));
+        }
+        return (Var)strictEnvironment;
     }
 
     Var DecoratorRuntime::EntryDecPack(RecyclableObject* function, CallInfo callInfo, ...)

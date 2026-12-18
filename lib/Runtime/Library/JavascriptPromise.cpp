@@ -1447,7 +1447,7 @@ namespace Js
                 resolution = selfResolutionError;
                 isRejecting = true;
             }
-            else if (VarIs<RecyclableObject>(resolution))
+            else if (JavascriptOperators::IsObject(resolution))
             {
                 try
                 {
@@ -1847,7 +1847,7 @@ namespace Js
                 }
                 library->CallNativeHostPromiseHook(JavascriptLibrary::PromiseHookInit, promise, parentPromise);
             }
-            if (!VarIs<RecyclableObject>(resolution))
+            if (!JavascriptOperators::IsObject(resolution))
             {
                 Assert(resolution != nullptr);
                 promise->result = resolution;

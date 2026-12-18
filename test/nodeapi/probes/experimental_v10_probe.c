@@ -261,12 +261,12 @@ PROBE_OPTNONE static void test_set_prototype(napi_env env) {
                napi_object_expected, "set_proto: JS null object");
   check_status(node_api_set_prototype(env, undef_val, proto),
                napi_object_expected, "set_proto: JS undefined object");
-  check_status(node_api_set_prototype(env, obj, undef_val), napi_invalid_arg,
-               "set_proto: JS undefined proto");
-  check_status(node_api_set_prototype(env, obj, num_val), napi_invalid_arg,
-               "set_proto: JS number proto");
-  check_status(node_api_set_prototype(env, obj, str_val), napi_invalid_arg,
-               "set_proto: JS string proto");
+  check_status(node_api_set_prototype(env, obj, undef_val), napi_ok,
+               "set_proto: JS undefined proto no-op");
+  check_status(node_api_set_prototype(env, obj, num_val), napi_ok,
+               "set_proto: JS number proto no-op");
+  check_status(node_api_set_prototype(env, obj, str_val), napi_ok,
+               "set_proto: JS string proto no-op");
 
   /* Cyclic prototype throws TypeError -> napi_pending_exception */
   check_status(node_api_set_prototype(env, obj, obj), napi_pending_exception,
@@ -320,6 +320,9 @@ PROBE_OPTNONE static void test_create_object_with_properties(napi_env env) {
   napi_value obj_ctor = NULL;
   napi_value obj_proto = NULL;
   napi_value empty_proto = NULL;
+  napi_value js_null = NULL;
+  check_status(napi_get_null(env, &js_null), napi_ok,
+               "create_obj_props: get null");
   check_status(napi_get_global(env, &global), napi_ok, "create_obj_props: global");
   check_status(napi_get_named_property(env, global, "Object", &obj_ctor),
                napi_ok, "create_obj_props: Object");
@@ -327,13 +330,10 @@ PROBE_OPTNONE static void test_create_object_with_properties(napi_env env) {
                napi_ok, "create_obj_props: Object.prototype");
   check_status(napi_get_prototype(env, empty, &empty_proto), napi_ok,
                "create_obj_props: get empty proto");
-  check(js_strict_eq(empty_proto, obj_proto),
-        "create_obj_props: NULL proto inherits Object.prototype");
+  check(js_strict_eq(empty_proto, js_null),
+        "create_obj_props: NULL proto is a null prototype");
 
   /* 2. JS null prototype + string, symbol, __proto__, index, duplicate keys */
-  napi_value js_null = NULL;
-  check_status(napi_get_null(env, &js_null), napi_ok,
-               "create_obj_props: get null");
   napi_value sym = NULL;
   napi_value sym_desc = NULL;
   check_status(napi_create_string_utf8(env, "k", NAPI_AUTO_LENGTH, &sym_desc),

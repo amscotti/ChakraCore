@@ -462,7 +462,15 @@ namespace Js
                     }
 
                     Var lengthVar = JavascriptOperators::OP_GetLength(jsArraySource, scriptContext);
-                    elementCount = ArrayBuffer::ToIndex(lengthVar, JSERR_InvalidTypedArrayLength, scriptContext, ArrayBuffer::MaxArrayBufferLength / elementSize);
+                    // Array-like construction uses LengthOfArrayLike (ToLength),
+                    // then checks the typed-array element cap.
+                    int64 length64 = JavascriptConversion::ToLength(lengthVar, scriptContext);
+                    if (length64 < 0 ||
+                        static_cast<uint64>(length64) > static_cast<uint64>(ArrayBuffer::MaxArrayBufferLength / elementSize))
+                    {
+                        JavascriptError::ThrowRangeError(scriptContext, JSERR_InvalidTypedArrayLength);
+                    }
+                    elementCount = static_cast<uint32>(length64);
                 }
             }
         }
@@ -566,7 +574,10 @@ namespace Js
         }
         else if (jsArraySource)
         {
-            newArray->SetObjectNoDetachCheck(jsArraySource, newArray->GetLength(), offset);
+            // Use the already-captured LengthOfArrayLike result; reading the
+            // source length again would re-run getters and could change the
+            // copied element count.
+            newArray->SetObjectNoDetachCheck(jsArraySource, newArray->GetLength(), offset, elementCount);
             OUTPUT_TRACE(TypedArrayPhase, _u("Created a TypedArray from a JavaScript array source\n"));
         }
 
@@ -2059,9 +2070,14 @@ namespace Js
 
     void TypedArrayBase::SetObjectNoDetachCheck(RecyclableObject* source, uint32 targetLength, uint32 offset)
     {
+        SetObjectNoDetachCheck(source, targetLength, offset, GetSourceLength(source, targetLength, offset));
+    }
+
+    void TypedArrayBase::SetObjectNoDetachCheck(RecyclableObject* source, uint32 targetLength, uint32 offset, uint32 sourceLength)
+    {
         ScriptContext* scriptContext = GetScriptContext();
-        uint32 sourceLength = GetSourceLength(source, targetLength, offset);
         Assert(!this->IsDetachedBuffer());
+        Assert(offset <= targetLength && sourceLength <= targetLength - offset);
 
         JavascriptArray* arraySource = JavascriptOperators::TryFromVar<JavascriptArray>(source);
         if (arraySource != nullptr && GetTypeId() >= TypeIds_Int8Array && GetTypeId() <= TypeIds_Float16Array)
@@ -2588,7 +2604,7 @@ namespace Js
         RecyclableObject* mapFn = nullptr;
         Var mapFnThisArg = nullptr;
 
-        if (args.Info.Count >= 3)
+        if (args.Info.Count >= 3 && !JavascriptOperators::IsUndefinedObject(args[2]))
         {
             if (!JavascriptConversion::IsCallable(args[2]))
             {
@@ -2757,7 +2773,8 @@ namespace Js
         else
         {
             Var lenValue = JavascriptOperators::OP_GetLength(items, scriptContext);
-            uint32 len = JavascriptConversion::ToUInt32(lenValue, scriptContext);
+            int64 length64 = JavascriptConversion::ToLength(lenValue, scriptContext);
+            Js::Var lengthArg = JavascriptNumber::New(static_cast<double>(length64), scriptContext);
 
             TypedArrayBase* itemsTypedArrayBase = JavascriptOperators::TryFromVar<Js::TypedArrayBase>(items);
             JavascriptArray* itemsArray = nullptr;
@@ -2769,9 +2786,9 @@ namespace Js
 
             newObj = JavascriptOperators::NewObjectCreationHelper_ReentrancySafe(constructor, isDefaultConstructor, scriptContext->GetThreadContext(), [=]()->Js::Var
             {
-                Js::Var constructorArgs[] = { constructor, JavascriptNumber::ToVar(len, scriptContext) };
+                Js::Var constructorArgs[] = { constructor, lengthArg };
                 Js::CallInfo constructorCallInfo(Js::CallFlags_New, _countof(constructorArgs));
-                return TypedArrayBase::TypedArrayCreate(constructor, &Js::Arguments(constructorCallInfo, constructorArgs), len, scriptContext, true);
+                return TypedArrayBase::TypedArrayCreate(constructor, &Js::Arguments(constructorCallInfo, constructorArgs), static_cast<uint64>(length64), scriptContext, true);
             });
 
             TypedArrayBase* newTypedArrayBase = JavascriptOperators::TryFromVar<Js::TypedArrayBase>(newObj);
@@ -2782,6 +2799,10 @@ namespace Js
                 newArr = JavascriptArray::TryVarToNonES5Array(newObj);
             }
 
+            // TypedArrayCreate guarantees the returned typed array is at
+            // least length64 elements, which bounds it to the uint32 view
+            // length for the loop below.
+            uint32 len = static_cast<uint32>(length64);
             for (uint32 k = 0; k < len; k++)
             {
                 Var kValue;
@@ -3713,16 +3734,6 @@ namespace Js
         const T x = *element1;
         const T y = *element2;
 
-        // ECMA2023 spec requires that NaN values are sorted to the end
-        if (NumberUtilities::IsNan((double)x))
-        {
-            return false;
-        }
-        else if (NumberUtilities::IsNan((double)y))
-        {
-            return true;
-        }
-
         if (cvInfo->compFn != nullptr)
         {
             RecyclableObject* compFn = cvInfo->compFn;
@@ -3753,6 +3764,17 @@ namespace Js
         }
         else // simple comparison when no user method provided
         {
+            // ECMA2023 spec requires that NaN values are sorted to the end
+            // when no user comparator is supplied. With a comparator, the
+            // comparator must observe every pair (including NaN operands).
+            if (NumberUtilities::IsNan((double)x))
+            {
+                return false;
+            }
+            if (NumberUtilities::IsNan((double)y))
+            {
+                return true;
+            }
             if (x < y)
             {
                 return true;
@@ -3844,15 +3866,6 @@ namespace Js
         const double x = Float16::ToDouble(static_cast<const Float16Bits*>(elem1)->bits);
         const double y = Float16::ToDouble(static_cast<const Float16Bits*>(elem2)->bits);
 
-        if (NumberUtilities::IsNan(x))
-        {
-            return false;
-        }
-        else if (NumberUtilities::IsNan(y))
-        {
-            return true;
-        }
-
         if (cvInfo->compFn != nullptr)
         {
             RecyclableObject* compFn = cvInfo->compFn;
@@ -3883,6 +3896,14 @@ namespace Js
         }
         else // simple comparison when no user method is provided
         {
+            if (NumberUtilities::IsNan(x))
+            {
+                return false;
+            }
+            if (NumberUtilities::IsNan(y))
+            {
+                return true;
+            }
             if (x < y)
             {
                 return true;
@@ -5137,14 +5158,14 @@ namespace Js
     }
 
     // static
-    Var TypedArrayBase::TypedArrayCreate(Var constructor, Arguments *args, uint32 length, ScriptContext *scriptContext, bool writeAccess)
+    Var TypedArrayBase::TypedArrayCreate(Var constructor, Arguments *args, uint64 length, ScriptContext *scriptContext, bool writeAccess)
     {
         Var newObj = JavascriptOperators::NewScObject(constructor, *args, scriptContext);
 
         TypedArrayBase * typedArray = TypedArrayBase::ValidateTypedArray(newObj, scriptContext, nullptr, writeAccess);
 
         // ECMA262 22.2.4.6 TypedArrayCreate line 3. "If argumentList is a List of a single Number" (args[0] == constructor)
-        if (args->Info.Count == 2 && typedArray->GetLength() < length)
+        if (args->Info.Count == 2 && static_cast<uint64>(typedArray->GetLength()) < length)
         {
             JavascriptError::ThrowTypeError(scriptContext, JSERR_InvalidTypedArrayLength);
         }

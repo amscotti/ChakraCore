@@ -433,12 +433,15 @@ LNegative:
             AssertMsg(false, "Who's subtracting to negative?");
             m_clu = 0;
         }
-        else if (ilu == m_clu)
+        else
         {
-            // Trim off zeros.
-            while (--ilu >= 0 && 0 == m_prglu[ilu])
-                ;
-            m_clu = ilu + 1;
+            // Trim off any high zero limbs, including when the borrow was
+            // resolved in a limb above pbi->m_clu (ilu was not advanced past
+            // the propagating-borrow loop).
+            while (m_clu > 0 && m_prglu[m_clu - 1] == 0)
+            {
+                m_clu--;
+            }
         }
 
         AssertBi(this);

@@ -980,6 +980,21 @@ JsIsDetachedArrayBuffer(
 }
 
 CHAKRA_API
+JsCreateImmutableArrayBuffer(
+    _In_ unsigned int byteLength,
+    _Out_ JsValueRef *result)
+{
+    PARAM_NOT_NULL(result);
+    *result = JS_INVALID_REFERENCE;
+    return ContextAPIWrapper_NoRecord<JSRT_MAYBE_TRUE>([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
+        Js::ArrayBuffer* buffer = scriptContext->GetLibrary()->CreateArrayBuffer(byteLength);
+        buffer->SetImmutable();
+        *result = buffer;
+        return JsNoError;
+    });
+}
+
+CHAKRA_API
 JsDetachArrayBuffer(
     _In_ JsValueRef arrayBuffer)
 {

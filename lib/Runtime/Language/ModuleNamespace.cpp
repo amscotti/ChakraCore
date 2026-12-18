@@ -113,14 +113,11 @@ namespace Js
         if (exportedNames != nullptr)
         {
             exportedNames->Map([&](PropertyId propertyId) {
-                if (!(this->isDeferred && propertyId == PropertyIds::then))
-                {
-                    JavascriptString* propertyString = scriptContext->GetPropertyString(propertyId);
-                    sortedExportedNames->Add(propertyString);
-                }
+                const bool addToOwnKeys = !(this->isDeferred && propertyId == PropertyIds::then);
                 if (!moduleRecord->ResolveExport(propertyId, nullptr, &moduleNameRecord))
                 {
-                    // ignore ambiguous resolution.
+                    // Ignore ambiguous resolution. Ambiguous star-export names
+                    // must not appear in [[OwnPropertyKeys]]/Object.keys either.
 #if DBG
                     unresolvableExportsCount++;
 #endif
@@ -130,6 +127,11 @@ namespace Js
                 if (moduleNameRecord == nullptr)
                 {
                     JavascriptError::ThrowSyntaxError(scriptContext, JSERR_ResolveExportFailed, scriptContext->GetPropertyName(propertyId)->GetBuffer());
+                }
+                if (addToOwnKeys)
+                {
+                    JavascriptString* propertyString = scriptContext->GetPropertyString(propertyId);
+                    sortedExportedNames->Add(propertyString);
                 }
                 if (moduleNameRecord->module == moduleRecord)
                 {

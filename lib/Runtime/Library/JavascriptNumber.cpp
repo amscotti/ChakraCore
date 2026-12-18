@@ -416,10 +416,6 @@ namespace Js
             {
                 result = args[1];
             }
-            else if (VarIs<JavascriptNumberObject>(args[1]))
-            {
-                result = JavascriptNumber::ToVarNoCheck(VarTo<JavascriptNumberObject>(args[1])->GetValue(), scriptContext);
-            }
             else if (VarIs<JavascriptBigInt>(args[1]))
             {
                 // Number(bigint) is the one explicit BigInt-to-Number

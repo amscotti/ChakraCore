@@ -49,9 +49,10 @@
 //                             use relaxed memory ordering on idempotent read-only ICU constants.
 // Bounds / exhaustion:        All calendar arithmetic uses int64 with Euclidean FloorDiv64/
 //                             FloorMod64 to prevent overflow across [-271821-04-19, +275760-09-13].
-//                             Chinese/Dangi outside [-5000, +5000] use a bijective Metonic
-//                             lunisolar fallback avoiding ICU4C ChineseCalendar::setTimeInMillis
-//                             range errors above +50000. U_MEMORY_ALLOCATION_ERROR maps to
+//                             Chinese/Dangi outside the ICU-supported [-50000, +50000]
+//                             range use a bijective Metonic lunisolar fallback avoiding
+//                             ICU4C ChineseCalendar::setTimeInMillis range errors above
+//                             +50000. U_MEMORY_ALLOCATION_ERROR maps to
 //                             JavascriptError::ThrowOutOfMemoryError.
 // Tests:                      test/Temporal/temporal_t3_calendar_date.js (under -CollectGarbage,
 //                             -intl-, ASan, UBSan, FullJIT) and Test262 built-ins/Temporal +
@@ -66,8 +67,12 @@ namespace Js
             static constexpr int64 kEpochToRd = 719163LL; // RD(1970-01-01) = 719163, RD(0001-01-01) = 1
             static constexpr int64 kMinIsoRd = kMinIsoEpochDays + kEpochToRd;
             static constexpr int64 kMaxIsoRd = kMaxIsoEpochDays + kEpochToRd;
-            static constexpr int32 kLunisolarIcuMinYear = -5000;
-            static constexpr int32 kLunisolarIcuMaxYear = 5000;
+            // ICU's Chinese/Dangi astronomical calendar is valid far beyond the
+            // original +/-5000 cutoff (verified through +/-50000 on ICU 74-79);
+            // only use the Metonic fallback outside that supported range or if
+            // an ICU call actually fails.
+            static constexpr int32 kLunisolarIcuMinYear = -50000;
+            static constexpr int32 kLunisolarIcuMaxYear = 50000;
 
             inline int64 FloorDiv64(int64 a, int64 b)
             {
@@ -1091,62 +1096,75 @@ namespace Js
                 {
                     return false;
                 }
-                ucal_clear(ucal);
-                ucal_set(ucal, UCAL_EXTENDED_YEAR, static_cast<int32>(year));
-                ucal_set(ucal, UCAL_MONTH, 0);
-                ucal_set(ucal, UCAL_DATE, 1);
-                double ms0 = ucal_getMillis(ucal, &st);
-                if (st == U_MEMORY_ALLOCATION_ERROR && scriptContext != nullptr)
-                {
-                    JavascriptError::ThrowOutOfMemoryError(scriptContext);
-                }
-                if (U_FAILURE(st))
-                {
-                    return false;
-                }
-                int32 diy = ucal_getLimit(ucal, UCAL_DAY_OF_YEAR, UCAL_ACTUAL_MAXIMUM, &st);
-                if (st == U_MEMORY_ALLOCATION_ERROR && scriptContext != nullptr)
-                {
-                    JavascriptError::ThrowOutOfMemoryError(scriptContext);
-                }
-                if (U_FAILURE(st) || diy < 353 || diy > 356)
-                {
-                    return false;
-                }
 
-                outInfo->year = year;
-                outInfo->startRd = static_cast<int64>(std::floor(ms0 / 86400000.0 + 0.5)) + kEpochToRd;
-                outInfo->daysInYear = diy;
-                outInfo->monthsInYear = 12;
-                outInfo->leapMonth = 0;
-
-                double curMs = ms0;
-                int32 sumDim = 0;
-                for (int32 m = 0; m < 12; ++m)
+                // Derive year/month boundaries from ICU instants rather than
+                // ucal_getLimit(UCAL_ACTUAL_MAXIMUM): ICU 79 returns the
+                // maximum possible month length (30) for negative Umm al-Qura
+                // years, disagreeing with its own ucal_getMillis conversion.
+                auto monthStartMs = [&](int64 targetYear, int32 month, double* outMs) -> bool
                 {
-                    st = U_ZERO_ERROR;
-                    if (m > 0)
-                    {
-                        ucal_setMillis(ucal, curMs, &st);
-                    }
-                    int32 dim = ucal_getLimit(ucal, UCAL_DATE, UCAL_ACTUAL_MAXIMUM, &st);
-                    if (st == U_MEMORY_ALLOCATION_ERROR && scriptContext != nullptr)
+                    UErrorCode msSt = U_ZERO_ERROR;
+                    ucal_clear(ucal);
+                    ucal_set(ucal, UCAL_EXTENDED_YEAR, static_cast<int32>(targetYear));
+                    ucal_set(ucal, UCAL_MONTH, month);
+                    ucal_set(ucal, UCAL_DATE, 1);
+                    double ms = ucal_getMillis(ucal, &msSt);
+                    if (msSt == U_MEMORY_ALLOCATION_ERROR && scriptContext != nullptr)
                     {
                         JavascriptError::ThrowOutOfMemoryError(scriptContext);
                     }
-                    if (U_FAILURE(st) || dim < 29 || dim > 30)
+                    if (U_FAILURE(msSt))
                     {
                         return false;
                     }
-                    outInfo->monthDays[m] = static_cast<uint8>(dim);
-                    outInfo->monthCodePacked[m] = static_cast<uint8>(m + 1);
-                    sumDim += dim;
-                    curMs += static_cast<double>(dim) * 86400000.0;
-                }
-                if (sumDim != diy)
+                    *outMs = ms;
+                    return true;
+                };
+
+                double ms0 = 0;
+                double nextYearMs0 = 0;
+                if (!monthStartMs(year, 0, &ms0) || !monthStartMs(year + 1, 0, &nextYearMs0))
                 {
                     return false;
                 }
+                int64 diy = static_cast<int64>(std::floor((nextYearMs0 - ms0) / 86400000.0 + 0.5));
+                if (diy < 353 || diy > 356)
+                {
+                    return false;
+                }
+
+                LunisolarYearInfo info = {};
+                info.year = year;
+                info.startRd = static_cast<int64>(std::floor(ms0 / 86400000.0 + 0.5)) + kEpochToRd;
+                info.daysInYear = static_cast<int32>(diy);
+                info.monthsInYear = 12;
+                info.leapMonth = 0;
+
+                double monthStart = ms0;
+                int32 sumDim = 0;
+                for (int32 m = 0; m < 12; ++m)
+                {
+                    double nextMonthStart = nextYearMs0;
+                    if (m < 11 && !monthStartMs(year, m + 1, &nextMonthStart))
+                    {
+                        return false;
+                    }
+                    int64 dim64 = static_cast<int64>(std::floor((nextMonthStart - monthStart) / 86400000.0 + 0.5));
+                    if (dim64 < 29 || dim64 > 30)
+                    {
+                        return false;
+                    }
+                    int32 dim = static_cast<int32>(dim64);
+                    info.monthDays[m] = static_cast<uint8>(dim);
+                    info.monthCodePacked[m] = static_cast<uint8>(m + 1);
+                    sumDim += dim;
+                    monthStart = nextMonthStart;
+                }
+                if (sumDim != info.daysInYear)
+                {
+                    return false;
+                }
+                *outInfo = info;
                 StoreCalendarYearInfoCache(TemporalCalendarId::IslamicUmalqura, year, *outInfo);
                 return true;
             }

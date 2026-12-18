@@ -7570,6 +7570,29 @@ void EmitSuperPropertyReferenceOperands(ParseNodeBin *pnodeIndex, ByteCodeGenera
     }
 }
 
+// Wraps (GetSuperBase, GetThisBinding) in an internal AwaitObject so element
+// loads/stores/calls can preserve the Receiver (`this`) without adding a new
+// bytecode opcode (value = base, done = receiver). The returned wrapper temp
+// stays allocated; the temporary receiver register is released here (it is
+// only needed to initialize the wrapper).
+static Js::RegSlot EmitSuperReceiverWrapper(
+    ParseNodeSpecialName *pnodeThis,
+    Js::RegSlot baseLocation,
+    ByteCodeGenerator *byteCodeGenerator,
+    FuncInfo *funcInfo)
+{
+    Js::RegSlot wrapperReg = funcInfo->AcquireTmpRegister();
+    byteCodeGenerator->Writer()->Reg1(Js::OpCode::NewAwaitObject, wrapperReg);
+    Js::RegSlot receiverReg = funcInfo->AcquireTmpRegister();
+    byteCodeGenerator->EmitPropLoadThis(receiverReg, pnodeThis, funcInfo, true);
+    uint baseCacheId = funcInfo->FindOrAddInlineCacheId(wrapperReg, Js::PropertyIds::value, false, true);
+    byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::InitFld, baseLocation, wrapperReg, baseCacheId);
+    uint recvCacheId = funcInfo->FindOrAddInlineCacheId(wrapperReg, Js::PropertyIds::done, false, true);
+    byteCodeGenerator->Writer()->PatchableProperty(Js::OpCode::InitFld, receiverReg, wrapperReg, recvCacheId);
+    funcInfo->ReleaseTmpRegister(receiverReg);
+    return wrapperReg;
+}
+
 void EmitReference(ParseNode *pnode, ByteCodeGenerator *byteCodeGenerator, FuncInfo *funcInfo)
 {
     // Generate code for the LHS of an assignment.
@@ -9441,8 +9464,20 @@ void EmitLoad(
                 *convertedKeyLocation = keyTmp;
             }
         }
-        byteCodeGenerator->Writer()->Element(
-            Js::OpCode::LdElemI_A, lhs->location, baseLocation, keyLocation);
+        if (ByteCodeGenerator::IsSuper(lhs->AsParseNodeBin()->pnode1))
+        {
+            Js::RegSlot wrapperReg = EmitSuperReceiverWrapper(
+                lhs->AsParseNodeSuperReference()->pnodeThis, baseLocation,
+                byteCodeGenerator, funcInfo);
+            byteCodeGenerator->Writer()->Element(
+                Js::OpCode::LdElemI_A, lhs->location, wrapperReg, keyLocation);
+            funcInfo->ReleaseTmpRegister(wrapperReg);
+        }
+        else
+        {
+            byteCodeGenerator->Writer()->Element(
+                Js::OpCode::LdElemI_A, lhs->location, baseLocation, keyLocation);
+        }
         break;
     }
 
@@ -9909,6 +9944,36 @@ void EmitArgListStart(
     }
 }
 
+// Direct eval in a sloppy function nested lexically inside a strict class
+// computed property name / decorator expression must still parse in strict
+// mode. The caller's FrameDisplay carries the enclosing function's sloppy
+// flag, so ask the internal runtime helper for a strict clone of the same
+// scope chain and pass that as the direct-eval environment.
+static void EmitStrictEvalEnvironment(
+    Js::RegSlot resultReg,
+    Js::RegSlot environmentReg,
+    ByteCodeGenerator *byteCodeGenerator,
+    FuncInfo *funcInfo)
+{
+    Js::PropertyId propId = byteCodeGenerator->GetScriptContext()->GetOrAddPropertyIdTracked(_u("__strictEvalEnv"));
+    Js::RegSlot libReg = funcInfo->AcquireTmpRegister();
+    Js::RegSlot funcReg = funcInfo->AcquireTmpRegister();
+    byteCodeGenerator->Writer()->Reg1(Js::OpCode::LdChakraLib, libReg);
+    EmitMethodFld(false, false, funcReg, libReg, propId, byteCodeGenerator, funcInfo);
+
+    Js::ArgSlot totalArgs = 2;
+    funcInfo->StartRecordingOutArgs(totalArgs);
+    Js::ProfileId callSiteId = byteCodeGenerator->GetNextCallSiteId(Js::OpCode::CallI);
+    byteCodeGenerator->Writer()->StartCall(Js::OpCode::StartCall, totalArgs);
+    byteCodeGenerator->Writer()->ArgOut<true>(0, libReg, callSiteId, false);
+    byteCodeGenerator->Writer()->ArgOut<true>(1, environmentReg, callSiteId, false);
+    byteCodeGenerator->Writer()->CallI(Js::OpCode::CallI, resultReg, funcReg, totalArgs, callSiteId);
+    funcInfo->EndRecordingOutArgs(totalArgs);
+
+    funcInfo->ReleaseTmpRegister(funcReg);
+    funcInfo->ReleaseTmpRegister(libReg);
+}
+
 Js::ArgSlot EmitArgListEnd(
     ParseNode *pnode,
     Js::RegSlot thisLocation,
@@ -9954,6 +10019,14 @@ Js::ArgSlot EmitArgListEnd(
 
         evalEnv = byteCodeGenerator->PrependLocalScopes(evalEnv, evalLocation, funcInfo);
 
+        Js::RegSlot strictEvalEnv = Js::Constants::NoRegister;
+        if (byteCodeGenerator->forceStrictModeForClassComputedPropertyName && !funcInfo->GetIsStrictMode())
+        {
+            strictEvalEnv = funcInfo->AcquireTmpRegister();
+            EmitStrictEvalEnvironment(strictEvalEnv, evalEnv, byteCodeGenerator, funcInfo);
+            evalEnv = strictEvalEnv;
+        }
+
         // Passing the FrameDisplay as an extra argument
         evalIndex = argSlotIndex + 1;
 
@@ -9964,6 +10037,11 @@ Js::ArgSlot EmitArgListEnd(
         else
         {
             byteCodeGenerator->Writer()->ArgOut<false>(evalIndex, evalEnv, callSiteId, false /*emitProfiledArgout*/);
+        }
+
+        if (strictEvalEnv != Js::Constants::NoRegister)
+        {
+            funcInfo->ReleaseTmpRegister(strictEvalEnv);
         }
     }
 
@@ -10510,16 +10588,23 @@ void EmitCallTarget(
         {
             // Function calls on the 'super' object should maintain current 'this' pointer
             Emit(pnodeTarget->AsParseNodeSuperReference()->pnodeThis, byteCodeGenerator, funcInfo, false);
-            protoLocation = byteCodeGenerator->EmitLdObjProto(Js::OpCode::LdHomeObjProto, protoLocation, funcInfo);
+            Js::RegSlot baseReg = funcInfo->AcquireTmpRegister();
+            byteCodeGenerator->Writer()->Reg2(
+                Js::OpCode::LdHomeObjProto, baseReg, protoLocation);
             *thisLocation = pnodeTarget->AsParseNodeSuperReference()->pnodeThis->location;
             *releaseThisLocation = false;
+            Js::RegSlot wrapperReg = EmitSuperReceiverWrapper(
+                pnodeTarget->AsParseNodeSuperReference()->pnodeThis, baseReg,
+                byteCodeGenerator, funcInfo);
+            EmitMethodElem(pnodeTarget, wrapperReg, indexLocation, byteCodeGenerator);
+            funcInfo->ReleaseTmpRegister(wrapperReg);
+            funcInfo->ReleaseTmpRegister(baseReg);
         }
         else
         {
             *thisLocation = pnodeTarget->AsParseNodeBin()->pnode1->location;
+            EmitMethodElem(pnodeTarget, protoLocation, indexLocation, byteCodeGenerator);
         }
-
-        EmitMethodElem(pnodeTarget, protoLocation, indexLocation, byteCodeGenerator);
 
         // Release in LIFO order: for a super target, pnodeThis was acquired
         // after the key operands, so it must be released first (debug builds
@@ -13610,7 +13695,10 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
     Js::RegSlot classDecsLoc = Js::Constants::NoRegister;
     if (hasDecorators && pnodeClass->pnodeDecorators != nullptr)
     {
+        bool prevStrict = byteCodeGenerator->forceStrictModeForClassComputedPropertyName;
+        byteCodeGenerator->forceStrictModeForClassComputedPropertyName = true;
         classDecsLoc = EmitDecoratorListArray(pnodeClass->pnodeDecorators, byteCodeGenerator, funcInfo);
+        byteCodeGenerator->forceStrictModeForClassComputedPropertyName = prevStrict;
     }
 
     Js::RegSlot protoLoc = funcInfo->AcquireTmpRegister();
@@ -13779,7 +13867,10 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
             Js::RegSlot decsReg = Js::Constants::NoRegister;
             if (pnodeDecs != nullptr)
             {
+                bool prevStrict = byteCodeGenerator->forceStrictModeForClassComputedPropertyName;
+                byteCodeGenerator->forceStrictModeForClassComputedPropertyName = true;
                 decsReg = EmitDecoratorListArray(pnodeDecs, byteCodeGenerator, funcInfo);
+                byteCodeGenerator->forceStrictModeForClassComputedPropertyName = prevStrict;
             }
             if (isComputed)
             {
@@ -13999,7 +14090,10 @@ void EmitClass(ParseNodeClass * pnodeClass, ByteCodeGenerator * byteCodeGenerato
                 Js::RegSlot decsReg = Js::Constants::NoRegister;
                 if (pnodeDecs != nullptr)
                 {
+                    bool prevStrict = byteCodeGenerator->forceStrictModeForClassComputedPropertyName;
+                    byteCodeGenerator->forceStrictModeForClassComputedPropertyName = true;
                     decsReg = EmitDecoratorListArray(pnodeDecs, byteCodeGenerator, funcInfo);
+                    byteCodeGenerator->forceStrictModeForClassComputedPropertyName = prevStrict;
                 }
 
                 pnodeMemberFnc->SetHomeObjLocation(isStatic ? origClassLoc : protoLoc);
@@ -14749,11 +14843,34 @@ void Emit(ParseNode* pnode, ByteCodeGenerator* byteCodeGenerator, FuncInfo* func
 
         case knopIndex:
         {
-            EmitBinaryOpnds(pnodeOpnd->AsParseNodeBin()->pnode1, pnodeOpnd->AsParseNodeBin()->pnode2, byteCodeGenerator, funcInfo);
+            const bool isSuperIndex = ByteCodeGenerator::IsSuper(pnodeOpnd->AsParseNodeBin()->pnode1);
+            Js::RegSlot wrapperLocation = Js::Constants::NoRegister;
+            if (isSuperIndex)
+            {
+                EmitSuperPropertyReferenceOperands(pnodeOpnd->AsParseNodeBin(), byteCodeGenerator, funcInfo,
+                    /*captureBaseInPlace*/ false);
+                Js::RegSlot baseLocation = funcInfo->AcquireTmpRegister();
+                byteCodeGenerator->Writer()->Reg2(
+                    Js::OpCode::LdHomeObjProto, baseLocation,
+                    pnodeOpnd->AsParseNodeBin()->pnode1->location);
+                wrapperLocation = EmitSuperReceiverWrapper(
+                    pnodeOpnd->AsParseNodeSuperReference()->pnodeThis, baseLocation,
+                    byteCodeGenerator, funcInfo);
+                funcInfo->ReleaseTmpRegister(wrapperLocation);
+                funcInfo->ReleaseTmpRegister(baseLocation);
+            }
+            else
+            {
+                EmitBinaryOpnds(pnodeOpnd->AsParseNodeBin()->pnode1, pnodeOpnd->AsParseNodeBin()->pnode2, byteCodeGenerator, funcInfo);
+            }
+            Js::RegSlot keyLocation = pnodeOpnd->AsParseNodeBin()->pnode2->location;
             funcInfo->ReleaseLoc(pnodeOpnd->AsParseNodeBin()->pnode2);
             funcInfo->ReleaseLoc(pnodeOpnd->AsParseNodeBin()->pnode1);
             funcInfo->AcquireLoc(pnode);
-            byteCodeGenerator->Writer()->Element(Js::OpCode::TypeofElem, pnode->location, pnodeOpnd->AsParseNodeBin()->pnode1->location, pnodeOpnd->AsParseNodeBin()->pnode2->location);
+            byteCodeGenerator->Writer()->Element(
+                Js::OpCode::TypeofElem, pnode->location,
+                isSuperIndex ? wrapperLocation : pnodeOpnd->AsParseNodeBin()->pnode1->location,
+                keyLocation);
             break;
         }
         case knopName:
@@ -15034,32 +15151,40 @@ void Emit(ParseNode* pnode, ByteCodeGenerator* byteCodeGenerator, FuncInfo* func
     case knopIndex:
     {
         STARTSTATEMENET_IFTOPLEVEL(isTopLevel, pnode);
-        if (ByteCodeGenerator::IsSuper(pnode->AsParseNodeBin()->pnode1))
+        const bool isSuperIndex = ByteCodeGenerator::IsSuper(pnode->AsParseNodeBin()->pnode1);
+        Js::RegSlot wrapperLocation = Js::Constants::NoRegister;
+        Js::RegSlot baseLocation = Js::Constants::NoRegister;
+        if (isSuperIndex)
         {
             // this-binding check before the key expression, then the operands;
-            // the base is captured into a fresh temp after the key expression
-            // evaluation and before the element op performs ToPropertyKey
-            // (sec-super-keyword-runtime-semantics-evaluation).
+            // capture the base after the key expression (GetSuperBase) before
+            // the element op performs ToPropertyKey.
             EmitSuperPropertyReferenceOperands(pnode->AsParseNodeBin(), byteCodeGenerator, funcInfo,
                 /*captureBaseInPlace*/ false);
+            baseLocation = funcInfo->AcquireTmpRegister();
+            byteCodeGenerator->Writer()->Reg2(
+                Js::OpCode::LdHomeObjProto, baseLocation,
+                pnode->AsParseNodeBin()->pnode1->location);
+            wrapperLocation = EmitSuperReceiverWrapper(
+                pnode->AsParseNodeSuperReference()->pnodeThis, baseLocation,
+                byteCodeGenerator, funcInfo);
+            funcInfo->ReleaseTmpRegister(wrapperLocation);
+            funcInfo->ReleaseTmpRegister(baseLocation);
         }
         else
         {
             EmitBinaryOpnds(pnode->AsParseNodeBin()->pnode1, pnode->AsParseNodeBin()->pnode2, byteCodeGenerator, funcInfo);
         }
 
-        Js::RegSlot protoLocation = pnode->AsParseNodeBin()->pnode1->location;
-        if (ByteCodeGenerator::IsSuper(pnode->AsParseNodeBin()->pnode1))
-        {
-            protoLocation = byteCodeGenerator->EmitLdObjProto(Js::OpCode::LdHomeObjProto, protoLocation, funcInfo);
-        }
-
+        Js::RegSlot keyLocation = pnode->AsParseNodeBin()->pnode2->location;
         funcInfo->ReleaseLoc(pnode->AsParseNodeBin()->pnode2);
         funcInfo->ReleaseLoc(pnode->AsParseNodeBin()->pnode1);
         funcInfo->AcquireLoc(pnode);
 
         byteCodeGenerator->Writer()->Element(
-            Js::OpCode::LdElemI_A, pnode->location, protoLocation, pnode->AsParseNodeBin()->pnode2->location);
+            Js::OpCode::LdElemI_A, pnode->location,
+            isSuperIndex ? wrapperLocation : pnode->AsParseNodeBin()->pnode1->location,
+            keyLocation);
 
         ENDSTATEMENET_IFTOPLEVEL(isTopLevel, pnode);
         break;

@@ -289,11 +289,13 @@ namespace Js
                     {
                         IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.Collator: invalid collation option"));
                     }
-                    if (!CopyAsciiLower(colAscii.Data(), colAscii.Length(), optCollation, sizeof(optCollation)))
+                    // A well-formed but oversize collation type is simply
+                    // unsupported and resolves to the default collation; it is
+                    // not an ECMA-402 RangeError.
+                    if (CopyAsciiLower(colAscii.Data(), colAscii.Length(), optCollation, sizeof(optCollation)))
                     {
-                        IntlModern::ThrowRangeErrorMessage(scriptContext, _u("Intl.Collator: collation option too long"));
+                        hasOptCollation = true;
                     }
-                    hasOptCollation = true;
                 }
             }
 
@@ -704,41 +706,20 @@ namespace Js
                 return static_cast<int>(res);
             }
 
-            // Keep both source JavascriptStrings anchored on the stack across temp normalization.
+            // The collator is opened with UCOL_NORMALIZATION_MODE enabled, so
+            // ICU performs canonical equivalence itself. A manual NFC pre-pass
+            // is unnecessary and rejects valid ECMAScript strings containing
+            // lone surrogates (which ICU collation handles without throwing).
             BEGIN_TEMP_ALLOCATOR(tempAllocator, scriptContext, _u("IntlCollator_Compare"));
-
-            const char16* leftNormalized = nullptr;
-            charcount_t leftNormalizedLength = 0;
-            if (UnicodeText::IsNormalizedString(UnicodeText::NormalizationForm::C, leftRaw, leftLen))
-            {
-                leftNormalized = leftRaw;
-                leftNormalizedLength = leftLen;
-            }
-            else
-            {
-                leftNormalized = left->GetNormalizedString(UnicodeText::NormalizationForm::C, tempAllocator, leftNormalizedLength);
-            }
-
-            const char16* rightNormalized = nullptr;
-            charcount_t rightNormalizedLength = 0;
-            if (UnicodeText::IsNormalizedString(UnicodeText::NormalizationForm::C, rightRaw, rightLen))
-            {
-                rightNormalized = rightRaw;
-                rightNormalizedLength = rightLen;
-            }
-            else
-            {
-                rightNormalized = right->GetNormalizedString(UnicodeText::NormalizationForm::C, tempAllocator, rightNormalizedLength);
-            }
 
             static_assert(UCOL_LESS == -1 && UCOL_EQUAL == 0 && UCOL_GREATER == 1,
                 "ucol_strcoll return values must match ECMA-402 CompareStrings");
             UCollationResult res = ucol_strcoll(
                 coll,
-                reinterpret_cast<const UChar*>(leftNormalized),
-                static_cast<int32_t>(leftNormalizedLength),
-                reinterpret_cast<const UChar*>(rightNormalized),
-                static_cast<int32_t>(rightNormalizedLength));
+                reinterpret_cast<const UChar*>(leftRaw),
+                static_cast<int32_t>(leftLen),
+                reinterpret_cast<const UChar*>(rightRaw),
+                static_cast<int32_t>(rightLen));
 
             END_TEMP_ALLOCATOR(tempAllocator, scriptContext);
             return static_cast<int>(res);

@@ -35,6 +35,7 @@ JsCreateExternalObject
 JsCreateExternalObjectWithPrototype
 JsCreateExternalSharedArrayBuffer
 JsCreateFunction
+JsCreateImmutableArrayBuffer
 JsCreateNamedFunction
 JsCreateObject
 JsCreatePromise

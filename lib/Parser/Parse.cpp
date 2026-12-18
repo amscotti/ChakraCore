@@ -13419,7 +13419,7 @@ ParseNodePtr Parser::ParseExpr(int oplMin,
                     pnode2->AsParseNodeFnc()->hintLength = hintLength;
                     pnode2->AsParseNodeFnc()->hintOffset = hintOffset;
 
-                    if (pnode1->nop == knopDot || (pnode1->nop == knopName && fIsParen))
+                    if (pnode1->nop == knopDot || pnode1->nop == knopIndex || (pnode1->nop == knopName && fIsParen))
                     {
                         pnode2->AsParseNodeFnc()->isNameIdentifierRef = false;
                     }
@@ -13436,8 +13436,12 @@ ParseNodePtr Parser::ParseExpr(int oplMin,
                 }
                 else if (pnode2->nop == knopClassDecl)
                 {
-                    if (nop != knopAsg ||
-                        pnode1->nop == knopDot || pnode1->nop == knopIndex || (pnode1->nop == knopName && fIsParen))
+                    const bool isAssignmentOp =
+                        nop == knopAsg || nop == knopAsgLogAnd || nop == knopAsgLogOr || nop == knopAsgCoalesce;
+                    const bool isIdentifierAssignmentTarget =
+                        isAssignmentOp && pnode1->nop == knopName && !fIsParen;
+                    if (!isIdentifierAssignmentTarget ||
+                        pnode1->nop == knopDot || pnode1->nop == knopIndex)
                     {
                         Assert(pnode2->AsParseNodeClass()->pnodeConstructor);
 

@@ -2047,6 +2047,7 @@ DEFINE_ISXLOCALEAVAILABLE(PR, uloc)
 
             // REVIEW(jahorto): Anything that requires a status will no-op if its in a failure state
             // Thus, we can ICU_ASSERT the status once after all of the properties are set for simplicity
+            ucol_setAttribute(*coll, UCOL_NORMALIZATION_MODE, UCOL_ON, &status);
             if (sensitivity == CollatorSensitivity::Base)
             {
                 ucol_setStrength(*coll, UCOL_PRIMARY);
@@ -2108,43 +2109,18 @@ DEFINE_ISXLOCALEAVAILABLE(PR, uloc)
             );
         }
 
-        // As of ES2015, String.prototype.localeCompare must compare canonically equivalent strings as equal
-        BEGIN_TEMP_ALLOCATOR(tempAllocator, scriptContext, _u("EntryIntl_LocaleCompare"));
-
-        const char16 *leftNormalized = nullptr;
-        charcount_t leftNormalizedLength = 0;
-        if (UnicodeText::IsNormalizedString(UnicodeText::NormalizationForm::C, left->GetSz(), left->GetLength()))
-        {
-            leftNormalized = left->GetSz();
-            leftNormalizedLength = left ->GetLength();
-        }
-        else
-        {
-            leftNormalized = left->GetNormalizedString(UnicodeText::NormalizationForm::C, tempAllocator, leftNormalizedLength);
-        }
-
-        const char16 *rightNormalized = nullptr;
-        charcount_t rightNormalizedLength = 0;
-        if (UnicodeText::IsNormalizedString(UnicodeText::NormalizationForm::C, right->GetSz(), right->GetLength()))
-        {
-            rightNormalized = right->GetSz();
-            rightNormalizedLength = right->GetLength();
-        }
-        else
-        {
-            rightNormalized = right->GetNormalizedString(UnicodeText::NormalizationForm::C, tempAllocator, rightNormalizedLength);
-        }
-
+        // As of ES2015, String.prototype.localeCompare must compare canonically
+        // equivalent strings as equal. UCOL_NORMALIZATION_MODE handles that in
+        // ICU without a manual NFC prepass, which would reject valid ECMAScript
+        // strings containing lone surrogates.
         static_assert(UCOL_LESS == -1 && UCOL_EQUAL == 0 && UCOL_GREATER == 1, "ucol_strcoll should return values compatible with localeCompare");
         Var ret = JavascriptNumber::ToVar(ucol_strcoll(
             *coll,
-            reinterpret_cast<const UChar *>(leftNormalized),
-            leftNormalizedLength,
-            reinterpret_cast<const UChar *>(rightNormalized),
-            rightNormalizedLength
+            reinterpret_cast<const UChar *>(left->GetSz()),
+            static_cast<int32_t>(left->GetLength()),
+            reinterpret_cast<const UChar *>(right->GetSz()),
+            static_cast<int32_t>(right->GetLength())
         ), scriptContext);
-
-        END_TEMP_ALLOCATOR(tempAllocator, scriptContext);
 
         return ret;
 #endif

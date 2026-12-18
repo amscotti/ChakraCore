@@ -91,9 +91,10 @@ const tests = [
             Uint8Array.from([1]).sort(setXyz)
             assert.areEqual(5, xyz, "Uint8Array.sort does not call compare function when length is 1");
             Float32Array.from([NaN, NaN, NaN, NaN]).sort(setXyz);
-            assert.areEqual(5, xyz, "Float32Array.sort does not call compare function when all elements are NaN");
+            assert.areEqual(10, xyz, "Float32Array.sort calls compare function for NaN elements");
+            xyz = 5;
             Float32Array.from([5, NaN, , NaN]).sort(setXyz);
-            assert.areEqual(5, xyz, "Float32Array.sort does not call compare function when only one element is defined");
+            assert.areEqual(10, xyz, "Float32Array.sort calls compare function when NaN elements are present");
             Float32Array.from([1, 2, NaN]).sort(setXyz);
             assert.areEqual(10, xyz, "Float32Array.sort calls compare function if there is > 1 defined element");
             const arr = Uint8Array.from([1, 0]);

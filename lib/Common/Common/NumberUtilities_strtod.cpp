@@ -2726,25 +2726,6 @@ static charcount_t NonZeroFiniteDblToStrImpl(double dbl, __out_ecount(cchDst) OL
     return static_cast<charcount_t>(prefixLen + cchBody);
 }
 
-// Maximum number of digits to show for each base
-// so we keep the same precision as the original number.
-// Thus, the number is calculated as: ceil(ln(2**53)/ln(base)).
-static const int g_rgcchSig[] =
-{
-    00,00,53,34,27,23,21,19,18,17,
-    16,16,15,15,14,14,14,13,13,13,
-    13,13,12,12,12,12,12,12,12,11,
-    11,11,11,11,11,11,11
-};
-
-static const char16 g_rgchRadixDigits[] =
-{
-    '0','1','2','3','4','5','6','7','8','9',
-    'a','b','c','d','e','f','g','h','i','j',
-    'k','l','m','n','o','p','q','r','s','t',
-    'u','v','w','x','y','z'
-};
-
 //
 // Convert a non-Nan, non-Zero, non-Infinite double value to string representation 
 // with given radix. (Moved from JavascriptNumber.cpp, back compat port of FDblToStrRadix()).
@@ -2755,6 +2736,76 @@ BOOL Js::NumberUtilities::FNonZeroFiniteDblToStr(double dbl, _In_range_(2, 36) i
     return NonZeroFiniteDblToStr(dbl, radix, psz, nDstBufSize) > 0;
 }
 
+static bool RadixInitUInt64(BigUInt* value, uint64 v)
+{
+    Assert(v != 0);
+    uint32 limbs[2] = { static_cast<uint32>(v), static_cast<uint32>(v >> 32) };
+    return value->FInitFromRglu(limbs, limbs[1] != 0 ? 2 : 1);
+}
+
+static bool RadixCopyBigUInt(BigUInt* dst, BigUInt* src)
+{
+    return dst->FInitFromBigint(src);
+}
+
+static bool RadixMulPow(BigUInt* value, int radix, int exponent)
+{
+    Assert(exponent >= 0);
+    if (exponent == 0)
+    {
+        return true;
+    }
+    if ((radix & (radix - 1)) == 0)
+    {
+        int shift;
+        switch (radix)
+        {
+        case 2: shift = 1; break;
+        case 4: shift = 2; break;
+        case 8: shift = 3; break;
+        case 16: shift = 4; break;
+        default: shift = 5; break; // 32
+        }
+        return value->FShiftLeft(exponent * shift);
+    }
+    for (int i = 0; i < exponent; i++)
+    {
+        if (!value->FMulAdd(static_cast<uint32>(radix), 0))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Compares num/den with radix^exponent exactly.
+static bool RadixCompareRationalToPow(BigUInt* num, BigUInt* den, int radix, int exponent, int* cmp)
+{
+    if (exponent >= 0)
+    {
+        BigUInt rhs;
+        if (!RadixCopyBigUInt(&rhs, den) || !RadixMulPow(&rhs, radix, exponent))
+        {
+            return false;
+        }
+        *cmp = num->Compare(&rhs);
+    }
+    else
+    {
+        BigUInt lhs;
+        if (!RadixCopyBigUInt(&lhs, num) || !RadixMulPow(&lhs, radix, -exponent))
+        {
+            return false;
+        }
+        *cmp = lhs.Compare(den);
+    }
+    return true;
+}
+
+// Exact shortest round-tripping radix conversion (base 2..36). Uses the
+// rounding interval of the double (open when the mantissa is odd because of
+// round-to-nearest-even) and extracts the minimal digit sequence that lands
+// inside it, with exact big-integer arithmetic.
 charcount_t Js::NumberUtilities::NonZeroFiniteDblToStr(double dbl, _In_range_(2, 36) int radix, _Out_writes_(nDstBufSize) char16* psz, int nDstBufSize)
 {
     Assert(!Js::NumberUtilities::IsNan(dbl));
@@ -2764,10 +2815,8 @@ charcount_t Js::NumberUtilities::NonZeroFiniteDblToStr(double dbl, _In_range_(2,
     Assert(radix != 10);
     Assert(radix >= 2 && radix <= 36);
 
-    int wDig;
-    int cchSig, cch;
     int len = nDstBufSize;
-    char16 * ppsz = psz;
+    char16* ppsz = psz;
 
     // handle negative number
     if (0x80000000 & Js::NumberUtilities::LuHiDbl(dbl))
@@ -2781,219 +2830,277 @@ charcount_t Js::NumberUtilities::NonZeroFiniteDblToStr(double dbl, _In_range_(2,
         Js::NumberUtilities::LuHiDbl(dbl) &= 0x7FFFFFFF;
     }
 
-    // Fast path for exact integers in [1, 2^64 - 1] (zero fractional part).
+    const uint32 hi = Js::NumberUtilities::LuHiDbl(dbl);
+    const uint32 lo = Js::NumberUtilities::LuLoDbl(dbl);
+    const int rawExp = static_cast<int>((hi & 0x7FF00000) >> 20);
+    const uint64 frac = (static_cast<uint64>(hi & 0x000FFFFF) << 32) | lo;
+    uint64 mantissa;
+    int exp2;
+    if (rawExp == 0)
     {
-        const uint64 bits = Js::NumberUtilities::ToSpecial(dbl);
-        const int exp2 = static_cast<int>((bits >> 52) & 0x7FFULL) - 1023;
-        if (exp2 >= 0 && exp2 <= 63)
+        mantissa = frac;
+        exp2 = -1074;
+    }
+    else
+    {
+        mantissa = frac | (1ULL << 52);
+        exp2 = rawExp - 1075;
+    }
+    Assert(mantissa != 0);
+
+    // x = mantissa * 2^exp2. All rounding-interval endpoints share the
+    // common unit 2^(exp2 - 2): x = 4m, lower/upper midpoint = 4m -/+ 2,
+    // with the lower midpoint half an ulp closer for a power-of-two binade.
+    const bool inclusiveBounds = (mantissa & 1) == 0;
+    const bool lowerHalfUlp = rawExp > 1 && (frac == 0);
+    const uint64 xNumerator = mantissa * 4;
+    const uint64 lowerNumerator = xNumerator - (lowerHalfUlp ? 1 : 2);
+    const uint64 upperNumerator = xNumerator + 2;
+    const int commonShift = exp2 - 2;
+
+    BigUInt X, L, U, D;
+    if (!RadixInitUInt64(&X, xNumerator) ||
+        !RadixInitUInt64(&L, lowerNumerator) ||
+        !RadixInitUInt64(&U, upperNumerator))
+    {
+        return 0;
+    }
+    if (commonShift >= 0)
+    {
+        if (!X.FShiftLeft(commonShift) || !L.FShiftLeft(commonShift) || !U.FShiftLeft(commonShift))
         {
-            const uint64 mant = (1ULL << 52) | (bits & 0x000FFFFFFFFFFFFFULL);
-            bool exactInt = false;
-            uint64 intVal = 0;
-            if (exp2 <= 52)
-            {
-                const int fracBits = 52 - exp2;
-                const uint64 fracMask = (1ULL << fracBits) - 1ULL;
-                if ((mant & fracMask) == 0)
-                {
-                    intVal = mant >> fracBits;
-                    exactInt = true;
-                }
-            }
-            else
-            {
-                intVal = mant << (exp2 - 52);
-                exactInt = true;
-            }
-
-            if (exactInt)
-            {
-                char16 reversed[65];
-                int digitCount = 0;
-                if (radix == 16)
-                {
-                    do
-                    {
-                        reversed[digitCount++] = g_rgchRadixDigits[intVal & 0xFULL];
-                        intVal >>= 4;
-                    } while (intVal != 0);
-                }
-                else if ((radix & (radix - 1)) == 0)
-                {
-                    const int shift = (radix == 2) ? 1 : (radix == 4 ? 2 : (radix == 8 ? 3 : 5));
-                    const uint64 mask = static_cast<uint64>(radix - 1);
-                    do
-                    {
-                        reversed[digitCount++] = g_rgchRadixDigits[intVal & mask];
-                        intVal >>= shift;
-                    } while (intVal != 0);
-                }
-                else if (intVal <= UINT32_MAX)
-                {
-                    uint32 u32 = static_cast<uint32>(intVal);
-                    const uint32 r = static_cast<uint32>(radix);
-                    do
-                    {
-                        reversed[digitCount++] = g_rgchRadixDigits[u32 % r];
-                        u32 /= r;
-                    } while (u32 != 0);
-                }
-                else
-                {
-                    const uint64 r = static_cast<uint64>(radix);
-                    do
-                    {
-                        reversed[digitCount++] = g_rgchRadixDigits[intVal % r];
-                        intVal /= r;
-                    } while (intVal != 0);
-                }
-
-                if (len < digitCount + 1)
-                {
-                    return 0;
-                }
-                for (cch = digitCount - 1; cch >= 0; --cch)
-                {
-                    *ppsz++ = reversed[cch];
-                }
-                *ppsz = 0;
-                return static_cast<charcount_t>(ppsz - psz);
-            }
+            return 0;
+        }
+        uint32 one = 1;
+        if (!D.FInitFromRglu(&one, 1))
+        {
+            return 0;
+        }
+    }
+    else
+    {
+        uint32 one = 1;
+        if (!D.FInitFromRglu(&one, 1) || !D.FShiftLeft(-commonShift))
+        {
+            return 0;
         }
     }
 
-    const int maxOutDigits = g_rgcchSig[radix];
-    __analysis_assume(maxOutDigits > 0);
-
-    // Output the integer portion exactly. The integer part of a double is
-    // exactly representable, so build it as a big integer (mantissa shifted by
-    // the binary exponent) and divide by the radix. The old double-division
-    // loop lost low-order digits once the divisor left the 53-bit mantissa.
-    double fraction;
+    // Find n such that radix^(n-1) <= x < radix^n. The floating estimate is
+    // corrected with exact rational comparisons.
+    double estimate = floor(log(dbl) / log(static_cast<double>(radix))) + 1.0;
+    Assert(estimate > -2000.0 && estimate < 2000.0);
+    int n = static_cast<int>(estimate);
+    for (;;)
     {
-        const uint32 hi = Js::NumberUtilities::LuHiDbl(dbl);
-        const uint32 lo = Js::NumberUtilities::LuLoDbl(dbl);
-        int exp2 = (int)((hi & 0x7FF00000) >> 20);
-        uint64 mantissa = ((uint64)(hi & 0xFFFFF) << 32) | lo;
-
-        BigUInt integerPart;
-        bool initialized = true;
-        if (exp2 != 0)
+        int cmp = 0;
+        if (!RadixCompareRationalToPow(&X, &D, radix, n - 1, &cmp))
         {
-            exp2 -= 0x03FF;
-            mantissa |= (uint64)1 << 52;
-            uint32 limbs[2] = { (uint32)mantissa, (uint32)(mantissa >> 32) };
-            initialized = integerPart.FInitFromRglu(limbs, 2);
-            if (initialized)
-            {
-                const int binaryExp = exp2 - 52;
-                if (binaryExp >= 0)
-                {
-                    initialized = integerPart.FShiftLeft(binaryExp);
-                }
-                else
-                {
-                    integerPart.ShiftRight(-binaryExp);
-                }
-            }
+            return 0;
         }
-        if (!initialized)
+        if (cmp < 0)
+        {
+            n--;
+            continue;
+        }
+        if (!RadixCompareRationalToPow(&X, &D, radix, n, &cmp))
+        {
+            return 0;
+        }
+        if (cmp >= 0)
+        {
+            n++;
+            continue;
+        }
+        break;
+    }
+
+    // Scale the value and both boundary distances so that R/S is the
+    // normalized fraction in [1/radix, 1).
+    BigUInt R, S, minusDistance, plusDistance;
+    if (!RadixCopyBigUInt(&R, &X) ||
+        !RadixCopyBigUInt(&S, &D) ||
+        !RadixCopyBigUInt(&minusDistance, &X) ||
+        !RadixCopyBigUInt(&plusDistance, &U))
+    {
+        return 0;
+    }
+    minusDistance.Subtract(&L);
+    plusDistance.Subtract(&X);
+
+    if (n >= 0)
+    {
+        if (!RadixMulPow(&S, radix, n))
+        {
+            return 0;
+        }
+    }
+    else
+    {
+        int scale = -n;
+        if (!RadixMulPow(&R, radix, scale) ||
+            !RadixMulPow(&minusDistance, radix, scale) ||
+            !RadixMulPow(&plusDistance, radix, scale))
+        {
+            return 0;
+        }
+    }
+
+    uint8 digits[128];
+    int digitCount = 0;
+    int significandParity = 0;
+    BigUInt highSum, twiceR;
+    for (;;)
+    {
+        if (!R.FMulAdd(static_cast<uint32>(radix), 0) ||
+            !minusDistance.FMulAdd(static_cast<uint32>(radix), 0) ||
+            !plusDistance.FMulAdd(static_cast<uint32>(radix), 0))
         {
             return 0;
         }
 
-        char16 reversed[1100];
-        int digitCount = 0;
-        if (integerPart.Clu() == 0)
+        int digit = 0;
+        while (R.Compare(&S) >= 0)
         {
-            reversed[digitCount++] = '0';
-            cchSig = 0;
+            R.Subtract(&S);
+            digit++;
         }
-        else
+        Assert(digit < radix);
+        significandParity = ((significandParity * (radix & 1)) + (digit & 1)) & 1;
+
+        int lowCmp = R.Compare(&minusDistance);
+        bool lowOk = inclusiveBounds ? (lowCmp <= 0) : (lowCmp < 0);
+
+        if (!RadixCopyBigUInt(&highSum, &R) || !highSum.FAdd(&plusDistance))
         {
-            while (integerPart.Clu() != 0)
+            return 0;
+        }
+        int highCmp = highSum.Compare(&S);
+        bool highOk = inclusiveBounds ? (highCmp >= 0) : (highCmp > 0);
+
+        if (!lowOk && !highOk)
+        {
+            Assert(digitCount < static_cast<int>(_countof(digits)));
+            digits[digitCount++] = static_cast<uint8>(digit);
+            continue;
+        }
+
+        int chosen = digit;
+        if (lowOk && highOk)
+        {
+            if (!RadixCopyBigUInt(&twiceR, &R) || !twiceR.FShiftLeft(1))
             {
-                Assert(digitCount < (int)(sizeof(reversed) / sizeof(reversed[0])));
-                reversed[digitCount++] = ToDigit((int32)integerPart.DivRemSmall((uint32)radix));
+                return 0;
             }
-            cchSig = digitCount;
+            int twiceCmp = twiceR.Compare(&S);
+            if (twiceCmp > 0)
+            {
+                chosen = digit + 1;
+            }
+            else if (twiceCmp == 0)
+            {
+                // Round-to-even on the significand.
+                chosen = (significandParity == 0) ? digit : digit + 1;
+            }
+        }
+        else if (highOk)
+        {
+            chosen = digit + 1;
         }
 
-        if (len < digitCount + 1)
-        {
-            return 0; //We run out of buffer size.
-        }
-        len -= digitCount;
-        for (cch = digitCount - 1; cch >= 0; --cch)
-        {
-            *ppsz++ = reversed[cch];
-        }
+        Assert(digitCount < static_cast<int>(_countof(digits)));
+        digits[digitCount++] = static_cast<uint8>(chosen);
 
-        fraction = dbl - floor(dbl);
+        // Propagate a carry if rounding up produced a radix digit.
+        int idx = digitCount - 1;
+        while (idx >= 0 && digits[idx] >= radix)
+        {
+            digits[idx] = static_cast<uint8>(digits[idx] - radix);
+            if (idx == 0)
+            {
+                Assert(digitCount < static_cast<int>(_countof(digits)));
+                for (int i = digitCount; i > 0; i--)
+                {
+                    digits[i] = digits[i - 1];
+                }
+                digits[0] = 1;
+                digitCount++;
+                n++;
+                break;
+            }
+            digits[idx - 1]++;
+            idx--;
+        }
+        break;
     }
-    dbl = fraction;
 
-    // Output the fractional portion.
-    if (0 != dbl && cchSig < maxOutDigits)
+    while (digitCount > 0 && digits[digitCount - 1] == 0)
     {
-        // Output the radix point.
-        if (len < 3)
+        digitCount--;
+    }
+    Assert(digitCount > 0 && digits[0] != 0);
+
+    // Format the minimal digits in fixed notation (radix != 10 never uses
+    // exponential notation in Number.prototype.toString).
+    if (n >= digitCount)
+    {
+        int total = n;
+        if (len < total + 1)
         {
-            return 0; //We run out of buffer size.
+            return 0;
         }
-        len--;
-        *ppsz++ = '.';
-
-        do
+        for (int i = 0; i < digitCount; i++)
         {
-            dbl *= radix;
-            wDig = (int)dbl;
-            if (wDig >= radix)
-            {
-                wDig = radix - 1;
-            }
-
-            if (len < 2)
-            {
-                return 0; //We run out of buffer size.
-            }
-            len--;
-            dbl -= wDig;
-
-            // If this is the last digit we are going to output,
-            // peek into the next one and round the current based on it.
-            // Should we replace equivalent of decimal "0.599999999" with "0.56"?
-            if (cchSig == maxOutDigits - 1)
-            {
-                const int nextDig = (int)(dbl*radix);
-                if (nextDig >= radix / 2 && wDig < radix - 1)
-                    wDig++;
-            }
-
-            // Don't count leading zeros towards precision.
-            *ppsz++ = ToDigit(wDig);
-            if (0 != wDig || 0 != cchSig)
-            {
-                cchSig++;
-            }
-
-        } while (0 != dbl && cchSig < maxOutDigits);
-
-        // Trim trailing zeros, this would trim "0.0" to "0." 
-        // but "0.0" should have been treated as integer above.
-        while (*(ppsz - 1) == '0')
-        {
-            ppsz--;
+            *ppsz++ = ToDigit(digits[i]);
         }
+        for (int i = digitCount; i < n; i++)
+        {
+            *ppsz++ = _u('0');
+        }
+        len -= total;
+    }
+    else if (n > 0)
+    {
+        if (len < digitCount + 2)
+        {
+            return 0;
+        }
+        for (int i = 0; i < n; i++)
+        {
+            *ppsz++ = ToDigit(digits[i]);
+        }
+        *ppsz++ = _u('.');
+        for (int i = n; i < digitCount; i++)
+        {
+            *ppsz++ = ToDigit(digits[i]);
+        }
+        len -= digitCount + 1;
+    }
+    else
+    {
+        int total = 2 + (-n) + digitCount;
+        if (len < total + 1)
+        {
+            return 0;
+        }
+        *ppsz++ = _u('0');
+        *ppsz++ = _u('.');
+        for (int i = 0; i < -n; i++)
+        {
+            *ppsz++ = _u('0');
+        }
+        for (int i = 0; i < digitCount; i++)
+        {
+            *ppsz++ = ToDigit(digits[i]);
+        }
+        len -= total;
     }
 
     if (len < 1)
     {
-        return 0; //We run out of buffer size.
+        return 0;
     }
-
     *ppsz = 0;
-
     return static_cast<charcount_t>(ppsz - psz);
 }
 

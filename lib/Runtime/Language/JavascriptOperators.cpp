@@ -52,6 +52,22 @@ typedef struct JsNativeString
 
 using namespace Js;
 
+    // Super element loads/stores carry (GetSuperBase, GetThisBinding) in an
+    // internal AwaitObject created by the bytecode emitter (value = base,
+    // done = receiver). Decode it before any element access so the property
+    // get/set uses this as the receiver rather than the prototype base.
+    static bool TryUnwrapSuperReference(Var wrapperVar, ScriptContext* scriptContext, Var* baseOut, Var* receiverOut)
+    {
+        if (!VarIs<RecyclableObject>(wrapperVar) ||
+            JavascriptOperators::GetTypeId(wrapperVar) != TypeIds_AwaitObject)
+        {
+            return false;
+        }
+        RecyclableObject* wrapper = UnsafeVarTo<RecyclableObject>(wrapperVar);
+        return JavascriptOperators::GetOwnProperty(wrapper, PropertyIds::value, baseOut, scriptContext, nullptr) &&
+            JavascriptOperators::GetOwnProperty(wrapper, PropertyIds::done, receiverOut, scriptContext, nullptr);
+    }
+
     // Float16Array element store for the OP_Memcopy/OP_Memset fast paths:
     // observable ToNumber followed by round-to-nearest-even narrowing with
     // the shared Float16 codec (mirrors TypedArray.cpp::ToFloat16Element,
@@ -491,8 +507,11 @@ using namespace Js;
     {
         JIT_HELPER_REENTRANT_HEADER(Op_TypeofElem);
         RecyclableObject* object = nullptr;
+        Var baseVar = instance;
+        Var receiver = instance;
+        TryUnwrapSuperReference(instance, scriptContext, &baseVar, &receiver);
 
-        if (FALSE == JavascriptOperators::GetPropertyObject(instance, scriptContext, &object))
+        if (FALSE == JavascriptOperators::GetPropertyObject(baseVar, scriptContext, &object))
         {
             JavascriptError::ThrowTypeError(scriptContext, JSERR_Property_CannotGet_NullOrUndefined, GetPropertyDisplayNameForError(index, scriptContext));
         }
@@ -515,7 +534,7 @@ using namespace Js;
             {
                 // In edge mode, we don't need to worry about the special "unknown" behavior. If the item is not available from Get,
                 // just return undefined.
-                if (!JavascriptOperators::GetItem(instance, object, indexVal, &member, scriptContext))
+                if (!JavascriptOperators::GetItem(receiver, object, indexVal, &member, scriptContext))
                 {
                     // If the instance doesn't have the item, typeof result is "undefined".
                     threadContext->CheckAndResetImplicitCallAccessorFlag();
@@ -535,7 +554,7 @@ using namespace Js;
 
                 if (propertyRecord != nullptr)
                 {
-                    if (!JavascriptOperators::GetProperty(instance, object, propertyRecord->GetPropertyId(), &member, scriptContext))
+                    if (!JavascriptOperators::GetProperty(receiver, object, propertyRecord->GetPropertyId(), &member, scriptContext))
                     {
                         // If the instance doesn't have the property, typeof result is "undefined".
                         threadContext->CheckAndResetImplicitCallAccessorFlag();
@@ -549,7 +568,7 @@ using namespace Js;
                     JavascriptString* indexStr = JavascriptConversion::ToString(index, scriptContext);
                     PropertyRecord const * debugPropertyRecord;
                     scriptContext->GetOrAddPropertyRecord(indexStr, &debugPropertyRecord);
-                    AssertMsg(!JavascriptOperators::GetProperty(instance, object, debugPropertyRecord->GetPropertyId(), &member, scriptContext), "how did this property come? See OS Bug 2727708 if you see this come from the web");
+                    AssertMsg(!JavascriptOperators::GetProperty(receiver, object, debugPropertyRecord->GetPropertyId(), &member, scriptContext), "how did this property come? See OS Bug 2727708 if you see this come from the web");
 #endif
 
                     // If the instance doesn't have the property, typeof result is "undefined".
@@ -4934,6 +4953,12 @@ CommonNumber:
 #ifdef ENABLE_SPECTRE_RUNTIME_MITIGATIONS
         instance = BreakSpeculation(instance);
 #endif
+        Var baseVar = instance;
+        Var receiver = instance;
+        if (TryUnwrapSuperReference(instance, scriptContext, &baseVar, &receiver))
+        {
+            return JavascriptOperators::GetElementIHelper(baseVar, index, receiver, scriptContext);
+        }
         if (TaggedInt::Is(index))
         {
             return GetElementIIntIndex(instance, index, scriptContext);
@@ -5091,7 +5116,10 @@ CommonNumber:
         _Inout_opt_ PropertyCacheOperationInfo* operationInfo)
     {
         RecyclableObject* object = nullptr;
-        if (!JavascriptOperators::GetPropertyObjectForGetElementI(instance, index, scriptContext, &object))
+        Var baseVar = instance;
+        Var receiver = instance;
+        TryUnwrapSuperReference(instance, scriptContext, &baseVar, &receiver);
+        if (!JavascriptOperators::GetPropertyObjectForGetElementI(baseVar, index, scriptContext, &object))
         {
             return scriptContext->GetLibrary()->GetUndefined();
         }
@@ -5101,7 +5129,7 @@ CommonNumber:
 
         if (propertyRecord->IsNumeric())
         {
-            if (JavascriptOperators::GetItem(instance, object, propertyRecord->GetNumericValue(), &value, scriptContext))
+            if (JavascriptOperators::GetItem(receiver, object, propertyRecord->GetNumericValue(), &value, scriptContext))
             {
                 return value;
             }
@@ -5109,11 +5137,11 @@ CommonNumber:
         else
         {
             PropertyValueInfo info;
-            if (propertyRecordUsageCache->TryGetPropertyFromCache<false /* OwnPropertyOnly */, false /* OutputExistence */, ReturnOperationInfo>(instance, object, &value, scriptContext, &info, index, operationInfo))
+            if (propertyRecordUsageCache->TryGetPropertyFromCache<false /* OwnPropertyOnly */, false /* OutputExistence */, ReturnOperationInfo>(receiver, object, &value, scriptContext, &info, index, operationInfo))
             {
                 return value;
             }
-            if (JavascriptOperators::GetPropertyWPCache<false /* OutputExistence */>(instance, object, propertyRecord->GetPropertyId(), &value, scriptContext, &info))
+            if (JavascriptOperators::GetPropertyWPCache<false /* OutputExistence */>(receiver, object, propertyRecord->GetPropertyId(), &value, scriptContext, &info))
             {
                 return value;
             }
@@ -5372,7 +5400,10 @@ CommonNumber:
     {
         JIT_HELPER_REENTRANT_HEADER(Op_GetMethodElement);
         RecyclableObject* object = nullptr;
-        if (FALSE == JavascriptOperators::GetPropertyObject(instance, scriptContext, &object))
+        Var baseVar = instance;
+        Var receiver = instance;
+        TryUnwrapSuperReference(instance, scriptContext, &baseVar, &receiver);
+        if (FALSE == JavascriptOperators::GetPropertyObject(baseVar, scriptContext, &object))
         {
             JavascriptError::ThrowTypeError(scriptContext, JSERR_Property_CannotGet_NullOrUndefined, GetPropertyDisplayNameForError(index, scriptContext));
         }
@@ -5389,7 +5420,7 @@ CommonNumber:
 
         if (indexType == IndexType_Number)
         {
-            hasProperty = JavascriptOperators::GetItemReference(instance, object, indexVal, &value, scriptContext);
+            hasProperty = JavascriptOperators::GetItemReference(receiver, object, indexVal, &value, scriptContext);
         }
         else
         {
@@ -5404,7 +5435,7 @@ CommonNumber:
 
             if (propertyRecord != nullptr)
             {
-                hasProperty = JavascriptOperators::GetPropertyReference(instance, object, propertyRecord->GetPropertyId(), &value, scriptContext, NULL);
+                hasProperty = JavascriptOperators::GetPropertyReference(receiver, object, propertyRecord->GetPropertyId(), &value, scriptContext, NULL);
             }
 #if DBG
             else
@@ -5412,7 +5443,7 @@ CommonNumber:
                 JavascriptString* indexStr = JavascriptConversion::ToString(index, scriptContext);
                 PropertyRecord const * debugPropertyRecord;
                 scriptContext->GetOrAddPropertyRecord(indexStr, &debugPropertyRecord);
-                AssertMsg(!JavascriptOperators::GetPropertyReference(instance, object, debugPropertyRecord->GetPropertyId(), &value, scriptContext, NULL),
+                AssertMsg(!JavascriptOperators::GetPropertyReference(receiver, object, debugPropertyRecord->GetPropertyId(), &value, scriptContext, NULL),
                           "how did this property come? See OS Bug 2727708 if you see this come from the web");
             }
 #endif
@@ -5501,9 +5532,7 @@ CommonNumber:
         {
             Var baseObj = nullptr;
             Var receiver = nullptr;
-            RecyclableObject* wrapper = UnsafeVarTo<RecyclableObject>(instance);
-            if (JavascriptOperators::GetOwnProperty(wrapper, PropertyIds::value, &baseObj, scriptContext, nullptr) &&
-                JavascriptOperators::GetOwnProperty(wrapper, PropertyIds::done, &receiver, scriptContext, nullptr))
+            if (TryUnwrapSuperReference(instance, scriptContext, &baseObj, &receiver))
             {
                 RecyclableObject* object = nullptr;
                 if (!GetPropertyObjectForSetElementI(baseObj, index, scriptContext, &object))

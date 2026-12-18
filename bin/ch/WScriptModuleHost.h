@@ -505,14 +505,15 @@ static JsErrorCode ReadModuleAttributes(JsValueRef attributes, bool* hasAttribut
     int length = 0;
     IfJsrtErrorFail(ChakraRTInterface::JsNumberToInt(lengthValue, &length), JsErrorInvalidArgument);
 
-    auto escape = [](const char* text, std::string* out) {
-        for (const char* p = text; *p != '\0'; p++)
+    auto escape = [](const char* text, size_t textLen, std::string* out) {
+        for (size_t i = 0; i < textLen; i++)
         {
-            if (*p == '\\' || *p == '\n' || *p == '\x1e' || *p == '=')
+            char c = text[i];
+            if (c == '\\' || c == '\n' || c == '\x1e' || c == '=')
             {
                 out->push_back('\\');
             }
-            out->push_back(*p);
+            out->push_back(c);
         }
     };
 
@@ -528,7 +529,7 @@ static JsErrorCode ReadModuleAttributes(JsValueRef attributes, bool* hasAttribut
             return keyString.GetError();
         }
         JsPropertyIdRef keyId = nullptr;
-        IfJsrtErrorFail(ChakraRTInterface::JsCreatePropertyId(keyString.GetString(), strlen(keyString.GetString()), &keyId), JsErrorInvalidArgument);
+        IfJsrtErrorFail(ChakraRTInterface::JsCreatePropertyId(keyString.GetString(), keyString.GetLength(), &keyId), JsErrorInvalidArgument);
         JsValueRef value = JS_INVALID_REFERENCE;
         IfJsrtErrorFail(ChakraRTInterface::JsGetProperty(attributes, keyId, &value), JsErrorInvalidArgument);
         AutoString valueString;
@@ -540,13 +541,13 @@ static JsErrorCode ReadModuleAttributes(JsValueRef attributes, bool* hasAttribut
         {
             canonicalOut->push_back('\x1e');
         }
-        escape(keyString.GetString(), canonicalOut);
+        escape(keyString.GetString(), keyString.GetLength(), canonicalOut);
         canonicalOut->push_back('=');
-        escape(valueString.GetString(), canonicalOut);
-        if (strcmp(keyString.GetString(), "type") == 0 && !*hasType)
+        escape(valueString.GetString(), valueString.GetLength(), canonicalOut);
+        if (keyString.GetLength() == 4 && memcmp(keyString.GetString(), "type", 4) == 0 && !*hasType)
         {
             *hasType = true;
-            *typeOut = valueString.GetString();
+            typeOut->assign(valueString.GetString(), valueString.GetLength());
         }
     }
     return JsNoError;
@@ -840,8 +841,11 @@ static JsErrorCode CreateBytesModuleDefaultValue(const std::vector<uint8_t>& raw
     }
     unsigned int byteLength = static_cast<unsigned int>(rawBytes.size());
 
-    JsValueRef arrayBuffer = JS_INVALID_REFERENCE;
-    JsErrorCode err = ChakraRTInterface::JsCreateArrayBuffer(byteLength, &arrayBuffer);
+    // Create the immutable ArrayBuffer through the engine API instead of
+    // looking up ArrayBuffer.prototype.transferToImmutable (which user JS can
+    // replace and observe during module fetch).
+    JsValueRef immutableAb = JS_INVALID_REFERENCE;
+    JsErrorCode err = ChakraRTInterface::JsCreateImmutableArrayBuffer(byteLength, &immutableAb);
     if (err != JsNoError)
     {
         return err;
@@ -850,7 +854,7 @@ static JsErrorCode CreateBytesModuleDefaultValue(const std::vector<uint8_t>& raw
     {
         BYTE* storage = nullptr;
         unsigned int storageLength = 0;
-        err = ChakraRTInterface::JsGetArrayBufferStorage(arrayBuffer, &storage, &storageLength);
+        err = ChakraRTInterface::JsGetArrayBufferStorage(immutableAb, &storage, &storageLength);
         if (err != JsNoError)
         {
             return err;
@@ -862,34 +866,6 @@ static JsErrorCode CreateBytesModuleDefaultValue(const std::vector<uint8_t>& raw
         memcpy(storage, rawBytes.data(), byteLength);
     }
 
-    JsPropertyIdRef transferPropId = nullptr;
-    err = ChakraRTInterface::JsCreatePropertyId("transferToImmutable", 19, &transferPropId);
-    if (err != JsNoError)
-    {
-        return err;
-    }
-    JsValueRef transferFn = JS_INVALID_REFERENCE;
-    err = ChakraRTInterface::JsGetProperty(arrayBuffer, transferPropId, &transferFn);
-    if (err != JsNoError)
-    {
-        return err;
-    }
-    JsValueRef immutableAb = JS_INVALID_REFERENCE;
-    err = ChakraRTInterface::JsCallFunction(transferFn, &arrayBuffer, 1, &immutableAb);
-    if (err != JsNoError)
-    {
-        return err;
-    }
-    JsValueType immType = JsUndefined;
-    err = ChakraRTInterface::JsGetValueType(immutableAb, &immType);
-    if (err != JsNoError)
-    {
-        return err;
-    }
-    if (immType != JsArrayBuffer)
-    {
-        return JsErrorInvalidArgument;
-    }
     return ChakraRTInterface::JsCreateTypedArray(JsArrayTypeUint8, immutableAb, 0, byteLength, outValue);
 }
 

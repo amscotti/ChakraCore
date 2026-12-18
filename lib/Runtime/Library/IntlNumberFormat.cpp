@@ -1284,6 +1284,17 @@ namespace Js
                 bool isNeg = false;
                 if (IsValidDecimalString(ts, trimmedLen, &hasPlus, &isNeg))
                 {
+                    // ECMA-402 ToIntlMathematicalValue applies RoundMVResult to
+                    // string Mathematical Values. Values that round to +/-infinity
+                    // or +/-0 must be returned as Numbers, not expanded/stored as
+                    // unbounded Decimal strings (which can also make ICU fail).
+                    double rounded = JavascriptConversion::ToNumber(prim, scriptContext);
+                    if (std::isinf(rounded) || rounded == 0.0)
+                    {
+                        outVal->SetDouble(rounded);
+                        return;
+                    }
+
                     const charcount_t copyStart = hasPlus ? 1 : 0;
                     const charcount_t copyLen = trimmedLen - copyStart;
                     char* dst = nullptr;

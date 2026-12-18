@@ -1009,20 +1009,21 @@ if (!refTypesEnabled) {
   bm.addExport("f2", kExtFunc, f2);
   const helper = instantiate(bm.toBytes()).exports;
 
-  // "funcref" & "anyfunc" defaults & 2nd arg
-  const tf1 = new WebAssembly.Table({ element: "funcref", initial: 2, maximum: 5 });
+  // "anyfunc" defaults & 2nd arg; spec does not accept "funcref" descriptor strings
+  assertThrows(() => new WebAssembly.Table({ element: "funcref", initial: 1 }), TypeError, "funcref descriptor rejected");
+  const tf1 = new WebAssembly.Table({ element: "anyfunc", initial: 2, maximum: 5 });
   assertEq(tf1.length, 2, "tf1.length");
   assertEq(tf1.get(0), null, "tf1 default null");
   assertEq(tf1.get(1), null, "tf1 default null");
 
-  const tf2 = new WebAssembly.Table({ element: "funcref", initial: 2, maximum: 5 }, helper.f1);
+  const tf2 = new WebAssembly.Table({ element: "anyfunc", initial: 2, maximum: 5 }, helper.f1);
   assertEq(tf2.get(0), helper.f1, "tf2 ctor init[0]");
   assertEq(tf2.get(1), helper.f1, "tf2 ctor init[1]");
 
-  // Ctor 2nd arg undefined on funcref defaults to null
+  // Ctor 2nd arg undefined on anyfunc defaults to null
   const tf3 = new WebAssembly.Table({ element: "anyfunc", initial: 1 }, undefined);
   assertEq(tf3.get(0), null, "anyfunc ctor undefined defaults to null");
-  assertThrows(() => new WebAssembly.Table({ element: "funcref", initial: 1 }, () => 1), TypeError, "funcref ctor invalid value");
+  assertThrows(() => new WebAssembly.Table({ element: "anyfunc", initial: 1 }, () => 1), TypeError, "anyfunc ctor invalid value");
 
   // grow(delta) vs grow(delta, value) on funcref
   assertEq(tf2.grow(1), 2, "tf2.grow(1) 1-arg");
@@ -1125,16 +1126,17 @@ if (!refTypesEnabled) {
   bh.addExport("fB", kExtFunc, fB);
   const helpers = instantiate(bh.toBytes()).exports;
 
-  // JS API: externref & funcref & anyfunc
+  // JS API: externref & anyfunc (spec rejects "funcref" descriptor strings)
   const gExtDef = new WebAssembly.Global({ value: "externref", mutable: true });
   assertEq(gExtDef.value, undefined, "Global externref default is undefined");
-  const gFnDef = new WebAssembly.Global({ value: "funcref", mutable: true });
-  assertEq(gFnDef.value, null, "Global funcref default is null");
+  assertThrows(() => new WebAssembly.Global({ value: "funcref", mutable: true }), TypeError, "Global funcref descriptor rejected");
+  const gFnDef = new WebAssembly.Global({ value: "anyfunc", mutable: true });
+  assertEq(gFnDef.value, null, "Global anyfunc default is null");
   const gAnyDef = new WebAssembly.Global({ value: "anyfunc", mutable: false });
   assertEq(gAnyDef.value, null, "Global anyfunc default is null");
 
-  assertThrows(() => new WebAssembly.Global({ value: "funcref" }, undefined), TypeError, "Global funcref explicit undefined");
-  assertThrows(() => new WebAssembly.Global({ value: "funcref" }, () => 0), TypeError, "Global funcref JS func");
+  assertThrows(() => new WebAssembly.Global({ value: "anyfunc" }, undefined), TypeError, "Global anyfunc explicit undefined");
+  assertThrows(() => new WebAssembly.Global({ value: "anyfunc" }, () => 0), TypeError, "Global anyfunc JS func");
   assertThrows(() => { gFnDef.value = undefined; }, TypeError, "Global funcref setter undefined");
   assertThrows(() => { gFnDef.value = {}; }, TypeError, "Global funcref setter obj");
   assertThrows(() => { gAnyDef.value = null; }, TypeError, "immutable funcref global setter");

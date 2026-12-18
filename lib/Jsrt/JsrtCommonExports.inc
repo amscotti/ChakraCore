@@ -184,4 +184,5 @@
     JsGetPropertyIdSymbolToPrimitive
     JsIsDetachedArrayBuffer
     JsDeleteIndexedPropertyWithResult
+    JsCreateImmutableArrayBuffer
 #endif

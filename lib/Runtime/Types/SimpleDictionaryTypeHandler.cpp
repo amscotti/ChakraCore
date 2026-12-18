@@ -2275,9 +2275,11 @@ namespace Js
         BYTE flags = this->GetFlags();
         if (flags & IsSealedOnceFlag)
         {
-            // Once sealed, there is no way to undo seal.
-            // But note: still, it can also be sealed when the flag is not set.
-            return true;
+            // Once sealed, there is no way to undo seal. Still verify any
+            // per-instance indexed properties: the handler flag may have been
+            // set by another instance sharing this handler.
+            ArrayObject* cachedObjectArray = instance->GetObjectArray();
+            return cachedObjectArray == nullptr || cachedObjectArray->IsSealed();
         }
 
         if (flags & IsExtensibleFlag)
@@ -2323,8 +2325,14 @@ namespace Js
         BYTE flags = this->GetFlags();
         if (flags & IsFrozenOnceFlag)
         {
-            // Once frozen, there is no way to undo freeze.
-            // But note: still, it can also be frozen when the flag is not set.
+            // Once frozen, there is no way to undo freeze. Still verify any
+            // per-instance indexed properties: the handler flag may have been
+            // set by another instance sharing this handler.
+            ArrayObject* cachedObjectArray = instance->GetObjectArray();
+            if (cachedObjectArray != nullptr && !cachedObjectArray->IsObjectArrayFrozen())
+            {
+                return false;
+            }
             return true;
         }
 
