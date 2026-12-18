@@ -126,6 +126,15 @@ void nodeapi_wrap_cancel_by_ref(napi_env env, napi_ref ref);
  * JsContextRef BEFORE invoking the user finalizer (prevents UAF). */
 void nodeapi_wrap_mark_detach_ab_on_teardown(napi_env env, napi_value ab);
 
+/* Provider-internal napi_define_class brand tracking, stored in the
+ * per-context TagRecord alongside (but independent of) napi_type_tag.
+ * Avoids relying on mutable JS WeakMap/WeakSet globals/prototypes.
+ * Add returns false on OOM/invalid object; Has returns false if absent. */
+bool nodeapi_object_add_class_brand(napi_env env, napi_value value,
+                                    uint64_t brand_id);
+bool nodeapi_object_has_class_brand(napi_env env, napi_value value,
+                                    uint64_t brand_id);
+
 /* Test-hook helpers (semantics P7-*). Declared only when
  * CHAKRA_NODEAPI_TEST_HOOKS is defined (probe runners define it),
  * mirroring NodeApiScopes/Refs so release libChakraNodeApi never

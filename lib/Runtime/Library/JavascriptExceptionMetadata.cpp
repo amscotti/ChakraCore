@@ -152,9 +152,10 @@ namespace Js {
 
         LPCUTF8 functionStart = functionSource + startByteOffset;
 
-        Js::BufferStringBuilder builder(endCharOffset - startCharOffset, scriptContext);
+        charcount_t sourceSpanChars = endCharOffset - startCharOffset;
+        Js::BufferStringBuilder builder(sourceSpanChars, scriptContext);
         utf8::DecodeOptions options = sourceInfo->IsCesu8() ? utf8::doAllowThreeByteSurrogates : utf8::doDefault;
-        utf8::DecodeUnitsInto(builder.DangerousGetWritableBuffer(), functionStart, functionSource + endByteOffset, options);
+        utf8::DecodeUnitsInto(builder.DangerousGetWritableBuffer(), static_cast<size_t>(sourceSpanChars), functionStart, functionSource + endByteOffset, options);
 
         Js::JavascriptOperators::OP_SetProperty(metadata, Js::PropertyIds::source,
             builder.ToString(), scriptContext);

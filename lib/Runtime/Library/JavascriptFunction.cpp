@@ -3810,7 +3810,7 @@ LABEL1:
                         cbLength = printOffsets->cbEndPrintOffset - printOffsets->cbStartPrintOffset;
                     }
 
-                    size_t decodedCount = utf8::DecodeUnitsInto(stringBuilder->AllocBufferSpace(count), pbStart, pbStart + cbLength, options);
+                    size_t decodedCount = utf8::DecodeUnitsInto(stringBuilder->AllocBufferSpace(count), static_cast<size_t>(count), pbStart, pbStart + cbLength, options);
                     Assert(decodedCount < MaxCharCount);
                     stringBuilder->IncreaseCount(min(DIAG_MAX_FUNCTION_STRING, (charcount_t)decodedCount));
                     return TRUE;

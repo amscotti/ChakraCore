@@ -74,7 +74,7 @@ void JsrtDebugUtils::AddSourceLengthAndTextToObject(Js::DynamicObject* object, J
         LPCUTF8 pbStart = source + startByte;
         LPCUTF8 pbEnd = pbStart + (endByte - startByte);
         utf8::DecodeOptions options = functionBody->GetUtf8SourceInfo()->IsCesu8() ? utf8::doAllowThreeByteSurrogates : utf8::doDefault;
-        utf8::DecodeUnitsIntoAndNullTerminate(sourceContent, pbStart, pbEnd, options);
+        utf8::DecodeUnitsIntoAndNullTerminate(sourceContent, static_cast<size_t>(cch) + 1, pbStart, pbEnd, options);
         JsrtDebugUtils::AddPropertyToObject(object, JsrtDebugPropertyId::sourceText, sourceContent, cch, functionBody->GetScriptContext());
     }
     else
@@ -100,7 +100,7 @@ void JsrtDebugUtils::AddSourceToObject(Js::DynamicObject * object, Js::Utf8Sourc
         LPCUTF8 source = utf8SourceInfo->GetSource();
         size_t cbLength = utf8SourceInfo->GetCbLength();
         utf8::DecodeOptions options = utf8SourceInfo->IsCesu8() ? utf8::doAllowThreeByteSurrogates : utf8::doDefault;
-        utf8::DecodeUnitsIntoAndNullTerminate(sourceContent, source, source + cbLength, options);
+        utf8::DecodeUnitsIntoAndNullTerminate(sourceContent, static_cast<size_t>(cchLength) + 1, source, source + cbLength, options);
         JsrtDebugUtils::AddPropertyToObject(object, JsrtDebugPropertyId::source, sourceContent, cchLength, utf8SourceInfo->GetScriptContext());
     }
     else

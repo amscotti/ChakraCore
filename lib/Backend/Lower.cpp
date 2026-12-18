@@ -11259,25 +11259,21 @@ Lowerer::LowerDeadBrOnHasProperty(IR::Instr * instr, IR::JnHelperMethod helper)
     // Src1 is a property sym opnd, so it must be passed as
     // (instance, propertyId) like LowerBrProperty does; the generic unary
     // helper path would queue the sym opnd itself as a single argument.
-    IR::Instr * instrPrev;
-    IR::Instr * instrCall;
-    IR::Opnd *  opndSrc;
-    IR::Opnd *  opndDst;
-
-    opndSrc = instr->UnlinkSrc1();
+    //
+    // The probe can carry BailOutOnImplicitCalls (and shared debugger
+    // bailout, split before lowering) because it may call user code via a
+    // proxy "has" trap even though the branch itself is dead. Route the
+    // lowered helper call through ChangeToHelperCall so implicit-call and
+    // debugger bailout info is honored like every other helper call.
+    IR::Opnd * opndSrc = instr->UnlinkSrc1();
     AssertMsg(opndSrc->IsSymOpnd() && opndSrc->AsSymOpnd()->m_sym->IsPropertySym(),
               "Expected propertySym as src of DeadBrOnHasProperty");
 
-    instrPrev = LoadScriptContext(instr);
+    IR::Instr * instrPrev = LoadScriptContext(instr);
     this->LoadPropertySymAsArgument(instr, opndSrc);
 
-    opndDst = IR::RegOpnd::New(StackSym::New(TyMachReg, this->m_func), TyMachReg, this->m_func);
-    instrCall = IR::Instr::New(Js::OpCode::Call, opndDst, IR::HelperCallOpnd::New(helper, this->m_func), this->m_func);
+    m_lowererMD.ChangeToHelperCall(instr, helper);
 
-    instr->InsertBefore(instrCall);
-    instrCall = m_lowererMD.LowerCall(instrCall, 0);
-
-    instr->Remove();
     return instrPrev;
 }
 

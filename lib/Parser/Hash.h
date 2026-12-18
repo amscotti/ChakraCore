@@ -440,18 +440,21 @@ private:
         }
         return true;
     }
-    static void CopyString(__in_ecount((psz2end - psz2) + 1) LPOLESTR psz1, __in_ecount(psz2end - psz2) LPCOLESTR psz2, LPCOLESTR psz2end)
+    static void CopyString(__in_ecount(cchBuffer) LPOLESTR psz1, __in_ecount(psz2end - psz2) LPCOLESTR psz2, LPCOLESTR psz2end, size_t cchBuffer)
     {
         size_t cch = psz2end - psz2;
+        Assert(cch + 1 <= cchBuffer);
         js_memcpy_s(psz1, cch * sizeof(OLECHAR), psz2, cch * sizeof(OLECHAR));
         psz1[cch] = 0;
     }
-    static void CopyString(LPOLESTR psz1, LPCUTF8 psz2, LPCUTF8 psz2end)
+    static void CopyString(LPOLESTR psz1, LPCUTF8 psz2, LPCUTF8 psz2end, size_t cchBuffer)
     {
-        utf8::DecodeUnitsIntoAndNullTerminate(psz1, psz2, psz2end);
+        utf8::DecodeUnitsIntoAndNullTerminate(psz1, cchBuffer, psz2, psz2end);
     }
-    static void CopyString(LPOLESTR psz1, char const * psz2, char const * psz2end)
+    static void CopyString(LPOLESTR psz1, char const * psz2, char const * psz2end, size_t cchBuffer)
     {
+        size_t cch = psz2end - psz2;
+        Assert(cch + 1 <= cchBuffer);
         while (psz2 < psz2end)
         {
             *(psz1++) = *psz2++;

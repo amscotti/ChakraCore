@@ -122,6 +122,7 @@ ThreadContext::ThreadContext(AllocationPolicyManager * allocationPolicyManager, 
     recycler(nullptr),
     hasCollectionCallBack(false),
     callDispose(true),
+    pendingCrossAgentWaiters(nullptr),
     crossAgentWakeupHandle(nullptr),
     hasCrossAgentWakeupCallback(false),
 #if ENABLE_NATIVE_CODEGEN
@@ -4895,6 +4896,11 @@ void ThreadContext::SetCrossAgentWakeupCallback(CrossAgentWakeupHandle::WakeupCa
             this->crossAgentWakeupHandle->disposed = false;
         }
         this->hasCrossAgentWakeupCallback.store(true, std::memory_order_release);
+        // Waiters registered before this hook was installed were left
+        // unmonitored (no timer callback, no direct hook) and would be skipped
+        // by foreign notifiers forever. Promote them in place under each
+        // waiter-list CS now that a trusted wakeup handle exists.
+        this->PromotePendingCrossAgentWaiters();
     }
     else
     {
@@ -4941,14 +4947,107 @@ void ThreadContext::UnregisterCrossAgentWaiter(Js::AtomicsAsyncWaiter* waiter)
     }
 }
 
-void ThreadContext::ProcessCrossAgentWakeups()
+void ThreadContext::RegisterPendingCrossAgentWaiter(Js::AtomicsAsyncWaiterRegistration* registration)
 {
-    if (!this->crossAgentWaiters)
+    if (registration == nullptr || this->recycler == nullptr)
+    {
+        return;
+    }
+    // Tracking is best-effort: OOM must not turn a valid waitAsync into a
+    // failure/partial registration. Without the optimization, behavior stays
+    // the prior unmonitored fallback.
+    try
+    {
+        if (this->pendingCrossAgentWaiters == nullptr)
+        {
+            this->pendingCrossAgentWaiters = HeapNew(PendingCrossAgentWaiterList, &HeapAllocator::Instance);
+        }
+        for (int i = 0; i < this->pendingCrossAgentWaiters->Count(); i++)
+        {
+            if (this->pendingCrossAgentWaiters->Item(i) == registration)
+            {
+                return;
+            }
+        }
+        this->pendingCrossAgentWaiters->Add(registration);
+    }
+    catch (...)
+    {
+    }
+}
+
+void ThreadContext::UnregisterPendingCrossAgentWaiter(Js::AtomicsAsyncWaiterRegistration* registration)
+{
+    if (registration == nullptr || this->pendingCrossAgentWaiters == nullptr)
+    {
+        return;
+    }
+    for (int i = this->pendingCrossAgentWaiters->Count() - 1; i >= 0; i--)
+    {
+        if (this->pendingCrossAgentWaiters->Item(i) == registration)
+        {
+            this->pendingCrossAgentWaiters->RemoveAt(i);
+        }
+    }
+}
+
+void ThreadContext::PromotePendingCrossAgentWaiters()
+{
+    if (this->pendingCrossAgentWaiters == nullptr || !this->hasCrossAgentWakeupCallback.load(std::memory_order_acquire))
     {
         return;
     }
 
-    while (this->crossAgentWaiters && this->crossAgentWaiters->Count() > 0)
+    for (int i = 0; i < this->pendingCrossAgentWaiters->Count(); )
+    {
+        Js::AtomicsAsyncWaiterRegistration* registration = this->pendingCrossAgentWaiters->Item(i);
+        if (registration == nullptr || registration->record == nullptr || registration->record->IsSettled())
+        {
+            this->pendingCrossAgentWaiters->RemoveAt(i);
+            continue;
+        }
+
+        Js::WaiterList* waiterList = registration->waiterList;
+        if (waiterList == nullptr || registration->monitored)
+        {
+            i++;
+            continue;
+        }
+
+        CrossAgentWakeupHandle* handle = this->RetainCrossAgentWakeupHandle();
+        if (handle == nullptr)
+        {
+            i++;
+            continue;
+        }
+
+        bool published = false;
+        {
+            AutoCriticalSection autoCS(waiterList->GetCriticalSectionForAccess());
+            if (!registration->monitored && !registration->record->IsSettled())
+            {
+                registration->wakeupHandle = handle;
+                registration->monitored = true;
+                published = true;
+            }
+        }
+        if (!published)
+        {
+            handle->Release();
+        }
+        i++;
+    }
+}
+
+void ThreadContext::ProcessCrossAgentWakeups()
+{
+    if (!this->crossAgentWaiters && !this->pendingCrossAgentWaiters)
+    {
+        return;
+    }
+
+    while ((this->crossAgentWaiters && this->crossAgentWaiters->Count() > 0) ||
+           (this->pendingCrossAgentWaiters && this->pendingCrossAgentWaiters->Count() > 0))
     {
         bool madeProgress = false;
         for (int i = 0; this->crossAgentWaiters && i < this->crossAgentWaiters->Count();)
@@ -4981,6 +5080,43 @@ void ThreadContext::ProcessCrossAgentWakeups()
             i++;
         }
 
+        if (madeProgress)
+        {
+            continue;
+        }
+
+        // Late-promoted direct-wakeup tokens are tracked natively (without
+        // rooting the wrapper/waiter) until settled/deleted.
+        for (int i = 0; this->pendingCrossAgentWaiters && i < this->pendingCrossAgentWaiters->Count();)
+        {
+            Js::AtomicsAsyncWaiterRegistration* registration = this->pendingCrossAgentWaiters->Item(i);
+            if (registration == nullptr || registration->record == nullptr || registration->record->IsSettled() || !registration->record->HasRegistration())
+            {
+                this->pendingCrossAgentWaiters->RemoveAt(i);
+                continue;
+            }
+
+            Js::AtomicsAsyncWaiter* waiter = registration->record;
+            if (waiter->IsWakeRequested())
+            {
+                Js::AtomicsAsyncWaiter* claimed = nullptr;
+                if (waiter->TryClaimWakeInPassOrder(&claimed))
+                {
+                    Assert(claimed != nullptr);
+                    // TryClaimWakeInPassOrder removes + deletes the native
+                    // registration token before resolving (and unregisters it
+                    // from this list), so do not touch `registration`/`i` after
+                    // resolution; restart both passes.
+                    claimed->ResolveOkAfterClaim();
+                    madeProgress = true;
+                    break;
+                }
+                i++;
+                continue;
+            }
+            i++;
+        }
+
         if (!madeProgress)
         {
             break;
@@ -5000,6 +5136,11 @@ void ThreadContext::ClearCrossAgentWaiters()
 void ThreadContext::ShutdownCrossAgentWakeup()
 {
     this->hasCrossAgentWakeupCallback.store(false, std::memory_order_release);
+    if (this->pendingCrossAgentWaiters != nullptr)
+    {
+        HeapDelete(this->pendingCrossAgentWaiters);
+        this->pendingCrossAgentWaiters = nullptr;
+    }
     if (this->crossAgentWakeupHandle != nullptr)
     {
         {

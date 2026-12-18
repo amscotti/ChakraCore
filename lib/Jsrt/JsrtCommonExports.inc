@@ -181,4 +181,7 @@
     JsVarSerializerSetTransferableVars
     JsVarSerializerWriteRawBytes
     JsVarSerializerWriteValue
+    JsGetPropertyIdSymbolToPrimitive
+    JsIsDetachedArrayBuffer
+    JsDeleteIndexedPropertyWithResult
 #endif

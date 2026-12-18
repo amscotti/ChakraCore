@@ -409,9 +409,10 @@ using namespace Js;
             // then that is an upper bound on the number of characters difference.
             // We also assume that function.toString is relatively infrequent, and non-ascii characters in
             // a prelude are relatively infrequent, so the inaccuracy here should in general be insignificant
-            BufferStringBuilder builder(cch + static_cast<charcount_t>(cbPreludeLength), scriptContext);
+            charcount_t builderCapacity = cch + static_cast<charcount_t>(cbPreludeLength);
+            BufferStringBuilder builder(builderCapacity, scriptContext);
             utf8::DecodeOptions options = pFuncBody->GetUtf8SourceInfo()->IsCesu8() ? utf8::doAllowThreeByteSurrogates : utf8::doDefault;
-            size_t decodedCount = utf8::DecodeUnitsInto(builder.DangerousGetWritableBuffer(), pbStart, pbStart + cbLength, options);
+            size_t decodedCount = utf8::DecodeUnitsInto(builder.DangerousGetWritableBuffer(), static_cast<size_t>(builderCapacity), pbStart, pbStart + cbLength, options);
 
             if (decodedCount < cch)
             {

@@ -161,7 +161,7 @@ namespace utf8
             // Some node tests depend on the utf8 decoder not swallowing invalid unicode characters
             // instead of replacing them with the "replacement" chracter. Pass a flag to our
             // decoder to require such behavior
-            utf8::DecodeUnitsIntoAndNullTerminateNoAdvance(remDestString, remSourceString, (LPCUTF8) sourceString + cbSourceString, DecodeOptions::doAllowInvalidWCHARs);
+            utf8::DecodeUnitsIntoAndNullTerminateNoAdvance(remDestString, destBufferCount - sourceStart, remSourceString, (LPCUTF8) sourceString + cbSourceString, DecodeOptions::doAllowInvalidWCHARs);
 
             static_assert(sizeof(utf8char_t) == sizeof(char), "Needs to be valid for cast");
             *destCount = cchDestString;

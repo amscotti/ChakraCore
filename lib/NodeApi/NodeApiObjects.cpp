@@ -313,10 +313,11 @@ napi_status CoercePropertyKey(napi_env env, napi_value key,
     *out_key = converted;
     return napi_ok;
   }
-  JsValueRef symToPrim = nodeapi::GetCachedSymbolToPrimitive(env);
-  if (symToPrim != JS_INVALID_REFERENCE) {
+  JsPropertyIdRef symToPrimPid = JS_INVALID_REFERENCE;
+  if (JsGetPropertyIdSymbolToPrimitive(&symToPrimPid) == JsNoError &&
+      symToPrimPid != nullptr) {
     JsValueRef exotic = JS_INVALID_REFERENCE;
-    JsErrorCode e = JsObjectGetProperty(ToJs(key), symToPrim, &exotic);
+    JsErrorCode e = JsGetProperty(ToJs(key), symToPrimPid, &exotic);
     if (e != JsNoError) return MapJsError(env, e, "ToPropertyKey: toPrimitive");
     ScratchRoot exotic_root(exotic);
     JsValueType et = JsUndefined;
@@ -1408,27 +1409,10 @@ napi_status NAPI_CDECL napi_delete_element(napi_env env, napi_value object,
     return napi_generic_failure;
   }
   ScratchRoot idx_root(idx_num);
-  JsValueRef reflect_del = nodeapi::GetCachedReflectDeleteProperty(env);
-  if (reflect_del != JS_INVALID_REFERENCE) {
-    JsValueRef args[3] = {UndefinedScratch(), ToJs(obj), idx_num};
-    JsValueRef deleted = JS_INVALID_REFERENCE;
-    JsErrorCode e = JsCallFunction(reflect_del, args, 3, &deleted);
-    if (e != JsNoError) return MapJsError(env, e, "delete_element");
-    if (result != nullptr) {
-      bool b = false;
-      if (JsBooleanToBool(deleted, &b) != JsNoError) {
-        nodeapi::SetLastError(env, napi_generic_failure,
-                              "delete_element: bad delete result");
-        return napi_generic_failure;
-      }
-      *result = b;
-    }
-    nodeapi::ClearLastError(env);
-    return napi_ok;
-  }
-  JsErrorCode e = JsDeleteIndexedProperty(ToJs(obj), idx_num);
+  bool deleted = false;
+  JsErrorCode e = JsDeleteIndexedPropertyWithResult(ToJs(obj), idx_num, &deleted);
   if (e != JsNoError) return MapJsError(env, e, "delete_element");
-  if (result != nullptr) *result = true;
+  if (result != nullptr) *result = deleted;
   nodeapi::ClearLastError(env);
   return napi_ok;
 }

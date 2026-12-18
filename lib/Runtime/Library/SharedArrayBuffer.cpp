@@ -183,7 +183,7 @@ namespace Js
         return ret;
     }
 
-    long SharedContents::ReleaseAndDeleteIfZero()
+    long SharedContents::ReleaseAndDeleteIfZero(ExternalFinalizeFn* outDeferredCallback, void** outDeferredState)
     {
         long ret = Release();
         if (ret == 0)
@@ -197,7 +197,12 @@ namespace Js
                 buffer = nullptr;
                 Cleanup();
                 HeapDelete(this);
-                if (cb != nullptr)
+                if (outDeferredCallback != nullptr && outDeferredState != nullptr)
+                {
+                    *outDeferredCallback = cb;
+                    *outDeferredState = state;
+                }
+                else if (cb != nullptr)
                 {
                     cb(state);
                 }
@@ -799,17 +804,73 @@ namespace Js
     }
 
     JavascriptSharedArrayBuffer::JavascriptSharedArrayBuffer(DynamicType * type) :
-        SharedArrayBuffer(type), asyncWaiters(nullptr), asyncRegistrations(nullptr)
+        SharedArrayBuffer(type), asyncWaiters(nullptr), asyncRegistrations(nullptr),
+        pendingExternalFinalizeCallback(nullptr), pendingExternalFinalizeState(nullptr)
     {
     }
     JavascriptSharedArrayBuffer::JavascriptSharedArrayBuffer(SharedContents *sharedContents, DynamicType * type) :
-        SharedArrayBuffer(sharedContents, type), asyncWaiters(nullptr), asyncRegistrations(nullptr)
+        SharedArrayBuffer(sharedContents, type), asyncWaiters(nullptr), asyncRegistrations(nullptr),
+        pendingExternalFinalizeCallback(nullptr), pendingExternalFinalizeState(nullptr)
     {
     }
 
     JavascriptSharedArrayBuffer* JavascriptSharedArrayBuffer::Create(uint32 length, DynamicType * type)
     {
         return Create(length, length, false /*isGrowable*/, type);
+    }
+
+    void JavascriptSharedArrayBuffer::RemoveAsyncWaiter(AtomicsAsyncWaiter* waiter)
+    {
+        AtomicsAsyncWaiter* current = asyncWaiters;
+        AtomicsAsyncWaiter* previous = nullptr;
+        while (current != nullptr)
+        {
+            if (current == waiter)
+            {
+                if (previous == nullptr)
+                {
+                    asyncWaiters = current->GetNextWrapperWaiter();
+                }
+                else
+                {
+                    previous->SetNextWrapperWaiter(current->GetNextWrapperWaiter());
+                }
+                break;
+            }
+            previous = current;
+            current = current->GetNextWrapperWaiter();
+        }
+
+        AtomicsAsyncWaiterRegistration* registration = asyncRegistrations;
+        AtomicsAsyncWaiterRegistration* previousRegistration = nullptr;
+        while (registration != nullptr)
+        {
+            if (registration->record == waiter)
+            {
+                if (previousRegistration == nullptr)
+                {
+                    asyncRegistrations = registration->nextWrapper;
+                }
+                else
+                {
+                    previousRegistration->nextWrapper = registration->nextWrapper;
+                }
+                if (registration->threadContext != nullptr)
+                {
+                    static_cast<ThreadContext*>(registration->threadContext)->UnregisterPendingCrossAgentWaiter(registration);
+                }
+                if (registration->wakeupHandle != nullptr)
+                {
+                    registration->wakeupHandle->Release();
+                    registration->wakeupHandle = nullptr;
+                }
+                HeapDelete(registration);
+                return;
+            }
+            previousRegistration = registration;
+            registration = registration->nextWrapper;
+        }
+        Assert(false);
     }
 
     JavascriptSharedArrayBuffer* JavascriptSharedArrayBuffer::Create(uint32 length, uint32 maxByteLength, bool isGrowable, DynamicType * type)
@@ -887,6 +948,10 @@ namespace Js
                 // is a no-op there.
                 registration->SpliceFromPassChain();
             }
+            if (registration->threadContext != nullptr)
+            {
+                static_cast<ThreadContext*>(registration->threadContext)->UnregisterPendingCrossAgentWaiter(registration);
+            }
             if (registration->wakeupHandle != nullptr)
             {
                 registration->wakeupHandle->Release();
@@ -924,7 +989,18 @@ namespace Js
 
         if (sharedContents->isExternal)
         {
-            sharedContents->ReleaseAndDeleteIfZero();
+            // Snapshot/transfer the host finalizer instead of invoking it from
+            // the finalizer during Recycler sweep/shutdown; Dispose runs
+            // outside sweep STW and invokes it exactly once.
+            SharedContents::ExternalFinalizeFn callback = nullptr;
+            void* state = nullptr;
+            sharedContents->ReleaseAndDeleteIfZero(&callback, &state);
+            if (callback != nullptr)
+            {
+                Assert(pendingExternalFinalizeCallback == nullptr && pendingExternalFinalizeState == nullptr);
+                pendingExternalFinalizeCallback = callback;
+                pendingExternalFinalizeState = state;
+            }
             sharedContents = nullptr;
             return;
         }
@@ -943,7 +1019,14 @@ namespace Js
 
     void JavascriptSharedArrayBuffer::Dispose(bool isShutdown)
     {
-        /* See JavascriptArrayBuffer::Finalize */
+        if (pendingExternalFinalizeCallback != nullptr)
+        {
+            SharedContents::ExternalFinalizeFn callback = pendingExternalFinalizeCallback;
+            void* state = pendingExternalFinalizeState;
+            pendingExternalFinalizeCallback = nullptr;
+            pendingExternalFinalizeState = nullptr;
+            callback(state);
+        }
     }
 
 #ifdef ENABLE_WASM_THREADS

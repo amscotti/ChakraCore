@@ -102,7 +102,7 @@ namespace utf8
     }
 
     _Use_decl_annotations_
-    size_t DecodeUnitsInto(char16 *buffer, LPCUTF8& pbUtf8, LPCUTF8 pbEnd, DecodeOptions options, bool *chunkEndsAtTruncatedSequence)
+    size_t DecodeUnitsInto(char16 *buffer, size_t dstCapacity, LPCUTF8& pbUtf8, LPCUTF8 pbEnd, DecodeOptions options, bool *chunkEndsAtTruncatedSequence)
     {
         if (chunkEndsAtTruncatedSequence != nullptr)
         {
@@ -119,7 +119,7 @@ namespace utf8
         uint8_t truncated = 0;
         zig_utf8_status_t st = zig_utf8_decode_units(
             reinterpret_cast<uint16_t *>(buffer),
-            srcLen,
+            dstCapacity,
             reinterpret_cast<const uint8_t *>(pbUtf8),
             srcLen,
             static_cast<uint32_t>(options),
@@ -141,17 +141,20 @@ namespace utf8
     }
 
     _Use_decl_annotations_
-    size_t DecodeUnitsIntoAndNullTerminate(char16 *buffer, LPCUTF8& pbUtf8, LPCUTF8 pbEnd, DecodeOptions options, bool *chunkEndsAtTruncatedSequence)
+    size_t DecodeUnitsIntoAndNullTerminate(char16 *buffer, size_t dstCapacity, LPCUTF8& pbUtf8, LPCUTF8 pbEnd, DecodeOptions options, bool *chunkEndsAtTruncatedSequence)
     {
-        size_t result = DecodeUnitsInto(buffer, pbUtf8, pbEnd, options, chunkEndsAtTruncatedSequence);
+        // Reserve one unit for the terminator; dstCapacity is total capacity
+        // of buffer in char16 units.
+        CodexAssertOrFailFast(dstCapacity > 0);
+        size_t result = DecodeUnitsInto(buffer, dstCapacity - 1, pbUtf8, pbEnd, options, chunkEndsAtTruncatedSequence);
         buffer[result] = 0;
         return result;
     }
 
     _Use_decl_annotations_
-    size_t DecodeUnitsIntoAndNullTerminateNoAdvance(char16 *buffer, LPCUTF8 pbUtf8, LPCUTF8 pbEnd, DecodeOptions options, bool *chunkEndsAtTruncatedSequence)
+    size_t DecodeUnitsIntoAndNullTerminateNoAdvance(char16 *buffer, size_t dstCapacity, LPCUTF8 pbUtf8, LPCUTF8 pbEnd, DecodeOptions options, bool *chunkEndsAtTruncatedSequence)
     {
-        return DecodeUnitsIntoAndNullTerminate(buffer, pbUtf8, pbEnd, options, chunkEndsAtTruncatedSequence);
+        return DecodeUnitsIntoAndNullTerminate(buffer, dstCapacity, pbUtf8, pbEnd, options, chunkEndsAtTruncatedSequence);
     }
 
     bool CharsAreEqual(LPCOLESTR pch, size_t cch, LPCUTF8 bch, LPCUTF8 end, DecodeOptions options)

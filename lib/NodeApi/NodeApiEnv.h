@@ -297,36 +297,6 @@ struct NodeEnv {
   };
   LastError last_error{};
 
-  // Cached captured engine intrinsics (owner-thread only).
-  // Ownership record (memory-management.md section 3):
-  //   Resource: NodeEnv::cached_intrinsics JsValueRef slots.
-  //   Domain/allocator: Chakra Recycler roots held via JsAddRef on env->context
-  //     (never exposed directly as user napi_values).
-  //   Owner/transfer: NodeEnv owns each non-JS_INVALID_REFERENCE slot;
-  //     GetCached* helpers return a borrowed JsValueRef strictly within a
-  //     live call on the owner thread.
-  //   Invalidation/release: TeardownPromiseScript releases every slot via
-  //     JsRelease under ContextGuard (destroy step 6c, before Dead and
-  //     JsDisposeRuntime).
-  //   Thread/context: owner_thread only with env->context current.
-  struct CachedIntrinsics {
-    JsValueRef object_freeze = JS_INVALID_REFERENCE;
-    JsValueRef object_seal = JS_INVALID_REFERENCE;
-    JsValueRef arraybuffer_detached_getter = JS_INVALID_REFERENCE;
-    JsValueRef dataview_buffer_getter = JS_INVALID_REFERENCE;
-    JsValueRef dataview_byte_offset_getter = JS_INVALID_REFERENCE;
-    JsValueRef weakmap_ctor = JS_INVALID_REFERENCE;
-    JsValueRef weakmap_get = JS_INVALID_REFERENCE;
-    JsValueRef weakmap_set = JS_INVALID_REFERENCE;
-    JsValueRef weakset_ctor = JS_INVALID_REFERENCE;
-    JsValueRef weakset_add = JS_INVALID_REFERENCE;
-    JsValueRef weakset_has = JS_INVALID_REFERENCE;
-    JsValueRef class_brand_map = JS_INVALID_REFERENCE;
-    JsValueRef symbol_to_primitive = JS_INVALID_REFERENCE;
-    JsValueRef reflect_delete_property = JS_INVALID_REFERENCE;
-    JsValueRef sharedarraybuffer_ctor = JS_INVALID_REFERENCE;
-  };
-  CachedIntrinsics cached_intrinsics{};
 };
 
 // Registry lookup by pointer value WITHOUT dereferencing the pointer
@@ -539,39 +509,9 @@ size_t DebugTotalEnvCount() noexcept;
 CHAKRA_NODEAPI_HIDDEN
 size_t DebugDeadEnvCount() noexcept;
 
-// Owner-thread read helpers for module_api_version and captured intrinsics.
-// GetCached* return borrowed JsValueRefs owned by NodeEnv::cached_intrinsics
-// (or JS_INVALID_REFERENCE if unavailable or env is not live on owner thread).
+// Owner-thread module_api_version lookup (8 if not live on owner thread).
 CHAKRA_NODEAPI_HIDDEN
 std::uint32_t GetModuleApiVersion(napi_env env);
-CHAKRA_NODEAPI_HIDDEN
-JsValueRef GetCachedObjectFreeze(napi_env env);
-CHAKRA_NODEAPI_HIDDEN
-JsValueRef GetCachedObjectSeal(napi_env env);
-CHAKRA_NODEAPI_HIDDEN
-JsValueRef GetCachedArrayBufferDetachedGetter(napi_env env);
-CHAKRA_NODEAPI_HIDDEN
-JsValueRef GetCachedDataViewBufferGetter(napi_env env);
-CHAKRA_NODEAPI_HIDDEN
-JsValueRef GetCachedDataViewByteOffsetGetter(napi_env env);
-
-struct ClassBrandIntrinsics {
-  JsValueRef brand_map = JS_INVALID_REFERENCE;
-  JsValueRef wm_get = JS_INVALID_REFERENCE;
-  JsValueRef wm_set = JS_INVALID_REFERENCE;
-  JsValueRef ws_ctor = JS_INVALID_REFERENCE;
-  JsValueRef ws_add = JS_INVALID_REFERENCE;
-  JsValueRef ws_has = JS_INVALID_REFERENCE;
-};
-CHAKRA_NODEAPI_HIDDEN
-bool GetClassBrandIntrinsics(napi_env env, bool create_map,
-                             ClassBrandIntrinsics* out);
-CHAKRA_NODEAPI_HIDDEN
-JsValueRef GetCachedSymbolToPrimitive(napi_env env);
-CHAKRA_NODEAPI_HIDDEN
-JsValueRef GetCachedReflectDeleteProperty(napi_env env);
-CHAKRA_NODEAPI_HIDDEN
-JsValueRef GetCachedSharedArrayBufferCtor(napi_env env);
 
 } /* namespace nodeapi */
 

@@ -357,10 +357,15 @@ namespace Js
         long AddRef();
         long Release();
         // Context-free atomic release for non-wrapper owners (JsReleaseSharedArrayBufferContentHandle,
-        // SCA serializer cleanup). If this drops refCount to 0, frees buffer using its recorded
-        // allocation provenance (isVirtualAllocated / allocatedByteLength), cleans up waiter lists,
-        // and HeapDeletes this SharedContents without touching any Recycler or ThreadContext.
-        long ReleaseAndDeleteIfZero();
+        // SCA cleanup). If this drops refCount to 0, frees buffer using its recorded allocation
+        // provenance (isVirtualAllocated / allocatedByteLength), cleans up waiter lists, and
+        // HeapDeletes this SharedContents without touching any Recycler or ThreadContext.
+        // When the last reference belongs to a GC wrapper (Finalize during sweep/shutdown), the
+        // wrapper passes non-null out parameters so the external host callback is transferred and
+        // deferred to Dispose instead of running inside sweep/teardown. Context-free host
+        // content-handle release passes nulls and invokes the callback inline on its own thread.
+        long ReleaseAndDeleteIfZero(ExternalFinalizeFn* outDeferredCallback = nullptr,
+                                    void** outDeferredState = nullptr);
         bool IsWebAssembly() const { return isWebAssembly; }
         void SetIsWebAssembly() { isWebAssembly = true; }
         static int GetBufferOffset() { return offsetof(SharedContents, buffer); }
@@ -538,55 +543,7 @@ namespace Js
             return registration;
         }
 
-        void RemoveAsyncWaiter(AtomicsAsyncWaiter* waiter)
-        {
-            AtomicsAsyncWaiter* current = asyncWaiters;
-            AtomicsAsyncWaiter* previous = nullptr;
-            while (current != nullptr)
-            {
-                if (current == waiter)
-                {
-                    if (previous == nullptr)
-                    {
-                        asyncWaiters = current->GetNextWrapperWaiter();
-                    }
-                    else
-                    {
-                        previous->SetNextWrapperWaiter(current->GetNextWrapperWaiter());
-                    }
-                    break;
-                }
-                previous = current;
-                current = current->GetNextWrapperWaiter();
-            }
-
-            AtomicsAsyncWaiterRegistration* registration = asyncRegistrations;
-            AtomicsAsyncWaiterRegistration* previousRegistration = nullptr;
-            while (registration != nullptr)
-            {
-                if (registration->record == waiter)
-                {
-                    if (previousRegistration == nullptr)
-                    {
-                        asyncRegistrations = registration->nextWrapper;
-                    }
-                    else
-                    {
-                        previousRegistration->nextWrapper = registration->nextWrapper;
-                    }
-                    if (registration->wakeupHandle != nullptr)
-                    {
-                        registration->wakeupHandle->Release();
-                        registration->wakeupHandle = nullptr;
-                    }
-                    HeapDelete(registration);
-                    return;
-                }
-                previousRegistration = registration;
-                registration = registration->nextWrapper;
-            }
-            Assert(false);
-        }
+        void RemoveAsyncWaiter(AtomicsAsyncWaiter* waiter);
 
         // Finalizer path: unlink every native registration from its shared
         // waiter list and release the token. Never dereferences the GC record.
@@ -608,6 +565,11 @@ namespace Js
         // Root for Atomics.waitAsync records registered through this wrapper.
         Field(AtomicsAsyncWaiter*) asyncWaiters;
         AtomicsAsyncWaiterRegistration* asyncRegistrations;
+        // External SharedContents host finalizer transferred from the last
+        // wrapper ref during Finalize (sweep/shutdown) and invoked once from
+        // Dispose outside sweep STW. Native heap state, not GC-visible.
+        SharedContents::ExternalFinalizeFn pendingExternalFinalizeCallback;
+        void* pendingExternalFinalizeState;
     };
 
 #ifdef ENABLE_WASM_THREADS

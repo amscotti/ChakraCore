@@ -275,6 +275,12 @@ struct TagRecord {
   ContextTagTable* table = nullptr;
   JsValueRef obj = JS_INVALID_REFERENCE;
   napi_type_tag tag{};
+  bool has_user_tag = false;
+  // Provider-internal napi_define_class brand ids carried by this object.
+  // Kept separate from the single user-visible napi_type_tag so class
+  // branding does not depend on mutable JS WeakMap/WeakSet globals and
+  // does not block a later napi_type_tag_object call.
+  std::vector<uint64_t> class_brands;
   JsRef weak_handle = JS_INVALID_REFERENCE;
   JsValueRef strong_fallback = JS_INVALID_REFERENCE;
   bool before_collect = false;
@@ -1437,6 +1443,41 @@ napi_status NAPI_CDECL napi_add_finalizer(napi_env env, napi_value js_object,
 /* napi_type_tag_object / napi_check_object_type_tag (N3.3).            */
 /* ------------------------------------------------------------------ */
 
+napi_status CreateTagRecordForObject(napi_env env, ContextTagTable* table,
+                                     JsValueRef obj, TagRecord** out) {
+  *out = nullptr;
+  TagRecord* rec = new (std::nothrow) TagRecord();
+  if (!rec) {
+    nodeapi::SetLastError(env, napi_generic_failure, "tag object: OOM (record)");
+    return napi_generic_failure;
+  }
+  rec->table = table;
+  rec->obj = obj;
+  napi_status hs = CreateWeakOrStrongHandle(env, obj, &rec->weak_handle,
+                                            &rec->strong_fallback);
+  if (hs != napi_ok) { delete rec; return hs; }
+  napi_status rs = RegisterBeforeCollectSlot(
+      env, obj, static_cast<void*>(rec),
+      reinterpret_cast<JsObjectBeforeCollectCallback>(TagBeforeCollectTrampoline),
+      rec->strong_fallback, &rec->before_collect);
+  if (rs != napi_ok) {
+    ReleaseWeakOrStrongHandle(&rec->weak_handle, &rec->strong_fallback);
+    delete rec;
+    return rs;
+  }
+  try {
+    table->tags[obj] = rec;
+  } catch (...) {
+    (void)ClearBeforeCollectSlot(obj, static_cast<void*>(rec));
+    ReleaseWeakOrStrongHandle(&rec->weak_handle, &rec->strong_fallback);
+    delete rec;
+    nodeapi::SetLastError(env, napi_generic_failure, "tag object: OOM (containers)");
+    return napi_generic_failure;
+  }
+  *out = rec;
+  return napi_ok;
+}
+
 napi_status NAPI_CDECL napi_type_tag_object(napi_env env, napi_value value,
                                             const napi_type_tag* type_tag) {
   if (!value || !type_tag) {
@@ -1466,39 +1507,23 @@ napi_status NAPI_CDECL napi_type_tag_object(napi_env env, napi_value value,
     return napi_generic_failure;
   }
   MaybeDrainTags(table);
-  if (FindTag(table, obj) != nullptr) {
-    nodeapi::SetLastError(env, napi_invalid_arg, "type_tag_object: already tagged");
-    return napi_invalid_arg;
+  TagRecord* existing = FindTag(table, obj);
+  if (existing != nullptr) {
+    if (existing->has_user_tag) {
+      nodeapi::SetLastError(env, napi_invalid_arg, "type_tag_object: already tagged");
+      return napi_invalid_arg;
+    }
+    // Brand-only record created by napi_define_class: attach the user tag.
+    existing->tag = *type_tag;
+    existing->has_user_tag = true;
+    nodeapi::ClearLastError(env);
+    return napi_ok;
   }
-  TagRecord* rec = new (std::nothrow) TagRecord();
-  if (!rec) {
-    nodeapi::SetLastError(env, napi_generic_failure, "type_tag_object: OOM (record)");
-    return napi_generic_failure;
-  }
-  rec->table = table;
-  rec->obj = obj;
+  TagRecord* rec = nullptr;
+  napi_status cs = CreateTagRecordForObject(env, table, obj, &rec);
+  if (cs != napi_ok) return cs;
   rec->tag = *type_tag;
-  napi_status hs = CreateWeakOrStrongHandle(env, obj, &rec->weak_handle,
-                                            &rec->strong_fallback);
-  if (hs != napi_ok) { delete rec; return hs; }
-  napi_status rs = RegisterBeforeCollectSlot(
-      env, obj, static_cast<void*>(rec),
-      reinterpret_cast<JsObjectBeforeCollectCallback>(TagBeforeCollectTrampoline),
-      rec->strong_fallback, &rec->before_collect);
-  if (rs != napi_ok) {
-    ReleaseWeakOrStrongHandle(&rec->weak_handle, &rec->strong_fallback);
-    delete rec;
-    return rs;
-  }
-  try {
-    table->tags[obj] = rec;
-  } catch (...) {
-    (void)ClearBeforeCollectSlot(obj, static_cast<void*>(rec));
-    ReleaseWeakOrStrongHandle(&rec->weak_handle, &rec->strong_fallback);
-    delete rec;
-    nodeapi::SetLastError(env, napi_generic_failure, "type_tag_object: OOM (containers)");
-    return napi_generic_failure;
-  }
+  rec->has_user_tag = true;
   nodeapi::ClearLastError(env);
   return napi_ok;
 }
@@ -1542,7 +1567,7 @@ napi_status NAPI_CDECL napi_check_object_type_tag(napi_env env, napi_value value
                                : LookupTagTable(nenv);
   MaybeDrainTags(table);
   TagRecord* rec = table ? FindTag(table, obj) : nullptr;
-  if (rec) {
+  if (rec && rec->has_user_tag) {
     *result = (rec->tag.lower == type_tag->lower &&
                rec->tag.upper == type_tag->upper);
   } else {
@@ -1550,6 +1575,54 @@ napi_status NAPI_CDECL napi_check_object_type_tag(napi_env env, napi_value value
   }
   nodeapi::ClearLastError(env);
   return napi_ok;
+}
+
+bool nodeapi_object_add_class_brand(napi_env env, napi_value value,
+                                    uint64_t brand_id) {
+  if (env == nullptr || value == nullptr || brand_id == 0) return false;
+  nodeapi::NodeEnv* nenv = ToNodeEnv(env);
+  if (!nenv || nenv->state != nodeapi::EnvState::Alive) return false;
+  JsValueRef obj = reinterpret_cast<JsValueRef>(value);
+  JsValueType t = JsUndefined;
+  if (JsGetValueType(obj, &t) != JsNoError ||
+      (t != JsObject && t != JsFunction)) {
+    return false;
+  }
+  ContextTagTable* table = AcquireTagTable(nenv, /*create=*/true);
+  if (!table) return false;
+  MaybeDrainTags(table);
+  TagRecord* rec = FindTag(table, obj);
+  if (!rec) {
+    if (CreateTagRecordForObject(env, table, obj, &rec) != napi_ok) {
+      return false;
+    }
+  }
+  for (uint64_t existing : rec->class_brands) {
+    if (existing == brand_id) return true;
+  }
+  try {
+    rec->class_brands.push_back(brand_id);
+  } catch (...) {
+    return false;
+  }
+  return true;
+}
+
+bool nodeapi_object_has_class_brand(napi_env env, napi_value value,
+                                    uint64_t brand_id) {
+  if (env == nullptr || value == nullptr || brand_id == 0) return false;
+  nodeapi::NodeEnv* nenv = ToNodeEnv(env);
+  if (!nenv) return false;
+  ContextTagTable* table = AcquireTagTable(nenv, /*create=*/false);
+  if (!table) return false;
+  MaybeDrainTags(table);
+  JsValueRef obj = reinterpret_cast<JsValueRef>(value);
+  TagRecord* rec = FindTag(table, obj);
+  if (!rec) return false;
+  for (uint64_t existing : rec->class_brands) {
+    if (existing == brand_id) return true;
+  }
+  return false;
 }
 
 /* ------------------------------------------------------------------ */

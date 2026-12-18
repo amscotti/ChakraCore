@@ -962,6 +962,24 @@ JsHasOwnItem(_In_ JsValueRef object,
 }
 
 CHAKRA_API
+JsIsDetachedArrayBuffer(
+    _In_ JsValueRef arrayBuffer,
+    _Out_ bool *isDetached)
+{
+    VALIDATE_JSREF(arrayBuffer);
+    PARAM_NOT_NULL(isDetached);
+    *isDetached = false;
+    return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
+        if (!Js::VarIs<Js::ArrayBuffer>(arrayBuffer))
+        {
+            return JsErrorInvalidArgument;
+        }
+        *isDetached = Js::VarTo<Js::ArrayBuffer>(arrayBuffer)->IsDetached();
+        return JsNoError;
+    });
+}
+
+CHAKRA_API
 JsDetachArrayBuffer(
     _In_ JsValueRef arrayBuffer)
 {
@@ -2003,6 +2021,23 @@ JsGetPropertyIdSymbolIterator(_Out_ JsPropertyIdRef * propertyId)
 }
 
 CHAKRA_API
+JsGetPropertyIdSymbolToPrimitive(_Out_ JsPropertyIdRef * propertyId)
+{
+    return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
+        PARAM_NOT_NULL(propertyId);
+        *propertyId = nullptr;
+
+        Js::PropertyId symbolToPrimitivePropertyId = Js::PropertyIds::_symbolToPrimitive;
+        const Js::PropertyRecord* propertyRecord = scriptContext->GetPropertyName(symbolToPrimitivePropertyId);
+        Assert(propertyRecord != nullptr && propertyRecord->IsSymbol());
+        *propertyId = reinterpret_cast<JsPropertyIdRef>(const_cast<Js::PropertyRecord*>(propertyRecord));
+
+        return JsNoError;
+    },
+        /*allowInObjectBeforeCollectCallback*/true);
+}
+
+CHAKRA_API
 JsGetErrorPrototype(_Out_ JsValueRef * result)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
@@ -2490,8 +2525,36 @@ JsCreateSyntheticModuleRecord(
         return JsErrorInvalidArgument;
     }
 
+    // Mirror JsInitializeModuleRecord's ShadowRealm target detection: when a
+    // host callback runs on behalf of a ShadowRealm import, the module record
+    // must be created in the ShadowRealm's ScriptContext (and its specifier /
+    // export names marshaled into that realm) so moduleIds and local export
+    // slots resolve in the right library.
+    Js::ScriptContext* activeShadowRealmContext = nullptr;
+    {
+        JsrtContext* currentJsrt = JsrtContext::GetCurrent();
+        if (currentJsrt != nullptr && currentJsrt->GetScriptContext() != nullptr)
+        {
+            ThreadContext* threadContext = currentJsrt->GetScriptContext()->GetThreadContext();
+            if (threadContext != nullptr && threadContext->HasPreviousHostScriptContext())
+            {
+                HostScriptContext* prevHost = threadContext->GetPreviousHostScriptContext();
+                if (prevHost != nullptr && prevHost->GetScriptContext() != nullptr && prevHost->GetScriptContext()->IsShadowRealm())
+                {
+                    activeShadowRealmContext = prevHost->GetScriptContext();
+                }
+            }
+        }
+    }
+
     Js::SourceTextModuleRecord* newModuleRecord = nullptr;
     JsErrorCode errorCode = ContextAPIWrapper_NoRecord<true>([&](Js::ScriptContext* scriptContext) -> JsErrorCode {
+        Js::ScriptContext* targetScriptContext = scriptContext;
+        if (activeShadowRealmContext != nullptr && activeShadowRealmContext->GetThreadContext() == scriptContext->GetThreadContext())
+        {
+            targetScriptContext = activeShadowRealmContext;
+        }
+
         Js::Var specifierVar = nullptr;
         if (specifier != JS_INVALID_REFERENCE)
         {
@@ -2499,8 +2562,9 @@ JsCreateSyntheticModuleRecord(
             {
                 return JsErrorInvalidArgument;
             }
-            MARSHAL_OBJECT(specifier, scriptContext);
-            specifierVar = specifier;
+            specifierVar = targetScriptContext == scriptContext
+                ? static_cast<Js::Var>(specifier)
+                : Js::CrossSite::MarshalVar(targetScriptContext, specifier);
         }
 
         const uint count = static_cast<uint>(exportNameCount);
@@ -2521,8 +2585,12 @@ JsCreateSyntheticModuleRecord(
             {
                 return JsErrorInvalidArgument;
             }
+            if (targetScriptContext != scriptContext)
+            {
+                nameRef = Js::CrossSite::MarshalVar(targetScriptContext, nameRef);
+            }
             Js::JavascriptString* nameStr = Js::UnsafeVarTo<Js::JavascriptString>(nameRef);
-            Js::PropertyId pid = scriptContext->GetOrAddPropertyIdTracked(nameStr->GetSz(), nameStr->GetLength());
+            Js::PropertyId pid = targetScriptContext->GetOrAddPropertyIdTracked(nameStr->GetSz(), nameStr->GetLength());
             for (uint j = 0; j < i; ++j)
             {
                 if (pids[j] == pid)
@@ -2534,7 +2602,7 @@ JsCreateSyntheticModuleRecord(
         }
 
         newModuleRecord = Js::SourceTextModuleRecord::CreateSynthetic(
-            scriptContext,
+            targetScriptContext,
             specifierVar,
             pids,
             count,
@@ -2575,8 +2643,10 @@ JsSetSyntheticModuleExport(
     {
         return JsErrorInvalidArgument;
     }
-    JsrtContext* jsrtContext = reinterpret_cast<JsrtContext*>(modScriptContext->GetLibrary()->GetJsrtContext());
-    return SetContextAPIWrapper(jsrtContext, [&](Js::ScriptContext* scriptContext) -> JsErrorCode {
+    // SetScriptContextAPIWrapper handles both ordinary Jsrt contexts and
+    // ShadowRealm contexts (whose library has no JsrtContext) by entering the
+    // module's own ScriptContext on the current thread.
+    return SetScriptContextAPIWrapper(modScriptContext, [&](Js::ScriptContext* scriptContext) -> JsErrorCode {
         VALIDATE_INCOMING_REFERENCE(exportName, scriptContext);
         if (!Js::VarIs<Js::JavascriptString>(exportName))
         {

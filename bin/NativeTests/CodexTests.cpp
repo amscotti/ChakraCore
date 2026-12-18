@@ -230,7 +230,7 @@ namespace CodexTest
         for (int i = 0; i < numTestCases; i++)
         {
             bool chunkEndsInTruncatedSequence = false;
-            size_t decodedCount = func(decodedBuffer, testCases[i].utf8Encoding, testCases[i].utf8Encoding + testCases[i].bytesToDecode, utf8::DecodeOptions::doChunkedEncoding, &chunkEndsInTruncatedSequence);
+            size_t decodedCount = func(decodedBuffer, charCount + 1, testCases[i].utf8Encoding, testCases[i].utf8Encoding + testCases[i].bytesToDecode, utf8::DecodeOptions::doChunkedEncoding, &chunkEndsInTruncatedSequence);
             CHECK(decodedCount == testCases[i].expectedDecodedChars);
 
             for (size_t j = 0; j < decodedCount; j++)

@@ -144,6 +144,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <mutex>
@@ -585,6 +586,10 @@ size_t NodeApiBinary_ExternalSabLiveCount() {
 
 namespace {
 
+void FreeExternalSharedArrayBufferBacking(void* state) {
+  std::free(state);
+}
+
 napi_status CheckBackingBuffer(napi_env env, JsValueRef candidate,
                                  bool* out_is_ab, bool* out_is_sab) {
   *out_is_ab = false;
@@ -621,31 +626,9 @@ napi_status NodeApiBinary_IsArrayBufferDetached(napi_env env, JsValueRef ab,
     // SharedArrayBuffer (and any non-ArrayBuffer) cannot be detached.
     return napi_ok;
   }
-  JsValueRef val = JS_INVALID_REFERENCE;
-  JsValueRef getter = nodeapi::GetCachedArrayBufferDetachedGetter(env);
-  if (getter != JS_INVALID_REFERENCE) {
-    JsValueRef args[1] = {ab};
-    ec = JsCallFunction(getter, args, 1, &val);
-    if (ec != JsNoError) return MapJsError(env, ec, "is_detached: getter");
-  } else {
-    JsPropertyIdRef pid = JS_INVALID_REFERENCE;
-    napi_status s = MakeIdMap(env, "detached", &pid, "is_detached: id");
-    if (s != napi_ok) return s;
-    ec = JsGetProperty(ab, pid, &val);
-    if (ec != JsNoError) return MapJsError(env, ec, "is_detached: get");
-  }
-  ScratchRoot valRoot(val);
-  JsValueType vt = JsUndefined;
-  ec = JsGetValueType(val, &vt);
-  if (ec != JsNoError) return MapJsError(env, ec, "is_detached: type");
-  if (vt != JsBoolean) {
-    nodeapi::SetLastError(env, napi_generic_failure,
-                          "is_detached: detached not boolean");
-    return napi_generic_failure;
-  }
   bool b = false;
-  ec = JsBooleanToBool(val, &b);
-  if (ec != JsNoError) return MapJsError(env, ec, "is_detached: bool");
+  ec = JsIsDetachedArrayBuffer(ab, &b);
+  if (ec != JsNoError) return MapJsError(env, ec, "is_detached");
   *out = b;
   return napi_ok;
 }
@@ -1368,23 +1351,12 @@ napi_status NAPI_CDECL napi_get_dataview_info(napi_env env,
   ec = JsGetDataViewStorage(dv, &storBuf0, &storLen0);
   if (ec != JsNoError) return MapJsError(env, ec, "JsGetDataViewStorage");
 
-  // ArrayBuffer + byteOffset have no JsGetDataViewInfo equivalent; read via
-  // the captured builtin getters (fallback to property lookup only if absent).
+  // Engine-native DataView metadata (no JS prototype getters, immune to
+  // tampered/overridden builtins).
   JsValueRef abVal = JS_INVALID_REFERENCE;
-  JsValueRef bufGetter = nodeapi::GetCachedDataViewBufferGetter(env);
-  if (bufGetter != JS_INVALID_REFERENCE) {
-    JsValueRef args[1] = {dv};
-    ec = JsCallFunction(bufGetter, args, 1, &abVal);
-    if (ec != JsNoError) {
-      return MapJsError(env, ec, "get_dataview_info: buffer getter");
-    }
-  } else {
-    JsPropertyIdRef pidBuf = JS_INVALID_REFERENCE;
-    napi_status s = MakeIdMap(env, "buffer", &pidBuf, "get_dataview_info: buffer id");
-    if (s != napi_ok) return s;
-    ec = JsGetProperty(dv, pidBuf, &abVal);
-    if (ec != JsNoError) return MapJsError(env, ec, "get_dataview_info: buffer get");
-  }
+  unsigned int infoOffset = 0;
+  ec = JsGetDataViewInfo(dv, &abVal, &infoOffset, nullptr);
+  if (ec != JsNoError) return MapJsError(env, ec, "JsGetDataViewInfo");
   ScratchRoot abRoot(abVal);
   {
     bool is_ab = false;
@@ -1406,37 +1378,13 @@ napi_status NAPI_CDECL napi_get_dataview_info(napi_env env,
   unsigned int storLen = 0;
   unsigned int off = 0;
   if (!is_det && !(storBuf0 == nullptr && storLen0 == 0)) {
-    JsValueRef offVal = JS_INVALID_REFERENCE;
-    JsValueRef offGetter = nodeapi::GetCachedDataViewByteOffsetGetter(env);
-    if (offGetter != JS_INVALID_REFERENCE) {
-      JsValueRef args[1] = {dv};
-      ec = JsCallFunction(offGetter, args, 1, &offVal);
-      if (ec != JsNoError) {
-        return MapJsError(env, ec, "get_dataview_info: offset getter");
-      }
-    } else {
-      JsPropertyIdRef pidOff = JS_INVALID_REFERENCE;
-      napi_status s = MakeIdMap(env, "byteOffset", &pidOff, "get_dataview_info: offset id");
-      if (s != napi_ok) return s;
-      ec = JsGetProperty(dv, pidOff, &offVal);
-      if (ec != JsNoError) return MapJsError(env, ec, "get_dataview_info: offset get");
-    }
-    ScratchRoot offRoot(offVal);
-    double offD = 0.0;
-    ec = JsNumberToDouble(offVal, &offD);
-    if (ec != JsNoError) return MapJsError(env, ec, "get_dataview_info: offset num");
-    if (offD < 0 || offD > static_cast<double>(std::numeric_limits<unsigned int>::max())) {
-      nodeapi::SetLastError(env, napi_generic_failure,
-                            "get_dataview_info: offset out of range");
-      return napi_generic_failure;
-    }
-    off = static_cast<unsigned int>(offD);
-
-    // Revalidate storage after the getter calls (R4).
+    // Revalidate storage after the metadata query (R4).
     ec = JsGetDataViewStorage(dv, &storBuf, &storLen);
     if (ec != JsNoError) return MapJsError(env, ec, "JsGetDataViewStorage");
     if (storBuf == nullptr && storLen == 0) {
       off = 0;
+    } else {
+      off = infoOffset;
     }
   }
   // Optional byteLength property is not needed; storage is authoritative.
@@ -1502,36 +1450,30 @@ napi_status NAPI_CDECL node_api_create_sharedarraybuffer(napi_env env,
   napi_status vs = ValidateSizeToUInt(env, byte_length, &len32,
                                       "create_sharedarraybuffer: length too large");
   if (vs != napi_ok) return vs;
-  JsValueRef sabCtor = nodeapi::GetCachedSharedArrayBufferCtor(env);
-  if (sabCtor == JS_INVALID_REFERENCE) {
-    nodeapi::SetLastError(env, napi_generic_failure,
-                          "create_sharedarraybuffer: SharedArrayBuffer unavailable");
-    return napi_generic_failure;
+  // Create through the engine's host-facing external SharedArrayBuffer API
+  // with zeroed backing storage owned by a provider finalizer. This avoids
+  // consulting the mutable JS SharedArrayBuffer global/prototype.
+  void* backing = nullptr;
+  if (len32 > 0) {
+    backing = std::calloc(1, static_cast<size_t>(len32));
+    if (backing == nullptr) {
+      nodeapi::SetLastError(env, napi_generic_failure,
+                            "create_sharedarraybuffer: allocation failed");
+      return napi_generic_failure;
+    }
   }
-  JsValueRef lenVal = JS_INVALID_REFERENCE;
-  JsErrorCode ec = JsDoubleToNumber(static_cast<double>(len32), &lenVal);
-  if (ec != JsNoError) {
-    return MapJsError(env, ec, "create_sharedarraybuffer: length");
-  }
-  ScratchRoot lenRoot(lenVal);
-  JsValueRef args[2] = {sabCtor, lenVal};
   JsValueRef sab = JS_INVALID_REFERENCE;
-  ec = JsConstructObject(sabCtor, args, 2, &sab);
+  JsErrorCode ec = JsCreateExternalSharedArrayBuffer(
+      backing, len32,
+      len32 > 0 ? FreeExternalSharedArrayBufferBacking : nullptr,
+      backing, &sab);
   if (ec != JsNoError) {
+    if (backing != nullptr) std::free(backing);
     return MapJsError(env, ec, "create_sharedarraybuffer");
   }
   ScratchRoot sabRoot(sab);
   if (data != nullptr) {
-    BYTE* outPtr = nullptr;
-    unsigned int outLen = 0;
-    ec = JsGetArrayBufferStorage(sab, &outPtr, &outLen);
-    if (ec != JsNoError) return MapJsError(env, ec, "JsGetArrayBufferStorage");
-    if (outLen != len32) {
-      nodeapi::SetLastError(env, napi_generic_failure,
-                            "create_sharedarraybuffer: length mismatch");
-      return napi_generic_failure;
-    }
-    *data = reinterpret_cast<void*>(outPtr);
+    *data = backing;
   }
   napi_status rs = RootAndPublish(env, sab, result);
   if (rs != napi_ok) return rs;

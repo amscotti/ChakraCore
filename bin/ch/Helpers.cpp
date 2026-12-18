@@ -53,7 +53,7 @@ int TTDHostMKDir(const char* path, size_t pathLength)
         wprintf(_u("Don't overflow path buffer during conversion"));
         exit(1);
     }
-    utf8::DecodeUnitsIntoAndNullTerminate(cpath, pathbase, pathbase + pathLength);
+    utf8::DecodeUnitsIntoAndNullTerminate(cpath, _countof(cpath), pathbase, pathbase + pathLength);
 
     return _wmkdir(cpath);
 }
@@ -68,7 +68,7 @@ JsTTDStreamHandle TTDHostOpen(size_t pathLength, const char* path, bool isWrite)
         wprintf(_u("Don't overflow path buffer during conversion"));
         exit(1);
     }
-    utf8::DecodeUnitsIntoAndNullTerminate(wpath, pathbase, pathbase + pathLength);
+    utf8::DecodeUnitsIntoAndNullTerminate(wpath, _countof(wpath), pathbase, pathbase + pathLength);
 
     FILE* res = nullptr;
     _wfopen_s(&res, wpath, isWrite ? _u("w+b") : _u("r+b"));

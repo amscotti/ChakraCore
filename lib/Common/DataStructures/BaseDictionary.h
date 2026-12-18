@@ -1064,7 +1064,16 @@ namespace JsUtil
 
                 if (zeroOldEntries && oldEntries != nullptr && oldSize > 0)
                 {
-                    memset((void*)oldEntries, 0, sizeof(EntryType) * oldSize);
+                    // Clear pointer-bearing fields with per-entry Field stores
+                    // (aligned pointer-width writes under the barrier protocol)
+                    // instead of a bulk memset: the abandoned block may still be
+                    // observed by concurrent marking, which must never see torn
+                    // pointer words. Clearing still prevents conservative
+                    // retention of stale WeakRef targets.
+                    for (int i = 0; i < oldSize; i++)
+                    {
+                        oldEntries[i].Clear();
+                    }
                 }
                 DeleteEntries(oldEntries, oldSize);
                 return;
@@ -1107,7 +1116,12 @@ namespace JsUtil
 
             if (zeroOldEntries && oldEntries != nullptr && oldSize > 0)
             {
-                memset((void*)oldEntries, 0, sizeof(EntryType) * oldSize);
+                // Per-entry Field stores avoid bulk-byte tearing against the
+                // concurrent marker; see the no-rehash branch above.
+                for (int i = 0; i < oldSize; i++)
+                {
+                    oldEntries[i].Clear();
+                }
             }
             DeleteBuckets(oldBuckets, oldBucketCount);
             DeleteEntries(oldEntries, oldSize);

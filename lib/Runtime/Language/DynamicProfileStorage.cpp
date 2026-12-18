@@ -133,7 +133,7 @@ _Success_(return) bool DynamicProfileStorageReaderWriter::ReadUtf8String(__deref
         HeapDeleteArray(urllen, tempBuffer);
         return false;
     }
-    utf8::DecodeUnitsIntoAndNullTerminateNoAdvance(name, tempBuffer, tempBuffer + urllen);
+    utf8::DecodeUnitsIntoAndNullTerminateNoAdvance(name, static_cast<size_t>(length) + 1, tempBuffer, tempBuffer + urllen);
     NoCheckHeapDeleteArray(urllen, tempBuffer);
     *str = name;
     *len = length;

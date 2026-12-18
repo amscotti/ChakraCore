@@ -121,7 +121,7 @@ HRESULT FileLoadHelpers::LoadScriptFromFile(LPCSTR filename, LPCWSTR& contents, 
             IfFailGo(E_OUTOFMEMORY);
         }
 
-        utf8::DecodeUnitsIntoAndNullTerminate((char16*)contents, pRawBytes, pRawBytes + lengthBytes, decodeOptions);
+        utf8::DecodeUnitsIntoAndNullTerminate((char16*)contents, static_cast<size_t>(cUtf16Chars) + 1, pRawBytes, pRawBytes + lengthBytes, decodeOptions);
     }
 
 Error:

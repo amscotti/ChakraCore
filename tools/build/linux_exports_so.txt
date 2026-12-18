@@ -56,6 +56,7 @@ JsCreateURIError
 JsCreateWeakReference
 JsDefineProperty
 JsDeleteIndexedProperty
+JsDeleteIndexedPropertyWithResult
 JsDeleteProperty
 JsDeserializeParserState
 JsDetachArrayBuffer
@@ -126,6 +127,7 @@ JsGetProperty
 JsGetPropertyIdFromName
 JsGetPropertyIdFromSymbol
 JsGetPropertyIdSymbolIterator
+JsGetPropertyIdSymbolToPrimitive
 JsGetPropertyIdType
 JsGetPropertyNameFromId
 JsGetPrototype
@@ -159,6 +161,7 @@ JsInstanceOf
 JsIntToNumber
 JsIsCallable
 JsIsConstructor
+JsIsDetachedArrayBuffer
 JsIsRuntimeExecutionDisabled
 JsLessThan
 JsLessThanOrEqual

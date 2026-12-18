@@ -3458,7 +3458,14 @@ case_2:
         JavascriptString * pThis = nullptr;
         GetThisStringArgument(args, scriptContext, _u("String.prototype.toLocaleLowerCase"), &pThis);
 
-        return ToLocaleCaseHelper<false /* toUpper */>(pThis, args, scriptContext);
+        // CanonicalizeLocaleList inside the helper can run user getters and GC.
+        // Keep the receiver rooted for the whole locale-normalization window.
+        JavascriptString * result = nullptr;
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedThis);
+        pinnedThis = pThis;
+        result = ToLocaleCaseHelper<false /* toUpper */>(pinnedThis, args, scriptContext);
+        LEAVE_PINNED_SCOPE();
+        return result;
     }
 
     Var JavascriptString::EntryToLocaleUpperCase(RecyclableObject* function, CallInfo callInfo, ...)
@@ -3473,7 +3480,12 @@ case_2:
         JavascriptString * pThis = nullptr;
         GetThisStringArgument(args, scriptContext, _u("String.prototype.toLocaleUpperCase"), &pThis);
 
-        return ToLocaleCaseHelper<true /* toUpper */>(pThis, args, scriptContext);
+        JavascriptString * result = nullptr;
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedThis);
+        pinnedThis = pThis;
+        result = ToLocaleCaseHelper<true /* toUpper */>(pinnedThis, args, scriptContext);
+        LEAVE_PINNED_SCOPE();
+        return result;
     }
 
     template<bool toUpper>
@@ -3539,47 +3551,71 @@ case_2:
         using namespace PlatformAgnostic::UnicodeText;
         Assert(pThis->GetLength() > 0 && locale != nullptr);
 
-        ScriptContext* scriptContext = pThis->type->GetScriptContext();
+        JavascriptString* result = nullptr;
+        ENTER_PINNED_SCOPE(JavascriptString, pinnedThis);
+        pinnedThis = pThis;
+
+        ScriptContext* scriptContext = pinnedThis->type->GetScriptContext();
         ApiError error = ApiError::NoError;
-        charcount_t pThisLength = pThis->GetLength();
+        charcount_t pThisLength = pinnedThis->GetLength();
 
         charcount_t guessBufferLength = UInt32Math::Add(pThisLength, 1);
         char16* guessBuffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, guessBufferLength);
+        ENTER_PINNED_SCOPE(char16, pinnedGuessBuffer);
+        pinnedGuessBuffer = guessBuffer;
 
-        charcount_t requiredStringLength = ChangeStringLinguisticCaseForLocale<toUpper>(pThis->GetSz(), pThisLength, guessBuffer, guessBufferLength, locale, &error);
+        // GetSz() can flatten/allocate; pinnedThis and pinnedGuessBuffer stay
+        // visible to conservative scanning across ICU and string allocation.
+        charcount_t requiredStringLength = ChangeStringLinguisticCaseForLocale<toUpper>(pinnedThis->GetSz(), pThisLength, pinnedGuessBuffer, guessBufferLength, locale, &error);
         if (error == ApiError::OutOfMemory)
         {
             Throw::OutOfMemory();
         }
         if (requiredStringLength == 0)
         {
-            return scriptContext->GetLibrary()->GetEmptyString();
+            result = scriptContext->GetLibrary()->GetEmptyString();
         }
-        if (!IsValidCharCount(requiredStringLength))
+        else if (!IsValidCharCount(requiredStringLength))
         {
             JavascriptError::ThrowRangeError(scriptContext, JSERR_OutOfBoundString);
         }
-
-        if (error == ApiError::NoError)
+        else if (error == ApiError::NoError)
         {
             if (requiredStringLength == 1)
             {
-                return scriptContext->GetLibrary()->GetCharStringCache().GetStringForChar(guessBuffer[0]);
+                result = scriptContext->GetLibrary()->GetCharStringCache().GetStringForChar(pinnedGuessBuffer[0]);
             }
-            return JavascriptString::NewWithBuffer(guessBuffer, requiredStringLength, scriptContext);
+            else
+            {
+                result = JavascriptString::NewWithBuffer(pinnedGuessBuffer, requiredStringLength, scriptContext);
+            }
         }
-
-        AssertOrFailFast(error == ApiError::InsufficientBuffer);
-
-        charcount_t bufferLength = UInt32Math::Add(requiredStringLength, 1);
-        char16* buffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, bufferLength);
-        charcount_t actualStringLength = ChangeStringLinguisticCaseForLocale<toUpper>(pThis->GetSz(), pThisLength, buffer, bufferLength, locale, &error);
-        AssertOrFailFast(actualStringLength == requiredStringLength && error == ApiError::NoError);
-        if (actualStringLength == 1)
+        else
         {
-            return scriptContext->GetLibrary()->GetCharStringCache().GetStringForChar(buffer[0]);
+            AssertOrFailFast(error == ApiError::InsufficientBuffer);
+
+            charcount_t bufferLength = UInt32Math::Add(requiredStringLength, 1);
+            char16* buffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, bufferLength);
+            {
+                ENTER_PINNED_SCOPE(char16, pinnedBuffer);
+                pinnedBuffer = buffer;
+                charcount_t actualStringLength = ChangeStringLinguisticCaseForLocale<toUpper>(pinnedThis->GetSz(), pThisLength, pinnedBuffer, bufferLength, locale, &error);
+                AssertOrFailFast(actualStringLength == requiredStringLength && error == ApiError::NoError);
+                if (actualStringLength == 1)
+                {
+                    result = scriptContext->GetLibrary()->GetCharStringCache().GetStringForChar(pinnedBuffer[0]);
+                }
+                else
+                {
+                    result = JavascriptString::NewWithBuffer(pinnedBuffer, actualStringLength, scriptContext);
+                }
+                LEAVE_PINNED_SCOPE();
+            }
         }
-        return JavascriptString::NewWithBuffer(buffer, actualStringLength, scriptContext);
+
+        LEAVE_PINNED_SCOPE();
+        LEAVE_PINNED_SCOPE();
+        return result;
     }
 #endif
 

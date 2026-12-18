@@ -1675,7 +1675,7 @@ const char16* WasmBinaryReader::ReadInlineName(uint32& length, uint32& nameLengt
     {
         nameLength = (uint32)utf8::ByteIndexIntoCharacterIndex(rawName, rawNameLength, decodeOptions);
         char16* contents = AnewArray(m_alloc, char16, nameLength + 1);
-        size_t decodedLength = utf8::DecodeUnitsIntoAndNullTerminate(contents, rawName, rawName + rawNameLength, decodeOptions);
+        size_t decodedLength = utf8::DecodeUnitsIntoAndNullTerminate(contents, static_cast<size_t>(nameLength) + 1, rawName, rawName + rawNameLength, decodeOptions);
         if (decodedLength != nameLength)
         {
             AssertMsg(UNREACHED, "We calculated the length before decoding, what happened ?");

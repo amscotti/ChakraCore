@@ -21,6 +21,7 @@ namespace Js
     class DelayedFreeArrayBuffer;
     class JavascriptFinalizationRegistry;
     class AtomicsAsyncWaiter;
+    struct AtomicsAsyncWaiterRegistration;
 }
 
 // Allocation domain: native C++ heap (HeapNew, untraced by Recycler).
@@ -843,6 +844,12 @@ private:
     // Cross-agent Atomics.waitAsync direct-wakeup state (J-P1-5).
     typedef JsUtil::List<Js::AtomicsAsyncWaiter*, Recycler> CrossAgentWaiterList;
     RecyclerRootPtr<CrossAgentWaiterList> crossAgentWaiters;
+    // Native (non-GC-rooted) tokens for cross-runtime waitAsync registrations
+    // created while neither a direct-wakeup hook nor a host timer callback was
+    // available. Promoted in place if the hook is installed later. Removing a
+    // wrapper/waiter removes its token before the token is deleted.
+    typedef JsUtil::List<Js::AtomicsAsyncWaiterRegistration*, HeapAllocator> PendingCrossAgentWaiterList;
+    PendingCrossAgentWaiterList* pendingCrossAgentWaiters;
     CrossAgentWakeupHandle* crossAgentWakeupHandle;
     std::atomic<bool> hasCrossAgentWakeupCallback;
 
@@ -1296,6 +1303,9 @@ public:
     void SetCrossAgentWakeupCallback(CrossAgentWakeupHandle::WakeupCallback callback, void* callbackState);
     void RegisterCrossAgentWaiter(Js::AtomicsAsyncWaiter* waiter);
     void UnregisterCrossAgentWaiter(Js::AtomicsAsyncWaiter* waiter);
+    void RegisterPendingCrossAgentWaiter(Js::AtomicsAsyncWaiterRegistration* registration);
+    void UnregisterPendingCrossAgentWaiter(Js::AtomicsAsyncWaiterRegistration* registration);
+    void PromotePendingCrossAgentWaiters();
     void ProcessCrossAgentWakeups();
     void ClearCrossAgentWaiters();
     void ShutdownCrossAgentWakeup();

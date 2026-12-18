@@ -1457,6 +1457,19 @@ CHAKRA_API
 JsGetPropertyIdSymbolIterator(_Out_ JsPropertyIdRef * propertyId);
 
 /// <summary>
+///     Gets the property ID associated with the well-known Symbol.toPrimitive symbol.
+/// </summary>
+/// <remarks>
+///     Requires an active script context.
+/// </remarks>
+/// <param name="propertyId">The property ID for Symbol.toPrimitive.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsGetPropertyIdSymbolToPrimitive(_Out_ JsPropertyIdRef * propertyId);
+
+/// <summary>
 ///     Returns a reference to the Javascript error prototype object.
 /// </summary>
 /// <param name="result">A reference to the Javascript error prototype object.</param>
@@ -2242,6 +2255,42 @@ CHAKRA_API
 JsDetachArrayBuffer(
     _In_ JsValueRef arrayBuffer);
 
+/// <summary>
+///     Determines whether an ArrayBuffer is detached.
+/// </summary>
+/// <remarks>
+///     Requires an active script context. Returns <c>JsErrorInvalidArgument</c>
+///     for non-ArrayBuffer values.
+/// </remarks>
+/// <param name="arrayBuffer">The ArrayBuffer to query.</param>
+/// <param name="isDetached">Receives true if the ArrayBuffer is detached.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsIsDetachedArrayBuffer(
+    _In_ JsValueRef arrayBuffer,
+    _Out_ bool *isDetached);
+
+/// <summary>
+///     Deletes the value at the specified index of an object and returns the
+///     [[Delete]] boolean result (matching JavaScript delete semantics).
+/// </summary>
+/// <remarks>
+///     Requires an active script context.
+/// </remarks>
+/// <param name="object">The object to operate on.</param>
+/// <param name="index">The index to delete.</param>
+/// <param name="result">Optional pointer receiving the delete result.</param>
+/// <returns>
+///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
+/// </returns>
+CHAKRA_API
+JsDeleteIndexedPropertyWithResult(
+    _In_ JsValueRef object,
+    _In_ JsValueRef index,
+    _Out_opt_ bool *result);
+
 typedef void(CHAKRA_CALLBACK *ArrayBufferFreeFn)(void*);
 
 /// <summary>
@@ -2671,6 +2720,10 @@ typedef void (CHAKRA_CALLBACK *JsCrossAgentWakeupCallback)(
 ///     under internal synchronization so <c>callbackState</c> can be freed safely upon return;
 ///     because that synchronization is held across the callback invocation,
 ///     <c>wakeupCallback</c> must be non-blocking and must not call JsRT.
+///     Clearing the callback does not retroactively install polling monitors for
+///     waiters already registered in direct-wakeup mode; a host that stops
+///     receiving wakeup notifications must still call
+///     <c>JsProcessCrossAgentWakeups</c> from its event loop to resolve them.
 /// </remarks>
 /// <param name="runtime">The runtime handle whose wakeup hook is configured.</param>
 /// <param name="wakeupCallback">Wakeup callback, or <c>nullptr</c> to clear.</param>

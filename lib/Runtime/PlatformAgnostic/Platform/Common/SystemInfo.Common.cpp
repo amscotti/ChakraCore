@@ -61,7 +61,7 @@ namespace PlatformAgnostic
             free(tmp);
             return false;
         }
-        if (utf8::DecodeUnitsIntoAndNullTerminate(path, (LPCUTF8&)tmp, (LPCUTF8)tmp + strlen(tmp)) <= 0)
+        if (utf8::DecodeUnitsIntoAndNullTerminate(path, static_cast<size_t>(size), (LPCUTF8&)tmp, (LPCUTF8)tmp + strlen(tmp)) <= 0)
         {
             free(tmp);
             wcscpy_s(path, size, _u("GetBinaryLocation: DecodeUnitsIntoAndNullTerminate has failed."));

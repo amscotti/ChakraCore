@@ -466,6 +466,13 @@ namespace Js
             isCrossRuntime &&
             !hasWakeupHook &&
             library->HasNativeHostTimerContinuationCallback();
+        // No direct hook and no timer callback: remember the native token so a
+        // later JsSetCrossAgentWakeupCallback can promote this waiter in place
+        // instead of leaving it permanently unmonitored/deaf.
+        const bool trackPendingPromotion =
+            isCrossRuntime &&
+            !hasWakeupHook &&
+            !library->HasNativeHostTimerContinuationCallback();
 
         struct AutoWakeupHandleGuard
         {
@@ -544,7 +551,7 @@ namespace Js
                         directWakeupGuard.registeredWaiter = nullptr;
                     }
                     waiterList->AddAsyncWaiter(registration);
-                    if (scheduleTimeout || scheduleMonitor || directMonitored)
+                    if (scheduleTimeout || scheduleMonitor || directMonitored || trackPendingPromotion)
                     {
                         // Cache the native links while still under the lock so the
                         // timeout/monitor/wakeup paths can claim this registration later.
@@ -552,6 +559,11 @@ namespace Js
                     }
                 }
             }
+        }
+
+        if (registration != nullptr && trackPendingPromotion)
+        {
+            scriptContext->GetThreadContext()->RegisterPendingCrossAgentWaiter(registration);
         }
 
         if (notEqual)

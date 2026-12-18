@@ -2524,13 +2524,26 @@ CHAKRA_API JsSetIndexedProperty(_In_ JsValueRef object, _In_ JsValueRef index, _
 
 CHAKRA_API JsDeleteIndexedProperty(_In_ JsValueRef object, _In_ JsValueRef index)
 {
+    return JsDeleteIndexedPropertyWithResult(object, index, nullptr);
+}
+
+CHAKRA_API JsDeleteIndexedPropertyWithResult(_In_ JsValueRef object, _In_ JsValueRef index, _Out_opt_ bool *result)
+{
+    if (result != nullptr)
+    {
+        *result = false;
+    }
     return ContextAPIWrapper<JSRT_MAYBE_TRUE>([&] (Js::ScriptContext *scriptContext, TTDRecorder& _actionEntryPopper) -> JsErrorCode {
         PERFORM_JSRT_TTD_RECORD_ACTION_NOT_IMPLEMENTED(scriptContext);
 
         VALIDATE_INCOMING_OBJECT(object, scriptContext);
         VALIDATE_INCOMING_REFERENCE(index, scriptContext);
 
-        Js::JavascriptOperators::OP_DeleteElementI((Js::Var)object, (Js::Var)index, scriptContext);
+        Js::Var deleted = Js::JavascriptOperators::OP_DeleteElementI((Js::Var)object, (Js::Var)index, scriptContext);
+        if (result != nullptr)
+        {
+            *result = Js::JavascriptConversion::ToBoolean(deleted, scriptContext) != FALSE;
+        }
 
         return JsNoError;
     });
@@ -5790,12 +5803,26 @@ static JsErrorCode WithRuntimeThreadScope(ThreadContext * threadContext, Fn fn)
     {
         return JsErrorWrongThread;
     }
-    ThreadContextScope scope(threadContext);
-    if (!scope.IsValid())
+    JsErrorCode errorCode = JsNoError;
+    try
     {
-        return JsErrorWrongThread;
+        ThreadContextScope scope(threadContext);
+        if (!scope.IsValid())
+        {
+            return JsErrorWrongThread;
+        }
+        return fn();
     }
-    return fn();
+    catch (Js::OutOfMemoryException)
+    {
+        errorCode = JsErrorOutOfMemory;
+    }
+    catch (Js::StackOverflowException)
+    {
+        errorCode = JsErrorOutOfMemory;
+    }
+    CATCH_OTHER_EXCEPTIONS(errorCode)
+    return errorCode;
 }
 
 struct PinnedLibrarySnapshot
@@ -5954,58 +5981,36 @@ CHAKRA_API JsSetRuntimeOption(
                 {
                     continue;
                 }
-                Js::JavascriptFunction * errorCtor = lib->GetErrorConstructor();
-                if (errorCtor != nullptr)
+                // Switch the Jsrt current context to the realm being updated
+                // for the duration of the setter call (and restore it on all
+                // normal/exception exits). Running a sibling realm's
+                // Error.stackTraceLimit setter while another context is
+                // current would make JsGetCurrentContext/JsRun in host
+                // callbacks target the wrong realm.
+                JsrtContext* jsrtContext = reinterpret_cast<JsrtContext*>(lib->GetJsrtContext());
+                if (jsrtContext == nullptr)
                 {
-                    JsErrorCode errCode = JsNoError;
-                    try
-                    {
-                        AUTO_NESTED_HANDLED_EXCEPTION_TYPE((ExceptionType)(ExceptionType_OutOfMemory | ExceptionType_StackOverflow | ExceptionType_JavascriptException));
-                        BEGIN_ENTER_SCRIPT(sc, true, true, true)
-                        {
-                            Js::JavascriptOperators::OP_SetProperty(
-                                errorCtor,
-                                Js::PropertyIds::stackTraceLimit,
-                                Js::JavascriptNumber::ToVar(limit, sc),
-                                sc);
-                        }
-                        END_ENTER_SCRIPT
-                    }
-                    catch (Js::OutOfMemoryException)
-                    {
-                        errCode = JsErrorOutOfMemory;
-                    }
-                    catch (const Js::JavascriptException& err)
-                    {
-                        Js::JavascriptExceptionObject * exObj = err.GetAndClear();
-                        if (threadContext->GetRecordedException() == nullptr)
-                        {
-                            threadContext->SetRecordedException(exObj);
-                        }
-                        errCode = JsErrorScriptException;
-                    }
-                    catch (Js::ScriptAbortException)
-                    {
-                        if (threadContext->GetRecordedException() == nullptr)
-                        {
-                            threadContext->SetRecordedException(threadContext->GetPendingTerminatedErrorObject());
-                        }
-                        errCode = JsErrorScriptTerminated;
-                    }
-                    catch (Js::EvalDisabledException)
-                    {
-                        errCode = JsErrorScriptEvalDisabled;
-                    }
-                    catch (Js::StackOverflowException)
-                    {
-                        errCode = JsErrorOutOfMemory;
-                    }
-                    CATCH_OTHER_EXCEPTIONS(errCode)
+                    // Non-Jsrt/ShadowRealm contexts should have been filtered;
+                    // do not run JS under an unrelated current context.
+                    continue;
+                }
 
-                    if (errCode != JsNoError)
+                JsErrorCode errCode = SetContextAPIWrapper(jsrtContext, [&](Js::ScriptContext* scriptContext) -> JsErrorCode {
+                    Js::JavascriptFunction * errorCtor = scriptContext->GetLibrary()->GetErrorConstructor();
+                    if (errorCtor != nullptr)
                     {
-                        return errCode;
+                        Js::JavascriptOperators::OP_SetProperty(
+                            errorCtor,
+                            Js::PropertyIds::stackTraceLimit,
+                            Js::JavascriptNumber::ToVar(limit, scriptContext),
+                            scriptContext);
                     }
+                    return JsNoError;
+                });
+
+                if (errCode != JsNoError)
+                {
+                    return errCode;
                 }
             }
             return JsNoError;
@@ -6055,38 +6060,45 @@ CHAKRA_API JsGetRuntimeOption(
 
     ThreadContext * threadContext = JsrtRuntime::FromHandle(runtime)->GetThreadContext();
 
-    switch (option)
-    {
-    case JsRuntimeOptionErrorStackTraceEnabled:
-        *value = threadContext->GetConfig()->IsErrorStackTraceEnabled() ? 1 : 0;
-        return JsNoError;
-
-    case JsRuntimeOptionErrorStackTraceLimit:
-        *value = static_cast<uint64_t>(threadContext->GetErrorStackTraceLimit());
-        return JsNoError;
-
-    case JsRuntimeOptionRegexBacktrackLimit:
-        *value = threadContext->GetRegexBacktrackLimit();
-        return JsNoError;
-
-    case JsRuntimeOptionMemoryLimit:
-    {
-        size_t limit = 0;
-        JsErrorCode err = JsGetRuntimeMemoryLimit(runtime, &limit);
-        if (err == JsNoError)
+    // Mirror JsSetRuntimeOption's thread-affinity/rental-threading scope:
+    // option fields are mutated by the runtime thread without atomics, so a
+    // getter racing on another thread would be a data race (and could observe
+    // a disposed runtime). MemoryLimit remains routed through the existing
+    // thread-safe accessor.
+    return WithRuntimeThreadScope(threadContext, [&]() -> JsErrorCode {
+        switch (option)
         {
-            *value = static_cast<uint64_t>(limit);
+        case JsRuntimeOptionErrorStackTraceEnabled:
+            *value = threadContext->GetConfig()->IsErrorStackTraceEnabled() ? 1 : 0;
+            return JsNoError;
+
+        case JsRuntimeOptionErrorStackTraceLimit:
+            *value = static_cast<uint64_t>(threadContext->GetErrorStackTraceLimit());
+            return JsNoError;
+
+        case JsRuntimeOptionRegexBacktrackLimit:
+            *value = threadContext->GetRegexBacktrackLimit();
+            return JsNoError;
+
+        case JsRuntimeOptionMemoryLimit:
+        {
+            size_t limit = 0;
+            JsErrorCode err = JsGetRuntimeMemoryLimit(runtime, &limit);
+            if (err == JsNoError)
+            {
+                *value = static_cast<uint64_t>(limit);
+            }
+            return err;
         }
-        return err;
-    }
 
-    case JsRuntimeOptionMaxStackSize:
-        *value = static_cast<uint64_t>(threadContext->GetMaxStackSize());
-        return JsNoError;
+        case JsRuntimeOptionMaxStackSize:
+            *value = static_cast<uint64_t>(threadContext->GetMaxStackSize());
+            return JsNoError;
 
-    default:
-        return JsErrorInvalidArgument;
-    }
+        default:
+            return JsErrorInvalidArgument;
+        }
+    });
 }
 
 CHAKRA_API JsSetCrossAgentWakeupCallback(

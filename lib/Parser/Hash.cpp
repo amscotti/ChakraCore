@@ -341,7 +341,7 @@ IdentPtr HashTbl::PidHashNameLenWithHash(_In_reads_(cch) CharType const * prgch,
     pid->assignmentState = NotAssigned;
     pid->isUsedInLdElem = false;
 
-    HashTbl::CopyString(pid->m_sz, prgch, end);
+    HashTbl::CopyString(pid->m_sz, prgch, end, static_cast<size_t>(cch) + 1);
 
     return pid;
 }
