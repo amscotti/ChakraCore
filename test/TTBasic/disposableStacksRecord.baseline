@@ -1,0 +1,3 @@
+step1 sync=true/false async=true/false
+step2 sync=adopt:res,first
+async=async

@@ -82,7 +82,9 @@ VARIANTS = ("interpreted", "dynapogo")
 # (exclude_xplat removed from test/rlexedirs.xml) -> +23 over 2949/2409.
 # 2026-12-17 Waves 1-12 (CI run 50062514338 on native Linux x64): +78
 # interpreted / +75 dynapogo (0 failures), 2996/2456 -> 3074/2531.
-RECORDED_BASELINE = {"interpreted": (3074, 0), "dynapogo": (2531, 0)}
+# 2026-12-18 Audit P3 TTD parity: +8 TTBasic entries (exclude_dynapogo)
+# over 3074/2531 -> 3082/2531.
+RECORDED_BASELINE = {"interpreted": (3082, 0), "dynapogo": (2531, 0)}
 
 
 def grade_variant(variant, rc, lines, allow_higher=False):

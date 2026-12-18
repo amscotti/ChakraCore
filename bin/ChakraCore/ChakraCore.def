@@ -56,7 +56,6 @@ JsTTDDiagSetAutoTraceStatus
 
 JsInitializeModuleRecord
 JsParseModuleSource
-JsParseModuleSourceWithOffsets
 JsModuleEvaluation
 JsSetModuleHostInfo
 JsGetModuleHostInfo
@@ -65,7 +64,6 @@ JsGetModuleNamespace
 JsInitializeJITServer
 #endif
 
-JsCreateExternalSharedArrayBuffer
 JsCreateSharedArrayBufferWithSharedContent
 JsGetSharedArrayBufferContent
 JsReleaseSharedArrayBufferContentHandle
@@ -104,9 +102,3 @@ JsAdjustExternalMemory
 JsObjectFreeze
 JsObjectSeal
 JsResetTimeZoneCache
-JsParseWithOffsets
-JsRunWithOffsets
-JsSetRuntimeOption
-JsGetRuntimeOption
-JsSetCrossAgentWakeupCallback
-JsProcessCrossAgentWakeups

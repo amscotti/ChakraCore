@@ -29,6 +29,10 @@ BUILTIN(GlobalObject, TelemetryLog, EntryTelemetryLog, FunctionInfo::ErrorOnNew)
 
 BUILTIN(GlobalObject, EnabledDiagnosticsTrace, EntryEnabledDiagnosticsTrace, FunctionInfo::ErrorOnNew)
 BUILTIN(GlobalObject, EmitTTDLog, EntryEmitTTDLog, FunctionInfo::ErrorOnNew)
+BUILTIN(GlobalObject, TTDGetContinuationPreservedEmbedderData, EntryTTDGetContinuationPreservedEmbedderData, FunctionInfo::ErrorOnNew)
+BUILTIN(GlobalObject, TTDSetContinuationPreservedEmbedderData, EntryTTDSetContinuationPreservedEmbedderData, FunctionInfo::ErrorOnNew)
+BUILTIN(GlobalObject, TTDSetAsyncStackTraceDepth, EntryTTDSetAsyncStackTraceDepth, FunctionInfo::ErrorOnNew)
+BUILTIN(GlobalObject, TTDGetAsyncStackTrace, EntryTTDGetAsyncStackTrace, FunctionInfo::ErrorOnNew)
 #endif
 
 #ifdef ENABLE_DEBUG_CONFIG_OPTIONS

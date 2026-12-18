@@ -1206,6 +1206,122 @@ namespace TTD
         void AssertSnapEquiv_SnapJavascriptAsyncSpawnStepFunctionInfo(const SnapObject* sobj1, const SnapObject* sobj2, TTDCompareMap& compareMap);
 #endif
         //////////
+
+        // Audit P3: Decorator runtime helpers/records/state (PB-1)
+        struct SnapDecoratorHelperFunctionInfo
+        {
+            TTDVar Slot1;
+            TTDVar FunctionNameId;
+            uint8 Kind;
+            bool Finished;
+            bool IsDisplayString;
+        };
+
+        Js::RecyclableObject* DoObjectInflation_SnapDecoratorHelperFunction(const SnapObject* snpObject, InflateMap* inflator);
+        void EmitAddtlInfo_SnapDecoratorHelperFunction(const SnapObject* snpObject, FileWriter* writer);
+        void ParseAddtlInfo_SnapDecoratorHelperFunction(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc);
+#if ENABLE_SNAPSHOT_COMPARE
+        void AssertSnapEquiv_SnapDecoratorHelperFunction(const SnapObject* sobj1, const SnapObject* sobj2, TTDCompareMap& compareMap);
+#endif
+
+        struct SnapDecoratorElementRecordInfo
+        {
+            TTDVar KeyOrName;
+            TTDVar Value;
+            TTDVar Brand;
+            TTDVar Decs;
+            int32 DecFieldIndex;
+            uint8 ElemKind;
+            bool IsStatic;
+            bool IsPrivate;
+        };
+
+        Js::RecyclableObject* DoObjectInflation_SnapDecoratorElementRecord(const SnapObject* snpObject, InflateMap* inflator);
+        void EmitAddtlInfo_SnapDecoratorElementRecord(const SnapObject* snpObject, FileWriter* writer);
+        void ParseAddtlInfo_SnapDecoratorElementRecord(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc);
+#if ENABLE_SNAPSHOT_COMPARE
+        void AssertSnapEquiv_SnapDecoratorElementRecord(const SnapObject* sobj1, const SnapObject* sobj2, TTDCompareMap& compareMap);
+#endif
+
+        struct SnapDecoratorClassStateInfo
+        {
+            TTD_PTR_ID Metadata;
+            TTD_PTR_ID Elements;
+            TTD_PTR_ID ProtoExtraInits;
+            TTD_PTR_ID StaticExtraInits;
+            TTD_PTR_ID ClassExtraInits;
+            TTD_PTR_ID FieldInits;
+            TTD_PTR_ID FieldExtraInits;
+        };
+
+        Js::RecyclableObject* DoObjectInflation_SnapDecoratorClassState(const SnapObject* snpObject, InflateMap* inflator);
+        void EmitAddtlInfo_SnapDecoratorClassState(const SnapObject* snpObject, FileWriter* writer);
+        void ParseAddtlInfo_SnapDecoratorClassState(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc);
+#if ENABLE_SNAPSHOT_COMPARE
+        void AssertSnapEquiv_SnapDecoratorClassState(const SnapObject* sobj1, const SnapObject* sobj2, TTDCompareMap& compareMap);
+#endif
+
+        // Audit P3: Explicit Resource Management stacks/capabilities (PB-4)
+        struct SnapDisposableResourceInfo
+        {
+            TTDVar Resource;
+            TTDVar DisposeMethod;
+            uint8 Hint;
+            bool NeedsSyncToAsyncWrap;
+            bool PassResourceAsArgument;
+        };
+
+        struct SnapDisposeCapabilityInfo
+        {
+            TTDVar PendingError;
+            TTDVar CurrentAwaitValue;
+            bool HasPendingError;
+            bool NeedsAwait;
+            bool HasAwaited;
+            uint32 RecordCount;
+            SnapDisposableResourceInfo* Records;
+        };
+
+        Js::RecyclableObject* DoObjectInflation_SnapDisposeCapability(const SnapObject* snpObject, InflateMap* inflator);
+        void EmitAddtlInfo_SnapDisposeCapability(const SnapObject* snpObject, FileWriter* writer);
+        void ParseAddtlInfo_SnapDisposeCapability(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc);
+#if ENABLE_SNAPSHOT_COMPARE
+        void AssertSnapEquiv_SnapDisposeCapability(const SnapObject* sobj1, const SnapObject* sobj2, TTDCompareMap& compareMap);
+#endif
+
+        struct SnapDisposableStackInfo
+        {
+            TTD_PTR_ID CapabilityId;
+            bool Disposed;
+        };
+
+        Js::RecyclableObject* DoObjectInflation_SnapDisposableStack(const SnapObject* snpObject, InflateMap* inflator);
+        void EmitAddtlInfo_SnapDisposableStack(const SnapObject* snpObject, FileWriter* writer);
+        void ParseAddtlInfo_SnapDisposableStack(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc);
+#if ENABLE_SNAPSHOT_COMPARE
+        void AssertSnapEquiv_SnapDisposableStack(const SnapObject* sobj1, const SnapObject* sobj2, TTDCompareMap& compareMap);
+#endif
+
+        Js::RecyclableObject* DoObjectInflation_SnapAsyncDisposableStack(const SnapObject* snpObject, InflateMap* inflator);
+        void EmitAddtlInfo_SnapAsyncDisposableStack(const SnapObject* snpObject, FileWriter* writer);
+        void ParseAddtlInfo_SnapAsyncDisposableStack(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc);
+#if ENABLE_SNAPSHOT_COMPARE
+        void AssertSnapEquiv_SnapAsyncDisposableStack(const SnapObject* sobj1, const SnapObject* sobj2, TTDCompareMap& compareMap);
+#endif
+
+        struct SnapAsyncDisposableStackStepFunctionInfo
+        {
+            TTD_PTR_ID CapabilityId;
+            NSSnapValues::SnapPromiseCapabilityInfo PromiseCapability;
+            bool IsReject;
+        };
+
+        Js::RecyclableObject* DoObjectInflation_SnapAsyncDisposableStackStepFunction(const SnapObject* snpObject, InflateMap* inflator);
+        void EmitAddtlInfo_SnapAsyncDisposableStackStepFunction(const SnapObject* snpObject, FileWriter* writer);
+        void ParseAddtlInfo_SnapAsyncDisposableStackStepFunction(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc);
+#if ENABLE_SNAPSHOT_COMPARE
+        void AssertSnapEquiv_SnapAsyncDisposableStackStepFunction(const SnapObject* sobj1, const SnapObject* sobj2, TTDCompareMap& compareMap);
+#endif
     }
 }
 

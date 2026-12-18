@@ -402,6 +402,13 @@ namespace TTD
         this->SnapObjCmpVTable[(int32)NSSnapObjects::SnapObjectType::SnapPromiseResolveOrRejectFunctionObject] = &NSSnapObjects::AssertSnapEquiv_SnapPromiseResolveOrRejectFunctionInfo;
         this->SnapObjCmpVTable[(int32)NSSnapObjects::SnapObjectType::SnapPromiseReactionTaskFunctionObject] = &NSSnapObjects::AssertSnapEquiv_SnapPromiseReactionTaskFunctionInfo;
         this->SnapObjCmpVTable[(int32)NSSnapObjects::SnapObjectType::SnapPromiseAllResolveElementFunctionObject] = &NSSnapObjects::AssertSnapEquiv_SnapPromiseAllResolveElementFunctionInfo;
+        this->SnapObjCmpVTable[(int32)NSSnapObjects::SnapObjectType::SnapDecoratorHelperFunction] = &NSSnapObjects::AssertSnapEquiv_SnapDecoratorHelperFunction;
+        this->SnapObjCmpVTable[(int32)NSSnapObjects::SnapObjectType::SnapDecoratorElementRecord] = &NSSnapObjects::AssertSnapEquiv_SnapDecoratorElementRecord;
+        this->SnapObjCmpVTable[(int32)NSSnapObjects::SnapObjectType::SnapDecoratorClassState] = &NSSnapObjects::AssertSnapEquiv_SnapDecoratorClassState;
+        this->SnapObjCmpVTable[(int32)NSSnapObjects::SnapObjectType::SnapDisposableStack] = &NSSnapObjects::AssertSnapEquiv_SnapDisposableStack;
+        this->SnapObjCmpVTable[(int32)NSSnapObjects::SnapObjectType::SnapAsyncDisposableStack] = &NSSnapObjects::AssertSnapEquiv_SnapAsyncDisposableStack;
+        this->SnapObjCmpVTable[(int32)NSSnapObjects::SnapObjectType::SnapDisposeCapability] = &NSSnapObjects::AssertSnapEquiv_SnapDisposeCapability;
+        this->SnapObjCmpVTable[(int32)NSSnapObjects::SnapObjectType::SnapAsyncDisposableStackStepFunction] = &NSSnapObjects::AssertSnapEquiv_SnapAsyncDisposableStackStepFunction;
     }
 
     TTDCompareMap::~TTDCompareMap()

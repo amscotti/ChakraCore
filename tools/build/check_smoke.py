@@ -22,6 +22,8 @@ never the exit code alone:
   3. A JS snippet checks arithmetic and the closest decimal spelling
      of Math.LOG2E via String and JSON, including in release builds
      without the -VerifyNumberToString flag.
+  4. Test/Debug profiles record a ShadowRealm script and require the
+     clear TTD snapshot rejection diagnostic (not a silent corrupt log).
 
 Release-shared runs a 4th sub-check, the legacy smoke-check leg
 itself (test/CMakeLists.txt:23-45): `ch test/Basics/hello.js`
@@ -61,6 +63,14 @@ INVALID_FLAG_SILENT = frozenset({"release-shared"})
 # for release-shared (the only profile whose legacy check IS this).
 HELLO_REL = os.path.join("test", "Basics", "hello.js")
 HELLO_WANT = ["hello world", "PASS"]
+SHADOWREALM_REJECT_SNIPPET = (
+    'var sr = new ShadowRealm();\n'
+    'var f = sr.evaluate("(x) => x + 1");\n'
+    'if (f(41) !== 42) throw new Error("shadow realm bad");\n'
+)
+SHADOWREALM_REJECT_MARKER = (
+    "TTD snapshot/replay does not support live ShadowRealm objects/realms"
+)
 
 
 def check_version(ch):
@@ -113,6 +123,21 @@ def check_snippet(ch, snippet_path):
     return None
 
 
+def check_shadowrealm_snapshot_reject(ch, script_path):
+    rc, out, err = common.run_capture(
+        [ch, "-TTRecord=shadowRealmRejectSmoke", "-TTSnapInterval=0",
+         script_path])
+    combined = out + err
+    print("check_smoke: shadowRealm-reject -> rc=%d out=%r err=%r"
+          % (rc, out[:80], err[:160]))
+    if rc == 0:
+        return "ShadowRealm TTD record exited 0, require explicit rejection"
+    if SHADOWREALM_REJECT_MARKER not in combined:
+        return ("ShadowRealm TTD rejection lacks %r (got %r)"
+                % (SHADOWREALM_REJECT_MARKER, combined[:400]))
+    return None
+
+
 def check_hello(ch, hello_path):
     """The legacy Release smoke leg: ch hello.js prints 2 exact lines."""
     rc, out, err = common.run_capture([ch, hello_path])
@@ -149,12 +174,30 @@ def self_test():
         with open(decoy_true, "w") as f:
             f.write("#!/bin/sh\nexit 0\n")
         os.chmod(decoy_true, 0o755)
+        decoy_reject_ok = os.path.join(tmp, "decoy-reject-ok.sh")
+        with open(decoy_reject_ok, "w") as f:
+            f.write("#!/bin/sh\necho '%s' >&2\nexit 134\n"
+                    % SHADOWREALM_REJECT_MARKER)
+        os.chmod(decoy_reject_ok, 0o755)
+        decoy_reject_wrong = os.path.join(tmp, "decoy-reject-wrong.sh")
+        with open(decoy_reject_wrong, "w") as f:
+            f.write("#!/bin/sh\necho 'unrelated abort' >&2\nexit 134\n")
+        os.chmod(decoy_reject_wrong, 0o755)
         bad += report("silent rc-3 decoy fails version gate",
                       check_version(decoy_false) is not None)
         bad += report("silent rc-3 decoy fails invalid-flag gate",
                       check_invalid_flag(decoy_false, snippet) is not None)
         bad += report("silent rc-3 decoy fails snippet gate",
                       check_snippet(decoy_false, snippet) is not None)
+        bad += report("marker rejection decoy passes ShadowRealm gate",
+                      check_shadowrealm_snapshot_reject(
+                          decoy_reject_ok, snippet) is None)
+        bad += report("rc-0 decoy fails ShadowRealm reject gate",
+                      check_shadowrealm_snapshot_reject(
+                          decoy_true, snippet) is not None)
+        bad += report("wrong-marker reject decoy fails ShadowRealm gate",
+                      check_shadowrealm_snapshot_reject(
+                          decoy_reject_wrong, snippet) is not None)
         # The rc-0 decoy proves the gates assert text, not rc alone:
         # version and snippet must reject a silent rc-0 binary, and
         # invalid-flag must reject rc 0.
@@ -286,12 +329,19 @@ def main(argv):
         snippet = os.path.join(tmp, "snippet.js")
         with open(snippet, "w") as f:
             f.write(SNIPPET)
+        shadow_script = os.path.join(tmp, "shadow_realm.js")
+        with open(shadow_script, "w") as f:
+            f.write(SHADOWREALM_REJECT_SNIPPET)
         try:
             failures = [
                 ("version", check_version(ch)),
                 ("invalid-flag", check_invalid_flag(ch, snippet, profile)),
                 ("snippet", check_snippet(ch, snippet)),
             ]
+            if profile != "release-shared":
+                failures.append((
+                    "shadowrealm-reject",
+                    check_shadowrealm_snapshot_reject(ch, shadow_script)))
             if hello_path is not None:
                 failures.append(("hello", check_hello(ch, hello_path)))
         except subprocess.TimeoutExpired as e:

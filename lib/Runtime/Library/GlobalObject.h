@@ -57,6 +57,10 @@ namespace Js
 
             static FunctionInfo EnabledDiagnosticsTrace;
             static FunctionInfo EmitTTDLog;
+            static FunctionInfo TTDGetContinuationPreservedEmbedderData;
+            static FunctionInfo TTDSetContinuationPreservedEmbedderData;
+            static FunctionInfo TTDSetAsyncStackTraceDepth;
+            static FunctionInfo TTDGetAsyncStackTrace;
 #endif
 
 #ifdef ENABLE_DEBUG_CONFIG_OPTIONS
@@ -90,6 +94,10 @@ namespace Js
 
         static Var EntryEnabledDiagnosticsTrace(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryEmitTTDLog(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryTTDGetContinuationPreservedEmbedderData(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryTTDSetContinuationPreservedEmbedderData(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryTTDSetAsyncStackTraceDepth(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryTTDGetAsyncStackTrace(RecyclableObject* function, CallInfo callInfo, ...);
 #endif
 
 #ifdef ENABLE_DEBUG_CONFIG_OPTIONS

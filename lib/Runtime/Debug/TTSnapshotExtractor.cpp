@@ -349,6 +349,9 @@ namespace TTD
         TTDAssert((this->m_pendingSnap == nullptr) & this->m_worklist.Empty(), "Something went wrong.");
 
         this->m_pendingSnap = TT_HEAP_NEW(SnapShot, gcTime);
+#ifdef ENABLE_SCRIPT_DEBUGGING
+        this->m_pendingSnap->SetAsyncStackTraceDepth(threadContext->GetAsyncStackTraceDepth());
+#endif
     }
 
     void SnapshotExtractor::DoMarkWalk(ThreadContext* threadContext)

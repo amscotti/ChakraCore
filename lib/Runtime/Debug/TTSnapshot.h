@@ -26,6 +26,10 @@ namespace TTD
         //The active script context
         TTD_LOG_PTR_ID m_activeScriptContext;
 
+        //Debugger async stack trace capture depth (host/debugger runtime state that
+        //affects Promise reaction async stack restoration across snapshots).
+        uint32 m_asyncStackTraceDepth;
+
         //A list of all the global root objects and local root objects
         UnorderedArrayList<NSSnapValues::SnapRootInfoEntry, TTD_ARRAY_LIST_SIZE_MID> m_rootList;
 
@@ -145,6 +149,9 @@ namespace TTD
 
         //Get the thread context symbol map info list for this snapshot
         UnorderedArrayList<Js::PropertyId, TTD_ARRAY_LIST_SIZE_XSMALL>& GetTCSymbolMapInfoList();
+
+        uint32 GetAsyncStackTraceDepth() const { return this->m_asyncStackTraceDepth; }
+        void SetAsyncStackTraceDepth(uint32 depth) { this->m_asyncStackTraceDepth = depth; }
 
         TTD_LOG_PTR_ID GetActiveScriptContext() const;
         void SetActiveScriptContext(TTD_LOG_PTR_ID activeCtx);

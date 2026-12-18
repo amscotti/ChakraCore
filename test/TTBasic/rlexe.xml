@@ -1184,4 +1184,68 @@
       <tags>exclude_dynapogo,exclude_snap,exclude_serialized</tags>
     </default>
   </test>
+  <test>
+    <default>
+      <files>decorators.js</files>
+      <compile-flags>-TTRecord=decoratorsTest -TTSnapInterval=0</compile-flags>
+      <baseline>decoratorsRecord.baseline</baseline>
+      <tags>exclude_dynapogo,exclude_snap,exclude_serialized</tags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>ttdSentinal.js</files>
+      <compile-flags>-TTReplay=decoratorsTest -TTDStartEvent=2</compile-flags>
+      <baseline>decoratorsReplay.baseline</baseline>
+      <tags>exclude_dynapogo,exclude_snap,exclude_serialized</tags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>promiseReactionState.js</files>
+      <compile-flags>-TTRecord=promiseReactionStateTest -TTSnapInterval=0</compile-flags>
+      <baseline>promiseReactionStateRecord.baseline</baseline>
+      <tags>exclude_dynapogo,exclude_snap,exclude_serialized</tags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>ttdSentinal.js</files>
+      <compile-flags>-TTReplay=promiseReactionStateTest -TTDStartEvent=2</compile-flags>
+      <baseline>promiseReactionStateReplay_1.baseline</baseline>
+      <tags>exclude_dynapogo,exclude_snap,exclude_serialized</tags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>ttdSentinal.js</files>
+      <compile-flags>-TTReplay=promiseReactionStateTest -TTDStartEvent=3</compile-flags>
+      <baseline>promiseReactionStateReplay_2.baseline</baseline>
+      <tags>exclude_dynapogo,exclude_snap,exclude_serialized</tags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>disposableStacks.js</files>
+      <compile-flags>-TTRecord=disposableStacksTest -TTSnapInterval=0</compile-flags>
+      <baseline>disposableStacksRecord.baseline</baseline>
+      <tags>exclude_dynapogo,exclude_snap,exclude_serialized</tags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>ttdSentinal.js</files>
+      <compile-flags>-TTReplay=disposableStacksTest -TTDStartEvent=2</compile-flags>
+      <baseline>disposableStacksReplay_1.baseline</baseline>
+      <tags>exclude_dynapogo,exclude_snap,exclude_serialized</tags>
+    </default>
+  </test>
+  <test>
+    <default>
+      <files>ttdSentinal.js</files>
+      <compile-flags>-TTReplay=disposableStacksTest -TTDStartEvent=4</compile-flags>
+      <baseline>disposableStacksReplay_2.baseline</baseline>
+      <tags>exclude_dynapogo,exclude_snap,exclude_serialized</tags>
+    </default>
+  </test>
 </regress-exe>

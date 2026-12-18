@@ -7,6 +7,7 @@
 #include "Library/JavascriptGenerator.h"
 #include "Language/InterpreterStackFrame.h"
 #include "Library/JavascriptPromise.h"
+#include "Library/JavascriptDisposableStack.h"
 
 #if ENABLE_TTD
 
@@ -14,6 +15,11 @@ namespace TTD
 {
     namespace NSSnapObjects
     {
+        static Js::Var SnapInflateVar(TTDVar var, InflateMap* inflator)
+        {
+            return (var != nullptr) ? inflator->InflateTTDVar(var) : nullptr;
+        }
+
         void ExtractCompoundObject(NSSnapObjects::SnapObject* sobj, Js::RecyclableObject* obj, bool isWellKnown, const TTDIdentifierDictionary<TTD_PTR_ID, NSSnapType::SnapType*>& idToTypeMap, SlabAllocator& alloc)
         {
             TTDAssert(!obj->IsExternal(), "We are not prepared for custom external objects yet");
@@ -702,6 +708,10 @@ namespace TTD
 
         Js::RecyclableObject* DoObjectInflation_SnapDynamicObject(const SnapObject* snpObject, InflateMap* inflator)
         {
+            if (snpObject->SnapType->JsTypeId == Js::TypeIds_ShadowRealm)
+            {
+                TTDAssert(false, "TTD snapshot contains a live ShadowRealm object, but ShadowRealm TTD snapshots are not supported (inner ScriptContext is not tracked); refusing replay instead of corrupting state.");
+            }
             Js::DynamicObject* rcObj = ReuseObjectCheckAndReset(snpObject, inflator);
             if(rcObj != nullptr)
             {
@@ -2674,8 +2684,421 @@ namespace TTD
 #endif
         //////////
 
+        // Audit P3: Decorator runtime helper/record/state TTD support (PB-1)
 
+        Js::RecyclableObject* DoObjectInflation_SnapDecoratorHelperFunction(const SnapObject* snpObject, InflateMap* inflator)
+        {
+            const SnapDecoratorHelperFunctionInfo* info = SnapObjectGetAddtlInfoAs<SnapDecoratorHelperFunctionInfo*, SnapObjectType::SnapDecoratorHelperFunction>(snpObject);
+            Js::ScriptContext* ctx = inflator->LookupScriptContext(snpObject->SnapType->ScriptContextLogId);
+            Js::Var slot1 = SnapInflateVar(info->Slot1, inflator);
+            Js::Var functionNameId = SnapInflateVar(info->FunctionNameId, inflator);
+            return ctx->GetLibrary()->CreateDecoratorHelperFunction_TTD(
+                slot1,
+                (Js::DecoratorHelperKind)info->Kind,
+                info->Finished,
+                functionNameId,
+                info->IsDisplayString);
+        }
 
+        void EmitAddtlInfo_SnapDecoratorHelperFunction(const SnapObject* snpObject, FileWriter* writer)
+        {
+            const SnapDecoratorHelperFunctionInfo* info = SnapObjectGetAddtlInfoAs<SnapDecoratorHelperFunctionInfo*, SnapObjectType::SnapDecoratorHelperFunction>(snpObject);
+            writer->WriteKey(NSTokens::Key::entry, NSTokens::Separator::CommaSeparator);
+            NSSnapValues::EmitTTDVar(info->Slot1, writer, NSTokens::Separator::NoSeparator);
+            writer->WriteUInt32(NSTokens::Key::decoratorKind, info->Kind, NSTokens::Separator::CommaSeparator);
+            writer->WriteBool(NSTokens::Key::finished, info->Finished, NSTokens::Separator::CommaSeparator);
+            writer->WriteKey(NSTokens::Key::entry, NSTokens::Separator::CommaSeparator);
+            NSSnapValues::EmitTTDVar(info->FunctionNameId, writer, NSTokens::Separator::NoSeparator);
+            writer->WriteBool(NSTokens::Key::isDisplayString, info->IsDisplayString, NSTokens::Separator::CommaSeparator);
+        }
+
+        void ParseAddtlInfo_SnapDecoratorHelperFunction(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc)
+        {
+            SnapDecoratorHelperFunctionInfo* info = alloc.SlabAllocateStruct<SnapDecoratorHelperFunctionInfo>();
+            reader->ReadKey(NSTokens::Key::entry, true);
+            info->Slot1 = NSSnapValues::ParseTTDVar(false, reader);
+            info->Kind = (uint8)reader->ReadUInt32(NSTokens::Key::decoratorKind, true);
+            info->Finished = reader->ReadBool(NSTokens::Key::finished, true);
+            reader->ReadKey(NSTokens::Key::entry, true);
+            info->FunctionNameId = NSSnapValues::ParseTTDVar(false, reader);
+            info->IsDisplayString = reader->ReadBool(NSTokens::Key::isDisplayString, true);
+            SnapObjectSetAddtlInfoAs<SnapDecoratorHelperFunctionInfo*, SnapObjectType::SnapDecoratorHelperFunction>(snpObject, info);
+        }
+
+#if ENABLE_SNAPSHOT_COMPARE
+        void AssertSnapEquiv_SnapDecoratorHelperFunction(const SnapObject* sobj1, const SnapObject* sobj2, TTDCompareMap& compareMap)
+        {
+            const SnapDecoratorHelperFunctionInfo* info1 = SnapObjectGetAddtlInfoAs<SnapDecoratorHelperFunctionInfo*, SnapObjectType::SnapDecoratorHelperFunction>(sobj1);
+            const SnapDecoratorHelperFunctionInfo* info2 = SnapObjectGetAddtlInfoAs<SnapDecoratorHelperFunctionInfo*, SnapObjectType::SnapDecoratorHelperFunction>(sobj2);
+            NSSnapValues::AssertSnapEquivTTDVar_Special(info1->Slot1, info2->Slot1, compareMap, _u("decoratorSlot1"));
+            compareMap.DiagnosticAssert(info1->Kind == info2->Kind);
+            compareMap.DiagnosticAssert(info1->Finished == info2->Finished);
+            NSSnapValues::AssertSnapEquivTTDVar_Special(info1->FunctionNameId, info2->FunctionNameId, compareMap, _u("decoratorFunctionNameId"));
+            compareMap.DiagnosticAssert(info1->IsDisplayString == info2->IsDisplayString);
+        }
+#endif
+
+        Js::RecyclableObject* DoObjectInflation_SnapDecoratorElementRecord(const SnapObject* snpObject, InflateMap* inflator)
+        {
+            const SnapDecoratorElementRecordInfo* info = SnapObjectGetAddtlInfoAs<SnapDecoratorElementRecordInfo*, SnapObjectType::SnapDecoratorElementRecord>(snpObject);
+            Js::ScriptContext* ctx = inflator->LookupScriptContext(snpObject->SnapType->ScriptContextLogId);
+            return ctx->GetLibrary()->CreateDecoratorElementRecord_TTD(
+                info->ElemKind,
+                info->IsStatic,
+                info->IsPrivate,
+                info->DecFieldIndex,
+                SnapInflateVar(info->KeyOrName, inflator),
+                SnapInflateVar(info->Value, inflator),
+                SnapInflateVar(info->Brand, inflator),
+                SnapInflateVar(info->Decs, inflator));
+        }
+
+        void EmitAddtlInfo_SnapDecoratorElementRecord(const SnapObject* snpObject, FileWriter* writer)
+        {
+            const SnapDecoratorElementRecordInfo* info = SnapObjectGetAddtlInfoAs<SnapDecoratorElementRecordInfo*, SnapObjectType::SnapDecoratorElementRecord>(snpObject);
+            writer->WriteKey(NSTokens::Key::entry, NSTokens::Separator::CommaSeparator);
+            NSSnapValues::EmitTTDVar(info->KeyOrName, writer, NSTokens::Separator::NoSeparator);
+            writer->WriteKey(NSTokens::Key::entry, NSTokens::Separator::CommaSeparator);
+            NSSnapValues::EmitTTDVar(info->Value, writer, NSTokens::Separator::NoSeparator);
+            writer->WriteKey(NSTokens::Key::entry, NSTokens::Separator::CommaSeparator);
+            NSSnapValues::EmitTTDVar(info->Brand, writer, NSTokens::Separator::NoSeparator);
+            writer->WriteKey(NSTokens::Key::entry, NSTokens::Separator::CommaSeparator);
+            NSSnapValues::EmitTTDVar(info->Decs, writer, NSTokens::Separator::NoSeparator);
+            writer->WriteInt32(NSTokens::Key::i32Val, info->DecFieldIndex, NSTokens::Separator::CommaSeparator);
+            writer->WriteUInt32(NSTokens::Key::u32Val, info->ElemKind, NSTokens::Separator::CommaSeparator);
+            writer->WriteBool(NSTokens::Key::boolVal, info->IsStatic, NSTokens::Separator::CommaSeparator);
+            writer->WriteBool(NSTokens::Key::boolVal, info->IsPrivate, NSTokens::Separator::CommaSeparator);
+        }
+
+        void ParseAddtlInfo_SnapDecoratorElementRecord(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc)
+        {
+            SnapDecoratorElementRecordInfo* info = alloc.SlabAllocateStruct<SnapDecoratorElementRecordInfo>();
+            reader->ReadKey(NSTokens::Key::entry, true);
+            info->KeyOrName = NSSnapValues::ParseTTDVar(false, reader);
+            reader->ReadKey(NSTokens::Key::entry, true);
+            info->Value = NSSnapValues::ParseTTDVar(false, reader);
+            reader->ReadKey(NSTokens::Key::entry, true);
+            info->Brand = NSSnapValues::ParseTTDVar(false, reader);
+            reader->ReadKey(NSTokens::Key::entry, true);
+            info->Decs = NSSnapValues::ParseTTDVar(false, reader);
+            info->DecFieldIndex = reader->ReadInt32(NSTokens::Key::i32Val, true);
+            info->ElemKind = (uint8)reader->ReadUInt32(NSTokens::Key::u32Val, true);
+            info->IsStatic = reader->ReadBool(NSTokens::Key::boolVal, true);
+            info->IsPrivate = reader->ReadBool(NSTokens::Key::boolVal, true);
+            SnapObjectSetAddtlInfoAs<SnapDecoratorElementRecordInfo*, SnapObjectType::SnapDecoratorElementRecord>(snpObject, info);
+        }
+
+#if ENABLE_SNAPSHOT_COMPARE
+        void AssertSnapEquiv_SnapDecoratorElementRecord(const SnapObject* sobj1, const SnapObject* sobj2, TTDCompareMap& compareMap)
+        {
+            const SnapDecoratorElementRecordInfo* info1 = SnapObjectGetAddtlInfoAs<SnapDecoratorElementRecordInfo*, SnapObjectType::SnapDecoratorElementRecord>(sobj1);
+            const SnapDecoratorElementRecordInfo* info2 = SnapObjectGetAddtlInfoAs<SnapDecoratorElementRecordInfo*, SnapObjectType::SnapDecoratorElementRecord>(sobj2);
+            NSSnapValues::AssertSnapEquivTTDVar_Special(info1->KeyOrName, info2->KeyOrName, compareMap, _u("decoratorKeyOrName"));
+            NSSnapValues::AssertSnapEquivTTDVar_Special(info1->Value, info2->Value, compareMap, _u("decoratorValue"));
+            NSSnapValues::AssertSnapEquivTTDVar_Special(info1->Brand, info2->Brand, compareMap, _u("decoratorBrand"));
+            NSSnapValues::AssertSnapEquivTTDVar_Special(info1->Decs, info2->Decs, compareMap, _u("decoratorDecs"));
+            compareMap.DiagnosticAssert(info1->DecFieldIndex == info2->DecFieldIndex);
+            compareMap.DiagnosticAssert(info1->ElemKind == info2->ElemKind);
+            compareMap.DiagnosticAssert(info1->IsStatic == info2->IsStatic);
+            compareMap.DiagnosticAssert(info1->IsPrivate == info2->IsPrivate);
+        }
+#endif
+
+        Js::RecyclableObject* DoObjectInflation_SnapDecoratorClassState(const SnapObject* snpObject, InflateMap* inflator)
+        {
+            const SnapDecoratorClassStateInfo* info = SnapObjectGetAddtlInfoAs<SnapDecoratorClassStateInfo*, SnapObjectType::SnapDecoratorClassState>(snpObject);
+            Js::ScriptContext* ctx = inflator->LookupScriptContext(snpObject->SnapType->ScriptContextLogId);
+            Js::DynamicObject* metadata = (info->Metadata != TTD_INVALID_PTR_ID) ? Js::VarTo<Js::DynamicObject>(inflator->LookupObject(info->Metadata)) : nullptr;
+            Js::JavascriptArray* elements = (info->Elements != TTD_INVALID_PTR_ID) ? Js::VarTo<Js::JavascriptArray>(inflator->LookupObject(info->Elements)) : nullptr;
+            Js::JavascriptArray* protoExtraInits = (info->ProtoExtraInits != TTD_INVALID_PTR_ID) ? Js::VarTo<Js::JavascriptArray>(inflator->LookupObject(info->ProtoExtraInits)) : nullptr;
+            Js::JavascriptArray* staticExtraInits = (info->StaticExtraInits != TTD_INVALID_PTR_ID) ? Js::VarTo<Js::JavascriptArray>(inflator->LookupObject(info->StaticExtraInits)) : nullptr;
+            Js::JavascriptArray* classExtraInits = (info->ClassExtraInits != TTD_INVALID_PTR_ID) ? Js::VarTo<Js::JavascriptArray>(inflator->LookupObject(info->ClassExtraInits)) : nullptr;
+            Js::JavascriptArray* fieldInits = (info->FieldInits != TTD_INVALID_PTR_ID) ? Js::VarTo<Js::JavascriptArray>(inflator->LookupObject(info->FieldInits)) : nullptr;
+            Js::JavascriptArray* fieldExtraInits = (info->FieldExtraInits != TTD_INVALID_PTR_ID) ? Js::VarTo<Js::JavascriptArray>(inflator->LookupObject(info->FieldExtraInits)) : nullptr;
+            return ctx->GetLibrary()->CreateDecoratorClassState_TTD(metadata, elements, protoExtraInits, staticExtraInits, classExtraInits, fieldInits, fieldExtraInits);
+        }
+
+        void EmitAddtlInfo_SnapDecoratorClassState(const SnapObject* snpObject, FileWriter* writer)
+        {
+            const SnapDecoratorClassStateInfo* info = SnapObjectGetAddtlInfoAs<SnapDecoratorClassStateInfo*, SnapObjectType::SnapDecoratorClassState>(snpObject);
+            writer->WriteAddr(NSTokens::Key::objectId, info->Metadata, NSTokens::Separator::CommaSeparator);
+            writer->WriteAddr(NSTokens::Key::objectId, info->Elements, NSTokens::Separator::CommaSeparator);
+            writer->WriteAddr(NSTokens::Key::objectId, info->ProtoExtraInits, NSTokens::Separator::CommaSeparator);
+            writer->WriteAddr(NSTokens::Key::objectId, info->StaticExtraInits, NSTokens::Separator::CommaSeparator);
+            writer->WriteAddr(NSTokens::Key::objectId, info->ClassExtraInits, NSTokens::Separator::CommaSeparator);
+            writer->WriteAddr(NSTokens::Key::objectId, info->FieldInits, NSTokens::Separator::CommaSeparator);
+            writer->WriteAddr(NSTokens::Key::objectId, info->FieldExtraInits, NSTokens::Separator::CommaSeparator);
+        }
+
+        void ParseAddtlInfo_SnapDecoratorClassState(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc)
+        {
+            SnapDecoratorClassStateInfo* info = alloc.SlabAllocateStruct<SnapDecoratorClassStateInfo>();
+            info->Metadata = reader->ReadAddr(NSTokens::Key::objectId, true);
+            info->Elements = reader->ReadAddr(NSTokens::Key::objectId, true);
+            info->ProtoExtraInits = reader->ReadAddr(NSTokens::Key::objectId, true);
+            info->StaticExtraInits = reader->ReadAddr(NSTokens::Key::objectId, true);
+            info->ClassExtraInits = reader->ReadAddr(NSTokens::Key::objectId, true);
+            info->FieldInits = reader->ReadAddr(NSTokens::Key::objectId, true);
+            info->FieldExtraInits = reader->ReadAddr(NSTokens::Key::objectId, true);
+            SnapObjectSetAddtlInfoAs<SnapDecoratorClassStateInfo*, SnapObjectType::SnapDecoratorClassState>(snpObject, info);
+        }
+
+#if ENABLE_SNAPSHOT_COMPARE
+        void AssertSnapEquiv_SnapDecoratorClassState(const SnapObject* sobj1, const SnapObject* sobj2, TTDCompareMap& compareMap)
+        {
+            const SnapDecoratorClassStateInfo* info1 = SnapObjectGetAddtlInfoAs<SnapDecoratorClassStateInfo*, SnapObjectType::SnapDecoratorClassState>(sobj1);
+            const SnapDecoratorClassStateInfo* info2 = SnapObjectGetAddtlInfoAs<SnapDecoratorClassStateInfo*, SnapObjectType::SnapDecoratorClassState>(sobj2);
+            compareMap.CheckConsistentAndAddPtrIdMapping_Special(info1->Metadata, info2->Metadata, _u("decoratorMetadata"));
+            compareMap.CheckConsistentAndAddPtrIdMapping_Special(info1->Elements, info2->Elements, _u("decoratorElements"));
+            compareMap.CheckConsistentAndAddPtrIdMapping_Special(info1->ProtoExtraInits, info2->ProtoExtraInits, _u("decoratorProtoExtraInits"));
+            compareMap.CheckConsistentAndAddPtrIdMapping_Special(info1->StaticExtraInits, info2->StaticExtraInits, _u("decoratorStaticExtraInits"));
+            compareMap.CheckConsistentAndAddPtrIdMapping_Special(info1->ClassExtraInits, info2->ClassExtraInits, _u("decoratorClassExtraInits"));
+            compareMap.CheckConsistentAndAddPtrIdMapping_Special(info1->FieldInits, info2->FieldInits, _u("decoratorFieldInits"));
+            compareMap.CheckConsistentAndAddPtrIdMapping_Special(info1->FieldExtraInits, info2->FieldExtraInits, _u("decoratorFieldExtraInits"));
+        }
+#endif
+
+        // Audit P3: Explicit Resource Management stacks/capabilities TTD support (PB-4)
+
+        Js::RecyclableObject* DoObjectInflation_SnapDisposeCapability(const SnapObject* snpObject, InflateMap* inflator)
+        {
+            const SnapDisposeCapabilityInfo* info = SnapObjectGetAddtlInfoAs<SnapDisposeCapabilityInfo*, SnapObjectType::SnapDisposeCapability>(snpObject);
+            Js::ScriptContext* ctx = inflator->LookupScriptContext(snpObject->SnapType->ScriptContextLogId);
+            Js::DisposeCapability* capability = Js::DisposeCapability::New(ctx);
+            capability->InitializeForTTD(
+                SnapInflateVar(info->PendingError, inflator),
+                SnapInflateVar(info->CurrentAwaitValue, inflator),
+                info->HasPendingError,
+                info->NeedsAwait,
+                info->HasAwaited);
+            for (int32 i = (int32)info->RecordCount - 1; i >= 0; --i)
+            {
+                const SnapDisposableResourceInfo* recInfo = info->Records + (uint32)i;
+                capability->PushRecordForTTD(
+                    SnapInflateVar(recInfo->Resource, inflator),
+                    SnapInflateVar(recInfo->DisposeMethod, inflator),
+                    (Js::DisposeHint)recInfo->Hint,
+                    recInfo->NeedsSyncToAsyncWrap,
+                    recInfo->PassResourceAsArgument,
+                    ctx);
+            }
+            return capability;
+        }
+
+        void EmitAddtlInfo_SnapDisposeCapability(const SnapObject* snpObject, FileWriter* writer)
+        {
+            const SnapDisposeCapabilityInfo* info = SnapObjectGetAddtlInfoAs<SnapDisposeCapabilityInfo*, SnapObjectType::SnapDisposeCapability>(snpObject);
+            writer->WriteKey(NSTokens::Key::entry, NSTokens::Separator::CommaSeparator);
+            NSSnapValues::EmitTTDVar(info->PendingError, writer, NSTokens::Separator::NoSeparator);
+            writer->WriteKey(NSTokens::Key::entry, NSTokens::Separator::CommaSeparator);
+            NSSnapValues::EmitTTDVar(info->CurrentAwaitValue, writer, NSTokens::Separator::NoSeparator);
+            writer->WriteBool(NSTokens::Key::hasPendingError, info->HasPendingError, NSTokens::Separator::CommaSeparator);
+            writer->WriteBool(NSTokens::Key::needsAwait, info->NeedsAwait, NSTokens::Separator::CommaSeparator);
+            writer->WriteBool(NSTokens::Key::hasAwaited, info->HasAwaited, NSTokens::Separator::CommaSeparator);
+            writer->WriteLengthValue(info->RecordCount, NSTokens::Separator::CommaSeparator);
+            writer->WriteSequenceStart_DefaultKey(NSTokens::Separator::CommaSeparator);
+            for (uint32 i = 0; i < info->RecordCount; ++i)
+            {
+                const SnapDisposableResourceInfo* recInfo = info->Records + i;
+                writer->WriteRecordStart(i != 0 ? NSTokens::Separator::CommaSeparator : NSTokens::Separator::NoSeparator);
+                writer->WriteKey(NSTokens::Key::entry);
+                NSSnapValues::EmitTTDVar(recInfo->Resource, writer, NSTokens::Separator::NoSeparator);
+                writer->WriteKey(NSTokens::Key::entry, NSTokens::Separator::CommaSeparator);
+                NSSnapValues::EmitTTDVar(recInfo->DisposeMethod, writer, NSTokens::Separator::NoSeparator);
+                writer->WriteUInt32(NSTokens::Key::disposeHint, recInfo->Hint, NSTokens::Separator::CommaSeparator);
+                writer->WriteBool(NSTokens::Key::needsSyncToAsyncWrap, recInfo->NeedsSyncToAsyncWrap, NSTokens::Separator::CommaSeparator);
+                writer->WriteBool(NSTokens::Key::passResourceAsArgument, recInfo->PassResourceAsArgument, NSTokens::Separator::CommaSeparator);
+                writer->WriteRecordEnd();
+            }
+            writer->WriteSequenceEnd();
+        }
+
+        void ParseAddtlInfo_SnapDisposeCapability(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc)
+        {
+            SnapDisposeCapabilityInfo* info = alloc.SlabAllocateStruct<SnapDisposeCapabilityInfo>();
+            reader->ReadKey(NSTokens::Key::entry, true);
+            info->PendingError = NSSnapValues::ParseTTDVar(false, reader);
+            reader->ReadKey(NSTokens::Key::entry, true);
+            info->CurrentAwaitValue = NSSnapValues::ParseTTDVar(false, reader);
+            info->HasPendingError = reader->ReadBool(NSTokens::Key::hasPendingError, true);
+            info->NeedsAwait = reader->ReadBool(NSTokens::Key::needsAwait, true);
+            info->HasAwaited = reader->ReadBool(NSTokens::Key::hasAwaited, true);
+            info->RecordCount = reader->ReadLengthValue(true);
+            reader->ReadSequenceStart_WDefaultKey(true);
+            if (info->RecordCount == 0)
+            {
+                info->Records = nullptr;
+            }
+            else
+            {
+                info->Records = alloc.SlabAllocateArray<SnapDisposableResourceInfo>(info->RecordCount);
+                for (uint32 i = 0; i < info->RecordCount; ++i)
+                {
+                    SnapDisposableResourceInfo* recInfo = info->Records + i;
+                    reader->ReadRecordStart(i != 0);
+                    reader->ReadKey(NSTokens::Key::entry);
+                    recInfo->Resource = NSSnapValues::ParseTTDVar(false, reader);
+                    reader->ReadKey(NSTokens::Key::entry, true);
+                    recInfo->DisposeMethod = NSSnapValues::ParseTTDVar(false, reader);
+                    recInfo->Hint = (uint8)reader->ReadUInt32(NSTokens::Key::disposeHint, true);
+                    recInfo->NeedsSyncToAsyncWrap = reader->ReadBool(NSTokens::Key::needsSyncToAsyncWrap, true);
+                    recInfo->PassResourceAsArgument = reader->ReadBool(NSTokens::Key::passResourceAsArgument, true);
+                    reader->ReadRecordEnd();
+                }
+            }
+            reader->ReadSequenceEnd();
+            SnapObjectSetAddtlInfoAs<SnapDisposeCapabilityInfo*, SnapObjectType::SnapDisposeCapability>(snpObject, info);
+        }
+
+#if ENABLE_SNAPSHOT_COMPARE
+        void AssertSnapEquiv_SnapDisposeCapability(const SnapObject* sobj1, const SnapObject* sobj2, TTDCompareMap& compareMap)
+        {
+            const SnapDisposeCapabilityInfo* info1 = SnapObjectGetAddtlInfoAs<SnapDisposeCapabilityInfo*, SnapObjectType::SnapDisposeCapability>(sobj1);
+            const SnapDisposeCapabilityInfo* info2 = SnapObjectGetAddtlInfoAs<SnapDisposeCapabilityInfo*, SnapObjectType::SnapDisposeCapability>(sobj2);
+            NSSnapValues::AssertSnapEquivTTDVar_Special(info1->PendingError, info2->PendingError, compareMap, _u("disposePendingError"));
+            NSSnapValues::AssertSnapEquivTTDVar_Special(info1->CurrentAwaitValue, info2->CurrentAwaitValue, compareMap, _u("disposeCurrentAwaitValue"));
+            compareMap.DiagnosticAssert(info1->HasPendingError == info2->HasPendingError);
+            compareMap.DiagnosticAssert(info1->NeedsAwait == info2->NeedsAwait);
+            compareMap.DiagnosticAssert(info1->HasAwaited == info2->HasAwaited);
+            compareMap.DiagnosticAssert(info1->RecordCount == info2->RecordCount);
+            for (uint32 i = 0; i < info1->RecordCount; ++i)
+            {
+                const SnapDisposableResourceInfo* rec1 = info1->Records + i;
+                const SnapDisposableResourceInfo* rec2 = info2->Records + i;
+                NSSnapValues::AssertSnapEquivTTDVar_Special(rec1->Resource, rec2->Resource, compareMap, _u("disposeResource"));
+                NSSnapValues::AssertSnapEquivTTDVar_Special(rec1->DisposeMethod, rec2->DisposeMethod, compareMap, _u("disposeMethod"));
+                compareMap.DiagnosticAssert(rec1->Hint == rec2->Hint);
+                compareMap.DiagnosticAssert(rec1->NeedsSyncToAsyncWrap == rec2->NeedsSyncToAsyncWrap);
+                compareMap.DiagnosticAssert(rec1->PassResourceAsArgument == rec2->PassResourceAsArgument);
+            }
+        }
+#endif
+
+        Js::RecyclableObject* DoObjectInflation_SnapDisposableStack(const SnapObject* snpObject, InflateMap* inflator)
+        {
+            const SnapDisposableStackInfo* info = SnapObjectGetAddtlInfoAs<SnapDisposableStackInfo*, SnapObjectType::SnapDisposableStack>(snpObject);
+            Js::ScriptContext* ctx = inflator->LookupScriptContext(snpObject->SnapType->ScriptContextLogId);
+            Js::DisposeCapability* capability = nullptr;
+            if (info->CapabilityId != TTD_INVALID_PTR_ID)
+            {
+                capability = Js::VarTo<Js::DisposeCapability>(inflator->LookupObject(info->CapabilityId));
+            }
+            Js::JavascriptDisposableStack* stack = ctx->GetLibrary()->CreateDisposableStack(capability);
+            stack->SetDisposed_TTD(info->Disposed);
+            return stack;
+        }
+
+        void EmitAddtlInfo_SnapDisposableStack(const SnapObject* snpObject, FileWriter* writer)
+        {
+            const SnapDisposableStackInfo* info = SnapObjectGetAddtlInfoAs<SnapDisposableStackInfo*, SnapObjectType::SnapDisposableStack>(snpObject);
+            writer->WriteAddr(NSTokens::Key::objectId, info->CapabilityId, NSTokens::Separator::CommaSeparator);
+            writer->WriteBool(NSTokens::Key::disposed, info->Disposed, NSTokens::Separator::CommaSeparator);
+        }
+
+        void ParseAddtlInfo_SnapDisposableStack(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc)
+        {
+            SnapDisposableStackInfo* info = alloc.SlabAllocateStruct<SnapDisposableStackInfo>();
+            info->CapabilityId = reader->ReadAddr(NSTokens::Key::objectId, true);
+            info->Disposed = reader->ReadBool(NSTokens::Key::disposed, true);
+            SnapObjectSetAddtlInfoAs<SnapDisposableStackInfo*, SnapObjectType::SnapDisposableStack>(snpObject, info);
+        }
+
+#if ENABLE_SNAPSHOT_COMPARE
+        void AssertSnapEquiv_SnapDisposableStack(const SnapObject* sobj1, const SnapObject* sobj2, TTDCompareMap& compareMap)
+        {
+            const SnapDisposableStackInfo* info1 = SnapObjectGetAddtlInfoAs<SnapDisposableStackInfo*, SnapObjectType::SnapDisposableStack>(sobj1);
+            const SnapDisposableStackInfo* info2 = SnapObjectGetAddtlInfoAs<SnapDisposableStackInfo*, SnapObjectType::SnapDisposableStack>(sobj2);
+            compareMap.CheckConsistentAndAddPtrIdMapping_Special(info1->CapabilityId, info2->CapabilityId, _u("disposeCapability"));
+            compareMap.DiagnosticAssert(info1->Disposed == info2->Disposed);
+        }
+#endif
+
+        Js::RecyclableObject* DoObjectInflation_SnapAsyncDisposableStack(const SnapObject* snpObject, InflateMap* inflator)
+        {
+            const SnapDisposableStackInfo* info = SnapObjectGetAddtlInfoAs<SnapDisposableStackInfo*, SnapObjectType::SnapAsyncDisposableStack>(snpObject);
+            Js::ScriptContext* ctx = inflator->LookupScriptContext(snpObject->SnapType->ScriptContextLogId);
+            Js::DisposeCapability* capability = nullptr;
+            if (info->CapabilityId != TTD_INVALID_PTR_ID)
+            {
+                capability = Js::VarTo<Js::DisposeCapability>(inflator->LookupObject(info->CapabilityId));
+            }
+            Js::JavascriptAsyncDisposableStack* stack = ctx->GetLibrary()->CreateAsyncDisposableStack(capability);
+            stack->SetDisposed_TTD(info->Disposed);
+            return stack;
+        }
+
+        void EmitAddtlInfo_SnapAsyncDisposableStack(const SnapObject* snpObject, FileWriter* writer)
+        {
+            const SnapDisposableStackInfo* info = SnapObjectGetAddtlInfoAs<SnapDisposableStackInfo*, SnapObjectType::SnapAsyncDisposableStack>(snpObject);
+            writer->WriteAddr(NSTokens::Key::objectId, info->CapabilityId, NSTokens::Separator::CommaSeparator);
+            writer->WriteBool(NSTokens::Key::disposed, info->Disposed, NSTokens::Separator::CommaSeparator);
+        }
+
+        void ParseAddtlInfo_SnapAsyncDisposableStack(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc)
+        {
+            SnapDisposableStackInfo* info = alloc.SlabAllocateStruct<SnapDisposableStackInfo>();
+            info->CapabilityId = reader->ReadAddr(NSTokens::Key::objectId, true);
+            info->Disposed = reader->ReadBool(NSTokens::Key::disposed, true);
+            SnapObjectSetAddtlInfoAs<SnapDisposableStackInfo*, SnapObjectType::SnapAsyncDisposableStack>(snpObject, info);
+        }
+
+#if ENABLE_SNAPSHOT_COMPARE
+        void AssertSnapEquiv_SnapAsyncDisposableStack(const SnapObject* sobj1, const SnapObject* sobj2, TTDCompareMap& compareMap)
+        {
+            const SnapDisposableStackInfo* info1 = SnapObjectGetAddtlInfoAs<SnapDisposableStackInfo*, SnapObjectType::SnapAsyncDisposableStack>(sobj1);
+            const SnapDisposableStackInfo* info2 = SnapObjectGetAddtlInfoAs<SnapDisposableStackInfo*, SnapObjectType::SnapAsyncDisposableStack>(sobj2);
+            compareMap.CheckConsistentAndAddPtrIdMapping_Special(info1->CapabilityId, info2->CapabilityId, _u("disposeCapability"));
+            compareMap.DiagnosticAssert(info1->Disposed == info2->Disposed);
+        }
+#endif
+
+        Js::RecyclableObject* DoObjectInflation_SnapAsyncDisposableStackStepFunction(const SnapObject* snpObject, InflateMap* inflator)
+        {
+            const SnapAsyncDisposableStackStepFunctionInfo* info = SnapObjectGetAddtlInfoAs<SnapAsyncDisposableStackStepFunctionInfo*, SnapObjectType::SnapAsyncDisposableStackStepFunction>(snpObject);
+            Js::ScriptContext* ctx = inflator->LookupScriptContext(snpObject->SnapType->ScriptContextLogId);
+            Js::DisposeCapability* capability = nullptr;
+            if (info->CapabilityId != TTD_INVALID_PTR_ID)
+            {
+                capability = Js::VarTo<Js::DisposeCapability>(inflator->LookupObject(info->CapabilityId));
+            }
+            Js::JavascriptPromiseCapability* promiseCapability = nullptr;
+            if (info->PromiseCapability.CapabilityId != TTD_INVALID_PTR_ID)
+            {
+                promiseCapability = NSSnapValues::InflatePromiseCapabilityInfo(&info->PromiseCapability, ctx, inflator);
+            }
+            TTDAssert(capability != nullptr && promiseCapability != nullptr, "Disposable stack step function snapshot missing capability state");
+            return ctx->GetLibrary()->CreateAsyncDisposableStackStepFunction(capability, promiseCapability, info->IsReject);
+        }
+
+        void EmitAddtlInfo_SnapAsyncDisposableStackStepFunction(const SnapObject* snpObject, FileWriter* writer)
+        {
+            const SnapAsyncDisposableStackStepFunctionInfo* info = SnapObjectGetAddtlInfoAs<SnapAsyncDisposableStackStepFunctionInfo*, SnapObjectType::SnapAsyncDisposableStackStepFunction>(snpObject);
+            writer->WriteAddr(NSTokens::Key::objectId, info->CapabilityId, NSTokens::Separator::CommaSeparator);
+            writer->WriteKey(NSTokens::Key::entry, NSTokens::Separator::CommaSeparator);
+            NSSnapValues::EmitPromiseCapabilityInfo(&info->PromiseCapability, writer, NSTokens::Separator::NoSeparator);
+            writer->WriteBool(NSTokens::Key::boolVal, info->IsReject, NSTokens::Separator::CommaSeparator);
+        }
+
+        void ParseAddtlInfo_SnapAsyncDisposableStackStepFunction(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc)
+        {
+            SnapAsyncDisposableStackStepFunctionInfo* info = alloc.SlabAllocateStruct<SnapAsyncDisposableStackStepFunctionInfo>();
+            info->CapabilityId = reader->ReadAddr(NSTokens::Key::objectId, true);
+            reader->ReadKey(NSTokens::Key::entry, true);
+            NSSnapValues::ParsePromiseCapabilityInfo(&info->PromiseCapability, false, reader, alloc);
+            info->IsReject = reader->ReadBool(NSTokens::Key::boolVal, true);
+            SnapObjectSetAddtlInfoAs<SnapAsyncDisposableStackStepFunctionInfo*, SnapObjectType::SnapAsyncDisposableStackStepFunction>(snpObject, info);
+        }
+
+#if ENABLE_SNAPSHOT_COMPARE
+        void AssertSnapEquiv_SnapAsyncDisposableStackStepFunction(const SnapObject* sobj1, const SnapObject* sobj2, TTDCompareMap& compareMap)
+        {
+            const SnapAsyncDisposableStackStepFunctionInfo* info1 = SnapObjectGetAddtlInfoAs<SnapAsyncDisposableStackStepFunctionInfo*, SnapObjectType::SnapAsyncDisposableStackStepFunction>(sobj1);
+            const SnapAsyncDisposableStackStepFunctionInfo* info2 = SnapObjectGetAddtlInfoAs<SnapAsyncDisposableStackStepFunctionInfo*, SnapObjectType::SnapAsyncDisposableStackStepFunction>(sobj2);
+            compareMap.CheckConsistentAndAddPtrIdMapping_Special(info1->CapabilityId, info2->CapabilityId, _u("disposeCapability"));
+            NSSnapValues::AssertSnapEquiv(&info1->PromiseCapability, &info2->PromiseCapability, compareMap);
+            compareMap.DiagnosticAssert(info1->IsReject == info2->IsReject);
+        }
+#endif
     }
 }
 

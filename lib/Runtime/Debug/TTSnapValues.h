@@ -220,6 +220,24 @@ namespace TTD
         void AssertSnapEquiv(const SnapPromiseCapabilityInfo* capabilityInfo1, const SnapPromiseCapabilityInfo* capabilityInfo2, TTDCompareMap& compareMap);
 #endif
 
+        //A struct to represent an async stack trace node (head -> root chain)
+        struct SnapAsyncStackFrameInfo
+        {
+            TTString FunctionName;
+            uint32 ScriptId;
+            TTString Url;
+            int32 LineNumber;
+            int32 ColumnNumber;
+        };
+
+        struct SnapAsyncStackNodeInfo
+        {
+            uint32 Depth;
+            TTString Description;
+            uint32 FrameCount;
+            SnapAsyncStackFrameInfo* Frames;
+        };
+
         //A struct to represent a PromiseReaction
         struct SnapPromiseReactionInfo
         {
@@ -228,6 +246,15 @@ namespace TTD
 
             TTD_PTR_ID HandlerObjId;
             SnapPromiseCapabilityInfo Capabilities;
+
+            //Host continuation-preserved embedder data captured when the reaction
+            //was registered (nullptr when none was set).
+            TTDVar ContinuationPreservedData;
+
+            //Debugger async stack chain captured at reaction registration.
+            //Nodes are stored head (innermost) -> root order.
+            uint32 AsyncStackCount;
+            SnapAsyncStackNodeInfo* AsyncStackNodes;
         };
 
         Js::JavascriptPromiseReaction* InflatePromiseReactionInfo(const SnapPromiseReactionInfo* reactionInfo, Js::ScriptContext* ctx, InflateMap* inflator);

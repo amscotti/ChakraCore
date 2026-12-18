@@ -188,7 +188,9 @@ Windows-ChakraICU defaults (`ChakraICU=windows`, `EnableIntl=true`) live in
 | None | `--no-icu` (disables Unicode + Intl); macOS falls back here automatically when no ICU path is given (:268-275) | `ChakraICU=false` (`EnableIntl=false` drops Intl but keeps ICU/Unicode, :42-50) |
 
 Windows ICU defines: `Build/Chakra.Build.props:42-62` (`HAS_ICU`, `INTL_ICU=1`,
-`U_STATIC_IMPLEMENTATION`, `WINDOWS10_ICU`). Known staleness: embedded ICU is 63.2
+`U_STATIC_IMPLEMENTATION`, `WINDOWS10_ICU`). Modern `INTL_ICU` requires ICU4C 68+
+(see the compile-time `WINDOWS10_ICU` + `INTL_ICU` guard in `ChakraICU.h`; the
+zig `-Dicu=windows` inbox mode routes Intl to `INTL_WINGLOB`). Embedded ICU is 63.2
 (2018) while `build.sh:53` help text still says 57.1.
 
 ## 7. CMake structure and options

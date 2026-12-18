@@ -7,6 +7,15 @@
 
 #include "CommonDefines.h"
 
+// The Windows 10 inbox <icu.h> (NTDDI_WIN10_RS5, ICU 61-era API surface)
+// cannot satisfy the ICU 64/68+ APIs required by the modern INTL_ICU Intl
+// implementation. Keep inbox ICU limited to the Unicode normalization bridge
+// and use the legacy INTL_WINGLOB Intl backend (-Dicu=windows) or a modern
+// ICU4C 68+ package (-Dicu=icu4c).
+#if defined(WINDOWS10_ICU) && defined(INTL_ICU)
+#error "WINDOWS10_ICU inbox ICU cannot be combined with INTL_ICU; use -Dicu=icu4c with ICU4C 68+, or -Dicu=windows for inbox ICU + INTL_WINGLOB"
+#endif
+
 #ifdef HAS_ICU
 #ifdef WINDOWS10_ICU
 // if WINDOWS10_ICU is defined, pretend like we are building for recent Redstone,

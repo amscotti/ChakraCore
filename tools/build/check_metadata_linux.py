@@ -27,10 +27,11 @@ for sanitizer lanes):
      in NEEDED.
   3. Version-script exports (`nm -D --defined-only`) on shared profiles:
      the EXACT committed set for the .so (tools/build/linux_exports_so.txt:
-     262 symbols incl. DllMain + Js* after Wave H1-B; release-shared is
-     259 because non-test profiles omit the three JsPrivate* debug APIs
-     guarded by ENABLE_DEBUG_CONFIG_OPTIONS -- export membership is source-
-     and script-determined, so any other delta is a real finding). Provenance honesty: the B4 record does NOT
+     274 symbols incl. DllMain + 273 Js* after Wave 5/7 + audit P1/P2
+     exports; release-shared is 271 because non-test profiles omit the
+     three JsPrivate* debug APIs guarded by ENABLE_DEBUG_CONFIG_OPTIONS --
+     export membership is source- and script-determined, so any other delta
+     is a real finding). Provenance honesty: the B4 record does NOT
      document whether linux_exports_*.txt were captured from the
      legacy reference artifacts or from the Zig-built artifacts,
      so today this gate proves stability against the committed
@@ -251,6 +252,18 @@ REQUIRED_STATIC_JSRT_SYMBOLS = (
     "JsObjectFreeze",
     "JsObjectSeal",
     "JsResetTimeZoneCache",
+    "JsParseWithOffsets",
+    "JsRunWithOffsets",
+    "JsParseModuleSourceWithOffsets",
+    "JsSetRuntimeOption",
+    "JsGetRuntimeOption",
+    "JsSetCrossAgentWakeupCallback",
+    "JsProcessCrossAgentWakeups",
+    "JsCreateExternalSharedArrayBuffer",
+    "JsGetPropertyIdSymbolToPrimitive",
+    "JsIsDetachedArrayBuffer",
+    "JsDeleteIndexedPropertyWithResult",
+    "JsCreateImmutableArrayBuffer",
 )
 EXECUTABLES = ("bin/ch", "bin/GCStress")
 SOLIBS = ("bin/libChakraCore.so", "lib/libChakraCore.so")
@@ -1499,10 +1512,17 @@ def self_test():
                       check_nodeapi_exports_ref(NODEAPI_EXPORTS, EXPECTED_NODEAPI_EXPORT_COUNT) is None)
         bad += report("nodeapi_exports.txt fails at mismatched count 167",
                       check_nodeapi_exports_ref(NODEAPI_EXPORTS, 167) is not None)
-        bad += report("REQUIRED_STATIC_JSRT_SYMBOLS has all 32 Wave H1-B symbols",
-                      len(REQUIRED_STATIC_JSRT_SYMBOLS) == 32
+        bad += report("REQUIRED_STATIC_JSRT_SYMBOLS has all 44 required symbols",
+                      len(REQUIRED_STATIC_JSRT_SYMBOLS) == 44
                       and "JsSetPromiseHook" in REQUIRED_STATIC_JSRT_SYMBOLS
-                      and "JsResetTimeZoneCache" in REQUIRED_STATIC_JSRT_SYMBOLS)
+                      and "JsResetTimeZoneCache" in REQUIRED_STATIC_JSRT_SYMBOLS
+                      and "JsParseWithOffsets" in REQUIRED_STATIC_JSRT_SYMBOLS
+                      and "JsCreateImmutableArrayBuffer" in REQUIRED_STATIC_JSRT_SYMBOLS)
+        so_refs = read_export_ref(EXPORTS_SO)
+        bad += report("linux_exports_so.txt pins 274 symbols (273 Js* + DllMain)",
+                      len(so_refs) == 274
+                      and len([s for s in so_refs if s.startswith("Js")]) == 273
+                      and "DllMain" in so_refs)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

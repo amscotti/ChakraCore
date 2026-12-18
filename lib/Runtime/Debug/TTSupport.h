@@ -264,6 +264,15 @@ namespace TTD
             //objects that should always be well known but which may have other info we want to restore
             SnapWellKnownObject,
 
+            // Audit P3 TTD parity tags (appended to preserve historical tag ordinals)
+            SnapDecoratorHelperFunction,
+            SnapDecoratorElementRecord,
+            SnapDecoratorClassState,
+            SnapDisposableStack,
+            SnapAsyncDisposableStack,
+            SnapDisposeCapability,
+            SnapAsyncDisposableStackStepFunction,
+
             Limit
         };
         DEFINE_ENUM_FLAG_OPERATORS(SnapObjectType);

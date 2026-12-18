@@ -143,6 +143,18 @@ REQUIRED_EXPORTS = (
     "_JsObjectFreeze",
     "_JsObjectSeal",
     "_JsResetTimeZoneCache",
+    "_JsParseWithOffsets",
+    "_JsRunWithOffsets",
+    "_JsParseModuleSourceWithOffsets",
+    "_JsSetRuntimeOption",
+    "_JsGetRuntimeOption",
+    "_JsSetCrossAgentWakeupCallback",
+    "_JsProcessCrossAgentWakeups",
+    "_JsCreateExternalSharedArrayBuffer",
+    "_JsGetPropertyIdSymbolToPrimitive",
+    "_JsIsDetachedArrayBuffer",
+    "_JsDeleteIndexedPropertyWithResult",
+    "_JsCreateImmutableArrayBuffer",
 )
 
 

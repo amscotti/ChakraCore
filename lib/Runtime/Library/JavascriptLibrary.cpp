@@ -1682,6 +1682,10 @@ namespace Js
 
             AddFunctionToLibraryObjectWithPropertyName(globalObject, _u("enabledDiagnosticsTrace"), &GlobalObject::EntryInfo::EnabledDiagnosticsTrace, 1);
             AddFunctionToLibraryObjectWithPropertyName(globalObject, _u("emitTTDLog"), &GlobalObject::EntryInfo::EmitTTDLog, 2);
+            AddFunctionToLibraryObjectWithPropertyName(globalObject, _u("ttdGetContinuationPreservedEmbedderData"), &GlobalObject::EntryInfo::TTDGetContinuationPreservedEmbedderData, 0);
+            AddFunctionToLibraryObjectWithPropertyName(globalObject, _u("ttdSetContinuationPreservedEmbedderData"), &GlobalObject::EntryInfo::TTDSetContinuationPreservedEmbedderData, 1);
+            AddFunctionToLibraryObjectWithPropertyName(globalObject, _u("ttdSetAsyncStackTraceDepth"), &GlobalObject::EntryInfo::TTDSetAsyncStackTraceDepth, 1);
+            AddFunctionToLibraryObjectWithPropertyName(globalObject, _u("ttdGetAsyncStackTrace"), &GlobalObject::EntryInfo::TTDGetAsyncStackTrace, 0);
         }
 #endif
 #ifdef ENABLE_DEBUG_CONFIG_OPTIONS
@@ -6888,10 +6892,10 @@ namespace Js
         return JavascriptPromiseCapability::New(promise, resolve, reject, this->scriptContext);
     }
 
-    Js::JavascriptPromiseReaction* JavascriptLibrary::CreatePromiseReaction_TTD(RecyclableObject* handler, JavascriptPromiseCapability* capabilities, Var targetPromise)
+    Js::JavascriptPromiseReaction* JavascriptLibrary::CreatePromiseReaction_TTD(RecyclableObject* handler, JavascriptPromiseCapability* capabilities, Var targetPromise, Var continuationPreservedData)
     {
         JavascriptPromise* target = (targetPromise != nullptr) ? VarTo<JavascriptPromise>(targetPromise) : nullptr;
-        return JavascriptPromiseReaction::New(capabilities, target, handler, nullptr, this->scriptContext, nullptr);
+        return JavascriptPromiseReaction::New(capabilities, target, handler, nullptr, this->scriptContext, continuationPreservedData);
     }
 
     Js::RecyclableObject* JavascriptLibrary::CreatePromise_TTD(uint32 status, bool isHandled, Var result, SList<Js::JavascriptPromiseReaction*, HeapAllocator>& resolveReactions, SList<Js::JavascriptPromiseReaction*, HeapAllocator>& rejectReactions)
@@ -6957,6 +6961,79 @@ namespace Js
         Js::DynamicType* generatorType = CreateGeneratorType(prototype);
         Js::JavascriptGenerator* generator = Js::JavascriptGenerator::New(ctx->GetRecycler(), generatorType, arguments, generatorState);
         return generator;
+    }
+
+    DecoratorHelperFunction* JavascriptLibrary::CreateDecoratorHelperFunction_TTD(
+        Var slot1,
+        DecoratorHelperKind kind,
+        bool finished,
+        Var functionNameId,
+        bool isDisplayString)
+    {
+        JavascriptMethod entryPoint = DecoratorHelperFunction::EntryInfo::Call.GetOriginalEntryPoint();
+        DynamicType* type = DynamicType::New(
+            scriptContext,
+            TypeIds_Function,
+            functionPrototype,
+            entryPoint,
+            &SharedFunctionWithLengthAndNameTypeHandler);
+
+        DecoratorHelperFunction* fn = RecyclerNewEnumClass(
+            this->GetRecycler(),
+            EnumFunctionClass,
+            DecoratorHelperFunction,
+            type,
+            &DecoratorHelperFunction::EntryInfo::Call,
+            slot1,
+            kind);
+        fn->SetTTDFields(slot1, kind, finished, functionNameId, isDisplayString);
+        return fn;
+    }
+
+    DecoratorClassState* JavascriptLibrary::CreateDecoratorClassState_TTD(
+        DynamicObject* metadata,
+        JavascriptArray* elements,
+        JavascriptArray* protoExtraInits,
+        JavascriptArray* staticExtraInits,
+        JavascriptArray* classExtraInits,
+        JavascriptArray* fieldInits,
+        JavascriptArray* fieldExtraInits)
+    {
+        return RecyclerNew(
+            this->GetRecycler(),
+            DecoratorClassState,
+            this->GetNullPrototypeObjectType(),
+            metadata,
+            elements,
+            protoExtraInits,
+            staticExtraInits,
+            classExtraInits,
+            fieldInits,
+            fieldExtraInits);
+    }
+
+    DecoratorElementRecord* JavascriptLibrary::CreateDecoratorElementRecord_TTD(
+        uint8 elemKind,
+        bool isStatic,
+        bool isPrivate,
+        int32 decFieldIndex,
+        Var keyOrName,
+        Var value,
+        Var brand,
+        Var decs)
+    {
+        return RecyclerNew(
+            this->GetRecycler(),
+            DecoratorElementRecord,
+            this->GetNullPrototypeObjectType(),
+            elemKind,
+            isStatic,
+            isPrivate,
+            decFieldIndex,
+            keyOrName,
+            value,
+            brand,
+            decs);
     }
 
 #endif // ENABLE_TTD
@@ -10910,4 +10987,212 @@ namespace Js
 
         return library->GetUndefined();
     }
+
+#if ENABLE_TTD
+    void DecoratorHelperFunction::SetTTDFields(Var slot, DecoratorHelperKind k, bool fin, Var nameId, bool display)
+    {
+        this->slot1 = slot;
+        this->kind = k;
+        this->finished = fin;
+        this->functionNameId = nameId;
+        this->isDisplayString = display;
+    }
+
+    void DecoratorHelperFunction::MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor)
+    {
+        RuntimeFunction::MarkVisitKindSpecificPtrs(extractor);
+        if(this->slot1 != nullptr)
+        {
+            extractor->MarkVisitVar(this->slot1);
+        }
+    }
+
+    TTD::NSSnapObjects::SnapObjectType DecoratorHelperFunction::GetSnapTag_TTD() const
+    {
+        return TTD::NSSnapObjects::SnapObjectType::SnapDecoratorHelperFunction;
+    }
+
+    void DecoratorHelperFunction::ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc)
+    {
+        TTD::NSSnapObjects::SnapDecoratorHelperFunctionInfo* info =
+            alloc.SlabAllocateStruct<TTD::NSSnapObjects::SnapDecoratorHelperFunctionInfo>();
+        info->Slot1 = this->slot1;
+        info->FunctionNameId = this->functionNameId;
+        info->Kind = (uint8)this->kind;
+        info->Finished = this->finished;
+        info->IsDisplayString = this->isDisplayString;
+
+        JsUtil::List<TTD_PTR_ID, HeapAllocator> depOnList(&HeapAllocator::Instance);
+        if(this->slot1 != nullptr && TTD::JsSupport::IsVarComplexKind(this->slot1))
+        {
+            depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(this->slot1));
+        }
+        if(this->functionNameId != nullptr && TTD::JsSupport::IsVarComplexKind(this->functionNameId))
+        {
+            depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(this->functionNameId));
+        }
+
+        if(depOnList.Count() == 0)
+        {
+            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapDecoratorHelperFunctionInfo*, TTD::NSSnapObjects::SnapObjectType::SnapDecoratorHelperFunction>(objData, info);
+        }
+        else
+        {
+            uint32 depOnCount = depOnList.Count();
+            TTD_PTR_ID* depOnArray = alloc.SlabAllocateArray<TTD_PTR_ID>(depOnCount);
+            for(uint32 i = 0; i < depOnCount; ++i)
+            {
+                depOnArray[i] = depOnList.Item(i);
+            }
+            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapDecoratorHelperFunctionInfo*, TTD::NSSnapObjects::SnapObjectType::SnapDecoratorHelperFunction>(objData, info, alloc, depOnCount, depOnArray);
+        }
+    }
+
+    void DecoratorElementRecord::MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor)
+    {
+        if(this->keyOrName != nullptr)
+        {
+            extractor->MarkVisitVar(this->keyOrName);
+        }
+        if(this->value != nullptr)
+        {
+            extractor->MarkVisitVar(this->value);
+        }
+        if(this->brand != nullptr)
+        {
+            extractor->MarkVisitVar(this->brand);
+        }
+        if(this->decs != nullptr)
+        {
+            extractor->MarkVisitVar(this->decs);
+        }
+    }
+
+    TTD::NSSnapObjects::SnapObjectType DecoratorElementRecord::GetSnapTag_TTD() const
+    {
+        return TTD::NSSnapObjects::SnapObjectType::SnapDecoratorElementRecord;
+    }
+
+    void DecoratorElementRecord::ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc)
+    {
+        TTD::NSSnapObjects::SnapDecoratorElementRecordInfo* info =
+            alloc.SlabAllocateStruct<TTD::NSSnapObjects::SnapDecoratorElementRecordInfo>();
+        info->KeyOrName = this->keyOrName;
+        info->Value = this->value;
+        info->Brand = this->brand;
+        info->Decs = this->decs;
+        info->DecFieldIndex = this->decFieldIndex;
+        info->ElemKind = this->elemKind;
+        info->IsStatic = this->isStatic;
+        info->IsPrivate = this->isPrivate;
+
+        JsUtil::List<TTD_PTR_ID, HeapAllocator> depOnList(&HeapAllocator::Instance);
+        Js::Var vars[4] = { this->keyOrName, this->value, this->brand, this->decs };
+        for(uint32 i = 0; i < 4; ++i)
+        {
+            if(vars[i] != nullptr && TTD::JsSupport::IsVarComplexKind(vars[i]))
+            {
+                depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(vars[i]));
+            }
+        }
+
+        if(depOnList.Count() == 0)
+        {
+            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapDecoratorElementRecordInfo*, TTD::NSSnapObjects::SnapObjectType::SnapDecoratorElementRecord>(objData, info);
+        }
+        else
+        {
+            uint32 depOnCount = depOnList.Count();
+            TTD_PTR_ID* depOnArray = alloc.SlabAllocateArray<TTD_PTR_ID>(depOnCount);
+            for(uint32 i = 0; i < depOnCount; ++i)
+            {
+                depOnArray[i] = depOnList.Item(i);
+            }
+            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapDecoratorElementRecordInfo*, TTD::NSSnapObjects::SnapObjectType::SnapDecoratorElementRecord>(objData, info, alloc, depOnCount, depOnArray);
+        }
+    }
+
+    void DecoratorClassState::MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor)
+    {
+        if(this->metadata != nullptr)
+        {
+            extractor->MarkVisitVar(this->metadata);
+        }
+        if(this->elements != nullptr)
+        {
+            extractor->MarkVisitVar(this->elements);
+        }
+        if(this->protoExtraInits != nullptr)
+        {
+            extractor->MarkVisitVar(this->protoExtraInits);
+        }
+        if(this->staticExtraInits != nullptr)
+        {
+            extractor->MarkVisitVar(this->staticExtraInits);
+        }
+        if(this->classExtraInits != nullptr)
+        {
+            extractor->MarkVisitVar(this->classExtraInits);
+        }
+        if(this->fieldInits != nullptr)
+        {
+            extractor->MarkVisitVar(this->fieldInits);
+        }
+        if(this->fieldExtraInits != nullptr)
+        {
+            extractor->MarkVisitVar(this->fieldExtraInits);
+        }
+    }
+
+    TTD::NSSnapObjects::SnapObjectType DecoratorClassState::GetSnapTag_TTD() const
+    {
+        return TTD::NSSnapObjects::SnapObjectType::SnapDecoratorClassState;
+    }
+
+    void DecoratorClassState::ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc)
+    {
+        TTD::NSSnapObjects::SnapDecoratorClassStateInfo* info =
+            alloc.SlabAllocateStruct<TTD::NSSnapObjects::SnapDecoratorClassStateInfo>();
+        TTD_PTR_ID ids[7] = {
+            (this->metadata != nullptr) ? TTD_CONVERT_VAR_TO_PTR_ID(this->metadata) : TTD_INVALID_PTR_ID,
+            (this->elements != nullptr) ? TTD_CONVERT_VAR_TO_PTR_ID(this->elements) : TTD_INVALID_PTR_ID,
+            (this->protoExtraInits != nullptr) ? TTD_CONVERT_VAR_TO_PTR_ID(this->protoExtraInits) : TTD_INVALID_PTR_ID,
+            (this->staticExtraInits != nullptr) ? TTD_CONVERT_VAR_TO_PTR_ID(this->staticExtraInits) : TTD_INVALID_PTR_ID,
+            (this->classExtraInits != nullptr) ? TTD_CONVERT_VAR_TO_PTR_ID(this->classExtraInits) : TTD_INVALID_PTR_ID,
+            (this->fieldInits != nullptr) ? TTD_CONVERT_VAR_TO_PTR_ID(this->fieldInits) : TTD_INVALID_PTR_ID,
+            (this->fieldExtraInits != nullptr) ? TTD_CONVERT_VAR_TO_PTR_ID(this->fieldExtraInits) : TTD_INVALID_PTR_ID
+        };
+        info->Metadata = ids[0];
+        info->Elements = ids[1];
+        info->ProtoExtraInits = ids[2];
+        info->StaticExtraInits = ids[3];
+        info->ClassExtraInits = ids[4];
+        info->FieldInits = ids[5];
+        info->FieldExtraInits = ids[6];
+
+        JsUtil::List<TTD_PTR_ID, HeapAllocator> depOnList(&HeapAllocator::Instance);
+        for(uint32 i = 0; i < 7; ++i)
+        {
+            if(ids[i] != TTD_INVALID_PTR_ID)
+            {
+                depOnList.Add(ids[i]);
+            }
+        }
+
+        if(depOnList.Count() == 0)
+        {
+            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapDecoratorClassStateInfo*, TTD::NSSnapObjects::SnapObjectType::SnapDecoratorClassState>(objData, info);
+        }
+        else
+        {
+            uint32 depOnCount = depOnList.Count();
+            TTD_PTR_ID* depOnArray = alloc.SlabAllocateArray<TTD_PTR_ID>(depOnCount);
+            for(uint32 i = 0; i < depOnCount; ++i)
+            {
+                depOnArray[i] = depOnList.Item(i);
+            }
+            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapDecoratorClassStateInfo*, TTD::NSSnapObjects::SnapObjectType::SnapDecoratorClassState>(objData, info, alloc, depOnCount, depOnArray);
+        }
+    }
+#endif
 }

@@ -93,6 +93,8 @@ namespace TTD
         SnapShot::EmitListHelper(&NSSnapValues::EmitSlotArrayInfo, this->m_slotArrayEntries, writer);
 
         ////
+        writer->WriteUInt32(NSTokens::Key::asyncStackTraceDepth, this->m_asyncStackTraceDepth, NSTokens::Separator::CommaAndBigSpaceSeparator);
+
         double almostEndWrite = timer.Now();
         writer->WriteDouble(NSTokens::Key::timeWrite, (almostEndWrite - startWrite) / 1000.0, NSTokens::Separator::CommaAndBigSpaceSeparator);
 
@@ -178,6 +180,13 @@ namespace TTD
         ////
         SnapShot::ParseListHelper(&NSSnapValues::ParseScriptFunctionScopeInfo, snap->m_scopeEntries, reader, snap->GetSnapshotSlabAllocator());
         SnapShot::ParseListHelper(&NSSnapValues::ParseSlotArrayInfo, snap->m_slotArrayEntries, reader, snap->GetSnapshotSlabAllocator());
+
+        // Optional trailing field so text snapshots recorded before async stack
+        // depth was preserved still parse (default disabled).
+        if(reader->HasNextKey(NSTokens::Key::asyncStackTraceDepth))
+        {
+            snap->m_asyncStackTraceDepth = reader->ReadUInt32(NSTokens::Key::asyncStackTraceDepth, true);
+        }
 
         reader->ReadDouble(NSTokens::Key::timeWrite, true);
 
@@ -287,6 +296,7 @@ namespace TTD
     SnapShot::SnapShot(double gcTime)
         : m_slabAllocator(TTD_SLAB_BLOCK_ALLOCATION_SIZE_LARGE),
         m_ctxList(&this->m_slabAllocator), m_tcSymbolRegistrationMapContents(&this->m_slabAllocator), m_activeScriptContext(TTD_INVALID_LOG_PTR_ID),
+        m_asyncStackTraceDepth(0),
         m_rootList(&this->m_slabAllocator),
         m_handlerList(&this->m_slabAllocator), m_typeList(&this->m_slabAllocator),
         m_functionBodyList(&this->m_slabAllocator), m_primitiveObjectList(&this->m_slabAllocator), m_compoundObjectList(&this->m_slabAllocator),
@@ -373,6 +383,42 @@ namespace TTD
         };
 
 
+
+        this->m_snapObjectVTableArray[(uint32)NSSnapObjects::SnapObjectType::SnapDecoratorHelperFunction] = {
+            &NSSnapObjects::DoObjectInflation_SnapDecoratorHelperFunction,
+            nullptr,
+            &NSSnapObjects::EmitAddtlInfo_SnapDecoratorHelperFunction,
+            &NSSnapObjects::ParseAddtlInfo_SnapDecoratorHelperFunction };
+        this->m_snapObjectVTableArray[(uint32)NSSnapObjects::SnapObjectType::SnapDecoratorElementRecord] = {
+            &NSSnapObjects::DoObjectInflation_SnapDecoratorElementRecord,
+            nullptr,
+            &NSSnapObjects::EmitAddtlInfo_SnapDecoratorElementRecord,
+            &NSSnapObjects::ParseAddtlInfo_SnapDecoratorElementRecord };
+        this->m_snapObjectVTableArray[(uint32)NSSnapObjects::SnapObjectType::SnapDecoratorClassState] = {
+            &NSSnapObjects::DoObjectInflation_SnapDecoratorClassState,
+            nullptr,
+            &NSSnapObjects::EmitAddtlInfo_SnapDecoratorClassState,
+            &NSSnapObjects::ParseAddtlInfo_SnapDecoratorClassState };
+        this->m_snapObjectVTableArray[(uint32)NSSnapObjects::SnapObjectType::SnapDisposableStack] = {
+            &NSSnapObjects::DoObjectInflation_SnapDisposableStack,
+            nullptr,
+            &NSSnapObjects::EmitAddtlInfo_SnapDisposableStack,
+            &NSSnapObjects::ParseAddtlInfo_SnapDisposableStack };
+        this->m_snapObjectVTableArray[(uint32)NSSnapObjects::SnapObjectType::SnapAsyncDisposableStack] = {
+            &NSSnapObjects::DoObjectInflation_SnapAsyncDisposableStack,
+            nullptr,
+            &NSSnapObjects::EmitAddtlInfo_SnapAsyncDisposableStack,
+            &NSSnapObjects::ParseAddtlInfo_SnapAsyncDisposableStack };
+        this->m_snapObjectVTableArray[(uint32)NSSnapObjects::SnapObjectType::SnapDisposeCapability] = {
+            &NSSnapObjects::DoObjectInflation_SnapDisposeCapability,
+            nullptr,
+            &NSSnapObjects::EmitAddtlInfo_SnapDisposeCapability,
+            &NSSnapObjects::ParseAddtlInfo_SnapDisposeCapability };
+        this->m_snapObjectVTableArray[(uint32)NSSnapObjects::SnapObjectType::SnapAsyncDisposableStackStepFunction] = {
+            &NSSnapObjects::DoObjectInflation_SnapAsyncDisposableStackStepFunction,
+            nullptr,
+            &NSSnapObjects::EmitAddtlInfo_SnapAsyncDisposableStackStepFunction,
+            &NSSnapObjects::ParseAddtlInfo_SnapAsyncDisposableStackStepFunction };
 
         ////
         //For the objects that are always well known
@@ -529,6 +575,10 @@ namespace TTD
     void SnapShot::Inflate(InflateMap* inflator, ThreadContextTTD* tCtx) const
     {
         //We assume the caller has inflated all of the ScriptContexts for us and we are just filling in the objects
+
+#ifdef ENABLE_SCRIPT_DEBUGGING
+        tCtx->GetThreadContext()->SetAsyncStackTraceDepth(this->m_asyncStackTraceDepth);
+#endif
 
         ////
 
@@ -788,6 +838,8 @@ namespace TTD
             TTD_PTR_ID id1 = allRootMap1.Item(rootEntry2->LogId)->LogObject;
             compareMap.CheckConsistentAndAddPtrIdMapping_Root(id1, rootEntry2->LogObject, rootEntry2->LogId);
         }
+
+        compareMap.DiagnosticAssert(snap1->m_asyncStackTraceDepth == snap2->m_asyncStackTraceDepth);
 
         //Get the script contexts into the mix
         compareMap.DiagnosticAssert(snap1->m_activeScriptContext == snap2->m_activeScriptContext);

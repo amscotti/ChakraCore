@@ -4,6 +4,15 @@
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #include "RuntimeLibraryPch.h"
+#ifdef ENABLE_SCRIPT_DEBUGGING
+#include "Debug/DebuggingFlags.h"
+#include "Debug/DiagProbe.h"
+#include "Debug/DiagObjectModel.h"
+#include "Debug/DiagStackFrame.h"
+#include "Debug/BreakpointProbe.h"
+#include "Debug/DebugDocument.h"
+#include "Debug/DebugManager.h"
+#endif
 
 namespace Js
 {
@@ -2332,6 +2341,9 @@ namespace Js
                 rejectReaction->GetHandler(),
                 scriptContext,
                 resolveReaction->GetContinuationPreservedData());
+#ifdef ENABLE_SCRIPT_DEBUGGING
+            combined->SetAsyncStackTrace(resolveReaction->GetAsyncStackTrace());
+#endif
             if (tail == nullptr)
             {
                 promise->reactions = combined;
@@ -2707,6 +2719,78 @@ namespace Js
             snapPromiseReaction->Capabilities.ResolveVar = nullptr;
             snapPromiseReaction->Capabilities.RejectVar = nullptr;
         }
+
+        snapPromiseReaction->ContinuationPreservedData = this->continuationPreservedData;
+        if (this->continuationPreservedData != nullptr && TTD::JsSupport::IsVarComplexKind(this->continuationPreservedData))
+        {
+            depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(this->continuationPreservedData));
+        }
+
+        snapPromiseReaction->AsyncStackCount = 0;
+        snapPromiseReaction->AsyncStackNodes = nullptr;
+#ifdef ENABLE_SCRIPT_DEBUGGING
+        // Async stack nodes contain only recycler-owned frame text (no JS Vars),
+        // so they are serialized inline here rather than marked as object graph
+        // edges; preserving them keeps debugger async stack chains across replay.
+        if (this->asyncStackTrace != nullptr)
+        {
+            uint32 count = 0;
+            for (DiagAsyncStackTraceNode* node = this->asyncStackTrace; node != nullptr; node = node->parent)
+            {
+                ++count;
+            }
+            snapPromiseReaction->AsyncStackCount = count;
+            snapPromiseReaction->AsyncStackNodes = alloc.SlabAllocateArray<TTD::NSSnapValues::SnapAsyncStackNodeInfo>(count);
+            uint32 idx = 0;
+            for (DiagAsyncStackTraceNode* node = this->asyncStackTrace; node != nullptr; node = node->parent, ++idx)
+            {
+                TTD::NSSnapValues::SnapAsyncStackNodeInfo* nodeInfo = snapPromiseReaction->AsyncStackNodes + idx;
+                nodeInfo->Depth = node->depth;
+                const char* desc = node->description != nullptr ? node->description : "";
+                uint32 descLen = (uint32)strlen(desc);
+                nodeInfo->Description.Length = descLen;
+                nodeInfo->Description.Contents = alloc.SlabAllocateArray<char16>(descLen + 1);
+                for (uint32 i = 0; i < descLen; ++i)
+                {
+                    nodeInfo->Description.Contents[i] = (char16)(unsigned char)desc[i];
+                }
+                nodeInfo->Description.Contents[descLen] = _u('\0');
+                nodeInfo->FrameCount = node->frameCount;
+                if (node->frameCount == 0 || node->frames == nullptr)
+                {
+                    nodeInfo->Frames = nullptr;
+                }
+                else
+                {
+                    nodeInfo->Frames = alloc.SlabAllocateArray<TTD::NSSnapValues::SnapAsyncStackFrameInfo>(node->frameCount);
+                    for (uint32 j = 0; j < node->frameCount; ++j)
+                    {
+                        const DiagAsyncStackFrame* frame = node->frames + j;
+                        TTD::NSSnapValues::SnapAsyncStackFrameInfo* frameInfo = nodeInfo->Frames + j;
+                        if (frame->functionName != nullptr && frame->functionNameLength > 0)
+                        {
+                            alloc.CopyStringIntoWLength(frame->functionName, frame->functionNameLength, frameInfo->FunctionName);
+                        }
+                        else
+                        {
+                            alloc.CopyNullTermStringInto(nullptr, frameInfo->FunctionName);
+                        }
+                        frameInfo->ScriptId = frame->scriptId;
+                        if (frame->url != nullptr && frame->urlLength > 0)
+                        {
+                            alloc.CopyStringIntoWLength(frame->url, frame->urlLength, frameInfo->Url);
+                        }
+                        else
+                        {
+                            alloc.CopyNullTermStringInto(nullptr, frameInfo->Url);
+                        }
+                        frameInfo->LineNumber = frame->lineNumber;
+                        frameInfo->ColumnNumber = frame->columnNumber;
+                    }
+                }
+            }
+        }
+#endif
     }
 #endif
 
@@ -3410,4 +3494,16 @@ namespace Js
         }
     }
 #endif
+
+#if ENABLE_TTD && defined(ENABLE_SCRIPT_DEBUGGING)
+    JavascriptString* TTDGetAsyncStackTraceForTest(ScriptContext* scriptContext)
+    {
+        if(scriptContext == nullptr || scriptContext->GetThreadContext() == nullptr)
+        {
+            return nullptr;
+        }
+        return DiagFormatAsyncStackTraceJson(scriptContext->GetThreadContext(), scriptContext);
+    }
+#endif
+
 } // namespace Js

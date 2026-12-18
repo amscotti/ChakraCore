@@ -86,6 +86,18 @@ REQUIRED_EXPORTS = (
     "JsObjectFreeze",
     "JsObjectSeal",
     "JsResetTimeZoneCache",
+    "JsParseWithOffsets",
+    "JsRunWithOffsets",
+    "JsParseModuleSourceWithOffsets",
+    "JsSetRuntimeOption",
+    "JsGetRuntimeOption",
+    "JsSetCrossAgentWakeupCallback",
+    "JsProcessCrossAgentWakeups",
+    "JsCreateExternalSharedArrayBuffer",
+    "JsGetPropertyIdSymbolToPrimitive",
+    "JsIsDetachedArrayBuffer",
+    "JsDeleteIndexedPropertyWithResult",
+    "JsCreateImmutableArrayBuffer",
 )
 
 EXECUTABLES = ("bin/ch.exe", "bin/GCStress.exe")

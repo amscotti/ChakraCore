@@ -19,6 +19,8 @@ never the exit code alone:
      exits 0 with stdout `zig-smoke-ok 2 1.4426950408889634 1.4426950408889634`.
   5. `ch test/Basics/hello.js` exits 0 with stdout exactly
      `hello world` + `PASS`.
+  6. A ShadowRealm TTD record refuses snapshot extraction with the
+     clear unsupported-realm diagnostic instead of corrupting a log.
 
 Legs 3-5 need engine execution, which currently aborts during
 runtime init under qemu-user (see doc/b4-linux.md stage 4: a
@@ -57,6 +59,14 @@ HELLO_WANT = ["hello world", "PASS"]
 THROW_SNIPPET = 'throw new Error("smoke-boom");\n'
 THROW_MARKER = "CH_NEGATIVE_PHASE: runtime"
 THROW_TEXT = "Error: smoke-boom"
+SHADOWREALM_REJECT_SNIPPET = (
+    'var sr = new ShadowRealm();\n'
+    'var f = sr.evaluate("(x) => x + 1");\n'
+    'if (f(41) !== 42) throw new Error("shadow realm bad");\n'
+)
+SHADOWREALM_REJECT_MARKER = (
+    "TTD snapshot/replay does not support live ShadowRealm objects/realms"
+)
 # SIGABRT exit presentations: 134 via shells, -6 via subprocess on signal.
 ABORT_RCS = (134, -6)
 
@@ -172,6 +182,23 @@ def check_unhandled_throw(ch, throw_path):
     return None
 
 
+def check_shadowrealm_snapshot_reject(ch, script_path):
+    rc, out, err = common.run_capture(
+        [ch, "-TTRecord=shadowRealmRejectSmoke", "-TTSnapInterval=0",
+         script_path])
+    combined = out + err
+    print("check_smoke_linux: shadowRealm-reject -> rc=%d out=%r err=%r"
+          % (rc, out[:80], err[:160]))
+    if is_abort(rc, out, err):
+        return blocked("shadowrealm-reject")
+    if rc == 0:
+        return "ShadowRealm TTD record exited 0, require explicit rejection"
+    if SHADOWREALM_REJECT_MARKER not in combined:
+        return ("ShadowRealm TTD rejection lacks %r (got %r)"
+                % (SHADOWREALM_REJECT_MARKER, combined[:400]))
+    return None
+
+
 def self_test():
     """Negative controls: decoys must fail the TEXT assertions; the
     abort signature must grade BLOCKED (and BLOCKED must not pass)."""
@@ -197,6 +224,13 @@ def self_test():
 
         decoy_false = decoy("decoy-false.sh", "#!/bin/sh\nexit 3\n")
         decoy_true = decoy("decoy-true.sh", "#!/bin/sh\nexit 0\n")
+        decoy_reject_ok = decoy(
+            "decoy-reject-ok.sh",
+            "#!/bin/sh\necho '%s' >&2\nexit 134\n"
+            % SHADOWREALM_REJECT_MARKER)
+        decoy_reject_wrong = decoy(
+            "decoy-reject-wrong.sh",
+            "#!/bin/sh\necho 'unrelated abort' >&2\nexit 134\n")
         decoy_abort = decoy(
             "decoy-abort.sh",
             "#!/bin/sh\necho 'qemu-x86_64: uncaught target signal 6 "
@@ -209,6 +243,15 @@ def self_test():
                       check_invalid_flag(decoy_false, snippet) is not None)
         bad += report("silent rc-3 decoy fails snippet gate",
                       check_snippet(decoy_false, snippet) is not None)
+        bad += report("marker rejection decoy passes ShadowRealm gate",
+                      check_shadowrealm_snapshot_reject(
+                          decoy_reject_ok, snippet) is None)
+        bad += report("rc-0 decoy fails ShadowRealm reject gate",
+                      check_shadowrealm_snapshot_reject(
+                          decoy_true, snippet) is not None)
+        bad += report("wrong-marker reject decoy fails ShadowRealm gate",
+                      check_shadowrealm_snapshot_reject(
+                          decoy_reject_wrong, snippet) is not None)
         bad += report("silent rc-0 decoy fails version gate",
                       check_version(decoy_true) is not None)
         bad += report("silent rc-0 decoy fails help gate",
@@ -346,6 +389,9 @@ def main(argv):
         throw_snippet = os.path.join(tmp, "throw.js")
         with open(throw_snippet, "w") as f:
             f.write(THROW_SNIPPET)
+        shadow_script = os.path.join(tmp, "shadow_realm.js")
+        with open(shadow_script, "w") as f:
+            f.write(SHADOWREALM_REJECT_SNIPPET)
         try:
             failures = [
                 ("version", check_version(ch)),
@@ -354,6 +400,8 @@ def main(argv):
                 ("snippet", check_snippet(ch, snippet)),
                 ("hello", check_hello(ch, hello_path)),
                 ("unhandled-throw", check_unhandled_throw(ch, throw_snippet)),
+                ("shadowrealm-reject",
+                 check_shadowrealm_snapshot_reject(ch, shadow_script)),
             ]
         except subprocess.TimeoutExpired as e:
             failures = [("timeout", "ch probe exceeded the %ds ceiling: %s"
@@ -370,7 +418,7 @@ def main(argv):
                   file=sys.stderr)
         return 1
     print("check_smoke_linux: PASS: version + help + invalid-flag + "
-          "snippet + hello.js + unhandled-throw outputs match")
+          "snippet + hello.js + unhandled-throw + shadowrealm-reject outputs match")
     return 0
 
 

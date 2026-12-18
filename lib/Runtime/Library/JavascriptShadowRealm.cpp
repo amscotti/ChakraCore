@@ -955,4 +955,78 @@ namespace Js
         END_SAFE_REENTRANT_CALL
         return function->GetLibrary()->GetUndefined();
     }
+
+#if ENABLE_TTD
+    namespace
+    {
+        void TTDRejectLiveShadowRealm(const char* /* objectKind */)
+        {
+            TTDAssert(false, "TTD snapshot/replay does not support live ShadowRealm objects/realms: the ShadowRealm inner ScriptContext is not part of the TTD context list. Avoid taking a TTD snapshot with a live ShadowRealm realm or disable ShadowRealm for that recording.");
+        }
+    }
+
+    void JavascriptShadowRealm::MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor)
+    {
+        TTDRejectLiveShadowRealm("JavascriptShadowRealm");
+    }
+
+    TTD::NSSnapObjects::SnapObjectType JavascriptShadowRealm::GetSnapTag_TTD() const
+    {
+        TTDRejectLiveShadowRealm("JavascriptShadowRealm");
+        return TTD::NSSnapObjects::SnapObjectType::SnapDynamicObject;
+    }
+
+    void JavascriptShadowRealm::ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc)
+    {
+        TTDRejectLiveShadowRealm("JavascriptShadowRealm");
+    }
+
+    void JavascriptWrappedFunction::MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor)
+    {
+        TTDRejectLiveShadowRealm("JavascriptWrappedFunction");
+    }
+
+    TTD::NSSnapObjects::SnapObjectType JavascriptWrappedFunction::GetSnapTag_TTD() const
+    {
+        TTDRejectLiveShadowRealm("JavascriptWrappedFunction");
+        return TTD::NSSnapObjects::SnapObjectType::SnapRuntimeFunctionObject;
+    }
+
+    void JavascriptWrappedFunction::ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc)
+    {
+        TTDRejectLiveShadowRealm("JavascriptWrappedFunction");
+    }
+
+    void ShadowRealmImportValueStepFunction::MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor)
+    {
+        TTDRejectLiveShadowRealm("ShadowRealmImportValueStepFunction");
+    }
+
+    TTD::NSSnapObjects::SnapObjectType ShadowRealmImportValueStepFunction::GetSnapTag_TTD() const
+    {
+        TTDRejectLiveShadowRealm("ShadowRealmImportValueStepFunction");
+        return TTD::NSSnapObjects::SnapObjectType::SnapRuntimeFunctionObject;
+    }
+
+    void ShadowRealmImportValueStepFunction::ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc)
+    {
+        TTDRejectLiveShadowRealm("ShadowRealmImportValueStepFunction");
+    }
+
+    void ShadowRealmPromiseTaskFunction::MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor)
+    {
+        TTDRejectLiveShadowRealm("ShadowRealmPromiseTaskFunction");
+    }
+
+    TTD::NSSnapObjects::SnapObjectType ShadowRealmPromiseTaskFunction::GetSnapTag_TTD() const
+    {
+        TTDRejectLiveShadowRealm("ShadowRealmPromiseTaskFunction");
+        return TTD::NSSnapObjects::SnapObjectType::SnapRuntimeFunctionObject;
+    }
+
+    void ShadowRealmPromiseTaskFunction::ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc)
+    {
+        TTDRejectLiveShadowRealm("ShadowRealmPromiseTaskFunction");
+    }
+#endif
 }

@@ -106,6 +106,14 @@ namespace Js
         bool HasPendingError() const { return hasPendingError; }
         Var TakePendingError(ScriptContext* scriptContext);
         DisposeCapability* MoveToNew(ScriptContext* scriptContext);
+
+#if ENABLE_TTD
+        void InitializeForTTD(Var pendingError, Var currentAwaitValue, bool hasPendingError, bool needsAwait, bool hasAwaited);
+        void PushRecordForTTD(Var resource, Var disposeMethod, DisposeHint hint, bool needsSyncToAsyncWrap, bool passResourceAsArgument, ScriptContext* scriptContext);
+        virtual void MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor) override;
+        virtual TTD::NSSnapObjects::SnapObjectType GetSnapTag_TTD() const override;
+        virtual void ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc) override;
+#endif
     };
 
     template <> bool VarIsImpl<DisposeCapability>(RecyclableObject* obj);
@@ -140,6 +148,13 @@ namespace Js
         Field(DisposeCapability*) capability;
         Field(JavascriptPromiseCapability*) promiseCapability;
         bool isReject;
+
+#if ENABLE_TTD
+    public:
+        virtual void MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor) override;
+        virtual TTD::NSSnapObjects::SnapObjectType GetSnapTag_TTD() const override;
+        virtual void ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc) override;
+#endif
     };
 
     template <> bool VarIsImpl<JavascriptAsyncDisposableStackStepFunction>(RecyclableObject* obj);
@@ -180,6 +195,13 @@ namespace Js
         DisposeCapability* GetCapability() const { return capability; }
 
         virtual BOOL GetDiagTypeString(StringBuilder<ArenaAllocator>* stringBuilder, ScriptContext* requestContext) override;
+
+#if ENABLE_TTD
+        void SetDisposed_TTD(bool value) { disposed = value; }
+        virtual void MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor) override;
+        virtual TTD::NSSnapObjects::SnapObjectType GetSnapTag_TTD() const override;
+        virtual void ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc) override;
+#endif
     };
 
     template <> bool VarIsImpl<JavascriptDisposableStack>(RecyclableObject* obj);
@@ -220,6 +242,13 @@ namespace Js
         DisposeCapability* GetCapability() const { return capability; }
 
         virtual BOOL GetDiagTypeString(StringBuilder<ArenaAllocator>* stringBuilder, ScriptContext* requestContext) override;
+
+#if ENABLE_TTD
+        void SetDisposed_TTD(bool value) { disposed = value; }
+        virtual void MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor) override;
+        virtual TTD::NSSnapObjects::SnapObjectType GetSnapTag_TTD() const override;
+        virtual void ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc) override;
+#endif
     };
 
     template <> bool VarIsImpl<JavascriptAsyncDisposableStack>(RecyclableObject* obj);

@@ -27,7 +27,9 @@ asserting OUTPUT TEXT rather than exit code alone:
      exits 0 with stdout `windows-core-js-ok`.
   5. For release-shared: `ch.exe test/Basics/hello.js` exits 0 with
      lines `hello world` and `PASS`.
-  6. When ch-nodeapi.exe is supplied via --ch-nodeapi (or present beside
+  6. Test/Debug profiles record a ShadowRealm script and require the
+     clear TTD snapshot rejection diagnostic.
+  7. When ch-nodeapi.exe is supplied via --ch-nodeapi (or present beside
      ch.exe on shared profiles): `ch-nodeapi.exe --help` and
      `ch-nodeapi.exe --version` both exit 0 with expected text.
 
@@ -72,6 +74,14 @@ INVALID_FLAG_AS_FILE = frozenset({"release-shared"})
 HELLO_REL = os.path.join("test", "Basics", "hello.js")
 HELLO_WANT = ["hello world", "PASS"]
 CORE_JS_WANT = "windows-core-js-ok"
+SHADOWREALM_REJECT_SNIPPET = (
+    'var sr = new ShadowRealm();\n'
+    'var f = sr.evaluate("(x) => x + 1");\n'
+    'if (f(41) !== 42) throw new Error("shadow realm bad");\n'
+)
+SHADOWREALM_REJECT_MARKER = (
+    "TTD snapshot/replay does not support live ShadowRealm objects/realms"
+)
 
 CORE_JS_TEMPLATE = """\
 (function () {
@@ -109,6 +119,12 @@ CORE_JS_TEMPLATE = """\
     }
   } else if (__EXPECT_INTL__) {
     throw new Error("Intl.Locale missing");
+  } else if (__EXPECT_LEGACY_INTL__) {
+    if (typeof Intl !== "object" || typeof Intl.Collator !== "function" ||
+        typeof Intl.NumberFormat !== "function" ||
+        new Intl.Collator("en").compare("a", "b") >= 0) {
+      throw new Error("legacy Intl backend missing");
+    }
   }
 
   Promise.allKeyed({ a: Promise.resolve(10), b: Promise.resolve(32) }).then(function (r) {
@@ -127,8 +143,11 @@ CORE_JS_TEMPLATE = """\
 
 
 def build_core_js(icu_mode="icu4c"):
-    expect_intl = "false" if icu_mode == "none" else "true"
-    return CORE_JS_TEMPLATE.replace("__EXPECT_INTL__", expect_intl)
+    expect_intl = "true" if icu_mode == "icu4c" else "false"
+    expect_legacy_intl = "true" if icu_mode == "windows" else "false"
+    return (CORE_JS_TEMPLATE
+            .replace("__EXPECT_INTL__", expect_intl)
+            .replace("__EXPECT_LEGACY_INTL__", expect_legacy_intl))
 
 
 def check_version(ch):
@@ -192,6 +211,21 @@ def check_core_js(ch, core_path):
     if out.strip() != CORE_JS_WANT:
         return ("core-js stdout %r != %r (err=%r)"
                 % (out.strip(), CORE_JS_WANT, err))
+    return None
+
+
+def check_shadowrealm_snapshot_reject(ch, script_path):
+    rc, out, err = common.run_capture(
+        [ch, "-TTRecord=shadowRealmRejectSmoke", "-TTSnapInterval=0",
+         script_path])
+    combined = out + err
+    print("check_smoke_windows: shadowRealm-reject -> rc=%d out=%r err=%r"
+          % (rc, out[:80], err[:160]))
+    if rc == 0:
+        return "ShadowRealm TTD record exited 0, require explicit rejection"
+    if SHADOWREALM_REJECT_MARKER not in combined:
+        return ("ShadowRealm TTD rejection lacks %r (got %r)"
+                % (SHADOWREALM_REJECT_MARKER, combined[:400]))
     return None
 
 
@@ -304,6 +338,9 @@ def self_test():
             f.write(SNIPPET)
         with open(core_js, "w", encoding="utf-8") as f:
             f.write(build_core_js("icu4c"))
+        shadow_js = os.path.join(tmp, "shadow_realm.js")
+        with open(shadow_js, "w", encoding="utf-8") as f:
+            f.write(SHADOWREALM_REJECT_SNIPPET)
 
         def fake_run(table):
             def _runner(cmd, timeout=common.CAPTURE_TIMEOUT, cwd=None,
@@ -401,11 +438,48 @@ def self_test():
             bad += report("wrong core-js stdout fails", check_core_js(ch_exe, core_js) is not None)
             bad += report("incomplete hello.js stdout fails", check_hello(ch_exe, "hello.js") is not None)
 
+        # 3b. ShadowRealm TTD rejection marker controls.
+        with mock.patch.object(
+            common, "run_capture",
+            side_effect=fake_run([
+                ("ch.exe -TTRecord=shadowRealmRejectSmoke",
+                 (134, "", SHADOWREALM_REJECT_MARKER + "\r\n")),
+            ])
+        ):
+            bad += report("shadowrealm marker rejection passes",
+                          check_shadowrealm_snapshot_reject(
+                              ch_exe, shadow_js) is None)
+        with mock.patch.object(
+            common, "run_capture",
+            side_effect=fake_run([
+                ("ch.exe -TTRecord=shadowRealmRejectSmoke",
+                 (0, "", "")),
+            ])
+        ):
+            bad += report("shadowrealm rc-0 fails reject gate",
+                          check_shadowrealm_snapshot_reject(
+                              ch_exe, shadow_js) is not None)
+        with mock.patch.object(
+            common, "run_capture",
+            side_effect=fake_run([
+                ("ch.exe -TTRecord=shadowRealmRejectSmoke",
+                 (134, "", "unrelated abort\r\n")),
+            ])
+        ):
+            bad += report("shadowrealm wrong marker fails reject gate",
+                          check_shadowrealm_snapshot_reject(
+                              ch_exe, shadow_js) is not None)
+
         # 4. Core JS template Intl toggle.
         bad += report("icu4c sets __EXPECT_INTL__ true",
                       "else if (true)" in build_core_js("icu4c"))
         bad += report("icu=none sets __EXPECT_INTL__ false",
                       "else if (false)" in build_core_js("none"))
+        bad += report("icu=windows expects legacy WinGlob Intl",
+                      "else if (true)" in build_core_js("windows") and
+                      "legacy Intl backend missing" in build_core_js("windows"))
+        bad += report("icu=windows does not expect modern Intl.Locale",
+                      build_core_js("windows").count("else if (true)") == 1)
 
         # 5. ch-nodeapi --help and --version controls.
         with mock.patch.object(
@@ -518,6 +592,9 @@ def main(argv):
         core_js = os.path.join(tmp, "core_es.js")
         with open(core_js, "w", encoding="utf-8", newline="\n") as f:
             f.write(build_core_js(icu_mode))
+        shadow_script = os.path.join(tmp, "shadow_realm.js")
+        with open(shadow_script, "w", encoding="utf-8", newline="\n") as f:
+            f.write(SHADOWREALM_REJECT_SNIPPET)
         try:
             failures = [
                 ("version", check_version(ch)),
@@ -525,6 +602,10 @@ def main(argv):
                 ("snippet", check_snippet(ch, snippet)),
                 ("core-js", check_core_js(ch, core_js)),
             ]
+            if profile != "release-shared":
+                failures.append((
+                    "shadowrealm-reject",
+                    check_shadowrealm_snapshot_reject(ch, shadow_script)))
             if hello_path is not None:
                 failures.append(("hello", check_hello(ch, hello_path)))
             if ch_nodeapi is not None:

@@ -21,28 +21,28 @@ All active Windows x64 builds use `zig build` (`build.zig` delegates automatical
 |---|---|---|
 | `-Dprofile` | `test` *(default)*, `debug-static`, `release-shared` | `test` -> `zig-out/` (RelWithDebInfo shared + JIT); `debug-static` -> `out/debug-static/` (Debug static `ChakraCore.lib`, standalone `ch.exe`, `DBG=1` asserts, no `ChakraCore.dll`); `release-shared` -> `out/release-shared/` (Release shared, no WABT) |
 | `-Djit` | `true` *(default)*, `false` | `false` sets `-DDISABLE_JIT=1`, omits `lib/Backend` C++ sources and the 2 backend `.asm` files (`LinearScanMdA.asm`, `Thunks.asm`) |
-| `-Dicu` | `icu4c` *(default)*, `windows`, `none` | `icu4c`: links `vcpkg` `icu:x64-windows` or `CHAKRA_ICU_DIR` (`HAS_ICU=1`, `INTL_ICU=1`) for full `I1`/`I2` ECMA-402 parity; `windows`: selects `WINDOWS10_ICU=1` (`<icu.h>`); `none`: omits ICU (falls back to `INTL_WINGLOB=1`) |
+| `-Dicu` | `icu4c` *(default)*, `windows`, `none` | `icu4c`: links `vcpkg` `icu:x64-windows` (ICU4C 68+) or `CHAKRA_ICU_DIR` (`HAS_ICU=1`, `INTL_ICU=1`) for full `I1`/`I2` ECMA-402 parity; `windows`: selects inbox `WINDOWS10_ICU=1` (`<icu.h>`) for the Unicode bridge and routes Intl to legacy `INTL_WINGLOB=1` (inbox ICU lacks the ICU 64/68+ APIs required by modern `INTL_ICU`); `none`: omits ICU (falls back to `INTL_WINGLOB=1`) |
 | `-Dicu-include=<dir>` | optional path | Overrides auto-detected `CHAKRA_ICU_DIR` / `VCPKG_ROOT\installed\x64-windows\include` header directory |
 | `-Dicu-libdir=<dir>` | optional path | Overrides auto-detected `CHAKRA_ICU_DIR` / `VCPKG_ROOT\installed\x64-windows\lib` import-library directory |
 | `-Dml64=<path>` | optional path | Overrides auto-discovered `ml64.exe` (PATH / `VCToolsInstallDir` / `vswhere.exe`) |
 | `-Dwin-sdk-um=<dir>` | optional path | Overrides auto-discovered Windows SDK `um` directory containing `ksamd64.inc` (`WindowsSdkDir` + `WindowsSDKVersion` / `UniversalCRTSdkDir`) |
-| `-Dallow-unpinned-regression` | `false` *(default)*, `true` | `true` passes `--allow-unpinned` to `check_regression_windows.py` during first-run `B6` bootstrap before `RECORDED_BASELINE` is pinned |
+| `-Dallow-unpinned-regression` | `false` *(default)*, `true` | Local troubleshooting only: passes `--allow-unpinned` to `check_regression_windows.py`; `RECORDED_BASELINE` is pinned and CI never enables this |
 
 ### 1.2 Supported Steps (17 Named Steps; 18 Targets Including Default `zig build`)
 
 | Step | Scope / Artifacts |
 |---|---|
 | *(default)* `zig build` | Compiles `619` engine/bin TUs (`595` engine C++ + `1` engine C + `7` MASM `.asm` + `3` dll + `9` ch + `4` gcstress) + `1` Zig (`zig_codec.zig`) and installs `ChakraCore.dll` / `ChakraCore.lib` (shared profiles; static `ChakraCore.lib` on `debug-static`), `ch.exe`, `GCStress.exe`, and all 6 public JsRT headers |
-| `libChakraNodeApi` | Compiles `16` `lib/NodeApi` TUs into `libChakraNodeApi.dll` + `libChakraNodeApi.lib` (using `gen_nodeapi_exports.py --def`, `162` exports) and stages `include/nodeapi/*.h` (shared profiles only) |
+| `libChakraNodeApi` | Compiles `16` `lib/NodeApi` TUs into `libChakraNodeApi.dll` + `libChakraNodeApi.lib` (using `gen_nodeapi_exports.py --def`, `168` exports: 155 v10 + 6 experimental + 7 host) and stages `include/nodeapi/*.h` (shared profiles only) |
 | `ch-nodeapi` | Builds `ch-nodeapi.exe` (`NAPI_VERSION=10` multi-addon test host), `libChakraNodeApiStub.dll`, and 5 test `.node` addons (shared profiles only) |
 | `verify-bytecode` | Runs `verify_bytecode_pure.py` / `regenByteCode.py --verify` against built `ch.exe` (`test` & `debug-static`) |
-| `check-regression` | Runs `tools/build/check_regression_windows.py` against `test/runtests.py` (`--x64`, `--test`/`--debug`, `--no-jit`, `--no-icu`, `--allow-unpinned`) and `ch.exe` (`test` & `debug-static`) |
+| `check-regression` | Runs `tools/build/check_regression_windows.py` against `test/runtests.py` (`--x64`, `--test`/`--debug`, `--no-jit`, `--no-icu`; `--allow-unpinned` is local-bootstrap-only and never enabled by CI) and `ch.exe` (`test` & `debug-static`) |
 | `check-selftest` | Runs `--self-test` negative controls across all 11 Python check scripts (incl. `check_regression_windows.py`, `check_jit.py`, `check_fulljit.py`, `check_gcstress.py`, `check_feature_suites.py`) + `test_build_tools.py` + Zig unit tests (`windows-gate-tests.zig`, `owned-bytes.zig`, `zig_codec.zig`) |
 | `check-build-tools` | Runs `tools/build/test_build_tools.py` (no full engine build required) |
 | `check-smoke` | Runs `tools/build/check_smoke_windows.py <ch.exe\|prefix> [--profile test\|debug-static\|release-shared] [--ch-nodeapi <ch-nodeapi.exe>] [--icu icu4c\|windows\|none]` (`zig build check-smoke` always builds `ch-nodeapi` and passes `--ch-nodeapi=` on shared profiles; standalone invocation auto-detects beside `ch.exe`) |
 | `check-metadata` | Runs `tools/build/check_metadata_windows.py <prefix> [--profile test\|debug-static\|release-shared] [--no-jit] [--icu icu4c\|windows\|none]` (pure-Python PE32+ & COFF archive checker: `.profile`, `bin/{ch,GCStress}.exe`, 6 staged headers, `lib/ChakraCore.lib` `!<arch>\n`, shared `bin/ChakraCore.dll` `>=100` exports / `0` `zig_*` leaks / `--icu` imports, or `debug-static` standalone binaries with no `ChakraCore.dll`) |
 | `check-jit` | Runs `tools/build/check_jit.py` (PE32+ AMD64 `ChakraCore.dll`/`ch.exe` validation + `-trace:BackEnd` `BeginBackEnd`/`EndBackEnd` probe + `-mic:1` / `dynapogo` on `test`/`debug-static`, or PE32+ + default-flags runtime on `release-shared`; requires `-Djit=true`) |
-| `check-nodeapi` | Verifies `gen_nodeapi_exports.py --check` + pure-Python PE32+ export parser `check_nodeapi.py --dll <libChakraNodeApi.dll>` matches all `162` symbols (`155` `napi_*`/`node_api_*` + `7` host) |
+| `check-nodeapi` | Verifies `gen_nodeapi_exports.py --check` + pure-Python PE32+ export parser `check_nodeapi.py --dll <libChakraNodeApi.dll>` matches all `168` symbols (`161` `napi_*`/`node_api_*` + `7` host) |
 | `check-gcstress` | Runs bounded `GCStress.exe` in-thread and concurrent heap walks |
 | `check-wasm` | Runs `tools/build/check_wasm_p1.py` (`407` P1 entries; requires `-Djit=true` and non-release profile) |
 | `check-fulljit` | Runs `tools/build/check_fulljit.py` no-profile FullJit suites (`Basics/Array/Function/Regex/es6/es7`, pinned in `tools/build/gate_counts.json` at `665/0` `win32_test` and `684/0` `win32_debug`) |
@@ -157,10 +157,10 @@ Expected:
 
 ### Step 4 -- Full Default `check` Gate, Regression Pinning, & `I1`/`I2` ECMA-402 Spot-Check
 
-On the first native `B6` run before `RECORDED_BASELINE` in `tools/build/check_regression_windows.py` is pinned, pass `-Dallow-unpinned-regression=true` (or run `python tools/build/check_regression_windows.py test/runtests.py zig-out/bin/ch.exe --allow-unpinned`):
+Windows `RECORDED_BASELINE` counts are pinned in `tools/build/check_regression_windows.py` from the committed `test/rlexe.xml`/`rlexedirs.xml` selection (same selection logic validated against the native Linux pins). CI runs strict pinned counts with no `-Dallow-unpinned-regression=true`; if native Windows test discovery differs, record the receipt in `doc/b6-windows-run.md` and update the pins deliberately:
 
 ```powershell
-zig build -Dallow-unpinned-regression=true check
+zig build check
 foreach ($t in @(
   "test/Intl/IntlLocaleTest.js",
   "test/Intl/IntlListRelativeTimeTest.js",
@@ -174,14 +174,14 @@ foreach ($t in @(
 }
 ```
 
-Expected: `check` runs `check-selftest`, `verify-bytecode`, `check-regression`, `check-smoke`, `check-jit`, `check-nodeapi`, `check-gcstress`, and `check-metadata`. Audit every `passed` count against `exclude_windows` tags (§4.6) and confirm `0` failures (`rc == 0`), then pin the printed `RECORDED_BASELINE[(select, variant)] = (passed, 0)` tuples in `tools/build/check_regression_windows.py` and `doc/b6-windows-run.md` so subsequent `zig build check` / `zig build check-regression` invocations enforce strict pins without `-Dallow-unpinned-regression=true`.
+Expected: `check` runs `check-selftest`, `verify-bytecode`, `check-regression`, `check-smoke`, `check-jit`, `check-nodeapi`, `check-gcstress`, and `check-metadata`. `check-regression` must match the pinned `RECORDED_BASELINE[(select, variant)]` tuples exactly with `0` failures; a mismatch is a hard failure and must be audited against `exclude_windows` tags (§4.6) and re-pinned only with a native receipt update.
 
 ### Step 5 -- Build Variants (`-Djit=false`, `debug-static`, `release-shared`, Optional `-Dicu`)
 
 ```powershell
 zig build -Djit=false check-smoke check-metadata verify-bytecode check-gcstress
 zig build -Dprofile=debug-static check-smoke check-metadata verify-bytecode check-gcstress
-zig build -Dprofile=debug-static -Dallow-unpinned-regression=true check-regression
+zig build -Dprofile=debug-static check-regression
 zig build -Dprofile=release-shared check-smoke check-metadata check-jit
 ```
 
@@ -221,7 +221,7 @@ Also verify multi-addon loading directly:
 ./zig-out/bin/ch-nodeapi.exe --addon ./zig-out/lib/nodeapi-addons/hello_world.node --driver ./zig-out/lib/nodeapi-addons/hello_world.js
 ```
 
-Expected: `check-nodeapi` parses `libChakraNodeApi.dll`'s PE32+ Export Directory and verifies exact `162` exports (`155` `napi_*`/`node_api_*` + `7` host helpers); `hello_world` and C matrix pass cleanly (record any Windows-specific addon compiler/skip deltas).
+Expected: `check-nodeapi` parses `libChakraNodeApi.dll`'s PE32+ Export Directory and verifies exact `168` exports (`161` `napi_*`/`node_api_*` + `7` host helpers); `hello_world` and C matrix pass cleanly (record any Windows-specific addon compiler/skip deltas).
 
 ### Step 8 -- Deterministic Release Packaging (`package` & `check-package`)
 
@@ -273,7 +273,7 @@ Confirm [.github/workflows/zig-windows.yml](../.github/workflows/zig-windows.yml
 | 2-4 | `zig build`, `check-smoke/metadata/jit`, `verify-bytecode`, `zig build check`, `I1`/`I2` Intl | PASS/FAIL | |
 | 5 | `-Djit=false`, `debug-static`, `release-shared`, `-Dicu=windows|none` | PASS/FAIL | |
 | 6 | `check-wasm`, `check-fulljit`, `check-gcstress`, debug `wasm` | PASS/FAIL | |
-| 7 | `libChakraNodeApi`, `ch-nodeapi`, `check-nodeapi` (`162`), Node-API matrix | PASS/FAIL | |
+| 7 | `libChakraNodeApi`, `ch-nodeapi`, `check-nodeapi` (`168`), Node-API matrix | PASS/FAIL | |
 | 8 | `package`, `check-package` (`VERIFY PASS`) | PASS/FAIL | |
 | 9 | Test262 (`refresh_baseline.py` + `--intl402`) & benchmarks (`windows-x64-{jit,interp}.json`) | PASS/FAIL | |
 | 10 | Hosted `.github/workflows/zig-windows.yml` run URL | PASS/FAIL | |
@@ -304,12 +304,12 @@ Legacy MSBuild (`Build\Chakra.Core.sln`) defaults `ENABLE_OOP_NATIVE_CODEGEN` to
 
 ### 4.4 `-Dicu=icu4c` vs `-Dicu=windows` vs `-Dicu=none` Trade-Offs
 - **`-Dicu=icu4c` (Default):** Defines `HAS_ICU=1` and `INTL_ICU=1` against `vcpkg` `icu:x64-windows` (`unicode/*.h`). Gives full `I1`/`I2` ECMA-402 C-API parity (`Intl.Locale`, `ListFormat`, `RelativeTimeFormat`, `DisplayNames`, `Segmenter`, `supportedValuesOf`, `DurationFormat`) and modern ICU Unicode property escapes, at the cost of deploying `vcpkg` ICU DLLs.
-- **`-Dicu=windows`:** Defines `HAS_ICU=1`, `INTL_ICU=1`, `WINDOWS10_ICU=1` (`lib/Runtime/PlatformAgnostic/ChakraICU.h` includes `<icu.h>` with `NTDDI_WIN10_RS5` and `tools/build/windows.zig` links `-licu` when `icu.lib` is present in SDK `Lib\<ver>\um\x64`, or `-licuuc -licuin` if `icu.lib` is absent). Avoids third-party ICU DLLs, **but** Windows inbox `<icu.h>` targets an older Redstone C API subset and OS-bundled CLDR/Unicode data that may lack newer ICU4C 74+ `I1`/`I2` APIs or match older Unicode tables depending on Windows OS version.
-- **`-Dicu=none`:** Omits `HAS_ICU` and `INTL_ICU`, so `lib/Common/CommonDefines.h` defines `INTL_WINGLOB=1` (`Windows.Globalization`). Legacy WinGlob `Intl` lacks `I1`/`I2` modern `INTL_ICU` constructors and ICU-backed Unicode `RegExp` property escapes.
+- **`-Dicu=windows`:** Defines `HAS_ICU=1`, `WINDOWS10_ICU=1`, `INTL_WINGLOB=1` (`lib/Runtime/PlatformAgnostic/ChakraICU.h` includes `<icu.h>` with `NTDDI_WIN10_RS5` and `tools/build/windows.zig` links `-licu` when `icu.lib` is present in SDK `Lib\<ver>\um\x64`, or `-licuuc -licuin` if `icu.lib` is absent). Inbox ICU is used only for the Unicode normalization/case-mapping bridge; Intl is routed to the legacy `Windows.Globalization` WinGlob backend because the inbox `<icu.h>` (ICU 61-era API surface) lacks the ICU 64/68+ APIs required by modern `INTL_ICU`. `ChakraICU.h` rejects combining `WINDOWS10_ICU` with `INTL_ICU` at compile time.
+- **`-Dicu=none`:** Omits `HAS_ICU` and `INTL_ICU`, so `lib/Common/CommonDefines.h` defines `INTL_WINGLOB=1` (`Windows.Globalization`). Legacy WinGlob `Intl` lacks `I1`/`I2` modern `INTL_ICU` constructors and ICU-backed Unicode `RegExp` property escapes; use `-Dicu=icu4c` (ICU4C 68+) for modern Intl parity.
 
 ### 4.5 `ChakraCore.def`, `libChakraNodeApi.dll`, & Windows `.node` Addons
 - `ChakraCore.dll` expands `bin/ChakraCore/ChakraCore.def` (which `#include`s `lib/Jsrt/JsrtCommonExports.inc`) via the C preprocessor with `-Ilib/Jsrt` and `-DENABLE_OOP_NATIVE_CODEGEN=0` before passing `/DEF:...` to `lld-link`.
-- `libChakraNodeApi.dll` exports all `162` symbols (`155` `napi_*`/`node_api_*` + `7` `chakra_nodeapi_*` host functions) via `CHAKRA_NODEAPI_EXPORT` (`__declspec(dllexport)`) and a generated `.def` file from `python tools/build/gen_nodeapi_exports.py --def <path>` (`LIBRARY libChakraNodeApi\nEXPORTS\n...`), while `libChakraNodeApiStub.dll` links `ChakraCore.lib` without `libChakraNodeApi.def` and exports only its minimal stub subset + `STUB_HOST_EXPORT` host helpers. `python tools/build/check_nodeapi.py --dll <libChakraNodeApi.dll>` inspects the PE32+ Export Directory directly in Python without needing external `dumpbin` or `nm`.
+- `libChakraNodeApi.dll` exports all `168` symbols (`161` `napi_*`/`node_api_*` + `7` `chakra_nodeapi_*` host functions) via `CHAKRA_NODEAPI_EXPORT` (`__declspec(dllexport)`) and a generated `.def` file from `python tools/build/gen_nodeapi_exports.py --def <path>` (`LIBRARY libChakraNodeApi\nEXPORTS\n...`), while `libChakraNodeApiStub.dll` links `ChakraCore.lib` without `libChakraNodeApi.def` and exports only its minimal stub subset + `STUB_HOST_EXPORT` host helpers. `python tools/build/check_nodeapi.py --dll <libChakraNodeApi.dll>` inspects the PE32+ Export Directory directly in Python without needing external `dumpbin` or `nm`.
 - On `_WIN32`, `ch-nodeapi.exe` (`tools/nodeapi/ch-nodeapi.cpp`) links only `ChakraCore.lib` and resolves `libChakraNodeApi.dll` / `libChakraNodeApiStub.dll` (`napi_open_handle_scope`/`napi_close_handle_scope`/`napi_create_object` via `LoadLibrary`/`GetProcAddress`, probing beside `ch-nodeapi.exe`, `..\lib\`, and `..\bin\`) so `--provider` stub overrides work cleanly, while `.node` addons compile with `-DBUILDING_NODE_EXTENSION` and link `lib/libChakraNodeApi.lib`.
 
 ### 4.6 `test/runtests.py` Watchpoints on Windows

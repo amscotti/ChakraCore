@@ -469,6 +469,23 @@ namespace
         return moved;
     }
 
+#if ENABLE_TTD
+    void DisposeCapability::InitializeForTTD(Var pendingError, Var currentAwaitValue, bool hasPendingError, bool needsAwait, bool hasAwaited)
+    {
+        this->head = nullptr;
+        this->pendingError = pendingError;
+        this->currentAwaitValue = currentAwaitValue;
+        this->hasPendingError = hasPendingError;
+        this->needsAwait = needsAwait;
+        this->hasAwaited = hasAwaited;
+    }
+
+    void DisposeCapability::PushRecordForTTD(Var resource, Var disposeMethod, DisposeHint hint, bool needsSyncToAsyncWrap, bool passResourceAsArgument, ScriptContext* scriptContext)
+    {
+        this->PushRecord(resource, disposeMethod, hint, needsSyncToAsyncWrap, passResourceAsArgument, scriptContext);
+    }
+#endif
+
     template <> bool VarIsImpl<DisposeCapability>(RecyclableObject* obj)
     {
         return VirtualTableInfo<DisposeCapability>::HasVirtualTable(obj)
@@ -777,4 +794,227 @@ namespace
     {
         return JavascriptOperators::GetTypeId(obj) == TypeIds_AsyncDisposableStack;
     }
+
+#if ENABLE_TTD
+    void DisposeCapability::MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor)
+    {
+        for (DisposableResourceRecord* record = this->head; record != nullptr; record = record->next)
+        {
+            if (record->resource != nullptr)
+            {
+                extractor->MarkVisitVar(record->resource);
+            }
+            if (record->disposeMethod != nullptr)
+            {
+                extractor->MarkVisitVar(record->disposeMethod);
+            }
+        }
+        if (this->pendingError != nullptr)
+        {
+            extractor->MarkVisitVar(this->pendingError);
+        }
+        if (this->currentAwaitValue != nullptr)
+        {
+            extractor->MarkVisitVar(this->currentAwaitValue);
+        }
+    }
+
+    TTD::NSSnapObjects::SnapObjectType DisposeCapability::GetSnapTag_TTD() const
+    {
+        return TTD::NSSnapObjects::SnapObjectType::SnapDisposeCapability;
+    }
+
+    void DisposeCapability::ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc)
+    {
+        TTD::NSSnapObjects::SnapDisposeCapabilityInfo* info =
+            alloc.SlabAllocateStruct<TTD::NSSnapObjects::SnapDisposeCapabilityInfo>();
+        info->PendingError = this->pendingError;
+        info->CurrentAwaitValue = this->currentAwaitValue;
+        info->HasPendingError = this->hasPendingError;
+        info->NeedsAwait = this->needsAwait;
+        info->HasAwaited = this->hasAwaited;
+
+        uint32 count = 0;
+        for (DisposableResourceRecord* record = this->head; record != nullptr; record = record->next)
+        {
+            ++count;
+        }
+        info->RecordCount = count;
+        if (count == 0)
+        {
+            info->Records = nullptr;
+        }
+        else
+        {
+            info->Records = alloc.SlabAllocateArray<TTD::NSSnapObjects::SnapDisposableResourceInfo>(count);
+            uint32 i = 0;
+            for (DisposableResourceRecord* record = this->head; record != nullptr; record = record->next, ++i)
+            {
+                TTD::NSSnapObjects::SnapDisposableResourceInfo* recInfo = info->Records + i;
+                recInfo->Resource = record->resource;
+                recInfo->DisposeMethod = record->disposeMethod;
+                recInfo->Hint = (uint8)record->hint;
+                recInfo->NeedsSyncToAsyncWrap = record->needsSyncToAsyncWrap;
+                recInfo->PassResourceAsArgument = record->passResourceAsArgument;
+            }
+        }
+
+        JsUtil::List<TTD_PTR_ID, HeapAllocator> depOnList(&HeapAllocator::Instance);
+        if (this->pendingError != nullptr && TTD::JsSupport::IsVarComplexKind(this->pendingError))
+        {
+            depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(this->pendingError));
+        }
+        if (this->currentAwaitValue != nullptr && TTD::JsSupport::IsVarComplexKind(this->currentAwaitValue))
+        {
+            depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(this->currentAwaitValue));
+        }
+        for (uint32 i = 0; i < count; ++i)
+        {
+            TTD::NSSnapObjects::SnapDisposableResourceInfo* recInfo = info->Records + i;
+            if (recInfo->Resource != nullptr && TTD::JsSupport::IsVarComplexKind(recInfo->Resource))
+            {
+                depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(recInfo->Resource));
+            }
+            if (recInfo->DisposeMethod != nullptr && TTD::JsSupport::IsVarComplexKind(recInfo->DisposeMethod))
+            {
+                depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(recInfo->DisposeMethod));
+            }
+        }
+
+        if (depOnList.Count() == 0)
+        {
+            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapDisposeCapabilityInfo*, TTD::NSSnapObjects::SnapObjectType::SnapDisposeCapability>(objData, info);
+        }
+        else
+        {
+            uint32 depOnCount = depOnList.Count();
+            TTD_PTR_ID* depOnArray = alloc.SlabAllocateArray<TTD_PTR_ID>(depOnCount);
+            for (uint32 i = 0; i < depOnCount; ++i)
+            {
+                depOnArray[i] = depOnList.Item(i);
+            }
+            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapDisposeCapabilityInfo*, TTD::NSSnapObjects::SnapObjectType::SnapDisposeCapability>(objData, info, alloc, depOnCount, depOnArray);
+        }
+    }
+
+    void JavascriptDisposableStack::MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor)
+    {
+        if (this->capability != nullptr)
+        {
+            extractor->MarkVisitVar((Js::Var)this->capability);
+        }
+    }
+
+    TTD::NSSnapObjects::SnapObjectType JavascriptDisposableStack::GetSnapTag_TTD() const
+    {
+        return TTD::NSSnapObjects::SnapObjectType::SnapDisposableStack;
+    }
+
+    void JavascriptDisposableStack::ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc)
+    {
+        TTD::NSSnapObjects::SnapDisposableStackInfo* info =
+            alloc.SlabAllocateStruct<TTD::NSSnapObjects::SnapDisposableStackInfo>();
+        info->CapabilityId = (this->capability != nullptr) ? TTD_CONVERT_VAR_TO_PTR_ID((Js::Var)this->capability) : TTD_INVALID_PTR_ID;
+        info->Disposed = this->disposed;
+        if (info->CapabilityId == TTD_INVALID_PTR_ID)
+        {
+            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapDisposableStackInfo*, TTD::NSSnapObjects::SnapObjectType::SnapDisposableStack>(objData, info);
+        }
+        else
+        {
+            TTD_PTR_ID* depOnArray = alloc.SlabAllocateArray<TTD_PTR_ID>(1);
+            depOnArray[0] = info->CapabilityId;
+            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapDisposableStackInfo*, TTD::NSSnapObjects::SnapObjectType::SnapDisposableStack>(objData, info, alloc, 1, depOnArray);
+        }
+    }
+
+    void JavascriptAsyncDisposableStack::MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor)
+    {
+        if (this->capability != nullptr)
+        {
+            extractor->MarkVisitVar((Js::Var)this->capability);
+        }
+    }
+
+    TTD::NSSnapObjects::SnapObjectType JavascriptAsyncDisposableStack::GetSnapTag_TTD() const
+    {
+        return TTD::NSSnapObjects::SnapObjectType::SnapAsyncDisposableStack;
+    }
+
+    void JavascriptAsyncDisposableStack::ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc)
+    {
+        TTD::NSSnapObjects::SnapDisposableStackInfo* info =
+            alloc.SlabAllocateStruct<TTD::NSSnapObjects::SnapDisposableStackInfo>();
+        info->CapabilityId = (this->capability != nullptr) ? TTD_CONVERT_VAR_TO_PTR_ID((Js::Var)this->capability) : TTD_INVALID_PTR_ID;
+        info->Disposed = this->disposed;
+        if (info->CapabilityId == TTD_INVALID_PTR_ID)
+        {
+            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapDisposableStackInfo*, TTD::NSSnapObjects::SnapObjectType::SnapAsyncDisposableStack>(objData, info);
+        }
+        else
+        {
+            TTD_PTR_ID* depOnArray = alloc.SlabAllocateArray<TTD_PTR_ID>(1);
+            depOnArray[0] = info->CapabilityId;
+            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapDisposableStackInfo*, TTD::NSSnapObjects::SnapObjectType::SnapAsyncDisposableStack>(objData, info, alloc, 1, depOnArray);
+        }
+    }
+
+    void JavascriptAsyncDisposableStackStepFunction::MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor)
+    {
+        RuntimeFunction::MarkVisitKindSpecificPtrs(extractor);
+        if (this->capability != nullptr)
+        {
+            extractor->MarkVisitVar((Js::Var)this->capability);
+        }
+        if (this->promiseCapability != nullptr)
+        {
+            this->promiseCapability->MarkVisitPtrs(extractor);
+        }
+    }
+
+    TTD::NSSnapObjects::SnapObjectType JavascriptAsyncDisposableStackStepFunction::GetSnapTag_TTD() const
+    {
+        return TTD::NSSnapObjects::SnapObjectType::SnapAsyncDisposableStackStepFunction;
+    }
+
+    void JavascriptAsyncDisposableStackStepFunction::ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc)
+    {
+        TTD::NSSnapObjects::SnapAsyncDisposableStackStepFunctionInfo* info =
+            alloc.SlabAllocateStruct<TTD::NSSnapObjects::SnapAsyncDisposableStackStepFunctionInfo>();
+        info->CapabilityId = (this->capability != nullptr) ? TTD_CONVERT_VAR_TO_PTR_ID((Js::Var)this->capability) : TTD_INVALID_PTR_ID;
+        info->IsReject = this->isReject;
+
+        JsUtil::List<TTD_PTR_ID, HeapAllocator> depOnList(&HeapAllocator::Instance);
+        if (info->CapabilityId != TTD_INVALID_PTR_ID)
+        {
+            depOnList.Add(info->CapabilityId);
+        }
+        if (this->promiseCapability != nullptr)
+        {
+            this->promiseCapability->ExtractSnapPromiseCapabilityInto(&info->PromiseCapability, depOnList, alloc);
+        }
+        else
+        {
+            info->PromiseCapability.CapabilityId = TTD_INVALID_PTR_ID;
+            info->PromiseCapability.PromiseVar = nullptr;
+            info->PromiseCapability.ResolveVar = nullptr;
+            info->PromiseCapability.RejectVar = nullptr;
+        }
+
+        if (depOnList.Count() == 0)
+        {
+            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapAsyncDisposableStackStepFunctionInfo*, TTD::NSSnapObjects::SnapObjectType::SnapAsyncDisposableStackStepFunction>(objData, info);
+        }
+        else
+        {
+            uint32 depOnCount = depOnList.Count();
+            TTD_PTR_ID* depOnArray = alloc.SlabAllocateArray<TTD_PTR_ID>(depOnCount);
+            for (uint32 i = 0; i < depOnCount; ++i)
+            {
+                depOnArray[i] = depOnList.Item(i);
+            }
+            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapAsyncDisposableStackStepFunctionInfo*, TTD::NSSnapObjects::SnapObjectType::SnapAsyncDisposableStackStepFunction>(objData, info, alloc, depOnCount, depOnArray);
+        }
+    }
+#endif
 }

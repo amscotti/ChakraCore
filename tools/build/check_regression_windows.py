@@ -17,12 +17,13 @@ graded separately via check_regression.parse_total:
 
   - Always fails loudly (exit 1) on timeout, rc != 0, missing/duplicate
     Total summary line, failed != 0, or passed == 0.
-  - When RECORDED_BASELINE[(select, variant)] is None (prior to B6
-    Windows x64 capture in doc/b6-windows-run.md):
+  - When RECORDED_BASELINE[(select, variant)] is None (only possible if a
+    pin is manually cleared for local bootstrap):
       * default: fails loudly (`UNPINNED: ...`)
       * --allow-unpinned: PASSes iff rc == 0, failed == 0, and passed > 0,
         printing the exact pin tuple to record in RECORDED_BASELINE.
-  - Once pinned (base = (bp, bf)):
+    CI never passes --allow-unpinned.
+  - When pinned (base = (bp, bf)):
       * default: requires (passed, failed) == base
       * --allow-higher: requires passed >= bp, failed == bf, and failed == 0.
 
@@ -51,16 +52,20 @@ SELECT_FLAGS = {"test": "--test", "debug": "--debug"}
 JIT_VARIANTS = ("interpreted", "dynapogo")
 NOJIT_VARIANTS = ("disable_jit",)
 
-# Pinned Windows x64 baselines keyed by (select, variant). Initialized to
-# None until first-run B6 certification captures native counts in
-# doc/b6-windows-run.md.
+# Pinned Windows x64 baselines keyed by (select, variant). Counts are
+# derived from the committed test/rlexe.xml + rlexedirs.xml selection using
+# runtests.py's Windows x64 tag rules (arch x64/amd64, exclude_windows,
+# exclude_test/debug, and the per-variant tag exclusions); the same
+# selection logic reproduces the native Linux x64 pins 3082/2531 exactly.
+# Any count change must be re-pinned from the gate output after a native
+# Windows x64 run and recorded in doc/b6-windows-run.md.
 RECORDED_BASELINE = {
-    ("test", "interpreted"): None,
-    ("test", "dynapogo"): None,
-    ("test", "disable_jit"): None,
-    ("debug", "interpreted"): None,
-    ("debug", "dynapogo"): None,
-    ("debug", "disable_jit"): None,
+    ("test", "interpreted"): (3080, 0),
+    ("test", "dynapogo"): (2526, 0),
+    ("test", "disable_jit"): (2239, 0),
+    ("debug", "interpreted"): (3234, 0),
+    ("debug", "dynapogo"): (2618, 0),
+    ("debug", "disable_jit"): (2291, 0),
 }
 
 

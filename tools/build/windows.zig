@@ -13,6 +13,8 @@
 //!   * -Dprofile=test|debug-static|release-shared
 //!   * -Djit=true|false
 //!   * -Dicu=icu4c|windows|none (plus -Dicu-include / -Dicu-libdir)
+//!     windows uses the inbox ICU only for the Unicode bridge and routes
+//!     Intl to legacy INTL_WINGLOB; modern INTL_ICU requires icu4c (ICU 68+).
 //!   * -Dml64=<path> and -Dwin-sdk-um=<dir>
 //!   * -Dallow-unpinned-regression=true|false
 
@@ -265,7 +267,10 @@ pub fn buildCompileDefines(
                 out.append(arena, d) catch @panic("OOM");
         },
         .windows => {
-            for ([_][]const u8{ "-DHAS_ICU=1", "-DINTL_ICU=1", "-DWINDOWS10_ICU=1", "-DU_DISABLE_RENAMING=1" }) |d|
+            // Inbox Windows 10 ICU lacks the ICU 64/68+ APIs required by
+            // INTL_ICU; use it only for Unicode normalization/case mapping
+            // and route Intl to the legacy WinGlob backend.
+            for ([_][]const u8{ "-DHAS_ICU=1", "-DWINDOWS10_ICU=1", "-DINTL_WINGLOB=1", "-DU_DISABLE_RENAMING=1" }) |d|
                 out.append(arena, d) catch @panic("OOM");
         },
         .none => {},
@@ -421,7 +426,7 @@ fn resolveIcu(b: *std.Build, mode: IcuMode) IcuPaths {
             return .{ .include = inc, .libdir = lib, .bin_dir = bin_dir };
         }
     }
-    fail("cannot find ICU4C headers/libs for -Dicu=icu4c: pass -Dicu-include=<dir> -Dicu-libdir=<dir>, set CHAKRA_ICU_DIR or VCPKG_ROOT (installed/x64-windows), or use -Dicu=windows|none", .{});
+    fail("cannot find ICU4C headers/libs for -Dicu=icu4c: pass -Dicu-include=<dir> -Dicu-libdir=<dir>, set CHAKRA_ICU_DIR or VCPKG_ROOT (installed/x64-windows), or use -Dicu=none (legacy WinGlob Intl)", .{});
 }
 
 fn validateIcu4cDir(arena: std.mem.Allocator, io: std.Io, inc: []const u8, lib: []const u8) void {
@@ -975,7 +980,7 @@ pub fn build(b: *std.Build) void {
     const profile = gateProfile(b);
     gateOptimize(b, profile);
     const jit = b.option(bool, "jit", "Enable JIT backend (default: true; false defines -DDISABLE_JIT=1)") orelse true;
-    const allow_unpinned_regression = b.option(bool, "allow-unpinned-regression", "Pass --allow-unpinned to check_regression_windows.py during B6 bootstrap") orelse false;
+    const allow_unpinned_regression = b.option(bool, "allow-unpinned-regression", "Local troubleshooting only: pass --allow-unpinned to check_regression_windows.py (CI pins RECORDED_BASELINE)") orelse false;
     const icu = gateIcu(b);
     const icu_paths = resolveIcu(b, icu);
     const ml64_exe = resolveMl64(b);

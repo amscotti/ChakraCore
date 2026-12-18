@@ -139,6 +139,12 @@ namespace Js
 
         virtual BOOL GetDiagValueString(StringBuilder<ArenaAllocator>* stringBuilder, ScriptContext* requestContext) override;
         virtual BOOL GetDiagTypeString(StringBuilder<ArenaAllocator>* stringBuilder, ScriptContext* requestContext) override;
+
+#if ENABLE_TTD
+        virtual void MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor) override;
+        virtual TTD::NSSnapObjects::SnapObjectType GetSnapTag_TTD() const override;
+        virtual void ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc) override;
+#endif
     };
 
     template <> bool VarIsImpl<JavascriptShadowRealm>(RecyclableObject* obj);
@@ -165,6 +171,12 @@ namespace Js
         public:
             static FunctionInfo Call;
         };
+
+#if ENABLE_TTD
+        virtual void MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor) override;
+        virtual TTD::NSSnapObjects::SnapObjectType GetSnapTag_TTD() const override;
+        virtual void ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc) override;
+#endif
     };
 
     template <> bool VarIsImpl<JavascriptWrappedFunction>(RecyclableObject* obj);
@@ -184,6 +196,12 @@ namespace Js
         ShadowRealmImportValueStepFunction(DynamicType* type, FunctionInfo* functionInfo, JavascriptPromise* targetPromise, JavascriptString* exportName, bool isReject);
 
         static Var EntryStep(RecyclableObject* function, CallInfo callInfo, ...);
+
+#if ENABLE_TTD
+        virtual void MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor) override;
+        virtual TTD::NSSnapObjects::SnapObjectType GetSnapTag_TTD() const override;
+        virtual void ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc) override;
+#endif
     };
 
     template <> bool VarIsImpl<ShadowRealmImportValueStepFunction>(RecyclableObject* obj);
@@ -201,6 +219,12 @@ namespace Js
         ShadowRealmPromiseTaskFunction(DynamicType* type, FunctionInfo* functionInfo, RecyclableObject* innerTask);
 
         static Var EntryTask(RecyclableObject* function, CallInfo callInfo, ...);
+
+#if ENABLE_TTD
+        virtual void MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor) override;
+        virtual TTD::NSSnapObjects::SnapObjectType GetSnapTag_TTD() const override;
+        virtual void ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc) override;
+#endif
     };
 
     template <> bool VarIsImpl<ShadowRealmPromiseTaskFunction>(RecyclableObject* obj);

@@ -227,7 +227,10 @@ test "compile define and Clang-MSVC flag builders" {
     try expectContains(defs_win_nojit, "-DCHAKRA_STATIC_LIBRARY=1");
     try expectContains(defs_win_nojit, "-D_DEBUG");
     try expectContains(defs_win_nojit, "-DDBG=1");
+    try expectContains(defs_win_nojit, "-DHAS_ICU=1");
     try expectContains(defs_win_nojit, "-DWINDOWS10_ICU=1");
+    try expectContains(defs_win_nojit, "-DINTL_WINGLOB=1");
+    try expectNotContains(defs_win_nojit, "-DINTL_ICU=1");
     try expectContains(defs_win_nojit, "-DU_DISABLE_RENAMING=1");
     try expectContains(defs_win_nojit, "-DINC_OLE2");
 
@@ -235,6 +238,7 @@ test "compile define and Clang-MSVC flag builders" {
     try expectNotContains(defs_no_icu, "-DHAS_ICU=1");
     try expectNotContains(defs_no_icu, "-DINTL_ICU=1");
     try expectNotContains(defs_no_icu, "-DWINDOWS10_ICU=1");
+    try expectNotContains(defs_no_icu, "-DINTL_WINGLOB=1");
     try expectNotContains(defs_no_icu, "-DCAN_BUILD_WABT=1");
     try expectNotContains(defs_no_icu, "-DENABLE_DEBUG_CONFIG_OPTIONS=1");
     try expectContains(defs_no_icu, "-DNDEBUG");

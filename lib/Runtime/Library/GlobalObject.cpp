@@ -1867,6 +1867,56 @@ LHexError:
         }
     }
 
+    Var GlobalObject::EntryTTDGetContinuationPreservedEmbedderData(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        Var data = scriptContext->GetContinuationPreservedEmbedderData();
+        return (data != nullptr) ? data : scriptContext->GetLibrary()->GetUndefined();
+    }
+
+    Var GlobalObject::EntryTTDSetContinuationPreservedEmbedderData(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        Var data = (args.Info.Count > 1) ? args[1] : scriptContext->GetLibrary()->GetUndefined();
+        if (JavascriptOperators::IsUndefined(data))
+        {
+            data = nullptr;
+        }
+        scriptContext->SetContinuationPreservedEmbedderData(data);
+        return scriptContext->GetLibrary()->GetUndefined();
+    }
+
+    Var GlobalObject::EntryTTDSetAsyncStackTraceDepth(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+        int32 depth = (args.Info.Count > 1) ? JavascriptConversion::ToInt32(args[1], scriptContext) : 0;
+#if defined(ENABLE_SCRIPT_DEBUGGING)
+        scriptContext->GetThreadContext()->SetAsyncStackTraceDepth(depth > 0 ? (uint32)depth : 0);
+#endif
+        return scriptContext->GetLibrary()->GetUndefined();
+    }
+
+    Var GlobalObject::EntryTTDGetAsyncStackTrace(RecyclableObject* function, CallInfo callInfo, ...)
+    {
+        PROBE_STACK(function->GetScriptContext(), Js::Constants::MinStackDefault);
+        ARGUMENTS(args, callInfo);
+        ScriptContext* scriptContext = function->GetScriptContext();
+#if defined(ENABLE_SCRIPT_DEBUGGING)
+        JavascriptString* trace = TTDGetAsyncStackTraceForTest(scriptContext);
+        if (trace != nullptr)
+        {
+            return trace;
+        }
+#endif
+        return scriptContext->GetLibrary()->GetUndefined();
+    }
+
     //Write a copy of the current TTD log to a specified location
     Var GlobalObject::EntryEmitTTDLog(RecyclableObject* function, CallInfo callInfo, ...)
     {

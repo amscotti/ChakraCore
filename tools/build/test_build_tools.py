@@ -2217,6 +2217,9 @@ class WindowsGatePolishTests(unittest.TestCase):
                 2,
             )
 
+            self.assertTrue(all(v is not None and v[1] == 0
+                                for v in check_regression_windows.RECORDED_BASELINE.values()),
+                            "Windows regression baselines must be pinned with zero failures")
             saved = dict(check_regression_windows.RECORDED_BASELINE)
             try:
                 for k in check_regression_windows.RECORDED_BASELINE:
@@ -2788,7 +2791,7 @@ class WorkflowHardeningTests(unittest.TestCase):
         self.assertRegex(linux, r"name:\s*debug-static[\s\S]{0,200}?check-regression")
         self.assertIn("check_regression_linux: PASS", linux)
         self.assertIn("check_regression: PASS:", linux)
-        self.assertIn("-Dallow-unpinned-regression=true", win)
+        self.assertNotIn("-Dallow-unpinned-regression=true", win)
         self.assertIn("check-fulljit", win)
         self.assertIn("check-wasm", win)
 
@@ -2879,7 +2882,8 @@ class WorkflowHardeningTests(unittest.TestCase):
         self.assertEqual(check_wasm_p1.EXPECTED_P1_TOTAL, 407)
         self.assertEqual(check_wasm_p1.EXPECTED_SIMD_TOTAL, 16)
 
-        # 2. All 24 Wave H1-B JsRT/Diag exports present in both ChakraCore.def and sorted linux_exports_so.txt
+        # 2. All canonical JsRT/Diag exports live in JsrtCommonExports.inc
+        # (included by ChakraCore.def) and sorted linux_exports_so.txt.
         h1b_symbols = (
             "JsSetPromiseHook",
             "JsGetContinuationPreservedEmbedderData",
@@ -2906,17 +2910,23 @@ class WorkflowHardeningTests(unittest.TestCase):
             "JsObjectSeal",
             "JsResetTimeZoneCache",
         )
-        def_lines = {
+        def_text = (repo / "bin" / "ChakraCore" / "ChakraCore.def").read_text(encoding="utf-8")
+        def_lines = {line.strip() for line in def_text.splitlines() if line.strip()}
+        inc_lines = {
             line.strip()
-            for line in (repo / "bin" / "ChakraCore" / "ChakraCore.def").read_text(encoding="utf-8").splitlines()
-            if line.strip()
+            for line in (repo / "lib" / "Jsrt" / "JsrtCommonExports.inc").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
         }
+        # ChakraCore.def includes JsrtCommonExports.inc; JsRT symbols belong in
+        # the canonical include (not duplicated as ad-hoc .def tail entries).
         lin_lines = [
             line.strip()
             for line in (repo / "tools" / "build" / "linux_exports_so.txt").read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
         self.assertEqual(lin_lines, sorted(set(lin_lines)), "linux_exports_so.txt must be LC_ALL=C sorted and unique")
+        self.assertEqual(len(lin_lines), 274, "linux_exports_so.txt must pin 274 symbols")
+        self.assertEqual(sum(1 for s in lin_lines if s.startswith("Js")), 273)
         lin_set = set(lin_lines)
         h1_ergonomics_symbols = (
             "JsParseWithOffsets",
@@ -2926,10 +2936,22 @@ class WorkflowHardeningTests(unittest.TestCase):
             "JsGetRuntimeOption",
             "JsSetCrossAgentWakeupCallback",
             "JsProcessCrossAgentWakeups",
+            "JsCreateExternalSharedArrayBuffer",
         )
-        for sym in (*h1b_symbols, *h1_ergonomics_symbols):
-            self.assertIn(sym, def_lines, f"ChakraCore.def missing {sym}")
+        audit_p1_p2_symbols = (
+            "JsGetPropertyIdSymbolToPrimitive",
+            "JsIsDetachedArrayBuffer",
+            "JsDeleteIndexedPropertyWithResult",
+            "JsCreateImmutableArrayBuffer",
+        )
+        for sym in (*h1b_symbols, *h1_ergonomics_symbols, *audit_p1_p2_symbols):
+            self.assertTrue(sym in def_lines or sym in inc_lines,
+                            f"ChakraCore.def/JsrtCommonExports.inc missing {sym}")
             self.assertIn(sym, lin_set, f"linux_exports_so.txt missing {sym}")
+        for sym in (*h1_ergonomics_symbols, *audit_p1_p2_symbols):
+            self.assertIn(sym, inc_lines, f"JsrtCommonExports.inc missing {sym}")
+            # Avoid duplicate .def definitions after moving symbols into the include.
+            self.assertNotIn(sym + "\n", def_text, f"ChakraCore.def duplicates included {sym}")
 
         # 3. build.zig.zon + named lazy paths in build.zig (all 6 JsRT headers staged together)
         zon_text = (repo / "build.zig.zon").read_text(encoding="utf-8")
@@ -2941,9 +2963,14 @@ class WorkflowHardeningTests(unittest.TestCase):
         self.assertIn('include_stage.addCopyFile(b.path("lib/Common/ChakraCoreVersion.h"), "ChakraCoreVersion.h")', build_zig)
         self.assertIn('b.addNamedLazyPath("nodeapi_include", b.path("include/nodeapi"))', build_zig)
 
-        # 4. Linux static archive JsRT symbols match macOS (all 32 Wave H1-B symbols)
+        # 4. Linux static archive JsRT symbols match macOS (44 required
+        # symbols: Wave H1-B 32 + Wave 5/7 8 + audit P1/P2 4) and Windows.
         macos_syms = tuple(s.lstrip("_") for s in check_metadata.REQUIRED_EXPORTS)
         self.assertEqual(check_metadata_linux.REQUIRED_STATIC_JSRT_SYMBOLS, macos_syms)
+        self.assertEqual(check_metadata_windows.REQUIRED_EXPORTS, macos_syms)
+        self.assertEqual(len(macos_syms), 44)
+        for sym in (*h1_ergonomics_symbols, *audit_p1_p2_symbols):
+            self.assertIn(sym, macos_syms)
 
         # 5. Windows static SDK metadata includes version, dbghelp, and cabinet
         sdk_meta = (repo / "tools" / "build" / "sdk_metadata.zig").read_text(encoding="utf-8")
@@ -2953,7 +2980,7 @@ class WorkflowHardeningTests(unittest.TestCase):
         # 6. Linux CI regression baseline & Node-API probe count parity
         self.assertEqual(
             check_regression_linux.RECORDED_BASELINE,
-            {"interpreted": (3074, 0), "dynapogo": (2531, 0)},
+            {"interpreted": (3082, 0), "dynapogo": (2531, 0)},
         )
         zig_linux_yml = (repo / ".github" / "workflows" / "zig-linux.yml").read_text(encoding="utf-8")
         self.assertIn('test "$probe_count" -eq 21', zig_linux_yml)
@@ -2969,13 +2996,38 @@ class WorkflowHardeningTests(unittest.TestCase):
         )
         self.assertEqual(rc.returncode, 0, rc.stderr + rc.stdout)
 
-        base = [("T", s) for s in check_chakracore_exports.REQUIRED_JSRT_EXPORTS]
-        base.extend(("T", "_JsExtra%03d" % i) for i in range(check_chakracore_exports.MIN_JSRT_EXPORTS))
-        base.extend([("T", "_DllMain"), ("T", "__Znwm"), ("D", "___dso_handle")])
+        full_jsrt, release_jsrt = check_chakracore_exports.expected_jsrt_sets()
+        self.assertEqual(len(full_jsrt), 273)
+        self.assertEqual(len(release_jsrt), 270)
+        self.assertTrue(
+            all(s in full_jsrt
+                for s in check_chakracore_exports.REQUIRED_JSRT_EXPORTS))
+        base = [("T", s) for s in sorted(full_jsrt)]
+        base.extend(("T", s) for s in sorted(check_chakracore_exports.RUNTIME_T_EXPORTS))
+        base.extend([("T", "_DllMain"),
+                     ("D", "___dso_handle"), ("D", "__mh_dylib_header")])
         info, failures = check_chakracore_exports.validate_entries(base)
         self.assertEqual(failures, [])
         self.assertEqual(info["leaked"], [])
         self.assertEqual(info["lifecycle"], {"_DllMain"})
+        self.assertEqual(
+            sum(len(info[k]) for k in ("jsrt", "lifecycle", "runtime", "bookkeeping")),
+            288)
+
+        release_base = [
+            e for e in base
+            if e[1] not in check_chakracore_exports.RELEASE_ABSENT_JSRT_EXPORTS
+        ]
+        info_rel, failures_rel = check_chakracore_exports.validate_entries(release_base)
+        self.assertEqual(failures_rel, [])
+        self.assertEqual(len(info_rel["jsrt"]), 270)
+
+        fake_base = [
+            ("T", "_JsFakeStub") if e[1] == "_JsRun" else e
+            for e in base
+        ]
+        _, fake_failures = check_chakracore_exports.validate_entries(fake_base)
+        self.assertTrue(any("_JsFakeStub" in f for f in fake_failures), fake_failures)
 
         for leaked in (
             ("T", "_PAL_Initialize"),

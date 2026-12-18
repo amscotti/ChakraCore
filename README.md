@@ -33,7 +33,7 @@ Certified on `modernize/baseline` at `21d6a465a` (Waves 1-12, including independ
 
 | Check | Result |
 |---|---|
-| Regression & exports (2026-12-17, `21d6a465a`) | 2,234 `test`, 2,286 `debug-static`, 1,024 FullJIT (`jit -Dwasm=true` `--all-jit-suites`; 707 default pin, 726 `jit-debug`), 168 Node-API symbols, and 284 `libChakraCore.dylib` exports (`0` leaked under `-fvisibility=hidden`) passed |
+| Regression & exports (2026-12-17, `21d6a465a`) | 2,242 `test`, 2,294 `debug-static`, 1,024 FullJIT (`jit -Dwasm=true` `--all-jit-suites`; 707 default pin, 726 `jit-debug`), 168 Node-API symbols, and 288 `libChakraCore.dylib` exports (273 `_Js*`, `0` leaked under `-fvisibility=hidden`) passed |
 | Release, package & sanitizers | `release-jit` passed `check-perf-smoke` (`8/8`, `j++/++j 1.00x`) and `check-package` (`6/6`). ASan & UBSan passed 37/37 `jit -Dwasm=true` checks at Wave 11 (`4e1d3fa8b`). |
 | Test262 (JIT `out/jit/bin/ch`) | Wave 10 full corpus: `92,974 / 93,141` (**99.82%** broad), `80,379 / 80,544` (**99.80%** ES2025), `--intl402` `99,724 / 99,905` (**99.82%**; `intl402` slice `6,742 / 6,764` `99.67%`, ES2025 `2,550 / 2,552` `99.92%`, `0` genuine engine defects). Wave 12 focused Test262 (decorators, `import-defer`, `source-phase-imports`, `AbstractModuleSource`, `ShadowRealm`, `Error`): **441/0**. |
 | WebAssembly P1 (2026-12-17) | 407/407 interpreter and 280/407 JIT (`0` `jit-debug` assertions), including ARM64 WASM multi-value JIT capture and Linux/Windows portability hardening |
@@ -71,7 +71,7 @@ services through C interfaces.
   fixed-width SIMD, reference types, tail calls and extended constants.
 - **Embedding and packaging:** JsRT BigInt and synthetic modules, promise
   hooks, inspector profiling, heap snapshots, `-fvisibility=hidden` export
-  hygiene (`284` exports, `0` leaked), a [Node-API provider](#node-api-provider-libchakranodeapi)
+  hygiene (`288` exports, `0` leaked), a [Node-API provider](#node-api-provider-libchakranodeapi)
   (`libChakraNodeApi` + static `libChakraNodeApi.a`) and
   [relocatable SDK packages](doc/b5-package.md) for CMake, pkg-config and Zig.
 - **Codecs:** [ZigCodec](lib/ZigCodec/zig_codec.zig) handles binary64 parsing,
@@ -122,8 +122,8 @@ All active platform builds use the Zig `0.17.0` front end pinned in [mise.toml](
 
 ```sh
 mise exec -- zig build                              # default (test) profile -> zig-out/
-mise exec -- zig build check                        # regression (2234/0) + bytecode + native + smoke + metadata + selftest
-mise exec -- zig build -Dprofile=debug-static check # static Debug archive + 8/8 native suites (2286/0)
+mise exec -- zig build check                        # regression (2242/0) + bytecode + native + smoke + metadata + selftest
+mise exec -- zig build -Dprofile=debug-static check # static Debug archive + 8/8 native suites (2294/0)
 mise exec -- zig build -Dprofile=release-shared check
 mise exec -- zig build -Dprofile=release-jit -Dwasm=true check
 mise exec -- zig build -Dprofile=release-shared check-package
@@ -155,14 +155,14 @@ Run from an **x64 Native Tools Command Prompt for VS 2022** with Zig `0.17.0` an
 zig test tools/windows-gate-tests.zig
 zig build                                           # ChakraCore.dll/.lib + ch.exe + GCStress.exe -> zig-out\
 zig build check-smoke check-metadata verify-bytecode check-jit check-selftest
-zig build -Dallow-unpinned-regression=true check    # first-run B6 bootstrap before pinning RECORDED_BASELINE
+zig build check    # Windows regression baselines are pinned in check_regression_windows.py
 zig build -Djit=false check-smoke check-metadata verify-bytecode check-gcstress
 zig build -Dprofile=debug-static check-smoke check-metadata verify-bytecode check-gcstress
 zig build -Dprofile=release-shared check-metadata check-jit libChakraNodeApi ch-nodeapi check-nodeapi check-smoke check-package
 zig build check-wasm check-fulljit check-gcstress
 ```
 
-Windows x64 options: `-Dprofile=test|debug-static|release-shared` (`test` -> `zig-out/`, `debug-static` -> `out/debug-static/`, `release-shared` -> `out/release-shared/`), `-Djit=true|false` (`false` sets `-DDISABLE_JIT=1`), `-Dicu=icu4c|windows|none` (default `icu4c` for full `I1`/`I2`/`I3` ECMA-402 parity; `windows` selects `WINDOWS10_ICU`; `none` omits ICU), `-Dicu-include=<dir>`, `-Dicu-libdir=<dir>`, `-Dml64=<path>`, `-Dwin-sdk-um=<dir>`, and `-Dallow-unpinned-regression=true|false` (first-run `B6` bootstrap for `check-regression`/`check` before pinning `RECORDED_BASELINE` in `tools/build/check_regression_windows.py`).
+Windows x64 options: `-Dprofile=test|debug-static|release-shared` (`test` -> `zig-out/`, `debug-static` -> `out/debug-static/`, `release-shared` -> `out/release-shared/`), `-Djit=true|false` (`false` sets `-DDISABLE_JIT=1`), `-Dicu=icu4c|windows|none` (default `icu4c` with ICU4C 68+ for full `I1`/`I2`/`I3` ECMA-402 parity; `windows` selects inbox `WINDOWS10_ICU` for Unicode normalization/case mapping and routes Intl to legacy `INTL_WINGLOB`; `none` omits ICU and uses legacy `INTL_WINGLOB` Intl), `-Dicu-include=<dir>`, `-Dicu-libdir=<dir>`, `-Dml64=<path>`, `-Dwin-sdk-um=<dir>`, and `-Dallow-unpinned-regression=true|false` (local troubleshooting only; `RECORDED_BASELINE` is pinned in `tools/build/check_regression_windows.py` and CI never enables unpinned mode).
 
 > **Legacy MSBuild & CMake (Historical Reference):** Legacy `Build\Chakra.Core.sln` (`test\ci.buildone.cmd`) on Windows and `build.sh` / `cmake` on Unix remain in the tree solely as historical references for upstream comparisons (see [doc/build.md](doc/build.md); legacy scripts do not build `libChakraNodeApi` or `ch-nodeapi` and do not include all Phase-4 Zig tooling).
 

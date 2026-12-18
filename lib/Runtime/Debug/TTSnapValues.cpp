@@ -4,6 +4,7 @@
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #include "RuntimeDebugPch.h"
+#include "Library/JavascriptPromise.h"
 
 #if ENABLE_TTD
 
@@ -1025,6 +1026,98 @@ namespace TTD
         }
 #endif
 
+#ifdef ENABLE_SCRIPT_DEBUGGING
+        static char16* CopyAsyncStringToRecycler(Recycler* recycler, const TTString& str)
+        {
+            if(str.Length == 0 || str.Contents == nullptr)
+            {
+                return nullptr;
+            }
+
+            char16* copy = RecyclerNewArrayLeaf(recycler, char16, str.Length);
+            js_memcpy_s(copy, str.Length * sizeof(char16), str.Contents, str.Length * sizeof(char16));
+            return copy;
+        }
+
+        static bool AsyncStringEqualsLiteral(const TTString& str, const char* literal)
+        {
+            uint32 len = (uint32)strlen(literal);
+            if(str.Length != len || str.Contents == nullptr)
+            {
+                return false;
+            }
+            for(uint32 i = 0; i < len; ++i)
+            {
+                if(str.Contents[i] != (char16)(unsigned char)literal[i])
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        static const char* InflateAsyncDescription(const TTString& description)
+        {
+            // DiagAsyncStackTraceNode::description is a static string literal (see the
+            // ownership record in DebugManager.h), so map the known descriptions back
+            // to their static storage instead of allocating a leaf buffer.
+            if(AsyncStringEqualsLiteral(description, "Promise.then"))
+            {
+                return "Promise.then";
+            }
+            if(AsyncStringEqualsLiteral(description, "await"))
+            {
+                return "await";
+            }
+            return "async";
+        }
+
+        static Js::DiagAsyncStackTraceNode* InflateAsyncStackTraceNodes(const SnapPromiseReactionInfo* reactionInfo, Js::ScriptContext* ctx)
+        {
+            if(reactionInfo->AsyncStackCount == 0 || reactionInfo->AsyncStackNodes == nullptr)
+            {
+                return nullptr;
+            }
+
+            Recycler* recycler = ctx->GetRecycler();
+            Js::DiagAsyncStackTraceNode* parent = nullptr;
+
+            // Nodes are serialized head -> root, so rebuild from the root forward
+            // to preserve parent links and the original chain order.
+            for(int32 i = (int32)reactionInfo->AsyncStackCount - 1; i >= 0; --i)
+            {
+                const SnapAsyncStackNodeInfo* nodeInfo = reactionInfo->AsyncStackNodes + (uint32)i;
+                Js::DiagAsyncStackTraceNode* node = RecyclerNewStructZ(recycler, Js::DiagAsyncStackTraceNode);
+                node->parent = parent;
+
+                node->description = InflateAsyncDescription(nodeInfo->Description);
+
+                node->depth = nodeInfo->Depth;
+                node->frameCount = nodeInfo->FrameCount;
+                if(nodeInfo->FrameCount > 0 && nodeInfo->Frames != nullptr)
+                {
+                    Js::DiagAsyncStackFrame* frames = RecyclerNewArray(recycler, Js::DiagAsyncStackFrame, nodeInfo->FrameCount);
+                    for(uint32 j = 0; j < nodeInfo->FrameCount; ++j)
+                    {
+                        const SnapAsyncStackFrameInfo* frameInfo = nodeInfo->Frames + j;
+                        frames[j].functionName = CopyAsyncStringToRecycler(recycler, frameInfo->FunctionName);
+                        frames[j].functionNameLength = frameInfo->FunctionName.Length;
+                        frames[j].scriptId = frameInfo->ScriptId;
+                        frames[j].url = CopyAsyncStringToRecycler(recycler, frameInfo->Url);
+                        frames[j].urlLength = frameInfo->Url.Length;
+                        frames[j].lineNumber = frameInfo->LineNumber;
+                        frames[j].columnNumber = frameInfo->ColumnNumber;
+                    }
+                    node->frames = frames;
+                }
+
+                parent = node;
+            }
+
+            return parent;
+        }
+#endif
+
         Js::JavascriptPromiseReaction* InflatePromiseReactionInfo(const SnapPromiseReactionInfo* reactionInfo, Js::ScriptContext* ctx, InflateMap* inflator)
         {
             if(!inflator->IsPromiseInfoDefined<Js::JavascriptPromiseReaction>(reactionInfo->PromiseReactionId))
@@ -1044,11 +1137,100 @@ namespace TTD
                     capabilities = InflatePromiseCapabilityInfo(&reactionInfo->Capabilities, ctx, inflator);
                 }
 
-                Js::JavascriptPromiseReaction* res = ctx->GetLibrary()->CreatePromiseReaction_TTD(handler, capabilities, targetPromise);
+                Js::Var continuationPreservedData = nullptr;
+                if(reactionInfo->ContinuationPreservedData != nullptr)
+                {
+                    continuationPreservedData = inflator->InflateTTDVar(reactionInfo->ContinuationPreservedData);
+                }
+                Js::JavascriptPromiseReaction* res = ctx->GetLibrary()->CreatePromiseReaction_TTD(handler, capabilities, targetPromise, continuationPreservedData);
+#ifdef ENABLE_SCRIPT_DEBUGGING
+                if(reactionInfo->AsyncStackCount > 0)
+                {
+                    res->SetAsyncStackTrace(InflateAsyncStackTraceNodes(reactionInfo, ctx));
+                }
+#endif
                 inflator->AddInflatedPromiseInfo<Js::JavascriptPromiseReaction>(reactionInfo->PromiseReactionId, res);
             }
 
             return inflator->LookupInflatedPromiseInfo<Js::JavascriptPromiseReaction>(reactionInfo->PromiseReactionId);
+        }
+
+        static void EmitAsyncStackTraceInfo(const SnapPromiseReactionInfo* reactionInfo, FileWriter* writer, NSTokens::Separator separator)
+        {
+            writer->WriteRecordStart(separator);
+            writer->WriteLengthValue(reactionInfo->AsyncStackCount);
+            writer->WriteSequenceStart_DefaultKey(NSTokens::Separator::CommaSeparator);
+            for(uint32 i = 0; i < reactionInfo->AsyncStackCount; ++i)
+            {
+                const SnapAsyncStackNodeInfo* nodeInfo = reactionInfo->AsyncStackNodes + i;
+                writer->WriteRecordStart(i != 0 ? NSTokens::Separator::CommaSeparator : NSTokens::Separator::NoSeparator);
+                writer->WriteUInt32(NSTokens::Key::depth, nodeInfo->Depth);
+                writer->WriteString(NSTokens::Key::description, nodeInfo->Description, NSTokens::Separator::CommaSeparator);
+                writer->WriteUInt32(NSTokens::Key::frameCount, nodeInfo->FrameCount, NSTokens::Separator::CommaSeparator);
+                writer->WriteSequenceStart_DefaultKey(NSTokens::Separator::CommaSeparator);
+                for(uint32 j = 0; j < nodeInfo->FrameCount; ++j)
+                {
+                    const SnapAsyncStackFrameInfo* frameInfo = nodeInfo->Frames + j;
+                    writer->WriteRecordStart(j != 0 ? NSTokens::Separator::CommaSeparator : NSTokens::Separator::NoSeparator);
+                    writer->WriteString(NSTokens::Key::functionName, frameInfo->FunctionName);
+                    writer->WriteUInt32(NSTokens::Key::scriptId, frameInfo->ScriptId, NSTokens::Separator::CommaSeparator);
+                    writer->WriteString(NSTokens::Key::url, frameInfo->Url, NSTokens::Separator::CommaSeparator);
+                    writer->WriteInt32(NSTokens::Key::lineNumber, frameInfo->LineNumber, NSTokens::Separator::CommaSeparator);
+                    writer->WriteInt32(NSTokens::Key::columnNumber, frameInfo->ColumnNumber, NSTokens::Separator::CommaSeparator);
+                    writer->WriteRecordEnd();
+                }
+                writer->WriteSequenceEnd();
+                writer->WriteRecordEnd();
+            }
+            writer->WriteSequenceEnd();
+            writer->WriteRecordEnd();
+        }
+
+        static void ParseAsyncStackTraceInfo(SnapPromiseReactionInfo* reactionInfo, bool readSeparator, FileReader* reader, SlabAllocator& alloc)
+        {
+            reader->ReadRecordStart(readSeparator);
+            reactionInfo->AsyncStackCount = reader->ReadLengthValue();
+            reader->ReadSequenceStart_WDefaultKey(true);
+            if(reactionInfo->AsyncStackCount == 0)
+            {
+                reactionInfo->AsyncStackNodes = nullptr;
+            }
+            else
+            {
+                reactionInfo->AsyncStackNodes = alloc.SlabAllocateArray<SnapAsyncStackNodeInfo>(reactionInfo->AsyncStackCount);
+                for(uint32 i = 0; i < reactionInfo->AsyncStackCount; ++i)
+                {
+                    SnapAsyncStackNodeInfo* nodeInfo = reactionInfo->AsyncStackNodes + i;
+                    reader->ReadRecordStart(i != 0);
+                    nodeInfo->Depth = reader->ReadUInt32(NSTokens::Key::depth);
+                    reader->ReadString(NSTokens::Key::description, alloc, nodeInfo->Description, true);
+                    nodeInfo->FrameCount = reader->ReadUInt32(NSTokens::Key::frameCount, true);
+                    reader->ReadSequenceStart_WDefaultKey(true);
+                    if(nodeInfo->FrameCount == 0)
+                    {
+                        nodeInfo->Frames = nullptr;
+                    }
+                    else
+                    {
+                        nodeInfo->Frames = alloc.SlabAllocateArray<SnapAsyncStackFrameInfo>(nodeInfo->FrameCount);
+                        for(uint32 j = 0; j < nodeInfo->FrameCount; ++j)
+                        {
+                            SnapAsyncStackFrameInfo* frameInfo = nodeInfo->Frames + j;
+                            reader->ReadRecordStart(j != 0);
+                            reader->ReadString(NSTokens::Key::functionName, alloc, frameInfo->FunctionName);
+                            frameInfo->ScriptId = reader->ReadUInt32(NSTokens::Key::scriptId, true);
+                            reader->ReadString(NSTokens::Key::url, alloc, frameInfo->Url, true);
+                            frameInfo->LineNumber = reader->ReadInt32(NSTokens::Key::lineNumber, true);
+                            frameInfo->ColumnNumber = reader->ReadInt32(NSTokens::Key::columnNumber, true);
+                            reader->ReadRecordEnd();
+                        }
+                    }
+                    reader->ReadSequenceEnd();
+                    reader->ReadRecordEnd();
+                }
+            }
+            reader->ReadSequenceEnd();
+            reader->ReadRecordEnd();
         }
 
         void EmitPromiseReactionInfo(const SnapPromiseReactionInfo* reactionInfo, FileWriter* writer, NSTokens::Separator separator)
@@ -1060,6 +1242,12 @@ namespace TTD
             writer->WriteAddr(NSTokens::Key::ptrIdVal, reactionInfo->HandlerObjId, NSTokens::Separator::CommaSeparator);
             writer->WriteKey(NSTokens::Key::entry, NSTokens::Separator::CommaSeparator);
             EmitPromiseCapabilityInfo(&reactionInfo->Capabilities, writer, NSTokens::Separator::NoSeparator);
+
+            writer->WriteKey(NSTokens::Key::continuationPreservedData, NSTokens::Separator::CommaSeparator);
+            EmitTTDVar(reactionInfo->ContinuationPreservedData, writer, NSTokens::Separator::NoSeparator);
+
+            writer->WriteKey(NSTokens::Key::asyncStackTrace, NSTokens::Separator::CommaSeparator);
+            EmitAsyncStackTraceInfo(reactionInfo, writer, NSTokens::Separator::NoSeparator);
 
             writer->WriteRecordEnd();
         }
@@ -1074,6 +1262,24 @@ namespace TTD
             reader->ReadKey(NSTokens::Key::entry, true);
             ParsePromiseCapabilityInfo(&reactionInfo->Capabilities, false, reader, alloc);
 
+            reactionInfo->ContinuationPreservedData = nullptr;
+            reactionInfo->AsyncStackCount = 0;
+            reactionInfo->AsyncStackNodes = nullptr;
+
+            // Optional fields are HasNextKey-guarded so text snapshots written
+            // before these fields were added still replay (binary readers always
+            // report a next key because binary records are positional).
+            if(reader->HasNextKey(NSTokens::Key::continuationPreservedData))
+            {
+                reader->ReadKey(NSTokens::Key::continuationPreservedData, true);
+                reactionInfo->ContinuationPreservedData = ParseTTDVar(false, reader);
+            }
+            if(reader->HasNextKey(NSTokens::Key::asyncStackTrace))
+            {
+                reader->ReadKey(NSTokens::Key::asyncStackTrace, true);
+                ParseAsyncStackTraceInfo(reactionInfo, false, reader, alloc);
+            }
+
             reader->ReadRecordEnd();
         }
 
@@ -1084,6 +1290,29 @@ namespace TTD
 
             compareMap.CheckConsistentAndAddPtrIdMapping_Special(reactionInfo1->HandlerObjId, reactionInfo2->HandlerObjId, _u("handlerObjId"));
             AssertSnapEquiv(&(reactionInfo1->Capabilities), &(reactionInfo2->Capabilities), compareMap);
+
+            AssertSnapEquivTTDVar_Special(reactionInfo1->ContinuationPreservedData, reactionInfo2->ContinuationPreservedData, compareMap, _u("continuationPreservedData"));
+
+            compareMap.DiagnosticAssert(reactionInfo1->AsyncStackCount == reactionInfo2->AsyncStackCount);
+            for(uint32 i = 0; i < reactionInfo1->AsyncStackCount; ++i)
+            {
+                const SnapAsyncStackNodeInfo* node1 = reactionInfo1->AsyncStackNodes + i;
+                const SnapAsyncStackNodeInfo* node2 = reactionInfo2->AsyncStackNodes + i;
+                compareMap.DiagnosticAssert(node1->Depth == node2->Depth);
+                compareMap.DiagnosticAssert(TTStringEQForDiagnostics(node1->Description, node2->Description));
+                compareMap.DiagnosticAssert(node1->FrameCount == node2->FrameCount);
+                for(uint32 j = 0; j < node1->FrameCount; ++j)
+                {
+                    const SnapAsyncStackFrameInfo* f1 = node1->Frames + j;
+                    const SnapAsyncStackFrameInfo* f2 = node2->Frames + j;
+                    // ScriptId is a runtime-local Utf8SourceInfo counter and is not
+                    // expected to match across record and replay runtimes.
+                    compareMap.DiagnosticAssert(TTStringEQForDiagnostics(f1->FunctionName, f2->FunctionName));
+                    compareMap.DiagnosticAssert(TTStringEQForDiagnostics(f1->Url, f2->Url));
+                    compareMap.DiagnosticAssert(f1->LineNumber == f2->LineNumber);
+                    compareMap.DiagnosticAssert(f1->ColumnNumber == f2->ColumnNumber);
+                }
+            }
         }
 #endif
 

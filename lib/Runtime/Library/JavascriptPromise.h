@@ -692,6 +692,9 @@ namespace Js
     template <> bool VarIsImpl<JavascriptPromiseAllKeyedElementFunction>(RecyclableObject* obj);
 
 #ifdef ENABLE_SCRIPT_DEBUGGING
+#if ENABLE_TTD
+    JavascriptString* TTDGetAsyncStackTraceForTest(ScriptContext* scriptContext);
+#endif
     void DiagOnPromiseReactionRegistered(
         JavascriptPromiseReaction* resolveReaction,
         JavascriptPromiseReaction* rejectReaction,

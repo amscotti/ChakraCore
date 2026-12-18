@@ -251,6 +251,13 @@ namespace Js
 
         static Var EntryCall(RecyclableObject* function, CallInfo callInfo, ...);
 
+#if ENABLE_TTD
+        virtual void MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor) override;
+        virtual TTD::NSSnapObjects::SnapObjectType GetSnapTag_TTD() const override;
+        virtual void ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc) override;
+        void SetTTDFields(Var slot, DecoratorHelperKind k, bool fin, Var nameId, bool display);
+#endif
+
     private:
         Field(Var) slot1;
         DecoratorHelperKind kind;
@@ -297,6 +304,13 @@ namespace Js
         uint8 elemKind; // 0=method, 1=getter, 2=setter, 3=field, 4=accessor
         bool isStatic;
         bool isPrivate;
+
+#if ENABLE_TTD
+    public:
+        virtual void MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor) override;
+        virtual TTD::NSSnapObjects::SnapObjectType GetSnapTag_TTD() const override;
+        virtual void ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc) override;
+#endif
     };
 
     class DecoratorClassState : public DynamicObject
@@ -332,6 +346,13 @@ namespace Js
         Field(JavascriptArray*) classExtraInits;
         Field(JavascriptArray*) fieldInits;
         Field(JavascriptArray*) fieldExtraInits;
+
+#if ENABLE_TTD
+    public:
+        virtual void MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor) override;
+        virtual TTD::NSSnapObjects::SnapObjectType GetSnapTag_TTD() const override;
+        virtual void ExtractSnapObjectDataInto(TTD::NSSnapObjects::SnapObject* objData, TTD::SlabAllocator& alloc) override;
+#endif
     };
 
     class DecoratorRuntime
@@ -1050,7 +1071,7 @@ namespace Js
         Js::RecyclableObject* CreateES5HeapArguments_TTD(uint32 numOfArguments, uint32 formalCount, ActivationObject* frameObject, byte* deletedArray);
 
         Js::JavascriptPromiseCapability* CreatePromiseCapability_TTD(Var promise, Var resolve, Var reject);
-        Js::JavascriptPromiseReaction* CreatePromiseReaction_TTD(RecyclableObject* handler, JavascriptPromiseCapability* capabilities, Var targetPromise = nullptr);
+        Js::JavascriptPromiseReaction* CreatePromiseReaction_TTD(RecyclableObject* handler, JavascriptPromiseCapability* capabilities, Var targetPromise = nullptr, Var continuationPreservedData = nullptr);
 
         Js::RecyclableObject* CreatePromise_TTD(uint32 status, bool isHandled, Var result, SList<Js::JavascriptPromiseReaction*, HeapAllocator>& resolveReactions, SList<Js::JavascriptPromiseReaction*, HeapAllocator>& rejectReactions);
         JavascriptPromiseResolveOrRejectFunctionAlreadyResolvedWrapper* CreateAlreadyDefinedWrapper_TTD(bool alreadyDefined);
@@ -1064,6 +1085,10 @@ namespace Js
         Js::RecyclableObject* CreateJavascriptGenerator_TTD(Js::ScriptContext *ctx,
                                                             Js::RecyclableObject *prototype, Js::Arguments &arguments,
                                                             Js::JavascriptGenerator::GeneratorState generatorState);
+
+        DecoratorHelperFunction* CreateDecoratorHelperFunction_TTD(Var slot1, DecoratorHelperKind kind, bool finished, Var functionNameId, bool isDisplayString);
+        DecoratorClassState* CreateDecoratorClassState_TTD(DynamicObject* metadata, JavascriptArray* elements, JavascriptArray* protoExtraInits, JavascriptArray* staticExtraInits, JavascriptArray* classExtraInits, JavascriptArray* fieldInits, JavascriptArray* fieldExtraInits);
+        DecoratorElementRecord* CreateDecoratorElementRecord_TTD(uint8 elemKind, bool isStatic, bool isPrivate, int32 decFieldIndex, Var keyOrName, Var value, Var brand, Var decs);
 #endif
 
 #ifdef ENABLE_INTL_OBJECT

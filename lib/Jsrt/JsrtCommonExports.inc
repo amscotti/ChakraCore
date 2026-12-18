@@ -181,6 +181,14 @@
     JsVarSerializerSetTransferableVars
     JsVarSerializerWriteRawBytes
     JsVarSerializerWriteValue
+    JsParseWithOffsets
+    JsRunWithOffsets
+    JsParseModuleSourceWithOffsets
+    JsSetRuntimeOption
+    JsGetRuntimeOption
+    JsSetCrossAgentWakeupCallback
+    JsProcessCrossAgentWakeups
+    JsCreateExternalSharedArrayBuffer
     JsGetPropertyIdSymbolToPrimitive
     JsIsDetachedArrayBuffer
     JsDeleteIndexedPropertyWithResult
