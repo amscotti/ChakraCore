@@ -126,6 +126,11 @@ void nodeapi_wrap_cancel_by_ref(napi_env env, napi_ref ref);
  * JsContextRef BEFORE invoking the user finalizer (prevents UAF). */
 void nodeapi_wrap_mark_detach_ab_on_teardown(napi_env env, napi_value ab);
 
+/* True iff a JsValueType identifies a JS object/function-like value that can
+ * carry provider side-table state (Object, Function, Array, Error,
+ * ArrayBuffer, TypedArray, DataView). */
+bool nodeapi_is_object_like_type(JsValueType t);
+
 /* Provider-internal napi_define_class brand tracking, stored in the
  * per-context TagRecord alongside (but independent of) napi_type_tag.
  * Avoids relying on mutable JS WeakMap/WeakSet globals/prototypes.

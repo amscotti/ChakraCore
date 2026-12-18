@@ -8,29 +8,6 @@
 #include "Base/ThreadContextTlsEntry.h"
 #include "JsrtExternalArrayBuffer.h"
 
-namespace
-{
-    void InvokeExternalArrayBufferFinalizeCallback(JsFinalizeCallback cb, void* state)
-    {
-        ThreadContext* currentThreadContext = ThreadContext::GetContextForCurrentThread();
-        JsrtContext* currentJsrtContext = JsrtContext::GetCurrent();
-        if (currentThreadContext != nullptr &&
-            (currentJsrtContext == nullptr || currentThreadContext == currentJsrtContext->GetScriptContext()->GetThreadContext()))
-        {
-            JsrtCallbackState scope(currentThreadContext);
-            cb(state);
-        }
-        else
-        {
-            cb(state);
-            if (currentThreadContext != nullptr && ThreadContext::GetContextForCurrentThread() != currentThreadContext)
-            {
-                ThreadContextTLSEntry::TrySetThreadContext(currentThreadContext);
-            }
-        }
-    }
-}
-
 namespace Js
 {
     JsrtExternalArrayBuffer::JsrtExternalArrayBuffer(byte *buffer, uint32 length, JsFinalizeCallback finalizeCallback, void *callbackState, DynamicType *type)
@@ -102,7 +79,7 @@ namespace Js
             void* state = callbackState;
             finalizeCallback = nullptr;
             callbackState = nullptr;
-            InvokeExternalArrayBufferFinalizeCallback(cb, state);
+            JsrtInvokeFinalizeCallback(cb, state);
         }
     }
 
@@ -134,7 +111,7 @@ namespace Js
                 void* state = callbackState;
                 finalizeCallback = nullptr;
                 callbackState = nullptr;
-                InvokeExternalArrayBufferFinalizeCallback(cb, state);
+                JsrtInvokeFinalizeCallback(cb, state);
             }
         });
 
@@ -147,7 +124,7 @@ namespace Js
             void* state = callbackState;
             finalizeCallback = nullptr;
             callbackState = nullptr;
-            InvokeExternalArrayBufferFinalizeCallback(cb, state);
+            JsrtInvokeFinalizeCallback(cb, state);
         }
     }
 

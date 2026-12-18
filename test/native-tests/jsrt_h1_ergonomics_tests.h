@@ -1107,6 +1107,109 @@ namespace JsrtH1ErgonomicsTests
             H1E_CHECK_EC(JsReleaseSharedArrayBufferContentHandle(sharedContent));
         }
 
+        // Part D: installing the wakeup hook after a pending waitAsync
+        // promotes it into the GC-rooted crossAgentWaiters list, so the
+        // waiter survives collection until a foreign notify resolves it.
+        {
+            JsRuntimeHandle rtA = JS_INVALID_REFERENCE;
+            JsContextRef ctxA = JS_INVALID_REFERENCE;
+            H1E_CHECK_EC(JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &rtA));
+            H1E_CHECK_EC(JsCreateContext(rtA, &ctxA));
+            H1E_CHECK_EC(JsSetCurrentContext(ctxA));
+
+            HostQueues queuesA;
+            H1E_CHECK_EC(JsSetPromiseContinuationCallback(EnqueueMicrotask, &queuesA));
+            // Deliberately no timer continuation callback: waitAsync registers
+            // a pending handler for later hook promotion instead of polling.
+
+            JsValueRef sabVal = JS_INVALID_REFERENCE;
+            H1E_CHECK(EvalUtf8("new SharedArrayBuffer(16);", "late_sab.js", &sabVal) == 0,
+                "late: create SharedArrayBuffer");
+            JsSharedArrayBufferContentHandle sharedContent = nullptr;
+            H1E_CHECK_EC(JsGetSharedArrayBufferContent(sabVal, &sharedContent));
+
+            JsValueRef globalObj = JS_INVALID_REFERENCE;
+            H1E_CHECK_EC(JsGetGlobalObject(&globalObj));
+            JsPropertyIdRef sabProp = JS_INVALID_REFERENCE;
+            H1E_CHECK_EC(JsCreatePropertyId("__lateSab", 9, &sabProp));
+            H1E_CHECK_EC(JsSetProperty(globalObj, sabProp, sabVal, true));
+
+            JsValueRef dummy = JS_INVALID_REFERENCE;
+            H1E_CHECK(EvalUtf8(
+                "var __lateIa = new Int32Array(__lateSab);"
+                "var __lateR = Atomics.waitAsync(__lateIa, 0, 0);"
+                "__lateR.value.then(function(v) { globalThis.__lateDone = (v === 'ok'); });"
+                "__lateSab = null; __lateIa = null; __lateR = null;",
+                "late_wait.js", &dummy) == 0, "late: register pending waitAsync");
+            H1E_CHECK_EC(JsRelease(sabVal, nullptr));
+            sabVal = JS_INVALID_REFERENCE;
+
+            WakeupSyncState lateSync;
+            H1E_CHECK_EC(JsSetCrossAgentWakeupCallback(rtA, OnCrossAgentWakeup, &lateSync));
+            for (int i = 0; i < 4; i++)
+            {
+                H1E_CHECK_EC(JsCollectGarbage(rtA));
+            }
+            H1E_CHECK(DrainMicrotasks(&queuesA) == 0, "late: drain initial microtasks");
+
+            std::atomic<int> notifiedCount{-1};
+            std::thread worker([sharedContent, &notifiedCount]() {
+                JsRuntimeHandle rtB = JS_INVALID_REFERENCE;
+                JsContextRef ctxB = JS_INVALID_REFERENCE;
+                if (JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &rtB) != JsNoError) return;
+                if (JsCreateContext(rtB, &ctxB) != JsNoError) { JsDisposeRuntime(rtB); return; }
+                if (JsSetCurrentContext(ctxB) != JsNoError) { JsDisposeRuntime(rtB); return; }
+                JsValueRef sabB = JS_INVALID_REFERENCE;
+                if (JsCreateSharedArrayBufferWithSharedContent(sharedContent, &sabB) == JsNoError)
+                {
+                    JsValueRef globalB = JS_INVALID_REFERENCE;
+                    JsPropertyIdRef propId = JS_INVALID_REFERENCE;
+                    if (JsGetGlobalObject(&globalB) == JsNoError &&
+                        JsCreatePropertyId("sabB", 4, &propId) == JsNoError &&
+                        JsSetProperty(globalB, propId, sabB, true) == JsNoError)
+                    {
+                        JsValueRef nRes = JS_INVALID_REFERENCE;
+                        if (EvalUtf8("Atomics.notify(new Int32Array(sabB), 0, 1);", "late_notify.js", &nRes) == 0)
+                        {
+                            int cnt = -1;
+                            if (JsNumberToInt(nRes, &cnt) == JsNoError)
+                            {
+                                notifiedCount.store(cnt, std::memory_order_release);
+                            }
+                        }
+                    }
+                }
+                JsSetCurrentContext(JS_INVALID_REFERENCE);
+                JsDisposeRuntime(rtB);
+            });
+
+            {
+                std::unique_lock<std::mutex> lk(lateSync.mu);
+                bool woke = lateSync.cv.wait_for(lk, std::chrono::seconds(5), [&lateSync]() {
+                    return lateSync.callbackCount.load(std::memory_order_acquire) >= 1;
+                });
+                H1E_CHECK(woke, "late: timed out waiting for promoted wakeup callback");
+            }
+            worker.join();
+            H1E_CHECK(notifiedCount.load(std::memory_order_acquire) == 1,
+                "late: Atomics.notify woke promoted waiter");
+            H1E_CHECK_EC(JsProcessCrossAgentWakeups());
+            H1E_CHECK(DrainMicrotasks(&queuesA) == 0, "late: drain wakeup microtasks");
+
+            JsValueRef doneVal = JS_INVALID_REFERENCE;
+            H1E_CHECK(EvalUtf8("globalThis.__lateDone === true;", "late_check.js", &doneVal) == 0,
+                "late: read resolution state");
+            bool done = false;
+            H1E_CHECK_EC(JsBooleanToBool(doneVal, &done));
+            H1E_CHECK(done, "late: promoted waiter promise resolved ok after GC");
+
+            H1E_CHECK_EC(JsSetCrossAgentWakeupCallback(rtA, nullptr, nullptr));
+            H1E_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));
+            H1E_CHECK_EC(JsReleaseSharedArrayBufferContentHandle(sharedContent));
+            H1E_CHECK_EC(JsDisposeRuntime(rtA));
+            ReleaseHostQueues(&queuesA);
+        }
+
         return 0;
     }
 

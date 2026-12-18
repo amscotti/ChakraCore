@@ -289,14 +289,29 @@ void ThrowIllegalInvocation() {
   (void)JsSetException(err);
 }
 
-void BrandClassInstance(napi_env env, uint64_t brand_id, JsValueRef instance) {
-  if (brand_id == 0 || instance == JS_INVALID_REFERENCE) return;
-  JsValueType it = JsUndefined;
-  if (JsGetValueType(instance, &it) != JsNoError ||
-      (it != JsObject && it != JsFunction)) {
+void SetBrandFailurePending(napi_env env) {
+  if (HasPending()) return;
+  nodeapi::SetLastError(env, napi_generic_failure,
+                        "class constructor: brand allocation failed");
+  JsValueRef msg = JS_INVALID_REFERENCE;
+  if (JsCreateString("class instance brand allocation failed", 36, &msg) != JsNoError) {
     return;
   }
-  (void)nodeapi_object_add_class_brand(
+  ScratchRoot msgRoot(msg);
+  JsValueRef err = JS_INVALID_REFERENCE;
+  if (JsCreateError(msg, &err) != JsNoError) return;
+  ScratchRoot errRoot(err);
+  (void)JsSetException(err);
+}
+
+bool BrandClassInstance(napi_env env, uint64_t brand_id, JsValueRef instance) {
+  if (brand_id == 0 || instance == JS_INVALID_REFERENCE) return true;
+  JsValueType it = JsUndefined;
+  if (JsGetValueType(instance, &it) != JsNoError ||
+      !nodeapi_is_object_like_type(it)) {
+    return true;
+  }
+  return nodeapi_object_add_class_brand(
       env, reinterpret_cast<napi_value>(instance), brand_id);
 }
 
@@ -304,7 +319,7 @@ bool HasClassBrand(napi_env env, uint64_t brand_id, JsValueRef receiver) {
   if (brand_id == 0 || receiver == JS_INVALID_REFERENCE) return false;
   JsValueType rt = JsUndefined;
   if (JsGetValueType(receiver, &rt) != JsNoError ||
-      (rt != JsObject && rt != JsFunction)) {
+      !nodeapi_is_object_like_type(rt)) {
     return false;
   }
   return nodeapi_object_has_class_brand(
@@ -356,7 +371,10 @@ JsValueRef ThunkInvoke(JsValueRef callee, JsValueRef* arguments,
   if (thisJs == JS_INVALID_REFERENCE) thisJs = undef;
 
   if (rec->is_class_ctor && isConstruct) {
-    BrandClassInstance(env, rec->class_brand_id, thisJs);
+    if (!BrandClassInstance(env, rec->class_brand_id, thisJs)) {
+      SetBrandFailurePending(env);
+      return undef;
+    }
   } else if (rec->is_class_method) {
     if (!HasClassBrand(env, rec->class_brand_id, thisJs)) {
       ThrowIllegalInvocation();

@@ -496,19 +496,7 @@ napi_status map_js(napi_env env, JsErrorCode err, const char* what) {
  * even though refs allow it: a symbol cannot carry a side-table entry
  * with a before-collect callback). Native externals report JsObject. */
 bool is_wrapable_type(JsValueType t) {
-  switch (t) {
-    case JsObject:
-    case JsFunction:
-    case JsArray:
-    case JsError:
-    case JsArrayBuffer:
-    case JsTypedArray:
-    case JsDataView:
-      return true;
-    case JsBigInt:
-    default:
-      return false;
-  }
+  return nodeapi_is_object_like_type(t);
 }
 
 /* JsGetValueType precheck helper: object-like value type or null. */
@@ -920,6 +908,22 @@ void RollbackWrap(WrapState* st, JsValueRef obj, WrapRecord* rec) {
 } /* namespace */
 
 extern "C" {
+
+bool nodeapi_is_object_like_type(JsValueType t) {
+  switch (t) {
+    case JsObject:
+    case JsFunction:
+    case JsArray:
+    case JsError:
+    case JsArrayBuffer:
+    case JsTypedArray:
+    case JsDataView:
+      return true;
+    case JsBigInt:
+    default:
+      return false;
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* napi_create_external / napi_get_value_external (N3.2).               */
@@ -1585,7 +1589,7 @@ bool nodeapi_object_add_class_brand(napi_env env, napi_value value,
   JsValueRef obj = reinterpret_cast<JsValueRef>(value);
   JsValueType t = JsUndefined;
   if (JsGetValueType(obj, &t) != JsNoError ||
-      (t != JsObject && t != JsFunction)) {
+      !nodeapi_is_object_like_type(t)) {
     return false;
   }
   ContextTagTable* table = AcquireTagTable(nenv, /*create=*/true);
@@ -1613,6 +1617,11 @@ bool nodeapi_object_has_class_brand(napi_env env, napi_value value,
   if (env == nullptr || value == nullptr || brand_id == 0) return false;
   nodeapi::NodeEnv* nenv = ToNodeEnv(env);
   if (!nenv) return false;
+  JsValueType t = JsUndefined;
+  if (JsGetValueType(reinterpret_cast<JsValueRef>(value), &t) != JsNoError ||
+      !nodeapi_is_object_like_type(t)) {
+    return false;
+  }
   ContextTagTable* table = AcquireTagTable(nenv, /*create=*/false);
   if (!table) return false;
   MaybeDrainTags(table);

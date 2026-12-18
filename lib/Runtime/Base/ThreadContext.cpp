@@ -5010,7 +5010,7 @@ void ThreadContext::PromotePendingCrossAgentWaiters()
         Js::WaiterList* waiterList = registration->waiterList;
         if (waiterList == nullptr || registration->monitored)
         {
-            i++;
+            this->pendingCrossAgentWaiters->RemoveAt(i);
             continue;
         }
 
@@ -5021,33 +5021,79 @@ void ThreadContext::PromotePendingCrossAgentWaiters()
             continue;
         }
 
+        struct AutoHandleRelease
+        {
+            CrossAgentWakeupHandle* handle;
+            ~AutoHandleRelease()
+            {
+                if (handle != nullptr)
+                {
+                    handle->Release();
+                }
+            }
+        } guard{ handle };
+
+        Js::AtomicsAsyncWaiter* record = registration->record;
+        const bool addedToWaiterList = !record->IsOnCrossAgentWaiterList();
+        if (addedToWaiterList)
+        {
+            // Promotion uses direct wakeup (like EntryWaitAsync and
+            // SharedArrayBuffer::MonitorPendingAsyncWaiters): root the record
+            // through crossAgentWaiters so GC cannot finalize the wrapper and
+            // delete the registration while a foreign notify is pending.
+            this->RegisterCrossAgentWaiter(record);
+            record->SetOnCrossAgentWaiterList(true);
+        }
+
         bool published = false;
         {
             AutoCriticalSection autoCS(waiterList->GetCriticalSectionForAccess());
-            if (!registration->monitored && !registration->record->IsSettled())
+            if (!registration->monitored && !record->IsSettled())
             {
-                registration->wakeupHandle = handle;
+                if (!record->HasRegistration())
+                {
+                    record->SetRegistration(registration);
+                }
+                registration->wakeupHandle = guard.handle;
+                guard.handle = nullptr;
                 registration->monitored = true;
                 published = true;
             }
         }
-        if (!published)
+
+        if (published)
         {
-            handle->Release();
+            // The direct-wakeup list now owns the root and registration; the
+            // native pending list only tracks unmonitored waiters.
+            this->pendingCrossAgentWaiters->RemoveAt(i);
+            continue;
         }
-        i++;
+
+        if (addedToWaiterList)
+        {
+            record->SetOnCrossAgentWaiterList(false);
+            this->UnregisterCrossAgentWaiter(record);
+        }
+
+        if (registration->monitored || record->IsSettled())
+        {
+            this->pendingCrossAgentWaiters->RemoveAt(i);
+        }
+        else
+        {
+            i++;
+        }
     }
 }
 
 void ThreadContext::ProcessCrossAgentWakeups()
 {
-    if (!this->crossAgentWaiters && !this->pendingCrossAgentWaiters)
+    if (!this->crossAgentWaiters)
     {
         return;
     }
 
-    while ((this->crossAgentWaiters && this->crossAgentWaiters->Count() > 0) ||
-           (this->pendingCrossAgentWaiters && this->pendingCrossAgentWaiters->Count() > 0))
+    while (this->crossAgentWaiters && this->crossAgentWaiters->Count() > 0)
     {
         bool madeProgress = false;
         for (int i = 0; this->crossAgentWaiters && i < this->crossAgentWaiters->Count();)
@@ -5077,43 +5123,6 @@ void ThreadContext::ProcessCrossAgentWakeups()
                 continue;
             }
 
-            i++;
-        }
-
-        if (madeProgress)
-        {
-            continue;
-        }
-
-        // Late-promoted direct-wakeup tokens are tracked natively (without
-        // rooting the wrapper/waiter) until settled/deleted.
-        for (int i = 0; this->pendingCrossAgentWaiters && i < this->pendingCrossAgentWaiters->Count();)
-        {
-            Js::AtomicsAsyncWaiterRegistration* registration = this->pendingCrossAgentWaiters->Item(i);
-            if (registration == nullptr || registration->record == nullptr || registration->record->IsSettled() || !registration->record->HasRegistration())
-            {
-                this->pendingCrossAgentWaiters->RemoveAt(i);
-                continue;
-            }
-
-            Js::AtomicsAsyncWaiter* waiter = registration->record;
-            if (waiter->IsWakeRequested())
-            {
-                Js::AtomicsAsyncWaiter* claimed = nullptr;
-                if (waiter->TryClaimWakeInPassOrder(&claimed))
-                {
-                    Assert(claimed != nullptr);
-                    // TryClaimWakeInPassOrder removes + deletes the native
-                    // registration token before resolving (and unregisters it
-                    // from this list), so do not touch `registration`/`i` after
-                    // resolution; restart both passes.
-                    claimed->ResolveOkAfterClaim();
-                    madeProgress = true;
-                    break;
-                }
-                i++;
-                continue;
-            }
             i++;
         }
 

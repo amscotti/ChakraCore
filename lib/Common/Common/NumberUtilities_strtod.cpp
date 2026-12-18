@@ -2830,6 +2830,91 @@ charcount_t Js::NumberUtilities::NonZeroFiniteDblToStr(double dbl, _In_range_(2,
         Js::NumberUtilities::LuHiDbl(dbl) &= 0x7FFFFFFF;
     }
 
+    // Fast path for exact integers whose exact positional digit sequence is
+    // also the minimal round-tripping conversion: [1, 2^53] for all radices,
+    // and [1, 2^64 - 1] for power-of-two radices.
+    {
+        const uint64 bits = Js::NumberUtilities::ToSpecial(dbl);
+        const int intExp = static_cast<int>((bits >> 52) & 0x7FFULL) - 1023;
+        if (intExp >= 0 && intExp <= 63)
+        {
+            const uint64 mant = (1ULL << 52) | (bits & 0x000FFFFFFFFFFFFFULL);
+            bool exactInt = false;
+            uint64 intVal = 0;
+            if (intExp <= 52)
+            {
+                const int fracBits = 52 - intExp;
+                const uint64 fracMask = (1ULL << fracBits) - 1ULL;
+                if ((mant & fracMask) == 0)
+                {
+                    intVal = mant >> fracBits;
+                    exactInt = true;
+                }
+            }
+            else
+            {
+                intVal = mant << (intExp - 52);
+                exactInt = true;
+            }
+
+            const bool powerOfTwoRadix = (radix & (radix - 1)) == 0;
+            if (exactInt && intVal != 0 &&
+                (intVal <= (1ULL << 53) || powerOfTwoRadix))
+            {
+                char16 reversed[65];
+                int digitCount = 0;
+                if (powerOfTwoRadix)
+                {
+                    int shift;
+                    switch (radix)
+                    {
+                    case 2: shift = 1; break;
+                    case 4: shift = 2; break;
+                    case 8: shift = 3; break;
+                    case 16: shift = 4; break;
+                    default: shift = 5; break; // 32
+                    }
+                    const uint64 mask = static_cast<uint64>(radix - 1);
+                    do
+                    {
+                        reversed[digitCount++] = ToDigit(static_cast<int32>(intVal & mask));
+                        intVal >>= shift;
+                    } while (intVal != 0);
+                }
+                else if (intVal <= UINT32_MAX)
+                {
+                    uint32 u32 = static_cast<uint32>(intVal);
+                    const uint32 r = static_cast<uint32>(radix);
+                    do
+                    {
+                        reversed[digitCount++] = ToDigit(static_cast<int32>(u32 % r));
+                        u32 /= r;
+                    } while (u32 != 0);
+                }
+                else
+                {
+                    const uint64 r = static_cast<uint64>(radix);
+                    do
+                    {
+                        reversed[digitCount++] = ToDigit(static_cast<int32>(intVal % r));
+                        intVal /= r;
+                    } while (intVal != 0);
+                }
+
+                if (len < digitCount + 1)
+                {
+                    return 0;
+                }
+                for (int cch = digitCount - 1; cch >= 0; --cch)
+                {
+                    *ppsz++ = reversed[cch];
+                }
+                *ppsz = 0;
+                return static_cast<charcount_t>(ppsz - psz);
+            }
+        }
+    }
+
     const uint32 hi = Js::NumberUtilities::LuHiDbl(dbl);
     const uint32 lo = Js::NumberUtilities::LuLoDbl(dbl);
     const int rawExp = static_cast<int>((hi & 0x7FF00000) >> 20);

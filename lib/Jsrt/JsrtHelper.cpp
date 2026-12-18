@@ -102,6 +102,32 @@ void JsrtCallbackState::ObjectBeforeCallectCallbackWrapper(JsObjectBeforeCollect
     callback(object, callbackState);
 }
 
+void JsrtInvokeFinalizeCallback(JsFinalizeCallback cb, void* state)
+{
+    if (cb == nullptr)
+    {
+        return;
+    }
+    ThreadContext* currentThreadContext = ThreadContext::GetContextForCurrentThread();
+    JsrtContext* currentJsrtContext = JsrtContext::GetCurrent();
+    if (currentThreadContext != nullptr &&
+        (currentJsrtContext == nullptr ||
+         currentThreadContext == currentJsrtContext->GetScriptContext()->GetThreadContext()))
+    {
+        JsrtCallbackState scope(currentThreadContext);
+        cb(state);
+    }
+    else
+    {
+        cb(state);
+        if (currentThreadContext != nullptr &&
+            ThreadContext::GetContextForCurrentThread() != currentThreadContext)
+        {
+            ThreadContextTLSEntry::TrySetThreadContext(currentThreadContext);
+        }
+    }
+}
+
 #if !defined(_WIN32) || defined(CHAKRA_STATIC_LIBRARY)
     void ChakraBinaryAutoSystemInfoInit(AutoSystemInfo * autoSystemInfo)
     {

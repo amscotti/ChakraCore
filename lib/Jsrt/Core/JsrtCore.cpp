@@ -20,6 +20,7 @@
 #include "Codex/Utf8Helper.h"
 #include "ChakraCoreVersion.h"
 #include "PlatformAgnostic/ChakraICU.h"
+#include <new>
 #include <stdlib.h>
 #include <time.h>
 
@@ -986,8 +987,15 @@ JsCreateImmutableArrayBuffer(
 {
     PARAM_NOT_NULL(result);
     *result = JS_INVALID_REFERENCE;
+    Js::ScriptContext* activeShadowRealmContext = GetActiveShadowRealmHostContext();
     return ContextAPIWrapper_NoRecord<JSRT_MAYBE_TRUE>([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
-        Js::ArrayBuffer* buffer = scriptContext->GetLibrary()->CreateArrayBuffer(byteLength);
+        Js::ScriptContext* targetScriptContext = scriptContext;
+        if (activeShadowRealmContext != nullptr &&
+            activeShadowRealmContext->GetThreadContext() == scriptContext->GetThreadContext())
+        {
+            targetScriptContext = activeShadowRealmContext;
+        }
+        Js::ArrayBuffer* buffer = targetScriptContext->GetLibrary()->CreateArrayBuffer(byteLength);
         buffer->SetImmutable();
         *result = buffer;
         return JsNoError;
@@ -1017,6 +1025,25 @@ JsDetachArrayBuffer(
         arrayBufferObject->DetachAndRelease();
         return JsNoError;
     });
+}
+
+namespace
+{
+    struct ExternalSharedArrayBufferFinalizeState
+    {
+        JsFinalizeCallback callback;
+        void* callbackState;
+    };
+
+    void CHAKRA_CALLBACK InvokeExternalSharedArrayBufferFinalize(void* state)
+    {
+        ExternalSharedArrayBufferFinalizeState* wrapper =
+            static_cast<ExternalSharedArrayBufferFinalizeState*>(state);
+        JsFinalizeCallback callback = wrapper->callback;
+        void* callbackState = wrapper->callbackState;
+        delete wrapper;
+        JsrtInvokeFinalizeCallback(callback, callbackState);
+    }
 }
 
 CHAKRA_API JsCreateExternalSharedArrayBuffer(
@@ -1055,8 +1082,23 @@ CHAKRA_API JsCreateExternalSharedArrayBuffer(
             Js::Throw::OutOfMemory();
         }
         contents->isExternal = true;
-        contents->externalFinalizeCallback = finalizeCallback;
-        contents->externalFinalizeState = callbackState;
+        ExternalSharedArrayBufferFinalizeState* finalizeState = nullptr;
+        if (finalizeCallback != nullptr)
+        {
+            finalizeState = new (std::nothrow) ExternalSharedArrayBufferFinalizeState{ finalizeCallback, callbackState };
+            if (finalizeState == nullptr)
+            {
+                contents->ReleaseAndDeleteIfZero();
+                Js::Throw::OutOfMemory();
+            }
+            contents->externalFinalizeCallback = &InvokeExternalSharedArrayBufferFinalize;
+            contents->externalFinalizeState = finalizeState;
+        }
+        else
+        {
+            contents->externalFinalizeCallback = nullptr;
+            contents->externalFinalizeState = callbackState;
+        }
 
         struct RollbackSharedContents
         {
@@ -1066,6 +1108,10 @@ CHAKRA_API JsCreateExternalSharedArrayBuffer(
             {
                 if (!committed && contents != nullptr)
                 {
+                    if (contents->externalFinalizeCallback == &InvokeExternalSharedArrayBufferFinalize)
+                    {
+                        delete static_cast<ExternalSharedArrayBufferFinalizeState*>(contents->externalFinalizeState);
+                    }
                     contents->externalFinalizeCallback = nullptr;
                     contents->externalFinalizeState = nullptr;
                     contents->ReleaseAndDeleteIfZero();

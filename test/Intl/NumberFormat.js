@@ -441,6 +441,33 @@ const tests = [
             const longNuNf = new Intl.NumberFormat("en-US", { numberingSystem: "aaaaaaaa-bbbbbbbb-cccccccc-dddddddd" });
             assert.areEqual("latn", longNuNf.resolvedOptions().numberingSystem);
 
+            // Decimal-string range handling: overflow clamps to Infinity, actual
+            // zero clamps to zero, nonzero underflow stays decimal within ICU's
+            // supported exponent range, and beyond that domain clamps to zero.
+            const sciNf = new Intl.NumberFormat("en-US", { notation: "scientific" });
+            assert.areEqual("∞", plainNew.format("1e400"));
+            assert.areEqual("-∞", plainNew.format("-1e400"));
+            assert.areEqual("∞", sciNf.format("1e400"));
+            assert.areEqual("infinity", plainNew.formatToParts("1e400")[0].type);
+            assert.areEqual("0", plainNew.format("1e-400"));
+            assert.areEqual("1E-400", sciNf.format("1e-400"));
+            assert.areEqual("1E-350", sciNf.format("1e-350"));
+            assert.areEqual("-1E-400", sciNf.format("-1e-400"));
+            assert.areEqual("1.23E-400", sciNf.format("1.23e-400"));
+            assert.areEqual("1E-399999999", sciNf.format("1e-399999999"));
+            assert.areEqual("1E-999999999", sciNf.format("1e-999999999"));
+            assert.areEqual("1E-999999999", sciNf.format("10e-1000000000"));
+            assert.areEqual("0", plainNew.format("1e-1000000000"));
+            assert.areEqual("0E0", sciNf.format("1e-1000000000"));
+            assert.areEqual("0", plainNew.format("1e-2147483647"));
+            assert.areEqual("0E0", sciNf.format("1e-2147483647"));
+            assert.areEqual("0", plainNew.format("0e999999"));
+            assert.areEqual("0E0", sciNf.format("0e999999"));
+            assert.areEqual("-0", plainNew.format("-0e999999"));
+            assert.areEqual("-0E0", sciNf.format("-0e999999"));
+            assert.areEqual("1E-400 – ∞", sciNf.formatRange("1e-400", "1e401"));
+            assert.areEqual("1E-400 – 1E-399", sciNf.formatRange("1e-400", "1e-399"));
+
             // Reentrancy and coercion ordering across ToIntlMathematicalValue
             let order = 0;
             const startObj = { valueOf() { order = order * 10 + 1; return 10; } };

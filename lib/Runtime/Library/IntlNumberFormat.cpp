@@ -1132,6 +1132,92 @@ namespace Js
             return pos == len;
         }
 
+        struct DecimalStringProperties
+        {
+            bool isZero;
+            int64 adjustedExponent;
+        };
+
+        // Analyze an already-validated ASCII decimal string. adjustedExponent
+        // is the base-10 exponent of the most significant nonzero digit (for
+        // example 1.23e-400 has adjustedExponent -400); parsing saturates on
+        // absurdly large exponents so arithmetic cannot overflow.
+        DecimalStringProperties AnalyzeValidDecimalString(const char16* s, charcount_t len)
+        {
+            charcount_t pos = 0;
+            if (pos < len && (s[pos] == _u('+') || s[pos] == _u('-')))
+            {
+                ++pos;
+            }
+
+            uint64 digitIndex = 0;
+            uint64 integerDigits = 0;
+            uint64 firstSignificantIndex = 0;
+            bool seenDot = false;
+            bool hasNonZero = false;
+            while (pos < len && s[pos] != _u('e') && s[pos] != _u('E'))
+            {
+                if (s[pos] == _u('.'))
+                {
+                    integerDigits = digitIndex;
+                    seenDot = true;
+                }
+                else if (s[pos] >= _u('0') && s[pos] <= _u('9'))
+                {
+                    if (!hasNonZero && s[pos] != _u('0'))
+                    {
+                        hasNonZero = true;
+                        firstSignificantIndex = digitIndex;
+                    }
+                    ++digitIndex;
+                }
+                ++pos;
+            }
+            if (!seenDot)
+            {
+                integerDigits = digitIndex;
+            }
+            if (!hasNonZero)
+            {
+                return { true, 0 };
+            }
+
+            int64 exponent = 0;
+            if (pos < len && (s[pos] == _u('e') || s[pos] == _u('E')))
+            {
+                ++pos;
+                bool negativeExponent = false;
+                if (pos < len && (s[pos] == _u('+') || s[pos] == _u('-')))
+                {
+                    negativeExponent = (s[pos] == _u('-'));
+                    ++pos;
+                }
+                static const int64 kExponentSaturation = 4000000000000000000LL;
+                while (pos < len && s[pos] >= _u('0') && s[pos] <= _u('9'))
+                {
+                    const int64 digit = s[pos] - _u('0');
+                    if (exponent <= (kExponentSaturation - digit) / 10)
+                    {
+                        exponent = exponent * 10 + digit;
+                    }
+                    else
+                    {
+                        exponent = kExponentSaturation;
+                    }
+                    ++pos;
+                }
+                if (negativeExponent)
+                {
+                    exponent = -exponent;
+                }
+            }
+
+            const int64 adjustedExponent =
+                exponent + static_cast<int64>(integerDigits) - 1 -
+                static_cast<int64>(firstSignificantIndex);
+            return { false, adjustedExponent };
+        }
+
         void ToIntlMathematicalValue(Var val, ScriptContext* scriptContext, MathValue* outVal)
         {
             Assert(scriptContext != nullptr && outVal != nullptr);
@@ -1285,13 +1371,36 @@ namespace Js
                 if (IsValidDecimalString(ts, trimmedLen, &hasPlus, &isNeg))
                 {
                     // ECMA-402 ToIntlMathematicalValue applies RoundMVResult to
-                    // string Mathematical Values. Values that round to +/-infinity
-                    // or +/-0 must be returned as Numbers, not expanded/stored as
-                    // unbounded Decimal strings (which can also make ICU fail).
+                    // string Mathematical Values. Overflow to +/-infinity and true
+                    // zero are returned as Numbers, avoiding unbounded decimal
+                    // expansion and ICU range failures. Nonzero values that merely
+                    // underflow IEEE-754 double are kept as decimal strings while
+                    // their effective exponent is within ICU's supported range, so
+                    // scientific notation preserves them like Node/V8 does.
+                    const DecimalStringProperties props = AnalyzeValidDecimalString(ts, trimmedLen);
+                    if (props.isZero)
+                    {
+                        outVal->SetDouble(isNeg ? -0.0 : 0.0);
+                        return;
+                    }
                     double rounded = JavascriptConversion::ToNumber(prim, scriptContext);
-                    if (std::isinf(rounded) || rounded == 0.0)
+                    if (std::isinf(rounded))
                     {
                         outVal->SetDouble(rounded);
+                        return;
+                    }
+                    if (props.adjustedExponent < -999999999LL || props.adjustedExponent > 999999999LL)
+                    {
+                        if (props.adjustedExponent < 0)
+                        {
+                            outVal->SetDouble(isNeg ? -0.0 : 0.0);
+                        }
+                        else
+                        {
+                            outVal->SetDouble(isNeg
+                                ? -std::numeric_limits<double>::infinity()
+                                : std::numeric_limits<double>::infinity());
+                        }
                         return;
                     }
 

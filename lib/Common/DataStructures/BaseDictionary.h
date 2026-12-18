@@ -301,7 +301,12 @@ namespace JsUtil
             if (count > 0)
             {
                 memset(buckets, -1, bucketCount * sizeof(buckets[0]));
-                memset((void*)entries, 0, sizeof(EntryType) * size);
+                // Clear pointer-bearing entry fields individually so Field
+                // stores cannot tear pointer words against concurrent marking.
+                for (int i = 0; i < size; i++)
+                {
+                    entries[i].Clear();
+                }
                 count = 0;
                 freeCount = 0;
 #if PROFILE_DICTIONARY

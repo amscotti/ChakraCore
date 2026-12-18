@@ -333,6 +333,31 @@ JsErrorCode ContextAPINoScriptWrapper_NoRecord(Fn fn, bool allowInObjectBeforeCo
     }, allowInObjectBeforeCollectCallback, scriptExceptionAllowed);
 }
 
+// When a host callback is invoked on behalf of a ShadowRealm operation, the
+// outer JsrtContext remains current while the ShadowRealm host context is
+// pushed on the ThreadContext stack. Must be called before an API wrapper
+// enters an outer ScriptContext (which pushes another host context on top).
+inline Js::ScriptContext* GetActiveShadowRealmHostContext()
+{
+    JsrtContext* currentJsrt = JsrtContext::GetCurrent();
+    if (currentJsrt == nullptr || currentJsrt->GetScriptContext() == nullptr)
+    {
+        return nullptr;
+    }
+    ThreadContext* threadContext = currentJsrt->GetScriptContext()->GetThreadContext();
+    if (threadContext == nullptr || !threadContext->HasPreviousHostScriptContext())
+    {
+        return nullptr;
+    }
+    HostScriptContext* prevHost = threadContext->GetPreviousHostScriptContext();
+    if (prevHost == nullptr || prevHost->GetScriptContext() == nullptr ||
+        !prevHost->GetScriptContext()->IsShadowRealm())
+    {
+        return nullptr;
+    }
+    return prevHost->GetScriptContext();
+}
+
 template <class Fn>
 JsErrorCode SetContextAPIWrapper(JsrtContext* newContext, Fn fn)
 {

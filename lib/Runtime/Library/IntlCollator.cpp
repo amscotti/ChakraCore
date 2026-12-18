@@ -710,8 +710,6 @@ namespace Js
             // ICU performs canonical equivalence itself. A manual NFC pre-pass
             // is unnecessary and rejects valid ECMAScript strings containing
             // lone surrogates (which ICU collation handles without throwing).
-            BEGIN_TEMP_ALLOCATOR(tempAllocator, scriptContext, _u("IntlCollator_Compare"));
-
             static_assert(UCOL_LESS == -1 && UCOL_EQUAL == 0 && UCOL_GREATER == 1,
                 "ucol_strcoll return values must match ECMA-402 CompareStrings");
             UCollationResult res = ucol_strcoll(
@@ -720,8 +718,6 @@ namespace Js
                 static_cast<int32_t>(leftLen),
                 reinterpret_cast<const UChar*>(rightRaw),
                 static_cast<int32_t>(rightLen));
-
-            END_TEMP_ALLOCATOR(tempAllocator, scriptContext);
             return static_cast<int>(res);
         }
 

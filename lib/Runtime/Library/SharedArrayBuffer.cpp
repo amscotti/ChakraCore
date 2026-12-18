@@ -113,6 +113,10 @@ namespace Js
                             record->SetOnCrossAgentWaiterList(false);
                             threadContext->UnregisterCrossAgentWaiter(record);
                         }
+                        else
+                        {
+                            threadContext->UnregisterPendingCrossAgentWaiter(registration);
+                        }
                     }
                 }
                 else
@@ -132,6 +136,7 @@ namespace Js
                     WaiterList* waiterList = registration->waiterList;
                     if (waiterList != nullptr)
                     {
+                        bool published = false;
                         AutoCriticalSection autoCS(waiterList->GetCriticalSectionForAccess());
                         if (!registration->monitored && !record->IsSettled())
                         {
@@ -143,6 +148,11 @@ namespace Js
                                 record->SetRegistration(registration);
                             }
                             registration->monitored = true;
+                            published = true;
+                        }
+                        if (published || registration->monitored || record->IsSettled())
+                        {
+                            threadContext->UnregisterPendingCrossAgentWaiter(registration);
                         }
                     }
                 }

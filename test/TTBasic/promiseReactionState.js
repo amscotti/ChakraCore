@@ -20,7 +20,7 @@ function stackSummary()
         {
             var f = frames[0];
             var url = f.url || "";
-            var slash = url.lastIndexOf("/");
+            var slash = Math.max(url.lastIndexOf("/"), url.lastIndexOf("\\"));
             if (slash >= 0)
             {
                 url = url.substring(slash + 1);

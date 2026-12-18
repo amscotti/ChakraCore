@@ -23,6 +23,7 @@
 
 #include "NodeApiEnv.h"
 #include "NodeApiScopes.h"
+#include "NodeApiWrap.h"
 #include "ChakraCommon.h"
 #include "ChakraCore.h"
 
@@ -1793,7 +1794,7 @@ napi_status NAPI_CDECL NodeApiObjects_SetPrototype(napi_env env,
   JsValueType pt = JsUndefined;
   JsErrorCode te = JsGetValueType(ToJs(prototype), &pt);
   if (te != JsNoError) return MapJsError(env, te, "set_prototype: proto type");
-  if (pt != JsNull && pt != JsObject && pt != JsFunction) {
+  if (pt != JsNull && !nodeapi_is_object_like_type(pt)) {
     // Node-API follows Object.setPrototypeOf: a non-object, non-null value
     // is a successful no-op that leaves the existing prototype unchanged.
     nodeapi::ClearLastError(env);

@@ -15,6 +15,10 @@ private:
     JsrtContext* originalJsrtContext;
 };
 
+// Invoke a host finalizer with the current Jsrt context/TLS protected when
+// running on a live runtime thread; safe to call from context-free releases.
+void JsrtInvokeFinalizeCallback(JsFinalizeCallback cb, void* state);
+
 #if defined(CHAKRA_STATIC_LIBRARY) || !defined(_WIN32)
 _NOINLINE void VALIDATE_ENTER_CURRENT_THREAD();
 #else

@@ -268,6 +268,32 @@ PROBE_OPTNONE static void test_set_prototype(napi_env env) {
   check_status(node_api_set_prototype(env, obj, str_val), napi_ok,
                "set_proto: JS string proto no-op");
 
+  /* Every JS object-like type is a valid prototype (not just JsObject) */
+  {
+    static const char* const objectLikeProtos[] = {
+        "[1, 2]",
+        "new Error('proto')",
+        "new ArrayBuffer(4)",
+        "new Uint8Array(4)",
+        "new DataView(new ArrayBuffer(4))",
+    };
+    for (size_t i = 0; i < sizeof(objectLikeProtos) / sizeof(objectLikeProtos[0]); ++i)
+    {
+      JsValueRef raw = eval_js(objectLikeProtos[i]);
+      check(raw != JS_INVALID_REFERENCE, "set_proto: create object-like prototype");
+      if (raw == JS_INVALID_REFERENCE) continue;
+      napi_value like_proto = (napi_value)raw;
+      check_status(node_api_set_prototype(env, obj, like_proto), napi_ok,
+                   "set_proto: object-like prototype accepted");
+      check_status(napi_get_prototype(env, obj, &got_proto), napi_ok,
+                   "set_proto: get object-like prototype");
+      check(js_strict_eq(got_proto, like_proto),
+            "set_proto: object-like prototype matches");
+    }
+    check_status(node_api_set_prototype(env, obj, obj_proto), napi_ok,
+                 "set_proto: restore Object.prototype after object-like protos");
+  }
+
   /* Cyclic prototype throws TypeError -> napi_pending_exception */
   check_status(node_api_set_prototype(env, obj, obj), napi_pending_exception,
                "set_proto: self-cycle pending");

@@ -95,9 +95,16 @@ assertEq(counterText.indexOf("export function inc()") !== -1, true, "text import
 assertEq(counterBytes instanceof Uint8Array, true, "bytes import of js file");
 assertEq(selfText.indexOf("import selfText from") !== -1, true, "self text import reads module source");
 
-// Tamper globalThis.Uint8Array before dynamic bytes import to verify %Uint8Array% intrinsic is used.
+// Tamper globalThis.Uint8Array and ArrayBuffer.prototype.transferToImmutable
+// before dynamic bytes imports to verify engine intrinsics are used.
 var savedUint8Array = globalThis.Uint8Array;
 globalThis.Uint8Array = function () { throw new Error("global Uint8Array tampered"); };
+var savedTransferToImmutable = ArrayBuffer.prototype.transferToImmutable;
+var transferToImmutableCalls = 0;
+ArrayBuffer.prototype.transferToImmutable = function () {
+    transferToImmutableCalls++;
+    throw new Error("ArrayBuffer.prototype.transferToImmutable tampered");
+};
 
 Promise.all([
     import("./import_text_and_bytes_bom.txt", { with: { type: "text" } }),
@@ -108,6 +115,8 @@ Promise.all([
     import("./importattrs-fixture.json", { with: { type: "bytes" } })
 ]).then(function (mods) {
     globalThis.Uint8Array = savedUint8Array;
+    ArrayBuffer.prototype.transferToImmutable = savedTransferToImmutable;
+    assertEq(transferToImmutableCalls, 0, "bytes import must not call ArrayBuffer.prototype.transferToImmutable");
     assertEq(mods[0], textNs, "dynamic text import shares module namespace with static import");
     assertEq(mods[0], mods[1], "dynamic text imports of same file share module namespace");
     assertEq(mods[0].default, "hello \u00e9 \ud83d\ude00\n", "dynamic text import strips BOM");

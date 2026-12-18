@@ -289,6 +289,46 @@ var tests = [
                 "samethread"
             );
         }
+    },
+    {
+        name: "ShadowRealm.prototype.importValue bytes module uses target realm intrinsics",
+        body: function () {
+            WScript.RegisterModuleSource("sr_host_bytes_fixture.bin", "ABC");
+            WScript.RegisterModuleSource(
+                "sr_host_bytes_consumer.js",
+                "import bytes from 'sr_host_bytes_fixture.bin' with { type: 'bytes' };\n" +
+                "export const ok =\n" +
+                "    bytes instanceof Uint8Array &&\n" +
+                "    Object.getPrototypeOf(bytes) === Uint8Array.prototype &&\n" +
+                "    bytes.constructor === Uint8Array &&\n" +
+                "    bytes.buffer instanceof ArrayBuffer &&\n" +
+                "    Object.getPrototypeOf(bytes.buffer) === ArrayBuffer.prototype &&\n" +
+                "    bytes.buffer.immutable === true &&\n" +
+                "    bytes.length === 3 &&\n" +
+                "    bytes[0] === 65 && bytes[1] === 66 && bytes[2] === 67;\n"
+            );
+
+            var realm = new ShadowRealm();
+            var savedTransferToImmutable = ArrayBuffer.prototype.transferToImmutable;
+            var transferCalls = 0;
+            ArrayBuffer.prototype.transferToImmutable = function () {
+                transferCalls++;
+                throw new Error("tampered transferToImmutable");
+            };
+            function restoreArrayBufferPrototype() {
+                ArrayBuffer.prototype.transferToImmutable = savedTransferToImmutable;
+            }
+
+            realm.importValue("sr_host_bytes_consumer.js", "ok").then(function (ok) {
+                restoreArrayBufferPrototype();
+                assert.areEqual(true, ok, "bytes import must be a Uint8Array of the ShadowRealm realm");
+                assert.areEqual(0, transferCalls, "bytes import must not invoke mutable ArrayBuffer.prototype.transferToImmutable");
+                asyncResults.push("bytes_module_ok");
+            }, function (err) {
+                restoreArrayBufferPrototype();
+                asyncFailures.push("bytes_module: " + err);
+            });
+        }
     }
 ];
 
@@ -300,7 +340,8 @@ var expected = [
     "obj_export_rejected",
     "bad_eval_rejected",
     "nonexistent_rejected",
-    "module_caller_ok"
+    "module_caller_ok",
+    "bytes_module_ok"
 ];
 var attempts = 0;
 function checkAsyncResults() {

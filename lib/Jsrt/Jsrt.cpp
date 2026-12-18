@@ -2133,16 +2133,24 @@ CHAKRA_API JsCreateExternalArrayBuffer(_Pre_maybenull_ _Pre_writable_byte_size_(
 CHAKRA_API JsCreateTypedArray(_In_ JsTypedArrayType arrayType, _In_ JsValueRef baseArray, _In_ unsigned int byteOffset,
     _In_ unsigned int elementLength, _Out_ JsValueRef *result)
 {
+    Js::ScriptContext* activeShadowRealmContext = GetActiveShadowRealmHostContext();
     return ContextAPIWrapper<JSRT_MAYBE_TRUE>([&](Js::ScriptContext *scriptContext, TTDRecorder& _actionEntryPopper) -> JsErrorCode {
         PERFORM_JSRT_TTD_RECORD_ACTION_NOT_IMPLEMENTED(scriptContext);
 
+        Js::ScriptContext* targetScriptContext = scriptContext;
+        if (activeShadowRealmContext != nullptr &&
+            activeShadowRealmContext->GetThreadContext() == scriptContext->GetThreadContext())
+        {
+            targetScriptContext = activeShadowRealmContext;
+        }
+
         if (baseArray != JS_INVALID_REFERENCE)
         {
-            VALIDATE_INCOMING_REFERENCE(baseArray, scriptContext);
+            VALIDATE_INCOMING_REFERENCE(baseArray, targetScriptContext);
         }
         PARAM_NOT_NULL(result);
 
-        Js::JavascriptLibrary* library = scriptContext->GetLibrary();
+        Js::JavascriptLibrary* library = targetScriptContext->GetLibrary();
 
         const bool fromArrayBuffer = (baseArray != JS_INVALID_REFERENCE && Js::VarIs<Js::ArrayBufferBase>(baseArray));
 
@@ -2160,12 +2168,12 @@ CHAKRA_API JsCreateTypedArray(_In_ JsTypedArrayType arrayType, _In_ JsValueRef b
         Js::Var values[4] =
         {
             library->GetUndefined(),
-            baseArray != nullptr ? baseArray : Js::JavascriptNumber::ToVar(elementLength, scriptContext)
+            baseArray != nullptr ? baseArray : Js::JavascriptNumber::ToVar(elementLength, targetScriptContext)
         };
         if (fromArrayBuffer)
         {
-            values[2] = Js::JavascriptNumber::ToVar(byteOffset, scriptContext);
-            values[3] = Js::JavascriptNumber::ToVar(elementLength, scriptContext);
+            values[2] = Js::JavascriptNumber::ToVar(byteOffset, targetScriptContext);
+            values[3] = Js::JavascriptNumber::ToVar(elementLength, targetScriptContext);
         }
 
         Js::CallInfo info(Js::CallFlags_New, fromArrayBuffer ? 4 : 2);
@@ -2218,9 +2226,9 @@ CHAKRA_API JsCreateTypedArray(_In_ JsTypedArrayType arrayType, _In_ JsValueRef b
             return JsErrorInvalidArgument;
         }
 
-        BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
+        BEGIN_SAFE_REENTRANT_CALL(targetScriptContext->GetThreadContext())
         {
-            *result = Js::JavascriptFunction::CallAsConstructor(constructorFunc, /* overridingNewTarget = */nullptr, args, scriptContext);
+            *result = Js::JavascriptFunction::CallAsConstructor(constructorFunc, /* overridingNewTarget = */nullptr, args, targetScriptContext);
         }
         END_SAFE_REENTRANT_CALL
 
@@ -6058,13 +6066,25 @@ CHAKRA_API JsGetRuntimeOption(
     PARAM_NOT_NULL(value);
     *value = 0;
 
+    // MemoryLimit goes through the existing thread-safe accessor, matching
+    // JsSetRuntimeOption's handling outside the runtime-thread scope.
+    if (option == JsRuntimeOptionMemoryLimit)
+    {
+        size_t limit = 0;
+        JsErrorCode err = JsGetRuntimeMemoryLimit(runtime, &limit);
+        if (err == JsNoError)
+        {
+            *value = static_cast<uint64_t>(limit);
+        }
+        return err;
+    }
+
     ThreadContext * threadContext = JsrtRuntime::FromHandle(runtime)->GetThreadContext();
 
     // Mirror JsSetRuntimeOption's thread-affinity/rental-threading scope:
     // option fields are mutated by the runtime thread without atomics, so a
     // getter racing on another thread would be a data race (and could observe
-    // a disposed runtime). MemoryLimit remains routed through the existing
-    // thread-safe accessor.
+    // a disposed runtime).
     return WithRuntimeThreadScope(threadContext, [&]() -> JsErrorCode {
         switch (option)
         {
@@ -6079,17 +6099,6 @@ CHAKRA_API JsGetRuntimeOption(
         case JsRuntimeOptionRegexBacktrackLimit:
             *value = threadContext->GetRegexBacktrackLimit();
             return JsNoError;
-
-        case JsRuntimeOptionMemoryLimit:
-        {
-            size_t limit = 0;
-            JsErrorCode err = JsGetRuntimeMemoryLimit(runtime, &limit);
-            if (err == JsNoError)
-            {
-                *value = static_cast<uint64_t>(limit);
-            }
-            return err;
-        }
 
         case JsRuntimeOptionMaxStackSize:
             *value = static_cast<uint64_t>(threadContext->GetMaxStackSize());

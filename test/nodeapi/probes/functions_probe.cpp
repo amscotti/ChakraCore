@@ -41,6 +41,7 @@
 #include "NodeApiRefs.h"
 #include "NodeApiScopes.h"
 #include "NodeApiObjects.h"
+#include "NodeApiWrap.h"
 #include "ChakraCore.h"
 #include "ChakraCommon.h"
 
@@ -959,6 +960,31 @@ int main() {
            "class: prototype accessor stays unbranded (Node oracle)");
     expect(RunBool("__MyClass.staticEcho.call({}, 9) === 9"),
            "class: static method stays unbranded (Node oracle)");
+    // Provider class branding must accept all JS object-like value types
+    // (arrays, errors, ArrayBuffer, TypedArray, DataView), not only JsObject.
+    {
+      const char* objectLikeExprs[] = {
+          "[1, 2, 3]",
+          "new Error('brand')",
+          "new ArrayBuffer(4)",
+          "new Uint8Array(4)",
+          "new DataView(new ArrayBuffer(4))",
+      };
+      for (size_t i = 0; i < sizeof(objectLikeExprs) / sizeof(objectLikeExprs[0]); ++i) {
+        JsValueRef raw = Run(objectLikeExprs[i]);
+        expect(raw != JS_INVALID_REFERENCE, "brand: evaluated object-like value");
+        if (raw == JS_INVALID_REFERENCE) continue;
+        napi_value value = reinterpret_cast<napi_value>(raw);
+        uint64_t brandId = 0x7000000000000000ULL | static_cast<uint64_t>(i + 1);
+        expect(nodeapi_object_add_class_brand(g_env, value, brandId),
+               "brand: add class brand to object-like value");
+        expect(nodeapi_object_has_class_brand(g_env, value, brandId),
+               "brand: class brand present on object-like value");
+        expect(!nodeapi_object_has_class_brand(g_env, value, brandId + 1),
+               "brand: absent class brand reports false");
+        (void)JsRelease(raw, nullptr);
+      }
+    }
     // Validation.
     napi_value tmp = reinterpret_cast<napi_value>((uintptr_t)0xDEAD);
     expect_status(napi_define_class(g_env, nullptr, NAPI_AUTO_LENGTH,

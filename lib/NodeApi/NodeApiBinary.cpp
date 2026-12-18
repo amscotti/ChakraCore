@@ -1472,11 +1472,11 @@ napi_status NAPI_CDECL node_api_create_sharedarraybuffer(napi_env env,
     return MapJsError(env, ec, "create_sharedarraybuffer");
   }
   ScratchRoot sabRoot(sab);
+  napi_status rs = RootAndPublish(env, sab, result);
+  if (rs != napi_ok) return rs;
   if (data != nullptr) {
     *data = backing;
   }
-  napi_status rs = RootAndPublish(env, sab, result);
-  if (rs != napi_ok) return rs;
   nodeapi::ClearLastError(env);
   return napi_ok;
 }
