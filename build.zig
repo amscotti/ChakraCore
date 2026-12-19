@@ -2100,6 +2100,8 @@ pub fn build(b: *std.Build) void {
         rel_exports.addFileArg(b.path("tools/build/check_chakracore_exports.py"));
         rel_exports.addArg("--dylib");
         rel_exports.addArg(b.fmt("{s}/lib/libChakraCore.dylib", .{rel_prefix_str}));
+        rel_exports.addArg("--profile");
+        rel_exports.addArg(sname);
         rel_exports.addFileInput(dylib.?.bin);
         rel_exports.step.dependOn(cp_step);
         rel_exports.stdio = .inherit;
@@ -2357,6 +2359,8 @@ pub fn build(b: *std.Build) void {
             jit_exports.addFileArg(b.path("tools/build/check_chakracore_exports.py"));
             jit_exports.addArg("--dylib");
             jit_exports.addArg(b.fmt("{s}/lib/libChakraCore.dylib", .{jit_prefix_str}));
+            jit_exports.addArg("--profile");
+            jit_exports.addArg(sname);
             jit_exports.addFileInput(dylib.?.bin);
             jit_exports.step.dependOn(cp_step);
             jit_exports.stdio = .inherit;
@@ -2523,6 +2527,8 @@ pub fn build(b: *std.Build) void {
     exports_check.addArg("--dylib");
     if (side_name) |sname| {
         exports_check.addArg(b.fmt("out/{s}/lib/libChakraCore.dylib", .{sname}));
+        exports_check.addArg("--profile");
+        exports_check.addArg(sname);
         exports_check.addFileInput(dylib.?.bin);
     } else {
         exports_check.addFileArg(.{ .relative = .{ .base = .install_prefix, .sub_path = "lib/libChakraCore.dylib" } });

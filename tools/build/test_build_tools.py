@@ -3014,6 +3014,18 @@ class WorkflowHardeningTests(unittest.TestCase):
             sum(len(info[k]) for k in ("jsrt", "lifecycle", "runtime", "bookkeeping")),
             288)
 
+        sanitizer_base = [
+            e for e in base
+            if e[1] not in check_chakracore_exports.RUNTIME_T_EXPORTS
+            and e[1] not in check_chakracore_exports.MACHO_BOOKKEEPING
+        ]
+        info_san, failures_san = check_chakracore_exports.validate_entries(
+            sanitizer_base, sanitize="undefined")
+        self.assertEqual(failures_san, [])
+        self.assertEqual(len(info_san["jsrt"]), 273)
+        self.assertEqual(info_san["runtime"], set())
+        self.assertEqual(info_san["bookkeeping"], set())
+
         release_base = [
             e for e in base
             if e[1] not in check_chakracore_exports.RELEASE_ABSENT_JSRT_EXPORTS

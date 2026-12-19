@@ -20,12 +20,17 @@ matches the committed export contract exactly:
 
 Test/JIT profiles therefore export exactly 288 symbols (273 _Js*, 1
 lifecycle, 12 runtime new/delete, 2 Mach-O) and release profiles 285
-(270 _Js*). Any leaked PAL (`_PAL_*`), Win32 (`_Rtl*`, `_CONTEXT_*`),
-internal C++ (`__ZN2Js...`), Zig codec (`_zig_*`), missing, extra, or
-renamed export fails loudly.
+(270 _Js*). Sanitizer profiles (`<base>-sanitize-<mode>`) link the host
+libc++ and Mach-O linker instead of Zig's static libc++, so those two
+groups may be absent or contain any subset of the allowlisted symbols;
+the JsRT manifest, `_DllMain`, and zero-leaked-symbol checks remain strict.
+Any leaked PAL (`_PAL_*`), Win32 (`_Rtl*`, `_CONTEXT_*`), internal C++
+(`__ZN2Js...`), Zig codec (`_zig_*`), missing, extra, or renamed export
+fails loudly.
 
 Usage:
   python3 tools/build/check_chakracore_exports.py --dylib <libChakraCore.dylib>
+      [--profile <build-profile>]
   python3 tools/build/check_chakracore_exports.py --self-test
 """
 
@@ -69,6 +74,7 @@ EXPECTED_MANIFEST_TOTAL = 274
 EXPECTED_JSRT_COUNT = 273
 EXPECTED_JSRT_TOTAL = 288
 EXPECTED_RELEASE_JSRT_TOTAL = 285
+SANITIZE_MODES = ("address", "undefined", "thread")
 
 # Non-test release profiles compile without ENABLE_DEBUG_CONFIG_OPTIONS.
 RELEASE_ABSENT_JSRT_EXPORTS = frozenset({
@@ -138,6 +144,26 @@ def expected_jsrt_sets():
     return full, full - RELEASE_ABSENT_JSRT_EXPORTS
 
 
+def sanitize_mode_from_profile(profile):
+    """Return the sanitizer mode encoded in a build profile name, else None."""
+    if not profile:
+        return None
+    for mode in SANITIZE_MODES:
+        if profile == "sanitize-" + mode or profile.endswith("-sanitize-" + mode):
+            return mode
+    return None
+
+
+def sanitize_mode_from_path(path):
+    """Infer a sanitizer side-prefix profile from a dylib path, else None."""
+    normalized = os.path.normpath(os.path.abspath(path))
+    for part in normalized.split(os.sep):
+        mode = sanitize_mode_from_profile(part)
+        if mode is not None:
+            return mode
+    return None
+
+
 def parse_nm_exports(nm_output: str) -> list:
     """Parse `(sym_type, sym_name)` tuples from `nm -gU` output."""
     entries = []
@@ -188,10 +214,19 @@ def classify_exports(entries: list) -> dict:
     }
 
 
-def validate_entries(entries: list) -> tuple:
-    """Validate parsed nm entries; return `(info, failures)`."""
+def validate_entries(entries: list, sanitize=None) -> tuple:
+    """Validate parsed nm entries; return `(info, failures)`.
+
+    In sanitizer mode the host clang++ / Mach-O linker may omit the Zig
+    static-libc++ operator new/delete and Mach-O bookkeeping exports; any
+    exported entries in those two groups must still be from the strict
+    allowlists, and all other checks remain unchanged.
+    """
+    if sanitize is not None and sanitize is not True and sanitize not in SANITIZE_MODES:
+        raise ValueError("invalid sanitize mode %r" % (sanitize,))
     info = classify_exports(entries)
     failures = []
+    sanitizer_profile = sanitize is not None
     if info["leaked"]:
         sample = ", ".join(info["leaked"][:20])
         suffix = (" (+%d more)" % (len(info["leaked"]) - 20)
@@ -218,13 +253,24 @@ def validate_entries(entries: list) -> tuple:
         failures.append("missing required JsRT symbol(s): %s"
                         % ", ".join(missing_req))
 
-    missing_runtime = sorted(RUNTIME_T_EXPORTS - info["runtime"])
     extra_runtime = sorted(info["runtime"] - RUNTIME_T_EXPORTS)
-    if missing_runtime or extra_runtime:
-        failures.append(
-            "runtime new/delete export set mismatch: missing=%s unexpected=%s"
-            % (missing_runtime, extra_runtime))
-    if info["bookkeeping"] != MACHO_BOOKKEEPING:
+    if sanitizer_profile:
+        if extra_runtime:
+            failures.append(
+                "unexpected runtime new/delete export(s): %s" % extra_runtime)
+    else:
+        missing_runtime = sorted(RUNTIME_T_EXPORTS - info["runtime"])
+        if missing_runtime or extra_runtime:
+            failures.append(
+                "runtime new/delete export set mismatch: missing=%s unexpected=%s"
+                % (missing_runtime, extra_runtime))
+    if sanitizer_profile:
+        extra_bookkeeping = sorted(info["bookkeeping"] - MACHO_BOOKKEEPING)
+        if extra_bookkeeping:
+            failures.append(
+                "unexpected Mach-O bookkeeping export(s): %s"
+                % extra_bookkeeping)
+    elif info["bookkeeping"] != MACHO_BOOKKEEPING:
         failures.append(
             "Mach-O bookkeeping export mismatch: missing=%s unexpected=%s"
             % (sorted(MACHO_BOOKKEEPING - info["bookkeeping"]),
@@ -234,7 +280,7 @@ def validate_entries(entries: list) -> tuple:
         failures.append("missing lifecycle export(s): %s"
                         % ", ".join(missing_lifecycle))
 
-    if full and jsrt in (full, release):
+    if not sanitizer_profile and full and jsrt in (full, release):
         actual_total = (len(info["jsrt"]) + len(info["lifecycle"]) +
                         len(info["runtime"]) + len(info["bookkeeping"]) +
                         len(info["leaked"]))
@@ -246,10 +292,10 @@ def validate_entries(entries: list) -> tuple:
     return info, failures
 
 
-def check_dylib(dylib: str) -> tuple:
+def check_dylib(dylib: str, sanitize=None) -> tuple:
     """Inspect `dylib` and return `(info, failures)`."""
     entries = exported_symbols(dylib)
-    return validate_entries(entries)
+    return validate_entries(entries, sanitize=sanitize)
 
 
 def self_test() -> int:
@@ -346,6 +392,46 @@ def self_test() -> int:
                   any("__ZdlPv_not_expected" in msg
                       for msg in failures), "; ".join(failures))
 
+    # Sanitizer dylibs link host libc++ / Mach-O linker and may omit the
+    # Zig static-libc++ operator and bookkeeping groups; exact 274-symbol
+    # and partial subsets pass, while extra runtime/bookkeeping names and
+    # any non-sanitizer missing runtime symbol still fail.
+    sanitizer_minimal = jsrt_entries + lifecycle_entries
+    info_san, failures = validate_entries(sanitizer_minimal, sanitize="undefined")
+    bad += report("sanitizer 274-symbol export shape passes",
+                  failures == [] and
+                  len(info_san["jsrt"]) == EXPECTED_JSRT_COUNT and
+                  info_san["lifecycle"] == {"_DllMain"} and
+                  not info_san["runtime"] and not info_san["bookkeeping"],
+                  "; ".join(failures))
+    _, failures = validate_entries(sanitizer_minimal)
+    bad += report("non-sanitizer 274-symbol shape rejected",
+                  any("runtime new/delete" in msg for msg in failures),
+                  "; ".join(failures))
+    sanitizer_partial = (
+        sanitizer_minimal + runtime_entries[:3] + bookkeeping_entries[:1]
+    )
+    _, failures = validate_entries(sanitizer_partial, sanitize="address")
+    bad += report("sanitizer partial runtime/bookkeeping subset passes",
+                  failures == [], "; ".join(failures))
+    _, failures = validate_entries(
+        sanitizer_partial + [("T", "__ZdlPv_not_expected")],
+        sanitize="address",
+    )
+    bad += report("sanitizer unexpected runtime export rejected",
+                  any("__ZdlPv_not_expected" in msg for msg in failures),
+                  "; ".join(failures))
+    bad += report("sanitizer profile resolves mode",
+                  sanitize_mode_from_profile("jit-sanitize-undefined") == "undefined"
+                  and sanitize_mode_from_profile("test") is None)
+    bad += report("sanitizer path resolves mode",
+                  sanitize_mode_from_path(
+                      "/tmp/out/jit-sanitize-address/lib/libChakraCore.dylib"
+                  ) == "address"
+                  and sanitize_mode_from_path(
+                      "/tmp/out/jit/lib/libChakraCore.dylib"
+                  ) is None)
+
     tmp = tempfile.mkdtemp(prefix="check-chakracore-exports-selftest-")
     try:
         garbage = os.path.join(tmp, "garbage.dylib")
@@ -372,9 +458,15 @@ def main(argv) -> int:
         return self_test()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dylib", required=True, help="Path to libChakraCore.dylib")
+    ap.add_argument("--profile", help="Build profile name (sanitizer profiles "
+                                      "allow omitted runtime/bookkeeping groups)")
     ns = ap.parse_args(args)
+    if ns.profile is not None:
+        sanitize_mode = sanitize_mode_from_profile(ns.profile)
+    else:
+        sanitize_mode = sanitize_mode_from_path(ns.dylib)
     try:
-        info, failures = check_dylib(ns.dylib)
+        info, failures = check_dylib(ns.dylib, sanitize=sanitize_mode)
     except RuntimeError as e:
         print("check_chakracore_exports: FAIL: %s" % e, file=sys.stderr)
         return 1
