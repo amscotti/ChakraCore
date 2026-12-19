@@ -260,9 +260,10 @@ namespace Js
 
     inline JavascriptString* JavascriptNumber::Int32ToString(int32 value, ScriptContext* scriptContext)
     {
-        if (static_cast<uint32>(value) <= 9u)
+        const uint32 u = static_cast<uint32>(value);
+        if (u < ScriptContext::kSmallIntStringCacheSize)
         {
-            return scriptContext->GetLibrary()->GetCharStringCache().GetStringForCharA('0' + static_cast<char>(value));
+            return scriptContext->GetSmallIntString(u);
         }
         return Int32ToStringSlow(value, scriptContext);
     }
