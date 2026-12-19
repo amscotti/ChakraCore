@@ -27,13 +27,14 @@ and copy operations. It also corrects observable ECMAScript behavior:
   additional edge cases. Text snapshot replay accepts older Symbol and Proxy
   records [with limitations](doc/performance-updates.md#runtime-behavior-after-c13).
 
-### macOS ARM64 results (2026-12-17, Waves 1-12 & independent audits on `modernize/baseline`)
+### macOS ARM64 results (2026-12-19, Waves 1-12 & deepseek-fixes closeout on `modernize/baseline`)
 
-Certified on `modernize/baseline` at `21d6a465a` (Waves 1-12, including independent multi-model audit remediation Passes 1-3B; full Test262 and cross-engine benchmark sweeps measured at Wave 10 `a7dd0c828` with focused Wave 12 Test262 `441/0` and `release-jit` smoke `8/8`):
+Certified on `modernize/baseline` at `d3393ca36` (Waves 1-12, including independent multi-model audit remediation Passes 1-3B and the deepseek-fixes audit closeout `d43822ab4`; full Test262 and cross-engine benchmark sweeps measured at Wave 10 `a7dd0c828` with focused Wave 12 Test262 `441/0` and `release-jit` smoke `8/8`):
 
 | Check | Result |
 |---|---|
-| Regression & exports (2026-12-17, `21d6a465a`) | 2,242 `test`, 2,294 `debug-static`, 1,024 FullJIT (`jit -Dwasm=true` `--all-jit-suites`; 707 default pin, 726 `jit-debug`), 168 Node-API symbols, and 288 `libChakraCore.dylib` exports (273 `_Js*`, `0` leaked under `-fvisibility=hidden`) passed |
+| Regression & exports (2026-12-19, `d3393ca36`) | 2,242 `test`, 2,294 `debug-static`, 1,024 FullJIT (`jit -Dwasm=true` `--all-jit-suites`; 707 default pin, 726 `jit-debug`), 168 Node-API symbols, and 288 `libChakraCore.dylib` exports (273 `_Js*`, `0` leaked under `-fvisibility=hidden`) passed |
+| Hosted CI (2026-12-19) | Linux workflow **9/9 jobs** and Windows workflow **6/6 jobs** green; macOS closeout accepts the 274-symbol sanitizer dylib shape and supports single-profile Node-API probe runs |
 | Release, package & sanitizers | `release-jit` passed `check-perf-smoke` (`8/8`, `j++/++j 1.00x`) and `check-package` (`6/6`). ASan & UBSan passed 37/37 `jit -Dwasm=true` checks at Wave 11 (`4e1d3fa8b`). |
 | Test262 (JIT `out/jit/bin/ch`) | Wave 10 full corpus: `92,974 / 93,141` (**99.82%** broad), `80,379 / 80,544` (**99.80%** ES2025), `--intl402` `99,724 / 99,905` (**99.82%**; `intl402` slice `6,742 / 6,764` `99.67%`, ES2025 `2,550 / 2,552` `99.92%`, `0` genuine engine defects). Wave 12 focused Test262 (decorators, `import-defer`, `source-phase-imports`, `AbstractModuleSource`, `ShadowRealm`, `Error`): **441/0**. |
 | WebAssembly P1 (2026-12-17) | 407/407 interpreter and 280/407 JIT (`0` `jit-debug` assertions), including ARM64 WASM multi-value JIT capture and Linux/Windows portability hardening |
@@ -44,8 +45,8 @@ Five-pair interleaved microbenchmarks vs `modernize/baseline` (`989480b1a`, 2026
 These measurements reflect Waves 1-4 integration on `modernize/baseline` (superseding the
 [earlier ES2025 edition result](doc/q3-es2026-wave3.md) of 80,195/80,544 = 99.57%
 at `Q3`, and building on the [integrated working tree](doc/performance-updates.md#integrated-results)).
-**Native Linux x64 and Windows x64 certification are deferred.** See the
-[Waves 5-12 verification matrix](doc/open-cards.md#38-waves-5-12--independent-multi-model-audit-certification-2026-12-15-to-2026-12-17),
+Hosted Linux (`9/9` jobs) and Windows (`6/6` jobs) CI are green. **Native Linux x64 and Windows x64 manual certification and release packaging remain deferred.** See the
+[Waves 5-12 verification matrix](doc/open-cards.md#38-waves-5-12--independent-multi-model-audit-certification-2026-12-15-to-2026-12-19),
 [reproduction steps](doc/performance-updates.md#reproducing-the-checks),
 [Linux runbook](doc/linux-handoff.md) and [Windows runbook](doc/windows-handoff.md).
 
@@ -114,7 +115,7 @@ All active platform builds use the Zig `0.17.0` front end pinned in [mise.toml](
 
 | Platform | Target / Toolchain | Default Install | Verification & Handoff |
 |---|---|---|---|
-| **macOS ARM64** | `aarch64-macos.26.0`, Xcode 26.5 SDK, Homebrew `icu4c` | `zig-out/` (`out/<profile>/`) | [Waves 5-12 results](#macos-arm64-results-2026-12-17-waves-1-12--independent-audits-on-modernizebaseline); CI [.github/workflows/zig-macos.yml](.github/workflows/zig-macos.yml) |
+| **macOS ARM64** | `aarch64-macos.26.0`, Xcode 26.5 SDK, Homebrew `icu4c` | `zig-out/` (`out/<profile>/`) | [Waves 5-12 & closeout results](#macos-arm64-results-2026-12-19-waves-1-12--deepseek-fixes-closeout-on-modernizebaseline); CI [.github/workflows/zig-macos.yml](.github/workflows/zig-macos.yml) |
 | **Linux x64** | `x86_64-linux-gnu` (Ubuntu 24.04: `glibc 2.39`, `ICU 74`, `clang` for sanitizers) | `zig-out/` (`out/<profile>/`) | Native verification pending; [Linux runbook](doc/linux-handoff.md) §0A; CI [.github/workflows/zig-linux.yml](.github/workflows/zig-linux.yml) |
 | **Windows x64** | `x86_64-windows-msvc`, VS 2022 Build Tools + Win10/11 SDK (`ml64.exe` only; no `midl.exe`/`mc.exe`), `vcpkg` `icu:x64-windows` | `zig-out\` (`out\<profile>\`) | `B6` bring-up + `VS_VERSION_INFO`/`debug-static` fixes landed, awaiting native certification; runbook [doc/windows-handoff.md](doc/windows-handoff.md); CI [.github/workflows/zig-windows.yml](.github/workflows/zig-windows.yml) |
 
