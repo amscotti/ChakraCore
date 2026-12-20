@@ -220,6 +220,12 @@ namespace Js
 
         Js::Arguments actualArgs = args;
 
+        // Stack scratch for the synchronous target call: actualArgs does
+        // not outlive CallFunction. Keep this at function scope so actualArgs
+        // cannot point at stackValues after its lifetime ends.
+        const unsigned STACK_ARGS_ALLOCA_THRESHOLD = 8;
+        Var stackValues[STACK_ARGS_ALLOCA_THRESHOLD];
+
         if (boundFunction->count > 0)
         {
             // OACR thinks that this can change between here and the check in the for loop below
@@ -231,11 +237,6 @@ namespace Js
                 JavascriptError::ThrowRangeError(scriptContext, JSERR_ArgListTooLarge);
             }
 
-            // Stack scratch for the synchronous target call: actualArgs does
-            // not outlive CallFunction. Use the bounded stack buffer pattern
-            // from JavascriptFunction::CalloutHelper for larger counts.
-            const unsigned STACK_ARGS_ALLOCA_THRESHOLD = 8;
-            Var stackValues[STACK_ARGS_ALLOCA_THRESHOLD];
             Var* newValues = nullptr;
             if (newArgCount > STACK_ARGS_ALLOCA_THRESHOLD)
             {
