@@ -265,10 +265,10 @@ function refJoin(ta, sep) {
     assertEq(b64.join(","), "-1,0,9007199254740993", "BigInt64Array join");
 })();
 
-// 6. Small-int String(i) cache correctness (0..1025 + negatives + GC).
+// 6. Small-int String(i) cache correctness (0..10005 + negatives + GC).
 (function testSmallIntStringCache() {
     for (let pass = 0; pass < 3; pass++) {
-        for (let i = -5; i <= 1030; i++) {
+        for (let i = -5; i <= 10005; i++) {
             assertEq(String(i), i.toString(10), "String(" + i + ") pass " + pass);
         }
         if (typeof CollectGarbage === "function") {

@@ -1451,7 +1451,11 @@ private:
         JavascriptSymbol* GetSymbol(PropertyId propertyId);
         JavascriptSymbol* GetSymbol(const PropertyRecord* propertyRecord);
         void InvalidatePropertyStringAndSymbolCaches(PropertyId propertyId, Type* type);
+#ifdef CC_LOW_MEMORY_TARGET
         static const uint32 kSmallIntStringCacheSize = 1024;
+#else
+        static const uint32 kSmallIntStringCacheSize = 10000;
+#endif
         JavascriptString* GetIntegerString(Var aValue);
         JavascriptString* GetIntegerString(int value);
         JavascriptString* GetIntegerString(uint value);
