@@ -5400,22 +5400,6 @@ ScriptContext::GetJitFuncRangeCache()
 }
 #endif
 
-    JavascriptString * ScriptContext::GetLastNumberToStringRadix10(double value)
-    {
-        if (value == lastNumberToStringRadix10)
-        {
-            return Cache()->lastNumberToStringRadix10String;
-        }
-        return nullptr;
-    }
-
-    void
-        ScriptContext::SetLastNumberToStringRadix10(double value, JavascriptString * str)
-    {
-            lastNumberToStringRadix10 = value;
-            Cache()->lastNumberToStringRadix10String = str;
-    }
-
     bool ScriptContext::GetLastUtcTimeFromStr(JavascriptString * str, double& dbl)
     {
         Assert(str != nullptr);

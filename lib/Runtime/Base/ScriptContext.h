@@ -1606,8 +1606,19 @@ private:
 #endif
 
     public:
-        JavascriptString * GetLastNumberToStringRadix10(double value);
-        void SetLastNumberToStringRadix10(double value, JavascriptString * str);
+        JavascriptString * GetLastNumberToStringRadix10(double value)
+        {
+            if (value == lastNumberToStringRadix10)
+            {
+                return Cache()->lastNumberToStringRadix10String;
+            }
+            return nullptr;
+        }
+        void SetLastNumberToStringRadix10(double value, JavascriptString * str)
+        {
+            lastNumberToStringRadix10 = value;
+            Cache()->lastNumberToStringRadix10String = str;
+        }
         bool GetLastUtcTimeFromStr(JavascriptString * str, double& dbl);
         void SetLastUtcTimeFromStr(JavascriptString * str, double value);
         bool IsNoContextSourceContextInfo(SourceContextInfo *sourceContextInfo) const

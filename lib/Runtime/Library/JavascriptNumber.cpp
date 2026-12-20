@@ -609,7 +609,11 @@ namespace Js
 
         // spec implies ToExp is not generic. 'this' must be a number
         double value;
-        if (!GetThisValue(args[0], &value))
+        if (TaggedInt::Is(args[0]))
+        {
+            value = TaggedInt::ToDouble(args[0]);
+        }
+        else if (!GetThisValue(args[0], &value))
         {
             if (JavascriptOperators::GetTypeId(args[0]) == TypeIds_HostDispatch)
             {
@@ -690,7 +694,11 @@ namespace Js
 
         // spec implies ToFixed is not generic. 'this' must be a number
         double value;
-        if (!GetThisValue(args[0], &value))
+        if (TaggedInt::Is(args[0]))
+        {
+            value = TaggedInt::ToDouble(args[0]);
+        }
+        else if (!GetThisValue(args[0], &value))
         {
             if (JavascriptOperators::GetTypeId(args[0]) == TypeIds_HostDispatch)
             {
@@ -775,7 +783,11 @@ namespace Js
 
         // spec implies ToPrec is not generic. 'this' must be a number
         double value;
-        if (!GetThisValue(args[0], &value))
+        if (TaggedInt::Is(args[0]))
+        {
+            value = TaggedInt::ToDouble(args[0]);
+        }
+        else if (!GetThisValue(args[0], &value))
         {
             if (JavascriptOperators::GetTypeId(args[0]) == TypeIds_HostDispatch)
             {
@@ -1099,8 +1111,8 @@ namespace Js
                 return ToStringNan(scriptContext);
             }
             return (bits == k_PosInf)
-                ? scriptContext->GetLibrary()->CreateStringFromCppLiteral(_u("Infinity"))
-                : scriptContext->GetLibrary()->CreateStringFromCppLiteral(_u("-Infinity"));
+                ? scriptContext->GetLibrary()->GetInfinityDisplayString()
+                : scriptContext->GetLibrary()->GetNegativeInfinityDisplayString();
         }
 
         JavascriptString* string = scriptContext->GetLastNumberToStringRadix10(value);

@@ -247,12 +247,12 @@ namespace Js
 
             if(IsPosInf(value))
             {
-                return scriptContext->GetLibrary()->CreateStringFromCppLiteral(_u("Infinity"));
+                return scriptContext->GetLibrary()->GetInfinityDisplayString();
             }
             else
             {
                 AssertMsg(IsNegInf(value), "bad handling of infinite number");
-                return scriptContext->GetLibrary()->CreateStringFromCppLiteral(_u("-Infinity"));
+                return scriptContext->GetLibrary()->GetNegativeInfinityDisplayString();
             }
         }
         return nullptr;
