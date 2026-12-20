@@ -461,6 +461,9 @@ namespace Js
                 DynamicType::New(scriptContext, TypeIds_Object, iteratorPrototype, nullptr,
                     DeferredTypeHandler<InitializeArrayIteratorPrototype, DefaultDeferredTypeFilter, true>::GetDefaultInstance()));
         }
+#ifdef ENABLE_JS_BUILTINS
+        bundleArrayIteratorType = nullptr;
+#endif
 
         mapIteratorPrototype = DynamicObject::New(recycler,
             DynamicType::New(scriptContext, TypeIds_Object, iteratorPrototype, nullptr,
@@ -8645,6 +8648,23 @@ namespace Js
         AssertMsg(arrayIteratorType, "Where's arrayIteratorType");
         return RecyclerNew(this->GetRecycler(), JavascriptArrayIterator, arrayIteratorType, iterable, kind);
     }
+
+#ifdef ENABLE_JS_BUILTINS
+    DynamicObject* JavascriptLibrary::CreateBundleArrayIterator(Var iterable, JavascriptArrayIteratorKind kind)
+    {
+        AssertMsg(bundleArrayIteratorType, "Where's bundleArrayIteratorType");
+        DynamicObject* iterator = DynamicObject::New(this->GetRecycler(), bundleArrayIteratorType);
+        // The bundle's ArrayIterator constructor initializes four writable
+        // own properties followed by the hidden brand slot. The template type
+        // has the same layout, so initialize the slots directly.
+        iterator->SetSlot(SetSlotArguments(Constants::NoProperty, 0, iterable));
+        iterator->SetSlot(SetSlotArguments(Constants::NoProperty, 1, TaggedInt::ToVarUnchecked(0)));
+        iterator->SetSlot(SetSlotArguments(Constants::NoProperty, 2, TaggedInt::ToVarUnchecked((int)kind)));
+        iterator->SetSlot(SetSlotArguments(Constants::NoProperty, 3, GetFalse()));
+        iterator->SetSlot(SetSlotArguments(Constants::NoProperty, 4, TaggedInt::ToVarUnchecked(1)));
+        return iterator;
+    }
+#endif
 
     JavascriptMapIterator* JavascriptLibrary::CreateMapIterator(JavascriptMap* map, JavascriptMapIteratorKind kind)
     {

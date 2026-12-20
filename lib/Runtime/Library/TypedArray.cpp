@@ -2908,6 +2908,11 @@ namespace Js
         JavascriptLibrary * library = scriptContext->GetLibrary();
         if (scriptContext->IsJsBuiltInEnabled())
         {
+            if (library->HasBundleArrayIteratorType())
+            {
+                return library->CreateBundleArrayIterator(typedArrayBase, kind);
+            }
+
             JavascriptString* methodName = JavascriptString::NewWithSz(_u("CreateArrayIterator"), scriptContext);
             PropertyIds functionIdentifier = JavascriptOperators::GetPropertyId(methodName, scriptContext);
             Var scriptFunction = JavascriptOperators::OP_GetProperty(library->GetChakraLib(), functionIdentifier, scriptContext);
@@ -2926,7 +2931,6 @@ namespace Js
             }
             END_SAFE_REENTRANT_CALL
         }
-        else
 #endif
         return scriptContext->GetLibrary()->CreateArrayIterator(typedArrayBase, kind);
     }

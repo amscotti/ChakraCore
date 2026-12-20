@@ -44,6 +44,7 @@ namespace Js
             static NoProfileFunctionInfo JsBuiltIn_Internal_ArrayIncludes;
             static NoProfileFunctionInfo JsBuiltIn_Internal_InitArrayIterator;
             static NoProfileFunctionInfo JsBuiltIn_Internal_IsArrayIterator;
+            static NoProfileFunctionInfo JsBuiltIn_Internal_CreateArrayIterator;
         };
 
     private:
@@ -73,6 +74,7 @@ namespace Js
         static Var EntryJsBuiltIn_Internal_ArrayIncludes(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryJsBuiltIn_Internal_InitArrayIterator(RecyclableObject* function, CallInfo callInfo, ...);
         static Var EntryJsBuiltIn_Internal_IsArrayIterator(RecyclableObject* function, CallInfo callInfo, ...);
+        static Var EntryJsBuiltIn_Internal_CreateArrayIterator(RecyclableObject* function, CallInfo callInfo, ...);
     };
 }
 #endif // ENABLE_JS_BUILTINS

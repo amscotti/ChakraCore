@@ -198,6 +198,24 @@ function assertThrowsTypeError(fn, msg, expectedSubstr) {
     assertEq(total, 7500, "warmed for-of sum");
 
     if (typeof CollectGarbage === "function") {
+        // GC before the first step keeps the iterable rooted in the iterator.
+        var beforeFirst = (function () {
+            var temp = [11, 22];
+            return temp.entries();
+        })();
+        CollectGarbage();
+        assertDeepEq(beforeFirst.next(), { value: [0, 11], done: false }, "GC before first step 0");
+        assertDeepEq(beforeFirst.next(), { value: [1, 22], done: false }, "GC before first step 1");
+
+        // Independent iterators over the same array keep separate positions.
+        var shared = [31, 32, 33];
+        var first = shared.values();
+        var second = shared.values();
+        assertDeepEq(first.next(), { value: 31, done: false }, "independent first step 0");
+        assertDeepEq(second.next(), { value: 31, done: false }, "independent second step 0");
+        assertDeepEq(first.next(), { value: 32, done: false }, "independent first step 1");
+        assertDeepEq(second.next(), { value: 32, done: false }, "independent second step 1");
+
         // GC mid-iteration keeps live iterable alive and valid.
         var midIter = (function () {
             var temp = [10, 20, 30];

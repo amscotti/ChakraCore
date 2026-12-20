@@ -528,6 +528,9 @@ namespace Js
         Field(DynamicType *) resumeYieldObjectType;
         Field(DynamicType *) disposeCapabilityType;
         Field(DynamicType *) arrayIteratorType;
+#ifdef ENABLE_JS_BUILTINS
+        Field(DynamicType *) bundleArrayIteratorType;
+#endif
         Field(DynamicType *) mapIteratorType;
         Field(DynamicType *) setIteratorType;
         Field(DynamicType *) stringIteratorType;
@@ -1610,6 +1613,11 @@ namespace Js
         JavascriptSymbolObject* CreateSymbolObject(JavascriptSymbol* value);
         JavascriptBigIntObject* CreateBigIntObject(JavascriptBigInt* value);
         JavascriptArrayIterator* CreateArrayIterator(Var iterable, JavascriptArrayIteratorKind kind);
+#ifdef ENABLE_JS_BUILTINS
+        DynamicObject* CreateBundleArrayIterator(Var iterable, JavascriptArrayIteratorKind kind);
+        bool HasBundleArrayIteratorType() const { return bundleArrayIteratorType != nullptr; }
+        void SetBundleArrayIteratorType(DynamicType* type) { bundleArrayIteratorType = type; }
+#endif
         JavascriptMapIterator* CreateMapIterator(JavascriptMap* map, JavascriptMapIteratorKind kind);
         JavascriptSetIterator* CreateSetIterator(JavascriptSet* set, JavascriptSetIteratorKind kind);
         JavascriptStringIterator* CreateStringIterator(JavascriptString* string);

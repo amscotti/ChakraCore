@@ -7,6 +7,7 @@
 #include "EngineInterfaceObject.h"
 #include "JsBuiltInEngineInterfaceExtensionObject.h"
 #include "Types/DeferredTypeHandler.h"
+#include "Types/PathTypeHandler.h"
 
 #ifdef ENABLE_JS_BUILTINS
 #include "ByteCode/ByteCodeSerializer.h"
@@ -49,6 +50,7 @@ namespace Js
     NoProfileFunctionInfo JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_ArrayIncludes(FORCE_NO_WRITE_BARRIER_TAG(JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_ArrayIncludes));
     NoProfileFunctionInfo JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_InitArrayIterator(FORCE_NO_WRITE_BARRIER_TAG(JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_InitArrayIterator));
     NoProfileFunctionInfo JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_IsArrayIterator(FORCE_NO_WRITE_BARRIER_TAG(JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_IsArrayIterator));
+    NoProfileFunctionInfo JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_CreateArrayIterator(FORCE_NO_WRITE_BARRIER_TAG(JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_CreateArrayIterator));
 
     void JsBuiltInEngineInterfaceExtensionObject::Initialize()
     {
@@ -78,6 +80,55 @@ namespace Js
         auto arrayIterator = JavascriptOperators::GetProperty(library->GetChakraLib(), JavascriptOperators::GetPropertyId(methodName, scriptContext), scriptContext);
         library->arrayIteratorPrototype = VarTo<DynamicObject>(JavascriptOperators::GetProperty(VarTo<DynamicObject>(arrayIterator), PropertyIds::prototype, scriptContext));
         library->arrayIteratorPrototypeBuiltinNextFunction = VarTo<JavascriptFunction>(JavascriptOperators::GetProperty(library->arrayIteratorPrototype, PropertyIds::next, scriptContext));
+
+        if (PHASE_OFF1(ShareTypesWithAttributesPhase))
+        {
+            // With this phase off, SetPropertyWithAttributes converts the
+            // object to a dictionary instead of a slot path. Keep the bundle's
+            // CreateArrayIterator constructor in that configuration.
+            library->SetBundleArrayIteratorType(nullptr);
+            return;
+        }
+
+        // Build a shared template type matching the shape created by the
+        // bundle's ArrayIterator constructor: four writable own properties
+        // followed by the hidden brand. Native CreateArrayIterator can then
+        // allocate the iterator without running the bundle constructor, while
+        // the bundle's JIT-inlined next() keeps working unchanged.
+        DynamicObject* templateObject = DynamicObject::New(library->GetRecycler(),
+            DynamicType::New(scriptContext, TypeIds_Object, library->arrayIteratorPrototype, nullptr,
+                PathTypeHandlerNoAttr::New(scriptContext, library->GetRootPath(), 0,
+                    static_cast<PropertyIndex>(5), static_cast<uint16>(5), static_cast<uint16>(sizeof(DynamicObject)),
+                    true, true),
+                true, true));
+        PropertyRecord const* arrayObjRecord = nullptr;
+        PropertyRecord const* nextIndexRecord = nullptr;
+        PropertyRecord const* kindRecord = nullptr;
+        PropertyRecord const* internalDoneRecord = nullptr;
+        scriptContext->GetOrAddPropertyRecord(_u("__$arrayObj$__"), &arrayObjRecord);
+        scriptContext->GetOrAddPropertyRecord(_u("__$nextIndex$__"), &nextIndexRecord);
+        scriptContext->GetOrAddPropertyRecord(_u("__$kind$__"), &kindRecord);
+        scriptContext->GetOrAddPropertyRecord(_u("__$internalDone$__"), &internalDoneRecord);
+        PropertyId arrayObjId = arrayObjRecord->GetPropertyId();
+        PropertyId nextIndexId = nextIndexRecord->GetPropertyId();
+        PropertyId kindId = kindRecord->GetPropertyId();
+        PropertyId internalDoneId = internalDoneRecord->GetPropertyId();
+        templateObject->SetPropertyWithAttributes(arrayObjId, library->GetNull(), PropertyWritable, nullptr, PropertyOperation_None, SideEffects_None);
+        templateObject->SetPropertyWithAttributes(nextIndexId, library->GetNull(), PropertyWritable, nullptr, PropertyOperation_None, SideEffects_None);
+        templateObject->SetPropertyWithAttributes(kindId, library->GetNull(), PropertyWritable, nullptr, PropertyOperation_None, SideEffects_None);
+        templateObject->SetPropertyWithAttributes(internalDoneId, library->GetNull(), PropertyWritable, nullptr, PropertyOperation_None, SideEffects_None);
+        templateObject->SetInternalProperty(InternalPropertyIds::HiddenObject, TaggedInt::ToVarUnchecked(1), PropertyOperation_Force, nullptr);
+        DynamicType* templateType = templateObject->GetDynamicType();
+        DynamicTypeHandler* templateHandler = templateType->GetTypeHandler();
+        AssertOrFailFast(templateHandler->IsPathTypeHandler());
+        AssertOrFailFast(templateHandler->GetPropertyIndex(arrayObjRecord) == 0);
+        AssertOrFailFast(templateHandler->GetPropertyIndex(nextIndexRecord) == 1);
+        AssertOrFailFast(templateHandler->GetPropertyIndex(kindRecord) == 2);
+        AssertOrFailFast(templateHandler->GetPropertyIndex(internalDoneRecord) == 3);
+        AssertOrFailFast(templateHandler->GetPropertyIndex(InternalPropertyRecords::GetInternalPropertyName(InternalPropertyIds::HiddenObject)) == 4);
+        AssertOrFailFast(templateHandler->GetSlotCapacity() >= 5);
+        AssertOrFailFast(templateType->GetIsShared() || templateType->ShareType());
+        library->SetBundleArrayIteratorType(templateType);
     }
 
     void JsBuiltInEngineInterfaceExtensionObject::InjectJsBuiltInLibraryCode(ScriptContext * scriptContext, JsBuiltInFile file)
@@ -267,6 +318,21 @@ namespace Js
         JavascriptLibrary * library = scriptContext->GetLibrary();
 
         JavascriptString* methodName = UnsafeVarTo<JavascriptString>(args.Values[1]);
+        PropertyIds functionIdentifier = JavascriptOperators::GetPropertyId(methodName, scriptContext);
+
+        if (!PHASE_OFF1(ShareTypesWithAttributesPhase) &&
+            functionIdentifier == scriptContext->GetOrAddPropertyIdTracked(_u("CreateArrayIterator")))
+        {
+            // Keep the bundle's keys/values/entries wrappers and next() method,
+            // but create their iterator objects in native code so repeated
+            // iterator construction does not pay the JS constructor cost.
+            library->AddFunctionToLibraryObject(
+                library->GetChakraLib(),
+                functionIdentifier,
+                &JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_CreateArrayIterator,
+                2);
+            return library->GetUndefined();
+        }
 
         // chakra library functions, since they aren't public, can be constructors (__chakraLibrary.ArrayIterator is one)
         ScriptFunction* func = EngineInterfaceObject::CreateLibraryCodeScriptFunction(
@@ -276,8 +342,6 @@ namespace Js
             true /* isJsBuiltIn */,
             false /* isPublic */
         );
-
-        PropertyIds functionIdentifier = JavascriptOperators::GetPropertyId(methodName, scriptContext);
 
         library->AddMember(library->GetChakraLib(), functionIdentifier, func);
 
@@ -504,6 +568,34 @@ namespace Js
             }
         }
         return scriptContext->GetLibrary()->GetTrueOrFalse(isIterator);
+    }
+
+    Var JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_CreateArrayIterator(RecyclableObject *function, CallInfo callInfo, ...)
+    {
+        EngineInterfaceObject_CommonFunctionProlog(function, callInfo);
+        AssertOrFailFast(callInfo.Count == 3);
+        AssertOrFailFast(TaggedInt::Is(args.Values[2]));
+
+        Var iterable = args.Values[1];
+        int32 kind = TaggedInt::ToInt32(args.Values[2]);
+        JavascriptArrayIteratorKind iteratorKind;
+        switch (kind)
+        {
+        case 0:
+            iteratorKind = JavascriptArrayIteratorKind::Key;
+            break;
+        case 1:
+            iteratorKind = JavascriptArrayIteratorKind::Value;
+            break;
+        case 2:
+            iteratorKind = JavascriptArrayIteratorKind::KeyAndValue;
+            break;
+        default:
+            AssertOrFailFast(false);
+            return scriptContext->GetLibrary()->GetUndefined();
+        }
+
+        return scriptContext->GetLibrary()->CreateBundleArrayIterator(iterable, iteratorKind);
     }
 
     Var JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_ArraySpeciesCreate(RecyclableObject *function, CallInfo callInfo, ...)
