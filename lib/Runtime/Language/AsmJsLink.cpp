@@ -22,6 +22,11 @@ namespace Js{
             return false;
         }
         JavascriptArrayBuffer* buffer = (JavascriptArrayBuffer*)bufferView;
+        if (buffer->IsResizable())
+        {
+            AsmJSCompiler::OutputError(scriptContext, _u("Asm.js Runtime Error : Buffer parameter cannot be a resizable ArrayBuffer"));
+            return false;
+        }
         if (buffer->GetByteLength() <= info->GetMaxHeapAccess())
         {
             AsmJSCompiler::OutputError(scriptContext, _u("Asm.js Runtime Error : Buffer bytelength is smaller than constant accesses"));

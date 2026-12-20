@@ -856,7 +856,9 @@ namespace Js
         AssertMsg(arrayBuffer->GetByteLength() >= byteOffset, "invalid offset");
         AssertMsg(mappedLength*sizeof(TypeName)+byteOffset <= arrayBuffer->GetByteLength(), "invalid length");
         buffer = arrayBuffer->GetBuffer() + byteOffset;
-        if (!lengthTracking && arrayBuffer->IsValidVirtualBufferLength(arrayBuffer->GetByteLength()) &&
+        const bool isResizableBuffer =
+            arrayBuffer->IsArrayBuffer() && static_cast<ArrayBuffer*>(arrayBuffer)->IsResizable();
+        if (!lengthTracking && !isResizableBuffer && arrayBuffer->IsValidVirtualBufferLength(arrayBuffer->GetByteLength()) &&
              (byteOffset == 0) &&
              (mappedLength == (arrayBuffer->GetByteLength() / sizeof(TypeName)))
            )

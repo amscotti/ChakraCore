@@ -754,6 +754,83 @@ var tests = [
             assert.areEqual(4, new Uint8Array(fixed).length, "fixed source back in bounds");
             assert.areEqual(6, new Uint8Array(tracking).length, "tracking source regrown");
         }
+    },
+    {
+        name: "resizable ArrayBuffer exposes zeroed bytes after construction and growth with a large max",
+        body() {
+            var max = 256 * 1024;
+            // Dirty and release fixed buffers of the same capacity so the
+            // resizable allocation can reuse non-zero pages from the allocator.
+            (function () {
+                for (var j = 0; j < 4; j++) {
+                    var dirty = new Uint8Array(new ArrayBuffer(max));
+                    for (var k = 0; k < max; k += 256) {
+                        dirty[k] = 0xFF;
+                    }
+                }
+            })();
+            if (typeof CollectGarbage === "function") {
+                CollectGarbage();
+            }
+
+            var rab = new ArrayBuffer(4, { maxByteLength: max });
+            assertBytes(rab, [0, 0, 0, 0], "initial prefix with large max");
+            var initial = new Uint8Array(rab);
+            initial[0] = 0x5A;
+            initial[3] = 0xA5;
+            var fixedView = new Uint8Array(rab, 0, 4);
+            assert.areEqual(0x5A, fixedView[0], "fixed view first byte");
+            assert.areEqual(0xA5, fixedView[3], "fixed view last byte");
+            assert.areEqual(0x5A, new DataView(rab).getUint8(0), "DataView first byte");
+            assertBytes(rab.slice(0, 4), [0x5A, 0, 0, 0xA5], "slice initial prefix");
+
+            var transferred = rab.transfer(6);
+            assert.areEqual(0, rab.byteLength, "source detached after transfer");
+            assertBytes(transferred, [0x5A, 0, 0, 0xA5, 0, 0], "transfer grows with zero fill");
+            assert.areEqual(max, transferred.maxByteLength, "transfer keeps large max");
+            transferred.resize(max);
+            var full = new Uint8Array(transferred);
+            assert.areEqual(0x5A, full[0], "initial byte preserved");
+            assert.areEqual(0xA5, full[3], "initial tail byte preserved");
+            for (var i = 6; i < max; i++) {
+                if (full[i] !== 0) {
+                    assert.areEqual(0, full[i], "grown tail byte " + i);
+                    break;
+                }
+            }
+            assert.areEqual(0, full[max - 1], "last grown byte zero");
+
+            var zero = new ArrayBuffer(0, { maxByteLength: max });
+            zero.resize(8);
+            assertBytes(zero, [0, 0, 0, 0, 0, 0, 0, 0], "zero-length resizable grow zero fill");
+            var maxed = new ArrayBuffer(max, { maxByteLength: max });
+            assert.areEqual(0, new Uint8Array(maxed)[max - 1], "length-equals-max tail zero");
+        }
+    },
+    {
+        name: "resizable ArrayBuffer does not enter the asm.js virtual-buffer fast path",
+        body() {
+            function AsmModule(stdlib, foreign, buffer) {
+                "use asm";
+                var HEAP32 = new stdlib.Int32Array(buffer);
+                function get(i) { i = i | 0; return HEAP32[i >> 2] | 0; }
+                function set(i, v) { i = i | 0; v = v | 0; HEAP32[i >> 2] = v; }
+                return { get: get, set: set };
+            }
+            var max = 128 * 1024;
+            var rab = new ArrayBuffer(64 * 1024, { maxByteLength: max });
+            var m = AsmModule(this, {}, rab);
+            assert.areEqual(0, m.get(0), "initial in-bounds read");
+            m.set(4, 42);
+            assert.areEqual(42, m.get(4), "in-bounds store");
+            assert.areEqual(0, m.get(70000), "out-of-bounds read is masked");
+            m.set(70000, 99);
+            assert.areEqual(0, m.get(70000), "out-of-bounds store is ignored before growth");
+            rab.resize(max);
+            assert.areEqual(0, m.get(70000), "grown tail is zero");
+            m.set(70000, 99);
+            assert.areEqual(99, m.get(70000), "grown tail is writable");
+        }
     }
 ];
 

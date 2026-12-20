@@ -1363,9 +1363,9 @@ namespace Js
                 JavascriptError::ThrowOutOfMemoryError(GetScriptContext());
             }
 
-            // The whole data block (capacity) is zero-initialized; growing
-            // later only exposes bytes inside this stable allocation.
-            ZeroMemory(buffer, maxByteLength);
+            // Only the initially visible prefix needs zero-initialization;
+            // Resize zeroes bytes as they are exposed by later growth.
+            ZeroMemory(buffer, length);
             this->bufferContent = HeapNew(RefCountedBuffer, buffer);
             this->allocatedByteLength = maxByteLength;
         }
