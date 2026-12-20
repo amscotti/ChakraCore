@@ -1679,71 +1679,26 @@ namespace Js
                 return true;
             }
 
-            bool IsExactLocaleAvailable(
+            // The ICU availability lists are immutable process data; cache exact
+            // tag probes unless IntlPlatform hooks are active. The cache is a
+            // thread-local direct-mapped table with no GC or allocator ownership.
+            const size_t kLocaleAvailabilityCacheSize = 128;
+            const size_t kLocaleAvailabilityKeyCap = ULOC_FULLNAME_CAPACITY;
+            static_assert(ULOC_FULLNAME_CAPACITY <= UINT16_MAX, "locale cache key length");
+
+            struct LocaleAvailabilityCacheEntry
+            {
+                uint16_t state; // 0 empty, 1 unavailable, 2 available
+                uint16_t length;
+                uint8_t kind;
+                char key[kLocaleAvailabilityKeyCap];
+            };
+
+            bool IsExactLocaleAvailableUncached(
                 IntlModernKind kind,
                 const char* bcp47NoExt,
-                size_t tagLen,
-                ScriptContext* scriptContext)
+                size_t tagLen)
             {
-                if (CONFIG_FLAG(IntlPlatform) && scriptContext != nullptr)
-                {
-                    const char16* hookName = nullptr;
-                    if (kind == IntlModernKind::Collator)
-                    {
-                        hookName = _u("isCollatorLocaleAvailable");
-                    }
-                    else if (kind == IntlModernKind::PluralRules)
-                    {
-                        hookName = _u("isPRLocaleAvailable");
-                    }
-                    else if (kind == IntlModernKind::NumberFormat)
-                    {
-                        hookName = _u("isNFLocaleAvailable");
-                    }
-                    else if (kind == IntlModernKind::DateTimeFormat)
-                    {
-                        hookName = _u("isDTFLocaleAvailable");
-                    }
-
-                    if (hookName != nullptr)
-                    {
-                        JavascriptLibrary* library = scriptContext->GetLibrary();
-                        DynamicObject* intlObj = (library != nullptr) ? library->GetIntlObject() : nullptr;
-                        if (intlObj != nullptr)
-                        {
-                            bool hasPlatformResult = false;
-                            Var res = nullptr;
-                            BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
-                            {
-                                Var platformVar = JavascriptOperators::GetPropertyNoCache(intlObj, PropertyIds::platform, scriptContext);
-                                if (VarIs<RecyclableObject>(platformVar))
-                                {
-                                    RecyclableObject* platformObj = VarTo<RecyclableObject>(platformVar);
-                                    PropertyId availPid = scriptContext->GetOrAddPropertyIdTracked(
-                                        hookName, static_cast<charcount_t>(wcslen(hookName)));
-                                    Var fnVar = JavascriptOperators::GetPropertyNoCache(platformObj, availPid, scriptContext);
-                                    if (VarIs<JavascriptFunction>(fnVar))
-                                    {
-                                        JavascriptFunction* fn = VarTo<JavascriptFunction>(fnVar);
-                                        JavascriptString* tagStr = CreateAsciiString(bcp47NoExt, tagLen, scriptContext);
-                                        Var callArgs[] = { platformObj, tagStr };
-                                        res = JavascriptFunction::CallFunction<true>(
-                                            fn,
-                                            fn->GetEntryPoint(),
-                                            Arguments(CallInfo(CallFlags_Value, _countof(callArgs)), callArgs));
-                                        hasPlatformResult = true;
-                                    }
-                                }
-                            }
-                            END_SAFE_REENTRANT_CALL
-                            if (hasPlatformResult)
-                            {
-                                return JavascriptConversion::ToBoolean(res, scriptContext) != FALSE;
-                            }
-                        }
-                    }
-                }
-
                 auto matchesList = [&](const char* candidate, size_t candLen) -> bool
                 {
                     if (kind == IntlModernKind::Collator)
@@ -1840,6 +1795,117 @@ namespace Js
                 }
 
                 return false;
+            }
+
+            bool IsExactLocaleAvailable(
+                IntlModernKind kind,
+                const char* bcp47NoExt,
+                size_t tagLen,
+                ScriptContext* scriptContext)
+            {
+                if (CONFIG_FLAG(IntlPlatform) && scriptContext != nullptr)
+                {
+                    const char16* hookName = nullptr;
+                    if (kind == IntlModernKind::Collator)
+                    {
+                        hookName = _u("isCollatorLocaleAvailable");
+                    }
+                    else if (kind == IntlModernKind::PluralRules)
+                    {
+                        hookName = _u("isPRLocaleAvailable");
+                    }
+                    else if (kind == IntlModernKind::NumberFormat)
+                    {
+                        hookName = _u("isNFLocaleAvailable");
+                    }
+                    else if (kind == IntlModernKind::DateTimeFormat)
+                    {
+                        hookName = _u("isDTFLocaleAvailable");
+                    }
+
+                    if (hookName != nullptr)
+                    {
+                        JavascriptLibrary* library = scriptContext->GetLibrary();
+                        DynamicObject* intlObj = (library != nullptr) ? library->GetIntlObject() : nullptr;
+                        if (intlObj != nullptr)
+                        {
+                            bool hasPlatformResult = false;
+                            Var res = nullptr;
+                            BEGIN_SAFE_REENTRANT_CALL(scriptContext->GetThreadContext())
+                            {
+                                Var platformVar = JavascriptOperators::GetPropertyNoCache(intlObj, PropertyIds::platform, scriptContext);
+                                if (VarIs<RecyclableObject>(platformVar))
+                                {
+                                    RecyclableObject* platformObj = VarTo<RecyclableObject>(platformVar);
+                                    PropertyId availPid = scriptContext->GetOrAddPropertyIdTracked(
+                                        hookName, static_cast<charcount_t>(wcslen(hookName)));
+                                    Var fnVar = JavascriptOperators::GetPropertyNoCache(platformObj, availPid, scriptContext);
+                                    if (VarIs<JavascriptFunction>(fnVar))
+                                    {
+                                        JavascriptFunction* fn = VarTo<JavascriptFunction>(fnVar);
+                                        JavascriptString* tagStr = CreateAsciiString(bcp47NoExt, tagLen, scriptContext);
+                                        Var callArgs[] = { platformObj, tagStr };
+                                        res = JavascriptFunction::CallFunction<true>(
+                                            fn,
+                                            fn->GetEntryPoint(),
+                                            Arguments(CallInfo(CallFlags_Value, _countof(callArgs)), callArgs));
+                                        hasPlatformResult = true;
+                                    }
+                                }
+                            }
+                            END_SAFE_REENTRANT_CALL
+                            if (hasPlatformResult)
+                            {
+                                return JavascriptConversion::ToBoolean(res, scriptContext) != FALSE;
+                            }
+                        }
+                    }
+                }
+
+                thread_local LocaleAvailabilityCacheEntry cache[kLocaleAvailabilityCacheSize] = {};
+                const bool useCache = !CONFIG_FLAG(IntlPlatform) && tagLen < kLocaleAvailabilityKeyCap;
+                uint32_t hash = 2166136261u;
+                LocaleAvailabilityCacheEntry* entry = nullptr;
+                if (useCache)
+                {
+                    hash = (hash ^ static_cast<uint8_t>(kind)) * 16777619u;
+                    for (size_t i = 0; i < tagLen; ++i)
+                    {
+                        hash = (hash ^ static_cast<uint8_t>(ToAsciiLower(bcp47NoExt[i]))) * 16777619u;
+                    }
+                    entry = &cache[hash & (kLocaleAvailabilityCacheSize - 1)];
+                    if (entry->state != 0 &&
+                        entry->kind == static_cast<uint8_t>(kind) &&
+                        entry->length == tagLen)
+                    {
+                        bool same = true;
+                        for (size_t i = 0; i < tagLen; ++i)
+                        {
+                            if (entry->key[i] != ToAsciiLower(bcp47NoExt[i]))
+                            {
+                                same = false;
+                                break;
+                            }
+                        }
+                        if (same)
+                        {
+                            return entry->state == 2;
+                        }
+                    }
+                }
+
+                bool available = IsExactLocaleAvailableUncached(kind, bcp47NoExt, tagLen);
+                if (useCache)
+                {
+                    entry->state = available ? 2 : 1;
+                    entry->length = static_cast<uint16_t>(tagLen);
+                    entry->kind = static_cast<uint8_t>(kind);
+                    for (size_t i = 0; i < tagLen; ++i)
+                    {
+                        entry->key[i] = ToAsciiLower(bcp47NoExt[i]);
+                    }
+                }
+                return available;
             }
 
             bool StripUnicodeAndPrivateExtensions(const char* tag, size_t len, size_t* outBaseLen)
