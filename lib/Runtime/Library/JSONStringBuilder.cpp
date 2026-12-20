@@ -5,6 +5,9 @@
 //-------------------------------------------------------------------------------------------------------
 
 #include "RuntimeLibraryPch.h"
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 namespace Js
 {
@@ -16,6 +19,88 @@ namespace Js
         {
             return character >= _u(' ') && character != _u('"') && character != _u('\\')
                 && !utf8::IsHighSurrogateChar(character) && !utf8::IsLowSurrogateChar(character);
+        }
+
+        // Finds the first code unit that EscapeAndAppendString cannot copy
+        // unchanged: a control character, quote, backslash, or surrogate.
+        inline const char16* FindNextEscapeOrSurrogate(const char16* index, const char16* bufferEnd)
+        {
+#if defined(__aarch64__)
+            const uint16x8_t vSpace = vdupq_n_u16(0x0020);
+            const uint16x8_t vQuote = vdupq_n_u16(0x0022);
+            const uint16x8_t vSlash = vdupq_n_u16(0x005C);
+            const uint16x8_t vSurrogateMask = vdupq_n_u16(0xF800);
+            const uint16x8_t vSurrogateTag = vdupq_n_u16(0xD800);
+
+            while (index < bufferEnd)
+            {
+                if (bufferEnd - index >= 16)
+                {
+                    const uint16_t* p = reinterpret_cast<const uint16_t*>(index);
+                    uint16x8_t v0 = vld1q_u16(p);
+                    uint16x8_t v1 = vld1q_u16(p + 8);
+                    uint16x8_t m0 = vorrq_u16(
+                        vorrq_u16(vcltq_u16(v0, vSpace), vceqq_u16(v0, vQuote)),
+                        vorrq_u16(vceqq_u16(v0, vSlash), vceqq_u16(vandq_u16(v0, vSurrogateMask), vSurrogateTag)));
+                    uint16x8_t m1 = vorrq_u16(
+                        vorrq_u16(vcltq_u16(v1, vSpace), vceqq_u16(v1, vQuote)),
+                        vorrq_u16(vceqq_u16(v1, vSlash), vceqq_u16(vandq_u16(v1, vSurrogateMask), vSurrogateTag)));
+                    if (vmaxvq_u16(vorrq_u16(m0, m1)) == 0)
+                    {
+                        index += 16;
+                        continue;
+                    }
+                }
+                if (bufferEnd - index >= 8)
+                {
+                    uint16x8_t v = vld1q_u16(reinterpret_cast<const uint16_t*>(index));
+                    uint16x8_t m = vorrq_u16(
+                        vorrq_u16(vcltq_u16(v, vSpace), vceqq_u16(v, vQuote)),
+                        vorrq_u16(vceqq_u16(v, vSlash), vceqq_u16(vandq_u16(v, vSurrogateMask), vSurrogateTag)));
+                    if (vmaxvq_u16(m) == 0)
+                    {
+                        index += 8;
+                        continue;
+                    }
+                }
+                if (NeedsNoEscaping(*index))
+                {
+                    ++index;
+                    continue;
+                }
+                break;
+            }
+#else
+            auto hasZero16 = [](uint64 x) -> uint64
+            {
+                return (x - 0x0001000100010001ULL) & ~x & 0x8000800080008000ULL;
+            };
+            while (index < bufferEnd)
+            {
+                if (bufferEnd - index >= 4)
+                {
+                    uint64 w;
+                    memcpy(&w, index, sizeof(w));
+                    uint64 special =
+                        hasZero16(w & 0xFFE0FFE0FFE0FFE0ULL) |
+                        hasZero16(w ^ 0x0022002200220022ULL) |
+                        hasZero16(w ^ 0x005C005C005C005CULL) |
+                        hasZero16((w & 0xF800F800F800F800ULL) ^ 0xD800D800D800D800ULL);
+                    if (special == 0)
+                    {
+                        index += 4;
+                        continue;
+                    }
+                }
+                if (NeedsNoEscaping(*index))
+                {
+                    ++index;
+                    continue;
+                }
+                break;
+            }
+#endif
+            return index;
         }
     }
 
@@ -45,28 +130,16 @@ void
 JSONStringBuilder::AppendEscapeSequence(_In_ const char16 character)
 {
     // Convert character into a 4 digit hex code (e.g. \u0010)
-    this->AppendCharacter(_u('\\'));
-    this->AppendCharacter(_u('u'));
-    {
-        char16 buf[5];
-        // Get hex value
-        _ltow_s(character, buf, _countof(buf), 16);
-
-        // Append leading zeros if necessary before the hex value
-        charcount_t count = static_cast<charcount_t>(wcslen(buf));
-        switch (count)
-        {
-        case 1:
-            this->AppendCharacter(_u('0'));
-        case 2:
-            this->AppendCharacter(_u('0'));
-        case 3:
-            this->AppendCharacter(_u('0'));
-        default:
-            this->AppendBuffer(buf, count);
-            break;
-        }
-    }
+    static const char16 kHexDigits[] = _u("0123456789abcdef");
+    AssertOrFailFast(this->currentLocation + 6 <= this->endLocation);
+    char16* const dst = this->currentLocation;
+    dst[0] = _u('\\');
+    dst[1] = _u('u');
+    dst[2] = kHexDigits[(character >> 12) & 0xF];
+    dst[3] = kHexDigits[(character >> 8) & 0xF];
+    dst[4] = kHexDigits[(character >> 4) & 0xF];
+    dst[5] = kHexDigits[character & 0xF];
+    this->currentLocation += 6;
 }
 
 void
@@ -88,10 +161,18 @@ JSONStringBuilder::EscapeAndAppendString(_In_ JavascriptString* str)
         if (NeedsNoEscaping(currentCharacter))
         {
             const char16* runStart = index;
-            do
+            ++index;
+            // Most JSON strings are short or escape-heavy; scan short runs
+            // scalar and only pay vector setup once a run is long enough.
+            const char16* const vectorStart = (bufferEnd - runStart >= 16) ? runStart + 16 : bufferEnd;
+            while (index < vectorStart && NeedsNoEscaping(*index))
             {
                 ++index;
-            } while (index < bufferEnd && NeedsNoEscaping(*index));
+            }
+            if (index == vectorStart && index < bufferEnd && NeedsNoEscaping(*index))
+            {
+                index = FindNextEscapeOrSurrogate(index, bufferEnd);
+            }
             this->AppendBuffer(runStart, static_cast<charcount_t>(index - runStart));
             continue;
         }
