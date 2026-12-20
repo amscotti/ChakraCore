@@ -260,6 +260,18 @@ var tests = [
         }
     },
     {
+        name: "Cross-realm property strings work as property keys",
+        body() {
+            other.eval("var crossKey = 'crossProp'; var crossObj = { crossProp: 1 };");
+            var key = other.crossKey;
+            var obj = { crossProp: 1 };
+            assert.areEqual(true, Object.prototype.hasOwnProperty.call(obj, key), "hasOwnProperty with cross-realm key");
+            assert.areEqual(true, Object.hasOwn(obj, key), "Object.hasOwn with cross-realm key");
+            assert.areEqual(true, Object.prototype.propertyIsEnumerable.call(obj, key), "propertyIsEnumerable with cross-realm key");
+            assert.areEqual(1, Object.getOwnPropertyDescriptor(obj, key).value, "getOwnPropertyDescriptor with cross-realm key");
+        }
+    },
+    {
         name: "Cross-realm SAB/Iterator prototypes marshal cleanly across realms",
         body() {
             other.eval("function FNull() {} FNull.prototype = null; var pNull = new Proxy(FNull, {});");

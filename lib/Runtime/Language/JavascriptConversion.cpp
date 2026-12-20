@@ -278,6 +278,23 @@ CommonNumber:
         _Out_ const PropertyRecord** propertyRecord,
         _Out_opt_ PropertyString** propString)
     {
+        // A same-context PropertyString is a primitive string that already
+        // carries its cached PropertyRecord. Cross-context values fall through
+        // to ToString, which marshals/clones them into this script context.
+        if (!TaggedNumber::Is(argument) && VirtualTableInfo<PropertyString>::HasVirtualTable(argument))
+        {
+            PropertyString* propertyString = UnsafeVarTo<PropertyString>(argument);
+            if (propertyString->GetScriptContext() == scriptContext)
+            {
+                propertyString->GetPropertyRecord(propertyRecord);
+                if (propString)
+                {
+                    *propString = propertyString;
+                }
+                return argument;
+            }
+        }
+
         Var key = JavascriptConversion::ToPrimitive<JavascriptHint::HintString>(argument, scriptContext);
         PropertyString * propertyString = nullptr;
         if (VarIs<JavascriptSymbol>(key))
