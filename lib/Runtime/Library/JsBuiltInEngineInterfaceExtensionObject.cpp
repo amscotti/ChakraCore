@@ -126,9 +126,24 @@ namespace Js
         AssertOrFailFast(templateHandler->GetPropertyIndex(kindRecord) == 2);
         AssertOrFailFast(templateHandler->GetPropertyIndex(internalDoneRecord) == 3);
         AssertOrFailFast(templateHandler->GetPropertyIndex(InternalPropertyRecords::GetInternalPropertyName(InternalPropertyIds::HiddenObject)) == 4);
-        AssertOrFailFast(templateHandler->GetSlotCapacity() >= 5);
-        AssertOrFailFast(templateType->GetIsShared() || templateType->ShareType());
+        AssertOrFailFast(templateHandler->GetInlineSlotCapacity() >= 5);
+        AssertOrFailFast(static_cast<size_t>(templateHandler->GetOffsetOfInlineSlots()) == sizeof(DynamicObject));
+        if (!templateType->GetIsShared())
+        {
+            const bool shared = templateType->ShareType();
+            AssertOrFailFast(shared);
+        }
         library->SetBundleArrayIteratorType(templateType);
+
+        // Only replace the bundle's JS helper after the native template is fully
+        // initialized, so a recoverable failure during bundle injection leaves
+        // the JS constructor path intact.
+        PropertyId createArrayIteratorId = scriptContext->GetOrAddPropertyIdTracked(_u("CreateArrayIterator"));
+        library->AddFunctionToLibraryObject(
+            library->GetChakraLib(),
+            createArrayIteratorId,
+            &JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_CreateArrayIterator,
+            2);
     }
 
     void JsBuiltInEngineInterfaceExtensionObject::InjectJsBuiltInLibraryCode(ScriptContext * scriptContext, JsBuiltInFile file)
@@ -318,21 +333,6 @@ namespace Js
         JavascriptLibrary * library = scriptContext->GetLibrary();
 
         JavascriptString* methodName = UnsafeVarTo<JavascriptString>(args.Values[1]);
-        PropertyIds functionIdentifier = JavascriptOperators::GetPropertyId(methodName, scriptContext);
-
-        if (!PHASE_OFF1(ShareTypesWithAttributesPhase) &&
-            functionIdentifier == scriptContext->GetOrAddPropertyIdTracked(_u("CreateArrayIterator")))
-        {
-            // Keep the bundle's keys/values/entries wrappers and next() method,
-            // but create their iterator objects in native code so repeated
-            // iterator construction does not pay the JS constructor cost.
-            library->AddFunctionToLibraryObject(
-                library->GetChakraLib(),
-                functionIdentifier,
-                &JsBuiltInEngineInterfaceExtensionObject::EntryInfo::JsBuiltIn_Internal_CreateArrayIterator,
-                2);
-            return library->GetUndefined();
-        }
 
         // chakra library functions, since they aren't public, can be constructors (__chakraLibrary.ArrayIterator is one)
         ScriptFunction* func = EngineInterfaceObject::CreateLibraryCodeScriptFunction(
@@ -342,6 +342,8 @@ namespace Js
             true /* isJsBuiltIn */,
             false /* isPublic */
         );
+
+        PropertyIds functionIdentifier = JavascriptOperators::GetPropertyId(methodName, scriptContext);
 
         library->AddMember(library->GetChakraLib(), functionIdentifier, func);
 
@@ -572,6 +574,10 @@ namespace Js
 
     Var JsBuiltInEngineInterfaceExtensionObject::EntryJsBuiltIn_Internal_CreateArrayIterator(RecyclableObject *function, CallInfo callInfo, ...)
     {
+        static_assert(static_cast<int>(JavascriptArrayIteratorKind::Key) == 0, "Array_prototype.js kind 0 is Key");
+        static_assert(static_cast<int>(JavascriptArrayIteratorKind::Value) == 1, "Array_prototype.js kind 1 is Value");
+        static_assert(static_cast<int>(JavascriptArrayIteratorKind::KeyAndValue) == 2, "Array_prototype.js kind 2 is KeyAndValue");
+
         EngineInterfaceObject_CommonFunctionProlog(function, callInfo);
         AssertOrFailFast(callInfo.Count == 3);
         AssertOrFailFast(TaggedInt::Is(args.Values[2]));
