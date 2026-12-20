@@ -291,6 +291,43 @@ const tests = [
             verify(Reflect.construct(trap, [false], newTarget), newTarget);
             verify(eval("Reflect.construct(trap, [false], newTarget)"), newTarget);
         }
+    },
+    {
+        name: "Bound call and construct keep stacked arguments alive across GC",
+        body: function () {
+            function collectArgs() {
+                var args = [];
+                for (var i = 0; i < arguments.length; i++) {
+                    args.push(arguments[i]);
+                }
+                if (typeof CollectGarbage === "function") {
+                    CollectGarbage();
+                }
+                return args.join(",") + ":" + this.tag;
+            }
+            var bound = collectArgs.bind({ tag: "this" }, "a", "b");
+            for (var i = 0; i < 200; i++) {
+                assert.areEqual("a,b,c:this", bound("c"), "small stacked bound call args survive GC");
+            }
+            var many = collectArgs.bind({ tag: "many" }, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+            assert.areEqual("1,2,3,4,5,6,7,8,9,10,11:many", many(11), "alloca bound call args survive GC");
+
+            function BoundCtor(a, b, c, d, e, f, g, h, i, j) {
+                this.sum = a + b + c + d + e + f + g + h + i + j;
+                this.args = [a, b, c, d, e, f, g, h, i, j];
+                if (typeof CollectGarbage === "function") {
+                    CollectGarbage();
+                }
+            }
+            var B = BoundCtor.bind(null, 1, 2, 3, 4, 5, 6, 7, 8, 9);
+            var constructed = new B(10);
+            assert.areEqual(55, constructed.sum, "bound construct alloca args survive GC");
+            assert.areEqual("1,2,3,4,5,6,7,8,9,10", constructed.args.join(","), "bound construct argument values");
+            var B2 = BoundCtor.bind(null, 1, 2);
+            var constructed2 = new B2(3, 4, 5, 6, 7, 8, 9, 10);
+            assert.areEqual(55, constructed2.sum, "bound construct stacked args survive GC");
+            assert.areEqual("1,2,3,4,5,6,7,8,9,10", constructed2.args.join(","), "bound construct stacked argument values");
+        }
     }
 ];
 

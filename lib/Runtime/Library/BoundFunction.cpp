@@ -231,7 +231,21 @@ namespace Js
                 JavascriptError::ThrowRangeError(scriptContext, JSERR_ArgListTooLarge);
             }
 
-            Field(Var) *newValues = RecyclerNewArray(scriptContext->GetRecycler(), Field(Var), newArgCount);
+            // Stack scratch for the synchronous target call: actualArgs does
+            // not outlive CallFunction. Use the bounded stack buffer pattern
+            // from JavascriptFunction::CalloutHelper for larger counts.
+            const unsigned STACK_ARGS_ALLOCA_THRESHOLD = 8;
+            Var stackValues[STACK_ARGS_ALLOCA_THRESHOLD];
+            Var* newValues = nullptr;
+            if (newArgCount > STACK_ARGS_ALLOCA_THRESHOLD)
+            {
+                PROBE_STACK(scriptContext, newArgCount * sizeof(Var) + Js::Constants::MinStackDefault);
+                newValues = (Var*)_alloca(newArgCount * sizeof(Var));
+            }
+            else
+            {
+                newValues = stackValues;
+            }
             uint index = 0;
 
             //
@@ -263,7 +277,7 @@ namespace Js
                 newValues[index++] = args.Values[argCount];
             }
 
-            actualArgs = Arguments(args.Info, unsafe_write_barrier_cast<Var*>(newValues));
+            actualArgs = Arguments(args.Info, newValues);
             actualArgs.Info.Count = boundFunction->count + argCount;
 
             Assert(index == actualArgs.GetLargeArgCountWithExtraArgs());
