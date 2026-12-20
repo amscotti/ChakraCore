@@ -1451,6 +1451,10 @@ private:
         JavascriptSymbol* GetSymbol(PropertyId propertyId);
         JavascriptSymbol* GetSymbol(const PropertyRecord* propertyRecord);
         void InvalidatePropertyStringAndSymbolCaches(PropertyId propertyId, Type* type);
+        // 10000 covers the common 0..9999 integer strings. The table is lazily
+        // allocated on first use of a value >= 10 and costs ~80 KB (~40 KB on
+        // 32-bit) plus a full-table root scan per context; low-memory builds
+        // keep the historical 1024-slot bound.
 #ifdef CC_LOW_MEMORY_TARGET
         static const uint32 kSmallIntStringCacheSize = 1024;
 #else

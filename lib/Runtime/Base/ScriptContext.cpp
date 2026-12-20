@@ -1971,9 +1971,10 @@ namespace Js
 
     // Ownership record (doc/memory-management.md section 3):
     //   Resource: Lazily allocated Recycler non-leaf array
-    //     `Field(JavascriptString*)[kSmallIntStringCacheSize]` (10000 slots, or
-    //     1024 under CC_LOW_MEMORY_TARGET) held via `RecyclerRootPtr` on `ScriptContext`
-    //     (`smallIntStrings`).
+    //     `Field(JavascriptString*)[kSmallIntStringCacheSize]` (10000 slots,
+    //     ~80 KB on 64-bit with a full-table root scan per GC, or 1024 under
+    //     CC_LOW_MEMORY_TARGET) held via `RecyclerRootPtr` on `ScriptContext`
+    //     (`smallIntStrings`). Allocated on the first cached value >= 10.
     //   Domain / allocator: This context's `Recycler` (`RecyclerNewArrayZ`). Elements are
     //     write-barriered `Field(JavascriptString*)` slots pointing to Recycler `LiteralString`s.
     //   Owner & cycle-breaking release: `ScriptContext` owns the root; `InternalClose()` and

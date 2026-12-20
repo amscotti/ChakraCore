@@ -5,6 +5,8 @@
 //-------------------------------------------------------------------------------------------------------
 
 #include "RuntimeLibraryPch.h"
+// Use the NEON fast path on clang/GCC ARM64 targets; Windows ARM64
+// (MSVC _M_ARM64) uses the exact SWAR fallback below.
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif

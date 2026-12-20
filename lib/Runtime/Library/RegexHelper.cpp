@@ -2119,6 +2119,10 @@ namespace Js
 
         CharCount inputLength = input->GetLength();
         const char16* const inputStr = input->GetString();
+        // inputOwner and input must remain live across the reentrant CallExec
+        // below: a custom exec can detach a SubString owner via normalize() or
+        // property caching, and AppendSubString still uses these hoisted
+        // pointers after the loop. Keep them in scope until the final append.
         const void* const inputOwner = SubString::ResolveOriginalStringReference(input, inputStr);
         if (inputLength == 0)
         {
@@ -2365,7 +2369,7 @@ namespace Js
     // String.prototype.split (ES5 15.5.4.14)
     Var RegexHelper::StringSplit(JavascriptString* match, JavascriptString* input, CharCount limit)
     {
-        ScriptContext* scriptContext = match->GetScriptContext();
+        ScriptContext* scriptContext = input->GetScriptContext();
         JavascriptArray* ary;
         CharCount matchLen = match->GetLength();
         if (matchLen == 0)

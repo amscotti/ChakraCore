@@ -66,6 +66,11 @@ want_profile() {
   esac
 }
 
+if [ "$(uname -s)" = "Linux" ] && want_profile jit; then
+  echo "run_experimental_v10_probe: profile 'jit' is not supported on Linux" >&2
+  exit 2
+fi
+
 run_zig() {
   if [ -n "$GATE" ] && [ -x "$GATE" ]; then
     "$GATE" mise exec -- zig "$@"

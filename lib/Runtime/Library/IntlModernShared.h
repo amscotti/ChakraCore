@@ -217,6 +217,8 @@ namespace Js
         RecyclableObject* GetOptionsObject(Var options, ScriptContext* scriptContext);
         RecyclableObject* CoerceOptionsToObject(Var options, ScriptContext* scriptContext);
 
+        // `fallback`, when non-null, must have static storage duration: the
+        // returned JavascriptString may wrap it without copying.
         JavascriptString* GetStringOption(
             RecyclableObject* options,
             PropertyId propId,
@@ -225,6 +227,8 @@ namespace Js
             size_t valueCount,
             const char16* fallback,
             ScriptContext* scriptContext);
+        // `fallback`, when non-null, must have static storage duration: the
+        // returned JavascriptString may wrap it without copying.
         JavascriptString* GetStringOption(
             RecyclableObject* options,
             const char16* optionName,
