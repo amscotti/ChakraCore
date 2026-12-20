@@ -4479,6 +4479,9 @@ namespace Js
             }
             else
             {
+                // Pass 1 validates the input and computes the exact output size
+                // before allocating, preserving ES2026 FromHex/FromBase64 error
+                // ordering (SyntaxError before AllocateTypedArray).
                 size_t readCount = 0;
                 size_t writtenCount = 0;
                 uint8_t status = InvokeDecode(
@@ -4503,20 +4506,33 @@ namespace Js
                 ab = scriptContext->GetLibrary()->CreateArrayBuffer(static_cast<uint32>(writtenCount));
                 // Re-read srcPtr after CreateArrayBuffer (which may run GC; str is pinned).
                 srcPtr = str->GetString();
-                size_t readCount2 = 0;
-                size_t writtenCount2 = 0;
                 uint8_t* dstPtr = (writtenCount > 0) ? ab->GetBuffer() : nullptr;
-                uint8_t status2 = InvokeDecode(
-                    isHex,
-                    srcPtr,
-                    srcLen,
-                    dstPtr,
-                    writtenCount,
-                    urlAlphabet,
-                    lastChunkMode,
-                    &readCount2,
-                    &writtenCount2);
-                AssertOrFailFast(status2 == ZIG_U8A_OK && writtenCount2 == writtenCount);
+                if (isHex)
+                {
+                    // Hex output length is srcLen / 2 and pass 1 already validated
+                    // the immutable string; decode without revalidating every pair.
+                    AssertOrFailFast(srcLen == writtenCount * 2);
+                    zig_u8a_decode_hex_validated(
+                        reinterpret_cast<const uint16_t*>(srcPtr),
+                        srcLen,
+                        dstPtr);
+                }
+                else
+                {
+                    size_t readCount2 = 0;
+                    size_t writtenCount2 = 0;
+                    uint8_t status2 = InvokeDecode(
+                        isHex,
+                        srcPtr,
+                        srcLen,
+                        dstPtr,
+                        writtenCount,
+                        urlAlphabet,
+                        lastChunkMode,
+                        &readCount2,
+                        &writtenCount2);
+                    AssertOrFailFast(status2 == ZIG_U8A_OK && writtenCount2 == writtenCount);
+                }
                 created = Uint8Array::Create(ab, 0, static_cast<uint32>(writtenCount), scriptContext->GetLibrary());
                 LEAVE_PINNED_SCOPE();
             }

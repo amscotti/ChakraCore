@@ -34,6 +34,11 @@ pub fn exportAll() void {
         .linkage = .strong,
         .visibility = .hidden,
     });
+    @export(&zig_u8a_decode_hex_validated, .{
+        .name = "zig_u8a_decode_hex_validated",
+        .linkage = .strong,
+        .visibility = .hidden,
+    });
     @export(&zig_u8a_encode_base64_len, .{
         .name = "zig_u8a_encode_base64_len",
         .linkage = .strong,
@@ -128,6 +133,7 @@ pub fn zig_u8a_encode_hex(src: ?[*]const u8, src_len: usize, dst: ?[*]u16) callc
 
 fn decodeHexImpl(
     comptime write_dst: bool,
+    comptime validate: bool,
     s: [*]const u16,
     dst: ?[*]u8,
     max_pairs: usize,
@@ -159,7 +165,7 @@ fn decodeHexImpl(
         const v1: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + pair_idx * 2 + 16)).*;
         const v2: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + pair_idx * 2 + 32)).*;
         const v3: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + pair_idx * 2 + 48)).*;
-        if (@reduce(.Max, (v0 | v1) | (v2 | v3)) >= 256) break;
+        if (validate and @reduce(.Max, (v0 | v1) | (v2 | v3)) >= 256) break;
 
         const b0: @Vector(16, u8) = @truncate(v0);
         const b1: @Vector(16, u8) = @truncate(v1);
@@ -185,9 +191,11 @@ fn decodeHexImpl(
             const hi1_a = (hi1 | splat_20) -% splat_a;
             const lo1_a = (lo1 | splat_20) -% splat_a;
 
-            const v_all = ((hi0_is_d | (hi0_a <= splat_5)) & (lo0_is_d | (lo0_a <= splat_5))) &
-                ((hi1_is_d | (hi1_a <= splat_5)) & (lo1_is_d | (lo1_a <= splat_5)));
-            if (!@reduce(.And, v_all)) break;
+            if (validate) {
+                const v_all = ((hi0_is_d | (hi0_a <= splat_5)) & (lo0_is_d | (lo0_a <= splat_5))) &
+                    ((hi1_is_d | (hi1_a <= splat_5)) & (lo1_is_d | (lo1_a <= splat_5)));
+                if (!@reduce(.And, v_all)) break;
+            }
 
             const dec0 = (@select(u8, hi0_is_d, hi0_d, hi0_a +% splat_10) << splat_4) |
                 @select(u8, lo0_is_d, lo0_d, lo0_a +% splat_10);
@@ -211,7 +219,7 @@ fn decodeHexImpl(
     while (pair_idx + 16 <= max_pairs) {
         const v0: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + pair_idx * 2)).*;
         const v1: @Vector(16, u16) = @as(*align(1) const @Vector(16, u16), @ptrCast(s + pair_idx * 2 + 16)).*;
-        if (@reduce(.Max, v0 | v1) >= 256) break;
+        if (validate and @reduce(.Max, v0 | v1) >= 256) break;
 
         const b0: @Vector(16, u8) = @truncate(v0);
         const b1: @Vector(16, u8) = @truncate(v1);
@@ -228,8 +236,10 @@ fn decodeHexImpl(
         const hi_is_a = hi_a <= splat_5;
         const lo_is_a = lo_a <= splat_5;
 
-        const valid = (hi_is_d | hi_is_a) & (lo_is_d | lo_is_a);
-        if (!@reduce(.And, valid)) break;
+        if (validate) {
+            const valid = (hi_is_d | hi_is_a) & (lo_is_d | lo_is_a);
+            if (!@reduce(.And, valid)) break;
+        }
 
         if (write_dst) {
             const hi_nib = @select(u8, hi_is_d, hi_d, hi_a +% splat_10);
@@ -242,14 +252,20 @@ fn decodeHexImpl(
 
     while (pair_idx < max_pairs) : (pair_idx += 1) {
         const n0 = hexNibble(s[pair_idx * 2]) orelse {
-            out_read.* = pair_idx * 2;
-            out_written.* = pair_idx;
-            return @intFromEnum(Status.syntax_error);
+            if (validate) {
+                out_read.* = pair_idx * 2;
+                out_written.* = pair_idx;
+                return @intFromEnum(Status.syntax_error);
+            }
+            unreachable;
         };
         const n1 = hexNibble(s[pair_idx * 2 + 1]) orelse {
-            out_read.* = pair_idx * 2;
-            out_written.* = pair_idx;
-            return @intFromEnum(Status.syntax_error);
+            if (validate) {
+                out_read.* = pair_idx * 2;
+                out_written.* = pair_idx;
+                return @intFromEnum(Status.syntax_error);
+            }
+            unreachable;
         };
         if (write_dst) d[pair_idx] = (n0 << 4) | n1;
     }
@@ -281,9 +297,26 @@ pub fn zig_u8a_decode_hex(
     const s = src orelse return @intFromEnum(Status.syntax_error);
     const max_pairs = @min(src_len / 2, dst_cap);
     if (dst != null) {
-        return decodeHexImpl(true, s, dst, max_pairs, out_read, out_written);
+        return decodeHexImpl(true, true, s, dst, max_pairs, out_read, out_written);
     }
-    return decodeHexImpl(false, s, null, max_pairs, out_read, out_written);
+    return decodeHexImpl(false, true, s, null, max_pairs, out_read, out_written);
+}
+
+// Preconditions (enforced by the caller): src_len is even, all src code units
+// are valid hex digits, and dst has room for src_len / 2 bytes. Used after
+// zig_u8a_decode_hex validated the same immutable String in the allocation-free
+// first pass.
+pub fn zig_u8a_decode_hex_validated(
+    src: ?[*]const u16,
+    src_len: usize,
+    dst: ?[*]u8,
+) callconv(.c) void {
+    if (src_len == 0) return;
+    const s = src orelse return;
+    const d = dst orelse return;
+    var read: usize = 0;
+    var written: usize = 0;
+    _ = decodeHexImpl(true, false, s, d, src_len / 2, &read, &written);
 }
 
 pub fn zig_u8a_encode_base64_len(src_len: usize, omit_padding: u8) callconv(.c) usize {
@@ -986,6 +1019,29 @@ test "hex decode strict validation, odd length, writes-up-to-error, and maxLengt
         try std.testing.expectEqual(@as(usize, 4), r);
         try std.testing.expectEqual(@as(usize, 2), w);
         try std.testing.expectEqualSlices(u8, &.{ 0xAA, 0xBB }, &dst);
+    }
+
+    // Prevalidated decode matches strict decoding across SIMD widths and tails.
+    {
+        const digits = "0123456789abcdefABCDEF";
+        for ([_]usize{ 2, 4, 30, 32, 34, 62, 64, 66, 128, 130 }) |len| {
+            const src = try alloc.alloc(u16, len);
+            defer alloc.free(src);
+            for (src, 0..) |*c, i| c.* = digits[(i * 7 + 3) % digits.len];
+            const want = try alloc.alloc(u8, len / 2);
+            defer alloc.free(want);
+            const got = try alloc.alloc(u8, len / 2);
+            defer alloc.free(got);
+            @memset(got, 0xFF);
+            var r: usize = 0;
+            var w: usize = 0;
+            const st = zig_u8a_decode_hex(src.ptr, src.len, want.ptr, want.len, &r, &w);
+            try std.testing.expectEqual(@intFromEnum(Status.ok), st);
+            try std.testing.expectEqual(len, r);
+            try std.testing.expectEqual(len / 2, w);
+            zig_u8a_decode_hex_validated(src.ptr, src.len, got.ptr);
+            try std.testing.expectEqualSlices(u8, want, got);
+        }
     }
 }
 

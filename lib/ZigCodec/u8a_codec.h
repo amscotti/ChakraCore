@@ -40,6 +40,14 @@ uint8_t zig_u8a_decode_hex(
     size_t* out_read,
     size_t* out_written);
 
+// Decodes an already-validated even-length hex string of src_len code units into
+// dst[0..src_len / 2]. Caller guarantees zig_u8a_decode_hex validated the same
+// immutable input; no validation is performed here.
+void zig_u8a_decode_hex_validated(
+    const uint16_t* src,
+    size_t src_len,
+    uint8_t* dst);
+
 // Returns exact UTF-16 code unit count for Base64 encoding, or SIZE_MAX on size_t overflow.
 size_t zig_u8a_encode_base64_len(size_t src_len, uint8_t omit_padding);
 

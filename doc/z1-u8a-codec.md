@@ -26,6 +26,7 @@ zero C++ exceptions, zero syscalls/I/O):
 
 - `zig_u8a_encode_hex(src, src_len, dst)`
 - `zig_u8a_decode_hex(src, src_len, dst, dst_cap, out_read, out_written)`
+- `zig_u8a_decode_hex_validated(src, src_len, dst)` (internal wrapper-only helper; requires an even, already-validated immutable input and `dst` sized to `src_len / 2`)
 - `zig_u8a_encode_base64_len(src_len, omit_padding)`
 - `zig_u8a_encode_base64(src, src_len, dst, url_alphabet, omit_padding)`
 - `zig_u8a_decode_base64_max_len(src_len)`
@@ -107,15 +108,17 @@ Memory accounting, capacity/retention bound and exhaustion behavior:
   - Small decode (`<= 1024` bytes) uses 1 KiB bounded stack buffer.
   - Large decode (`> 1024` bytes) validates and computes exact byte count in pass 1 (`dst = NULL`),
     checks `<= ArrayBuffer::MaxArrayBufferLength`, and allocates exact `ArrayBuffer` size once.
+    For Hex, pass 2 uses the validated decoder over the immutable input (no repeated character
+    validation); Base64 uses its normal decode pass.
   - Encode validates `IsValidCharCount(outLen)` before allocating string buffer (`RangeError` on overflow).
 
 Tests / commands / measured results / remaining uncertainty:
-  - `mise exec -- zig test lib/ZigCodec/u8a_codec.zig` and `-OReleaseFast`: All 7 tests passed (RFC 4648, base64url, lastChunkHandling modes, whitespace/non-ASCII rejection, maxLength lookahead, SIMD vs scalar equivalence).
+  - `mise exec -- zig test lib/ZigCodec/u8a_codec.zig` and `-OReleaseFast`: All 9 tests passed (RFC 4648, base64url, lastChunkHandling modes, whitespace/non-ASCII rejection, maxLength lookahead, SIMD vs scalar equivalence, validated Hex decode equivalence).
   - `mise exec -- zig build check-selftest` and `mise exec -- zig build check-build-tools`: passed (96 Python build-tool tests OK, including updated Linux archive count pins `670/579/633/542`).
   - `mise exec -- zig build -Dprofile=debug-static check-metadata`: PASS (527 archive members in `libChakraCoreStatic.a`).
   - `mise exec -- zig build` (`test` profile) + Test262 6 Uint8Array Base64/Hex directories: 140 passed / 0 failed (140 scenarios, 70 files; 25/25 controls).
-  - `test/typedarray/uint8array_base64_hex.js` (9/9 tests covering RFC 4648, 0..512 SIMD boundaries, 64 KiB `Uint8VirtualArray` + GC, `lastChunkHandling`, `writes-up-to-error`, immutable/detach/RAB option getters, cross-realm) + `test/typedarray` regression suite: 62/62 PASS.
-  - `mise exec -- zig build -Dsanitize=address` and `-Dsanitize=undefined`: linked cleanly with host clang++ and passed both `test/typedarray/uint8array_base64_hex.js` (9/9) and Test262 (140/140).
+  - `test/typedarray/uint8array_base64_hex.js` (10/10 tests covering RFC 4648, 0..512 SIMD boundaries, 64 KiB `Uint8VirtualArray` + GC, `lastChunkHandling`, `writes-up-to-error`, large fromHex boundary/GC, immutable/detach/RAB option getters, cross-realm) + `test/typedarray` regression suite PASS.
+  - `mise exec -- zig build -Dsanitize=address` and `-Dsanitize=undefined`: linked cleanly with host clang++ and passed `test/typedarray/uint8array_base64_hex.js` (9 tests at the original sanitizer run; the current suite has 10 tests) and Test262 (140/140).
   - `nm -gU zig-out/lib/libChakraCore.dylib | grep zig_u8a`: empty (zero leaked `zig_u8a_*` exports).
   - Cross-target compile check `zig build-obj -target x86_64-linux-gnu -OReleaseFast -fPIC lib/ZigCodec/u8a_codec.zig`: exited 0; full Linux ELF link (`tools/build/linux.zig`) verified by static inspection and metadata-pin unit tests (`test_build_tools.py`), awaiting Linux container run for full x86_64-linux-gnu runtime execution.
 ```

@@ -237,6 +237,42 @@ const tests = [
         }
     },
     {
+        name: "large fromHex validates before allocation and decodes the validated input",
+        body: function () {
+            const validHex = "0123456789abcdef".repeat(160); // 2560 chars -> 1280 bytes
+            const expected = [0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef];
+            const decoded = Uint8Array.fromHex(validHex);
+            assert.areEqual(1280, decoded.length);
+            for (let i = 0; i < decoded.length; i += 97) {
+                assert.areEqual(expected[i % expected.length], decoded[i]);
+            }
+            assert.areEqual(expected[7], decoded[decoded.length - 1]);
+
+            // Exercise the 1024-byte small/large boundary and odd inputs around it.
+            const stackBoundary = Uint8Array.fromHex("ab".repeat(1024));
+            const largeBoundary = Uint8Array.fromHex("ab".repeat(1025));
+            assert.areEqual(1024, stackBoundary.length);
+            assert.areEqual(1025, largeBoundary.length);
+            assert.areEqual(0xAB, stackBoundary[1023]);
+            assert.areEqual(0xAB, largeBoundary[1024]);
+            assert.throws(() => Uint8Array.fromHex("a".repeat(2049)), SyntaxError);
+            assert.throws(() => Uint8Array.fromHex("a".repeat(2051)), SyntaxError);
+
+            const badLate = validHex.slice(0, validHex.length - 2) + "zz";
+            const oddLarge = "a".repeat(validHex.length + 1);
+            for (let i = 0; i < 4; i++) {
+                assert.throws(() => Uint8Array.fromHex(badLate), SyntaxError);
+                assert.throws(() => Uint8Array.fromHex(oddLarge), SyntaxError);
+                if (typeof CollectGarbage === "function") {
+                    CollectGarbage();
+                }
+                const again = Uint8Array.fromHex(validHex);
+                assert.areEqual(decoded.length, again.length);
+                assert.areEqual(decoded[0], again[0]);
+            }
+        }
+    },
+    {
         name: "Options coercion order, non-coerced strings, and receiver guards",
         body: function () {
             let calls = [];

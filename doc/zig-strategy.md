@@ -166,7 +166,7 @@ The first production `Z1` C-ABI SIMD wedge is landed and verified in
   (`.optimize = .fast`, `.pic = true`, `.link_libc = false`,
   `.link_libcpp = false`) in `build.zig` and `tools/build/linux.zig`
   outside C/C++ TU counts (`527` Mac / `670` Linux static archive members).
-  All six C-ABI exports (`zig_u8a_*`) use `.linkage = .strong, .visibility = .hidden`;
+  All seven C-ABI exports (`zig_u8a_*`: the six Q1.3 entry points plus the validated Hex decode helper added with the fromHex optimization) use `.linkage = .strong, .visibility = .hidden`;
   `nm -gU {zig-out,out/release-shared}/lib/libChakraCore.dylib | grep zig_u8a`
   is empty (`0` leaked exports).
 - **Testing & Gates:** `7/7` built-in Zig unit tests run inside
