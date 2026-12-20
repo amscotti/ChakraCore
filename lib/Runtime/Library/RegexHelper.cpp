@@ -1969,7 +1969,14 @@ namespace Js
         return input;
     }
 
-    void RegexHelper::AppendSubString(ScriptContext* scriptContext, JavascriptArray* ary, JavascriptString* input, CharCount startInclusive, CharCount endExclusive)
+    void RegexHelper::AppendSubString(
+        ScriptContext* scriptContext,
+        JavascriptArray* ary,
+        JavascriptString* input,
+        const char16* inputStr,
+        const void* inputOwner,
+        CharCount startInclusive,
+        CharCount endExclusive)
     {
         Assert(endExclusive >= startInclusive);
         Assert(endExclusive <= input->GetLength());
@@ -1981,11 +1988,11 @@ namespace Js
         }
         else if (length == 1)
         {
-            subString = scriptContext->GetLibrary()->GetCharStringCache().GetStringForChar(input->GetString()[startInclusive]);
+            subString = scriptContext->GetLibrary()->GetCharStringCache().GetStringForChar(inputStr[startInclusive]);
         }
         else
         {
-            subString = SubString::New(input, startInclusive, length);
+            subString = SubString::NewWithBase(input, inputStr, inputOwner, startInclusive, length, scriptContext);
         }
         ary->DirectAppendItem(subString);
     }
@@ -2111,6 +2118,8 @@ namespace Js
         }
 
         CharCount inputLength = input->GetLength();
+        const char16* const inputStr = input->GetString();
+        const void* const inputOwner = SubString::ResolveOriginalStringReference(input, inputStr);
         if (inputLength == 0)
         {
             Var result = JavascriptRegExp::CallExec(splitter, input, varName, scriptContext);
@@ -2143,7 +2152,7 @@ namespace Js
                 }
                 else
                 {
-                    AppendSubString(scriptContext, arrayResult, input, substringStartIndex, substringEndIndex);
+                    AppendSubString(scriptContext, arrayResult, input, inputStr, inputOwner, substringStartIndex, substringEndIndex);
                     if (arrayResult->GetLength() == limit)
                     {
                         return arrayResult;
@@ -2174,7 +2183,7 @@ namespace Js
         }
         while (substringEndIndex < inputLength);
 
-        AppendSubString(scriptContext, arrayResult, input, substringStartIndex, substringEndIndex);
+        AppendSubString(scriptContext, arrayResult, input, inputStr, inputOwner, substringStartIndex, substringEndIndex);
 
         return arrayResult;
     }
@@ -2235,6 +2244,7 @@ namespace Js
         const bool isUnicodeSplitPattern = RegexIsUnicodePattern(splitPattern);
 
         const char16* inputStr = input->GetString();
+        const void* const inputOwner = SubString::ResolveOriginalStringReference(input, inputStr);
         CharCount inputLength = input->GetLength(); // s in spec
         const int numGroups = splitPattern->NumGroups();
         Var nonMatchValue = NonMatchValue(scriptContext, false);
@@ -2286,7 +2296,7 @@ namespace Js
                 }
                 else
                 {
-                    AppendSubString(scriptContext, ary, input, copyOffset, startOffset);
+                    AppendSubString(scriptContext, ary, input, inputStr, inputOwner, copyOffset, startOffset);
                     if (ary->GetLength() >= limit)
                         break;
 
@@ -2304,7 +2314,7 @@ namespace Js
             }
 
             if (ary->GetLength() < limit)
-                AppendSubString(scriptContext, ary, input, copyOffset, inputLength);
+                AppendSubString(scriptContext, ary, input, inputStr, inputOwner, copyOffset, inputLength);
         }
 
         PrimEndMatch(state, scriptContext, splitPattern);
@@ -2372,6 +2382,8 @@ namespace Js
         {
             CharCount i = 0;
             CharCount offset = 0;
+            const char16* const inputStr = input->GetString();
+            const void* const inputOwner = SubString::ResolveOriginalStringReference(input, inputStr);
             ary = scriptContext->GetLibrary()->CreateArray(0);
             while (i < limit)
             {
@@ -2379,14 +2391,14 @@ namespace Js
                 offset = JavascriptString::strstr(input, match, false, prevOffset);
                 if (offset != CharCountFlag)
                 {
-                    ary->DirectSetItemAt(i++, SubString::New(input, prevOffset, offset-prevOffset));
+                    ary->DirectSetItemAt(i++, SubString::NewWithBase(input, inputStr, inputOwner, prevOffset, offset - prevOffset, scriptContext));
                     offset += max(matchLen, static_cast<CharCount>(1));
                     if (offset > input->GetLength())
                         break;
                 }
                 else
                 {
-                    ary->DirectSetItemAt(i++, SubString::New(input, prevOffset, input->GetLength() - prevOffset));
+                    ary->DirectSetItemAt(i++, SubString::NewWithBase(input, inputStr, inputOwner, prevOffset, input->GetLength() - prevOffset, scriptContext));
                     break;
                 }
             }

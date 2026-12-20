@@ -2956,6 +2956,7 @@ case_2:
 
         const char16* const inputBuf = pinnedInput->GetString();
         const char16* const sepBuf = pinnedSep->GetString();
+        const void* const inputOwner = SubString::ResolveOriginalStringReference(pinnedInput, inputBuf);
         const CharCount firstMatch = (sepLen == 1)
             ? FindChar16Forward(inputBuf, inputLen, sepBuf[0], 0)
             : FindSubstr16Forward(inputBuf, inputLen, sepBuf, sepLen, 0);
@@ -2991,7 +2992,7 @@ case_2:
                 {
                     return charCache.GetStringForChar(inputBuf[start]);
                 }
-                return SubString::New(pinnedInput, start, segLen);
+                return SubString::NewWithBase(pinnedInput, inputBuf, inputOwner, start, segLen, scriptContext);
             };
 
             CharCount i = 0;

@@ -284,6 +284,43 @@ const tests = [
         }
     },
     {
+        name: "RegExp split hoisted input base/owner survives GC and representation mutation",
+        body: function () {
+            assert.areEqual("function", typeof RegExp.prototype[Symbol.split]);
+            const base = "0000a--b---c--d--e0000";
+            const sub = base.substring(4, base.length - 4);
+            const dash = String.fromCharCode(45, 45);
+            const rope = "a" + dash + "b---c--d--e";
+            let execCalls = 0;
+            class MutatingRegExp extends RegExp {
+                exec(str) {
+                    execCalls++;
+                    // normalize() calls SubString::GetSz (detaches the original
+                    // owner); holder[str] may cache a PropertyRecord on a rope.
+                    str.normalize();
+                    const holder = {};
+                    holder[str] = execCalls;
+                    if (typeof CollectGarbage === "function") {
+                        CollectGarbage();
+                    }
+                    return super.exec(str);
+                }
+            }
+            const re = new MutatingRegExp("--+", "g");
+            assert.areEqual(["a", "b", "c", "d"], re[Symbol.split](sub, 4), "SubString split with limit");
+            assert.areEqual(["a", "b", "c", "d", "e"], re[Symbol.split](rope), "rope split");
+            const cap = new MutatingRegExp("(--+)", "g");
+            assert.areEqual(["a", "--", "b", "---", "c", "--", "d", "--", "e"], cap[Symbol.split](sub), "captures on SubString");
+            const emoji = String.fromCodePoint(0x1F600);
+            const uRe = new MutatingRegExp("(--+)", "gu");
+            assert.areEqual(
+                ["a" + emoji, "--", "b", "--", emoji + "c"],
+                uRe[Symbol.split]("a" + emoji + "--b--" + emoji + "c"),
+                "unicode split stepping");
+            assert.isTrue(execCalls > 0, "exec callback ran");
+        }
+    },
+    {
         name: "String.prototype.replace and replaceAll literal & substitution edge cases",
         body: function () {
             // Long literal replacement without $
