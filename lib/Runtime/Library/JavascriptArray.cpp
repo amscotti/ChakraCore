@@ -4981,6 +4981,16 @@ using namespace Js;
         {
             return scriptContext->GetLibrary()->GetEmptyString();
         }
+        else if (typeId == TypeIds_String)
+        {
+            JavascriptString* string = UnsafeVarTo<JavascriptString>(value);
+            ScriptContext* stringScriptContext = string->GetScriptContext();
+            if (stringScriptContext == scriptContext)
+            {
+                return string;
+            }
+            return UnsafeVarTo<JavascriptString>(CrossSite::MarshalVar(scriptContext, value, stringScriptContext));
+        }
         else
         {
             return JavascriptConversion::ToString(value, scriptContext);

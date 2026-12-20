@@ -264,6 +264,27 @@ var tests = [
             Object.defineProperty(arr, "1", { get: function () { arr.length = 1; return "x"; }, configurable: true });
             assert.areEqual("1,x,,", arr.join(","), "length captured before getters");
         }
+    },
+    {
+        name: "join marshals cross-realm strings and array-likes in both directions",
+        body: function () {
+            if (typeof WScript === "undefined" || typeof WScript.LoadScript !== "function") { return; }
+            var other = WScript.LoadScript(
+                "var arr = ['one', 'two', 'three']; var two = ['left', 'right']; " +
+                "var join = Array.prototype.join; " +
+                "var obj = { length: 3, 0: 'alpha', 1: '', 2: 'beta' };", "samethread");
+            assert.areEqual("one|two|three", Array.prototype.join.call(other.arr, "|"), "current join on foreign array");
+            assert.areEqual("leftright", Array.prototype.join.call(other.two, ""), "current join short foreign array");
+            assert.areEqual("alpha||beta", Array.prototype.join.call(other.obj, "|"), "current join foreign array-like");
+            assert.areEqual("current1|current2", other.join.call(["current1", "current2"], "|"), "foreign join on current array");
+            assert.areEqual("leftright", other.join.call(["left", "right"], ""), "foreign join short current array");
+            assert.areEqual("left|right", other.join.call(other.two, "|"), "foreign join on foreign array");
+            assert.areEqual("one,two,three", other.join.call(other.arr, ","), "foreign join on foreign array comma");
+            var current = [other.arr[0], other.arr[1], "local"];
+            assert.areEqual("one|two|local", current.join("|"), "current join with foreign elements");
+            if (typeof CollectGarbage === "function") { CollectGarbage(); }
+            assert.areEqual("one|two|three", Array.prototype.join.call(other.arr, "|"), "cross-realm join survives GC");
+        }
     }
 ];
 
