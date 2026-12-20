@@ -423,7 +423,7 @@ namespace Js
 
             // 1. localeMatcher
             (void)IntlModern::GetStringOption(
-                options, PropertyIds::localeMatcher, _u("localeMatcher"), gLocaleMatcherValues, _countof(gLocaleMatcherValues), _u("best fit"), scriptContext);
+                options, PropertyIds::localeMatcher, _u("localeMatcher"), gLocaleMatcherValues, _countof(gLocaleMatcherValues), nullptr, scriptContext);
 
             // 2. numberingSystem
             JavascriptString* optNuStr = IntlModern::GetStringOption(
@@ -512,10 +512,13 @@ namespace Js
                 }
             }
 
+            const bool isCurrencyStyle = (styleKind == NumberStyle::Currency);
             JavascriptString* currencyDisplayOptStr = IntlModern::GetStringOption(
-                options, PropertyIds::currencyDisplay, _u("currencyDisplay"), gCurrencyDisplayValues, _countof(gCurrencyDisplayValues), _u("symbol"), scriptContext);
+                options, PropertyIds::currencyDisplay, _u("currencyDisplay"), gCurrencyDisplayValues, _countof(gCurrencyDisplayValues),
+                isCurrencyStyle ? _u("symbol") : nullptr, scriptContext);
             JavascriptString* currencySignOptStr = IntlModern::GetStringOption(
-                options, _u("currencySign"), gCurrencySignValues, _countof(gCurrencySignValues), _u("standard"), scriptContext);
+                options, _u("currencySign"), gCurrencySignValues, _countof(gCurrencySignValues),
+                isCurrencyStyle ? _u("standard") : nullptr, scriptContext);
 
             JavascriptString* unitOptStr = IntlModern::GetStringOption(
                 options, _u("unit"), nullptr, 0, nullptr, scriptContext);
@@ -547,7 +550,8 @@ namespace Js
             }
 
             JavascriptString* unitDisplayOptStr = IntlModern::GetStringOption(
-                options, _u("unitDisplay"), gUnitDisplayValues, _countof(gUnitDisplayValues), _u("short"), scriptContext);
+                options, _u("unitDisplay"), gUnitDisplayValues, _countof(gUnitDisplayValues),
+                styleKind == NumberStyle::Unit ? _u("short") : nullptr, scriptContext);
 
             if (styleKind == NumberStyle::Currency)
             {
@@ -592,7 +596,8 @@ namespace Js
 
             // 11. compactDisplay
             JavascriptString* compactDisplayOpt = IntlModern::GetStringOption(
-                options, _u("compactDisplay"), gCompactDisplayValues, _countof(gCompactDisplayValues), _u("short"), scriptContext);
+                options, _u("compactDisplay"), gCompactDisplayValues, _countof(gCompactDisplayValues),
+                isCompact ? _u("short") : nullptr, scriptContext);
             cfg->compactDisplay = isCompact ? compactDisplayOpt : nullptr;
 
             // 12. useGrouping (GetBooleanOrStringNumberFormatOption)

@@ -264,7 +264,7 @@ namespace Js
             JavascriptString* usageStr = IntlModern::GetStringOption(
                 options, PropertyIds::usage, _u("usage"), gUsageValues, _countof(gUsageValues), _u("sort"), scriptContext);
             (void)IntlModern::GetStringOption(
-                options, PropertyIds::localeMatcher, _u("localeMatcher"), gLocaleMatcherValues, _countof(gLocaleMatcherValues), _u("best fit"), scriptContext);
+                options, PropertyIds::localeMatcher, _u("localeMatcher"), gLocaleMatcherValues, _countof(gLocaleMatcherValues), nullptr, scriptContext);
 
             JavascriptString* collationOptStr = nullptr;
             char optCollation[32] = { 0 };

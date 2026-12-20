@@ -1571,7 +1571,7 @@ namespace Js
                 _u("localeMatcher"),
                 gLocaleMatcherValues,
                 _countof(gLocaleMatcherValues),
-                _u("best fit"),
+                nullptr,
                 scriptContext);
 
             // Step 6-8: calendar.
@@ -1948,7 +1948,7 @@ namespace Js
                 _u("formatMatcher"),
                 gFormatMatcherValues,
                 _countof(gFormatMatcherValues),
-                _u("best fit"),
+                nullptr,
                 scriptContext);
 
             // Step 38-41: dateStyle, timeStyle.

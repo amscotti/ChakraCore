@@ -266,15 +266,15 @@ namespace Js
             // ECMA-402 InitializePluralRules option read order:
             // localeMatcher, type, notation, compactDisplay, then SetNumberFormatDigitOptions.
             (void)IntlModern::GetStringOption(
-                options, PropertyIds::localeMatcher, _u("localeMatcher"), gLocaleMatcherValues, _countof(gLocaleMatcherValues), _u("best fit"), scriptContext);
+                options, PropertyIds::localeMatcher, _u("localeMatcher"), gLocaleMatcherValues, _countof(gLocaleMatcherValues), nullptr, scriptContext);
             JavascriptString* typeStr = IntlModern::GetStringOption(
                 options, PropertyIds::type, _u("type"), gTypeValues, _countof(gTypeValues), _u("cardinal"), scriptContext);
             JavascriptString* notationStr = IntlModern::GetStringOption(
                 options, _u("notation"), gNotationValues, _countof(gNotationValues), _u("standard"), scriptContext);
-            JavascriptString* compactDisplayOptStr = IntlModern::GetStringOption(
-                options, _u("compactDisplay"), gCompactDisplayValues, _countof(gCompactDisplayValues), _u("short"), scriptContext);
-
             const bool isCompact = StringEqualsLiteral(notationStr, _u("compact"));
+            JavascriptString* compactDisplayOptStr = IntlModern::GetStringOption(
+                options, _u("compactDisplay"), gCompactDisplayValues, _countof(gCompactDisplayValues),
+                isCompact ? _u("short") : nullptr, scriptContext);
             JavascriptString* compactDisplayStr = isCompact ? compactDisplayOptStr : nullptr;
 
             IntlModern::NumberDigitOptions digitOptions = {};

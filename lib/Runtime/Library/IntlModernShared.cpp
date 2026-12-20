@@ -2699,13 +2699,13 @@ namespace Js
             Assert(scriptContext != nullptr);
             if (options == nullptr)
             {
-                return (fallback != nullptr) ? JavascriptString::NewCopySz(fallback, scriptContext) : nullptr;
+                return (fallback != nullptr) ? JavascriptString::NewWithSz(fallback, scriptContext) : nullptr;
             }
 
             Var value = JavascriptOperators::GetProperty(options, propId, scriptContext);
             if (JavascriptOperators::IsUndefined(value))
             {
-                return (fallback != nullptr) ? JavascriptString::NewCopySz(fallback, scriptContext) : nullptr;
+                return (fallback != nullptr) ? JavascriptString::NewWithSz(fallback, scriptContext) : nullptr;
             }
 
             JavascriptString* strValue = JavascriptConversion::ToString(value, scriptContext);
@@ -2739,7 +2739,7 @@ namespace Js
             Assert(optionName != nullptr && scriptContext != nullptr);
             if (options == nullptr)
             {
-                return (fallback != nullptr) ? JavascriptString::NewCopySz(fallback, scriptContext) : nullptr;
+                return (fallback != nullptr) ? JavascriptString::NewWithSz(fallback, scriptContext) : nullptr;
             }
             PropertyId propId = scriptContext->GetOrAddPropertyIdTracked(optionName, static_cast<charcount_t>(wcslen(optionName)));
             return GetStringOption(options, propId, optionName, values, valueCount, fallback, scriptContext);
@@ -2918,15 +2918,18 @@ namespace Js
             };
             PropertyId rmPid = scriptContext->GetOrAddPropertyIdTracked(_u("roundingMode"), 12);
             JavascriptString* roundingModeStr = GetStringOption(
-                options, rmPid, _u("roundingMode"), kRoundingModes, _countof(kRoundingModes), _u("halfExpand"), scriptContext);
+                options, rmPid, _u("roundingMode"), kRoundingModes, _countof(kRoundingModes), nullptr, scriptContext);
             NumberRoundingMode roundingMode = NumberRoundingMode::HalfExpand;
-            for (size_t i = 0; i < _countof(kRoundingModes); ++i)
+            if (roundingModeStr != nullptr)
             {
-                if (roundingModeStr->GetLength() == wcslen(kRoundingModes[i]) &&
-                    wmemcmp(roundingModeStr->GetSz(), kRoundingModes[i], roundingModeStr->GetLength()) == 0)
+                for (size_t i = 0; i < _countof(kRoundingModes); ++i)
                 {
-                    roundingMode = static_cast<NumberRoundingMode>(i);
-                    break;
+                    if (roundingModeStr->GetLength() == wcslen(kRoundingModes[i]) &&
+                        wmemcmp(roundingModeStr->GetSz(), kRoundingModes[i], roundingModeStr->GetLength()) == 0)
+                    {
+                        roundingMode = static_cast<NumberRoundingMode>(i);
+                        break;
+                    }
                 }
             }
 
@@ -2936,25 +2939,28 @@ namespace Js
             };
             PropertyId rpPid = scriptContext->GetOrAddPropertyIdTracked(_u("roundingPriority"), 16);
             JavascriptString* roundingPriorityStr = GetStringOption(
-                options, rpPid, _u("roundingPriority"), kRoundingPriorities, _countof(kRoundingPriorities), _u("auto"), scriptContext);
+                options, rpPid, _u("roundingPriority"), kRoundingPriorities, _countof(kRoundingPriorities), nullptr, scriptContext);
             int roundingPriorityKind = 0; // 0: auto, 1: morePrecision, 2: lessPrecision
-            if (roundingPriorityStr->GetLength() == 13 &&
-                wmemcmp(roundingPriorityStr->GetSz(), _u("morePrecision"), 13) == 0)
+            if (roundingPriorityStr != nullptr)
             {
-                roundingPriorityKind = 1;
-            }
-            else if (roundingPriorityStr->GetLength() == 13 &&
-                wmemcmp(roundingPriorityStr->GetSz(), _u("lessPrecision"), 13) == 0)
-            {
-                roundingPriorityKind = 2;
+                if (roundingPriorityStr->GetLength() == 13 &&
+                    wmemcmp(roundingPriorityStr->GetSz(), _u("morePrecision"), 13) == 0)
+                {
+                    roundingPriorityKind = 1;
+                }
+                else if (roundingPriorityStr->GetLength() == 13 &&
+                    wmemcmp(roundingPriorityStr->GetSz(), _u("lessPrecision"), 13) == 0)
+                {
+                    roundingPriorityKind = 2;
+                }
             }
 
             // 9. trailingZeroDisplay
             static const char16* const kTrailingZeroValues[] = { _u("auto"), _u("stripIfInteger") };
             PropertyId tzdPid = scriptContext->GetOrAddPropertyIdTracked(_u("trailingZeroDisplay"), 19);
             JavascriptString* trailingZeroStr = GetStringOption(
-                options, tzdPid, _u("trailingZeroDisplay"), kTrailingZeroValues, _countof(kTrailingZeroValues), _u("auto"), scriptContext);
-            bool stripTrailing = (trailingZeroStr->GetLength() == 14 &&
+                options, tzdPid, _u("trailingZeroDisplay"), kTrailingZeroValues, _countof(kTrailingZeroValues), nullptr, scriptContext);
+            bool stripTrailing = (trailingZeroStr != nullptr && trailingZeroStr->GetLength() == 14 &&
                 wmemcmp(trailingZeroStr->GetSz(), _u("stripIfInteger"), 14) == 0);
 
             bool hasSd = !JavascriptOperators::IsUndefined(mnsdVar) || !JavascriptOperators::IsUndefined(mxsdVar);
@@ -3710,7 +3716,7 @@ namespace Js
                 _u("localeMatcher"),
                 matcherValues,
                 _countof(matcherValues),
-                _u("best fit"),
+                nullptr,
                 scriptContext);
 
             JavascriptArray* supported = scriptContext->GetLibrary()->CreateArray(0);
