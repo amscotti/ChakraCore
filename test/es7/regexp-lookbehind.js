@@ -338,6 +338,23 @@ var tests = [
             const mid = new RegExp("(?<=a\uD83D\uDE00)b", "gu");
             mid.lastIndex = 2;
             assert.areEqual("b", mid.exec("a\uD83D\uDE00b")[0], "mid-pair snaps back cleanly under /gu");
+
+            // Nested/reentrant lookbehind session over different strings & throwing replace callback.
+            const reOut = /(?<=ab)cd/g;
+            const nested = "abcd1234abcd".replace(reOut, function () {
+                return "xyabef".match(/(?<=ab)ef/)[0];
+            });
+            assert.areEqual("abef1234abef", nested, "reentrant lookbehind replace");
+            let thrown = false;
+            try {
+                "abcd1234abcd".replace(reOut, function () {
+                    throw new Error("stop");
+                });
+            } catch (e) {
+                thrown = true;
+            }
+            assert.areEqual(true, thrown, "replace threw");
+            assert.areEqual("cd", "zzzzabcd".match(reOut)[0], "session reset cleanly after throw");
         }
     },
 ];

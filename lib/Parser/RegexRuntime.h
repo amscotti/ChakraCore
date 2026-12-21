@@ -1991,6 +1991,10 @@ namespace UnifiedRegex
         // QueryContinue pins the buffer via conservative stack scanning.
         FieldNoBarrier(const Char*) realInput;
         Field(Char*) reversedRealInput;
+        FieldNoBarrier(const Char*) reversedForInput;
+        Field(CharCount) reversedForLength;
+        Field(uint32) reversedSessionDepth;
+        Field(uint32) lookbehindCalls;
         Field(CharCount) realLength;
         Field(CharCount) frameBase;
         Field(bool) frameReversed;
@@ -2018,6 +2022,29 @@ namespace UnifiedRegex
     public:
         Matcher(Js::ScriptContext* scriptContext, RegexPattern* pattern);
         static Matcher *New(Js::ScriptContext* scriptContext, RegexPattern* pattern);
+
+        inline void BeginReversedSession()
+        {
+            if (reversedSessionDepth++ == 0)
+            {
+                reversedRealInput = nullptr;
+                reversedForInput = nullptr;
+                reversedForLength = 0;
+                lookbehindCalls = 0;
+            }
+        }
+
+        inline void EndReversedSession()
+        {
+            Assert(reversedSessionDepth > 0);
+            if (--reversedSessionDepth == 0)
+            {
+                reversedRealInput = nullptr;
+                reversedForInput = nullptr;
+                reversedForLength = 0;
+                lookbehindCalls = 0;
+            }
+        }
 
         bool Match
             ( const Char* const input

@@ -391,6 +391,22 @@ namespace Js
         const char16* input;
         TempArenaAllocatorObject* tempAllocatorObj;
         UnifiedRegex::Matcher* matcher;
+
+        RegexMatchState()
+            : input(nullptr)
+            , tempAllocatorObj(nullptr)
+            , matcher(nullptr)
+        {
+        }
+
+        ~RegexMatchState()
+        {
+            if (matcher != nullptr)
+            {
+                matcher->EndReversedSession();
+                matcher = nullptr;
+            }
+        }
     };
 
     // ----------------------------------------------------------------------
@@ -2442,6 +2458,8 @@ namespace Js
         state.input = input;
         if (pattern->rep.unified.matcher == 0)
             pattern->rep.unified.matcher = UnifiedRegex::Matcher::New(scriptContext, pattern);
+        state.matcher = pattern->rep.unified.matcher;
+        state.matcher->BeginReversedSession();
         if (alwaysNeedAlloc)
             state.tempAllocatorObj = scriptContext->GetTemporaryAllocator(_u("RegexUnifiedExecTemp"));
         else
@@ -2485,6 +2503,11 @@ namespace Js
 
     void RegexHelper::PrimEndMatch(RegexMatchState& state, ScriptContext* scriptContext, UnifiedRegex::RegexPattern* pattern)
     {
+        if (state.matcher != nullptr)
+        {
+            state.matcher->EndReversedSession();
+            state.matcher = nullptr;
+        }
         if (state.tempAllocatorObj != 0)
             scriptContext->ReleaseTemporaryAllocator(state.tempAllocatorObj);
     }

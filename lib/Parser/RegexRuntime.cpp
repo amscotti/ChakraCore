@@ -5343,13 +5343,21 @@ namespace UnifiedRegex
                     }
                 };
 
-                if (!splitsSurrogate)
+                const bool useCachedFull = !splitsSurrogate
+                    && (matcher.reversedRealInput != nullptr
+                        || matcher.lookbehindCalls > 0
+                        || realPos >= (matcher.realLength >> 1));
+                matcher.lookbehindCalls++;
+
+                if (useCachedFull)
                 {
                     if (matcher.reversedRealInput == nullptr)
                     {
                         Char* const rev = RecyclerNewArrayLeaf(matcher.recycler, Char, matcher.realLength);
                         reverseInto(rev, matcher.realLength);
                         matcher.reversedRealInput = rev;
+                        matcher.reversedForInput = matcher.realInput;
+                        matcher.reversedForLength = matcher.realLength;
                     }
                     subBuf = matcher.reversedRealInput + (matcher.realLength - realPos);
                 }
@@ -6059,6 +6067,10 @@ namespace UnifiedRegex
         , previousQcTime(0)
         , realInput(nullptr)
         , reversedRealInput(nullptr)
+        , reversedForInput(nullptr)
+        , reversedForLength(0)
+        , reversedSessionDepth(0)
+        , lookbehindCalls(0)
         , realLength(0)
         , frameBase(0)
         , frameReversed(false)
@@ -6739,7 +6751,13 @@ namespace UnifiedRegex
             AutoMatchReset(Matcher* m, const Char* const input, const CharCount inputLength) : matcher(m)
             {
                 m->realInput = input;
-                m->reversedRealInput = nullptr;
+                if (m->reversedForInput != input || m->reversedForLength != inputLength)
+                {
+                    m->reversedRealInput = nullptr;
+                    m->reversedForInput = input;
+                    m->reversedForLength = inputLength;
+                    m->lookbehindCalls = 0;
+                }
                 m->realLength = inputLength;
                 m->frameBase = 0;
                 m->frameReversed = false;
@@ -6749,7 +6767,13 @@ namespace UnifiedRegex
             ~AutoMatchReset()
             {
                 matcher->realInput = nullptr;
-                matcher->reversedRealInput = nullptr;
+                if (matcher->reversedSessionDepth == 0)
+                {
+                    matcher->reversedRealInput = nullptr;
+                    matcher->reversedForInput = nullptr;
+                    matcher->reversedForLength = 0;
+                    matcher->lookbehindCalls = 0;
+                }
                 matcher->realLength = 0;
                 matcher->frameBase = 0;
                 matcher->frameReversed = false;
