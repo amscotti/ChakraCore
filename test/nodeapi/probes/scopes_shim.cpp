@@ -115,6 +115,10 @@ void SetLastError(napi_env /*env*/, napi_status /*status*/,
    * on it). No-op. */
 }
 
+void ClearLastError(napi_env /*env*/) {
+  /* No last-error storage in the shim. No-op. */
+}
+
 } /* namespace nodeapi */
 
 extern "C" {

@@ -1552,8 +1552,10 @@ int main() {
     // Polluted Object.prototype setters must not intercept napi_define_properties descriptors.
     JsValueRef targetJs = Run(
         "globalThis.__m10SetterHits = 0; "
-        "Object.defineProperty(Object.prototype, 'value', { configurable: true, set() { globalThis.__m10SetterHits++; throw new Error('setter'); } }); "
-        "Object.defineProperty(Object.prototype, 'writable', { configurable: true, set() { globalThis.__m10SetterHits++; throw new Error('setter'); } }); "
+        "var __m10d1 = Object.create(null); __m10d1.configurable = true; __m10d1.set = function() { globalThis.__m10SetterHits++; throw new Error('setter'); }; "
+        "var __m10d2 = Object.create(null); __m10d2.configurable = true; __m10d2.set = function() { globalThis.__m10SetterHits++; throw new Error('setter'); }; "
+        "Object.defineProperty(Object.prototype, 'value', __m10d1); "
+        "Object.defineProperty(Object.prototype, 'writable', __m10d2); "
         "({});");
     expect(targetJs != JS_INVALID_REFERENCE, "m10: create polluted target");
     napi_value val = nullptr;
