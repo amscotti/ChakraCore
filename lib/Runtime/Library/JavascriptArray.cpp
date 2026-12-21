@@ -12517,7 +12517,7 @@ Case0:
             {
                 Var kValue;
 
-                if (itemsArr && k <= UINT_MAX)
+                if (itemsArr && JavascriptArray::IsNonES5Array(itemsArr) && k <= UINT_MAX)
                 {
                     JS_REENTRANT(jsReentLock, kValue = itemsArr->DirectGetItem(static_cast<uint32>(k)));
                 }

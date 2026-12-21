@@ -10549,6 +10549,12 @@ namespace Js
         };
 
         uint32 elemCount = state->elements->GetLength();
+        // Per TC39 Stage 3 Decorators, decorator application runs in the 4-pass
+        // order below, while element installation onto origF/proto must run
+        // afterward in textual source order.
+        Field(Var)* finalVals = elemCount > 0 ? RecyclerNewArrayZ(scriptContext->GetRecycler(), Field(Var), elemCount) : nullptr;
+        Field(Var)* finalGets = elemCount > 0 ? RecyclerNewArrayZ(scriptContext->GetRecycler(), Field(Var), elemCount) : nullptr;
+        Field(Var)* finalSets = elemCount > 0 ? RecyclerNewArrayZ(scriptContext->GetRecycler(), Field(Var), elemCount) : nullptr;
         for (int pass = 0; pass < 4; pass++)
         {
             for (uint32 i = 0; i < elemCount; i++)
@@ -10724,8 +10730,22 @@ namespace Js
                     }
                 }
 
-                InstallDecoratedElement(elem, targetObj, currentVal, currentGet, currentSet, scriptContext);
+                finalVals[i] = currentVal;
+                finalGets[i] = currentGet;
+                finalSets[i] = currentSet;
             }
+        }
+
+        for (uint32 i = 0; i < elemCount; i++)
+        {
+            Var recVar = nullptr;
+            if (!state->elements->DirectGetItemAt(i, &recVar))
+            {
+                continue;
+            }
+            DecoratorElementRecord* elem = static_cast<DecoratorElementRecord*>(UnsafeVarTo<RecyclableObject>(recVar));
+            Var targetObj = elem->isStatic ? origF : proto;
+            InstallDecoratedElement(elem, targetObj, finalVals[i], finalGets[i], finalSets[i], scriptContext);
         }
 
         return state->protoExtraInits;

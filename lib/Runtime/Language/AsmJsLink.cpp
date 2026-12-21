@@ -27,6 +27,11 @@ namespace Js{
             AsmJSCompiler::OutputError(scriptContext, _u("Asm.js Runtime Error : Buffer parameter cannot be a resizable ArrayBuffer"));
             return false;
         }
+        if (buffer->IsImmutable())
+        {
+            AsmJSCompiler::OutputError(scriptContext, _u("Asm.js Runtime Error : Buffer parameter cannot be an immutable ArrayBuffer"));
+            return false;
+        }
         if (buffer->GetByteLength() <= info->GetMaxHeapAccess())
         {
             AsmJSCompiler::OutputError(scriptContext, _u("Asm.js Runtime Error : Buffer bytelength is smaller than constant accesses"));

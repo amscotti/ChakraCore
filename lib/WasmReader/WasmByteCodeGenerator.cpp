@@ -2044,20 +2044,57 @@ void WasmBytecodeGenerator::EmitBrTable()
     }
 
     // Compile cases
-    for (uint32 i = 0; i < numTargets; i++)
+    if (defaultBlockInfo->HasYield())
     {
-        uint32 target = targetTable[i];
-        BlockInfo* blockInfo = GetBlockInfo(target);
-        if (!defaultBlockInfo->IsEquivalent(blockInfo))
+        // Validate signatures first and dispatch through per-target trampolines
+        // so YieldToBlock runs only for the selected target (preventing an
+        // earlier non-matching loop target from clobbering yieldValue regs).
+        Js::ByteCodeLabel stackLabels[32];
+        Js::ByteCodeLabel* targetLabels = (numTargets <= _countof(stackLabels))
+            ? stackLabels
+            : AnewArray(&m_alloc, Js::ByteCodeLabel, numTargets);
+        for (uint32 i = 0; i < numTargets; i++)
         {
-            throw WasmCompilationException(_u("br_table target %u signature mismatch"), target);
+            uint32 target = targetTable[i];
+            BlockInfo* blockInfo = GetBlockInfo(target);
+            if (!defaultBlockInfo->IsEquivalent(blockInfo))
+            {
+                throw WasmCompilationException(_u("br_table target %u signature mismatch"), target);
+            }
+            targetLabels[i] = m_writer->DefineLabel();
+            m_writer->AsmBrReg1Const1(Js::OpCodeAsmJs::Case_IntConst, targetLabels[i], scrutineeInfo.location, i);
         }
-        YieldToBlock(blockInfo, yieldValue);
-        m_writer->AsmBrReg1Const1(Js::OpCodeAsmJs::Case_IntConst, blockInfo->label, scrutineeInfo.location, i);
-    }
 
-    YieldToBlock(defaultBlockInfo, yieldValue);
-    m_writer->AsmBr(defaultBlockInfo->label, Js::OpCodeAsmJs::EndSwitch_Int);
+        Js::ByteCodeLabel defaultTrampLabel = m_writer->DefineLabel();
+        m_writer->AsmBr(defaultTrampLabel, Js::OpCodeAsmJs::EndSwitch_Int);
+
+        for (uint32 i = 0; i < numTargets; i++)
+        {
+            BlockInfo* blockInfo = GetBlockInfo(targetTable[i]);
+            m_writer->MarkAsmJsLabel(targetLabels[i]);
+            YieldToBlock(blockInfo, yieldValue);
+            m_writer->AsmBr(blockInfo->label);
+        }
+
+        m_writer->MarkAsmJsLabel(defaultTrampLabel);
+        YieldToBlock(defaultBlockInfo, yieldValue);
+        m_writer->AsmBr(defaultBlockInfo->label);
+    }
+    else
+    {
+        for (uint32 i = 0; i < numTargets; i++)
+        {
+            uint32 target = targetTable[i];
+            BlockInfo* blockInfo = GetBlockInfo(target);
+            if (!defaultBlockInfo->IsEquivalent(blockInfo))
+            {
+                throw WasmCompilationException(_u("br_table target %u signature mismatch"), target);
+            }
+            m_writer->AsmBrReg1Const1(Js::OpCodeAsmJs::Case_IntConst, blockInfo->label, scrutineeInfo.location, i);
+        }
+
+        m_writer->AsmBr(defaultBlockInfo->label, Js::OpCodeAsmJs::EndSwitch_Int);
+    }
     ReleaseLocation(&scrutineeInfo);
     ReleaseLocation(&yieldValue);
 
@@ -2814,7 +2851,6 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitBrIf()
     uint32 depth = GetReader()->m_currentNode.br.depth;
 
     EmitInfo conditionInfo = PopEvalStack(WasmTypes::I32, _u("br_if condition must have i32 type"));
-    ReleaseLocation(&conditionInfo);
 
     PolymorphicEmitInfo info;
     BlockInfo* blockInfo = GetBlockInfo(depth);
@@ -2822,9 +2858,9 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitBrIf()
     if (blockInfo->HasYield())
     {
         info = PopStackPolymorphic(blockInfo);
-        YieldToBlock(blockInfo, info);
         if (info.IsUnreachable())
         {
+            YieldToBlock(blockInfo, info);
             Assert(IsUnreachable());
             Assert(info.Count() == blockInfo->yieldInfo.Count());
             ReleaseLocation(&info);
@@ -2833,10 +2869,26 @@ PolymorphicEmitInfo WasmBytecodeGenerator::EmitBrIf()
             {
                 info.SetInfo(EmitInfo(blockInfo->yieldInfo.GetInfo(i).type), i);
             }
+            m_writer->AsmBrReg1(Js::OpCodeAsmJs::BrTrue_Int, blockInfo->label, conditionInfo.location);
+            ReleaseLocation(&conditionInfo);
+        }
+        else
+        {
+            // Guard YieldToBlock behind the branch condition so a not-taken
+            // br_if to a (loop (param ...)) cannot clobber live param regs.
+            Js::ByteCodeLabel skipLabel = m_writer->DefineLabel();
+            m_writer->AsmBrReg1(Js::OpCodeAsmJs::BrFalse_Int, skipLabel, conditionInfo.location);
+            ReleaseLocation(&conditionInfo);
+            YieldToBlock(blockInfo, info);
+            m_writer->AsmBr(blockInfo->label);
+            m_writer->MarkAsmJsLabel(skipLabel);
         }
     }
-
-    m_writer->AsmBrReg1(Js::OpCodeAsmJs::BrTrue_Int, blockInfo->label, conditionInfo.location);
+    else
+    {
+        m_writer->AsmBrReg1(Js::OpCodeAsmJs::BrTrue_Int, blockInfo->label, conditionInfo.location);
+        ReleaseLocation(&conditionInfo);
+    }
 
     return info;
 }

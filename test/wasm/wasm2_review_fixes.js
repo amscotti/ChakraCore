@@ -805,6 +805,68 @@
         }, WebAssembly.LinkError, "plain object for immutable v128 global throws LinkError");
     }
 
+    // -------------------------------------------------------------------------
+    // 9. br_if / br_table to (loop (param ...)) must not clobber live params
+    // -------------------------------------------------------------------------
+    function testBranchToLoopParams() {
+        // (func (export "f") (param i32) (result i32)
+        //   (i32.const 10)
+        //   (loop (param i32) (result i32)
+        //     (i32.const 99)
+        //     (local.get 0)
+        //     (br_if 0)
+        //     (drop)))
+        var modBrIf = makeModule([
+            section(1, vec([funcType([T_I32], [T_I32])])),
+            section(3, vec([u32leb(0)])),
+            section(7, vec([flatten([strBytes("f"), [0x00], u32leb(0)])])),
+            section(10, vec([encodeBody([], [
+                0x41, 0x0a,
+                0x03, 0x00,
+                0x41, 0xe3, 0x00,
+                0x20, 0x00,
+                0x0d, 0x00,
+                0x1a,
+                0x0b
+            ])]))
+        ]);
+        var instBrIf = new WebAssembly.Instance(new WebAssembly.Module(modBrIf));
+        assertEq(instBrIf.exports.f(0), 10, "br_if not-taken must preserve loop param");
+
+        // (func (export "g") (param i32) (result i32 i32)
+        //   (block $B (result i32 i32)
+        //     (i32.const 10)
+        //     (i32.const 20)
+        //     (loop $L (param i32 i32) (result i32 i32)
+        //       (i32.const 99)
+        //       (local.get 0)
+        //       (br_table $L $B))))
+        var modBrTable = makeModule([
+            section(1, vec([
+                funcType([T_I32], [T_I32, T_I32]),
+                funcType([], [T_I32, T_I32]),
+                funcType([T_I32, T_I32], [T_I32, T_I32])
+            ])),
+            section(3, vec([u32leb(0)])),
+            section(7, vec([flatten([strBytes("g"), [0x00], u32leb(0)])])),
+            section(10, vec([encodeBody([], [
+                0x02, 0x01,       // block (type 1: [] -> [i32, i32])
+                0x41, 0x0a,       // i32.const 10
+                0x41, 0x14,       // i32.const 20
+                0x03, 0x02,       // loop (type 2: [i32, i32] -> [i32, i32])
+                0x41, 0xe3, 0x00, // i32.const 99
+                0x20, 0x00,       // local.get 0
+                0x0e, 0x01, 0x00, 0x01, // br_table [0 ($L)] default 1 ($B)
+                0x0b,             // end loop
+                0x0b              // end block
+            ])]))
+        ]);
+        var instBrTable = new WebAssembly.Instance(new WebAssembly.Module(modBrTable));
+        var res = instBrTable.exports.g(1);
+        assertEq(res[0], 20, "br_table to outer block must preserve yieldValue[0]");
+        assertEq(res[1], 99, "br_table to outer block must preserve yieldValue[1]");
+    }
+
     testV128MemargOffsetOOB();
     testV128OffsetHoisting();
     testF32x4MinMaxNaN();
@@ -813,6 +875,7 @@
     testTableLimitsAndLinking();
     testBinaryReaderDoSGuards();
     testWasmP2s();
+    testBranchToLoopParams();
 
     log("PASS");
 })();

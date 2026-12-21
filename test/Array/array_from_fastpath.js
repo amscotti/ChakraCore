@@ -245,5 +245,14 @@ function assertThrowsTypeError(fn, msg) {
         return v * 10;
     });
     assertEq(mapped.join(","), "10,20", "reentrant mapFn shrink");
+
+    // Non-iterable array converted to ES5Array via defineProperty inside mapFn.
+    var es5Src = [1, 2, 3];
+    es5Src[Symbol.iterator] = undefined;
+    var es5Mapped = Array.from(es5Src, function (v, idx) {
+        if (idx === 0) Object.defineProperty(es5Src, 1, { configurable: true, get: function () { return 99; } });
+        return v;
+    });
+    assertEq(es5Mapped.join(","), "1,99,3", "ES5Array getter observed during Array.from");
 })();
 print("pass");

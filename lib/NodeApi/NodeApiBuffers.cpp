@@ -948,6 +948,12 @@ napi_status NAPI_CDECL napi_create_external_buffer(
   if (ms != napi_ok) return ms;
   napi_status ps = ApplyHostBufferPrototype(env, ta);
   if (ps != napi_ok) return ps;
+  // Root into the active handle scope before attaching the user finalizer so
+  // a handle-scope/rooting failure never leaves a live finalizer on an
+  // unpublished buffer (which would double-free when the caller cleans up).
+  napi_value outVal = nullptr;
+  napi_status rs = RootAndPublish(env, ta, &outVal);
+  if (rs != napi_ok) return rs;
   // Attach the user's finalizer to the backing ArrayBuffer via the section 3.7
   // WrapRecord path (N3.2). Attaching to `ab` keeps `data` alive if the view
   // is GC'd while `buf.buffer` remains reachable, and survives detach.
@@ -961,8 +967,7 @@ napi_status NAPI_CDECL napi_create_external_buffer(
     // JsContextRef BEFORE invoking finalize_cb (prevents UAF).
     ::nodeapi_wrap_mark_detach_ab_on_teardown(env, FromJs(ab));
   }
-  napi_status rs = RootAndPublish(env, ta, result);
-  if (rs != napi_ok) return rs;
+  *result = outVal;
   nodeapi::ClearLastError(env);
   return napi_ok;
 }

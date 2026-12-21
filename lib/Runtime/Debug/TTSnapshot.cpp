@@ -411,7 +411,7 @@ namespace TTD
             &NSSnapObjects::ParseAddtlInfo_SnapAsyncDisposableStack };
         this->m_snapObjectVTableArray[(uint32)NSSnapObjects::SnapObjectType::SnapDisposeCapability] = {
             &NSSnapObjects::DoObjectInflation_SnapDisposeCapability,
-            nullptr,
+            &NSSnapObjects::DoAddtlValueInstantiation_SnapDisposeCapability,
             &NSSnapObjects::EmitAddtlInfo_SnapDisposeCapability,
             &NSSnapObjects::ParseAddtlInfo_SnapDisposeCapability };
         this->m_snapObjectVTableArray[(uint32)NSSnapObjects::SnapObjectType::SnapAsyncDisposableStackStepFunction] = {

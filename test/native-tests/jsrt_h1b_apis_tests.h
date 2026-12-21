@@ -1282,6 +1282,19 @@ namespace JsrtH1bApisTests
             return Fail(T, "JsCreateSyntheticModuleRecord must reject cross-runtime exportName with JsErrorWrongRuntime");
         }
 
+        // Cross-runtime specifier rejection in JsCreateSyntheticModuleRecord.
+        JsErrorCode synSpecEc = JsCreateSyntheticModuleRecord(
+            foreignName, nullptr, 0, noopEval, nullptr, &badMod);
+        if (synSpecEc != JsErrorWrongRuntime)
+        {
+            JsSetCurrentContext(ctx2);
+            JsRelease(foreignName, nullptr);
+            JsSetCurrentContext(JS_INVALID_REFERENCE);
+            JsDisposeRuntime(rt2);
+            JsDisposeRuntime(rt1);
+            return Fail(T, "JsCreateSyntheticModuleRecord must reject cross-runtime specifier with JsErrorWrongRuntime");
+        }
+
         JsValueRef localName = JS_INVALID_REFERENCE;
         JsValueRef localVal = JS_INVALID_REFERENCE;
         JsModuleRecord goodMod = JS_INVALID_REFERENCE;

@@ -525,6 +525,49 @@ void AbortTsfnItems(TsfnState* st, std::deque<TsfnItem*>& leftover,
   leftover.clear();
 }
 
+void DeliverTsfnItem(TsfnState* st, napi_env env, TsfnItem* item,
+                     napi_threadsafe_function_call_js cb, JsValueRef func,
+                     void* context) {
+  /* Deliver outside the TSFN mutex (R-ENV-12). */
+  void* data = item->data;
+  delete item;
+  /* The item's state ref drops AFTER delivery (delivery may enqueue
+   * more items, which take their own refs). */
+  size_t entry_depth = NodeApiScopes_Depth(env);
+  napi_handle_scope implicit = nullptr;
+  napi_status openSt = NodeApiScopes_OpenImplicit(env, &implicit);
+  if (openSt == napi_ok && implicit != nullptr) {
+    try {
+      if (cb != nullptr) {
+        napi_value js_cb = (func == JS_INVALID_REFERENCE) ? nullptr : FromJs(func);
+        cb(env, js_cb, context, data);
+      } else if (func != JS_INVALID_REFERENCE) {
+        /* Direct form (Node-API spec): call_js_cb == NULL invokes the JS
+         * function with 0 arguments (this = undefined). Never cast void*
+         * data to JsValueRef. */
+        JsValueRef undef = JS_INVALID_REFERENCE;
+        if (JsGetUndefinedValue(&undef) == JsNoError) {
+          JsValueRef args[1] = {undef};
+          JsValueRef result = JS_INVALID_REFERENCE;
+          (void)JsCallFunction(func, args, 1, &result);
+        }
+      }
+    } catch (...) {
+      nodeapi::SetLastError(env, napi_generic_failure,
+                            "tsfn drain: user callback threw");
+    }
+    napi_status bal = NodeApiScopes_EnforceImplicitBalance(env, entry_depth);
+    if (bal != napi_ok) {
+      nodeapi::SetLastError(env, bal, "tsfn drain: balance");
+      SetMismatchPending();
+    }
+    if (NodeApiScopes_IsOpen(env, implicit)) {
+      (void)napi_close_handle_scope(env, implicit);
+    }
+  }
+  DropTsfnRef(st); /* item ref */
+}
+
 /* TSFN drain trampoline (host post_task, env thread). Delivers queued
  * items in FIFO order until empty (including re-entrant enqueues).
  * Aborts (invoking call_js_cb(NULL, NULL, context, data) without JS) if the
@@ -620,44 +663,7 @@ void TsfnDrainTramp(void* arg) {
       AbortTsfnItems(st, aborted_leftover, cb, context);
       break;
     }
-    /* Deliver outside the TSFN mutex (R-ENV-12). */
-    void* data = item->data;
-    delete item;
-    /* The item's state ref drops AFTER delivery (delivery may enqueue
-     * more items, which take their own refs). */
-    size_t entry_depth = NodeApiScopes_Depth(env);
-    napi_handle_scope implicit = nullptr;
-    napi_status openSt = NodeApiScopes_OpenImplicit(env, &implicit);
-    if (openSt == napi_ok && implicit != nullptr) {
-      try {
-        if (cb != nullptr) {
-          napi_value js_cb = (func == JS_INVALID_REFERENCE) ? nullptr : FromJs(func);
-          cb(env, js_cb, context, data);
-        } else if (func != JS_INVALID_REFERENCE) {
-          /* Direct form (Node-API spec): call_js_cb == NULL invokes the JS
-           * function with 0 arguments (this = undefined). Never cast void*
-           * data to JsValueRef. */
-          JsValueRef undef = JS_INVALID_REFERENCE;
-          if (JsGetUndefinedValue(&undef) == JsNoError) {
-            JsValueRef args[1] = {undef};
-            JsValueRef result = JS_INVALID_REFERENCE;
-            (void)JsCallFunction(func, args, 1, &result);
-          }
-        }
-      } catch (...) {
-        nodeapi::SetLastError(env, napi_generic_failure,
-                              "tsfn drain: user callback threw");
-      }
-      napi_status bal = NodeApiScopes_EnforceImplicitBalance(env, entry_depth);
-      if (bal != napi_ok) {
-        nodeapi::SetLastError(env, bal, "tsfn drain: balance");
-        SetMismatchPending();
-      }
-      if (NodeApiScopes_IsOpen(env, implicit)) {
-        (void)napi_close_handle_scope(env, implicit);
-      }
-    }
-    DropTsfnRef(st); /* item ref */
+    DeliverTsfnItem(st, env, item, cb, func, context);
   }
   DropTsfnRef(st); /* drain-task ref */
 }
@@ -751,6 +757,31 @@ void TsfnFinalizeTramp(void* arg) {
     return;
   }
   nodeapi::ContextGuard guard(env);
+  /* Graceful release race: TsfnFinalizeTramp can run before an earlier
+   * TsfnDrainTramp when post_task races with napi_tsfn_release. Deliver
+   * queued items normally while env is Alive and not aborting/closing. */
+  if (nenv->state == nodeapi::EnvState::Alive) {
+    for (;;) {
+      TsfnItem* item = nullptr;
+      napi_threadsafe_function_call_js cb = nullptr;
+      JsValueRef func = JS_INVALID_REFERENCE;
+      void* context = nullptr;
+      {
+        std::lock_guard<std::mutex> lk(st->mutex);
+        if (st->finalized || st->closing || st->abort_on_finalize ||
+            st->queue.empty()) {
+          break;
+        }
+        item = st->queue.front();
+        st->queue.pop_front();
+        cb = st->call_js_cb;
+        func = st->func;
+        context = st->context;
+        st->cv.notify_all();
+      }
+      DeliverTsfnItem(st, env, item, cb, func, context);
+    }
+  }
   /* Claim exactly-once + capture finalize data & remaining queue items. */
   bool claim = false;
   napi_finalize finalize_cb = nullptr;
@@ -1627,7 +1658,7 @@ napi_status NAPI_CDECL napi_call_threadsafe_function(
         delete retry_arg;
         if (!retried) {
           std::lock_guard<std::mutex> lk(st->mutex);
-          if (st->queue.empty()) st->drain_scheduled = false;
+          st->drain_scheduled = false;
           st->cv.notify_all();
         }
       }

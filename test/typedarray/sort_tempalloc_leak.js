@@ -257,6 +257,45 @@ const tests = [
             }, RangeError, "fixed-length with(10, ...) throws RangeError");
             assert.areEqual(1, fixedCalled, "fixed-length with still executes valueOf once");
         }
+    },
+    {
+        name: "Float64/Float32/Float16 sort and toSorted canonicalize NaN payloads before boxing",
+        body() {
+            const ab64 = new ArrayBuffer(16);
+            new Uint32Array(ab64).set([0x41414141, 0xFFFC0000, 0, 0]);
+            const f64 = new Float64Array(ab64);
+            let seen = [];
+            f64.sort((a, b) => {
+                seen.push(typeof a, typeof b);
+                assert.isTrue(a === 0 || Number.isNaN(a), "f64 sort a is number or canonical NaN");
+                assert.isTrue(b === 0 || Number.isNaN(b), "f64 sort b is number or canonical NaN");
+                return 0;
+            });
+            f64.toSorted((a, b) => {
+                assert.isTrue(a === 0 || Number.isNaN(a), "f64 toSorted a is number or canonical NaN");
+                assert.isTrue(b === 0 || Number.isNaN(b), "f64 toSorted b is number or canonical NaN");
+                return 0;
+            });
+
+            const ab32 = new ArrayBuffer(8);
+            new Uint32Array(ab32).set([0xFFE00001, 0]);
+            new Float32Array(ab32).sort((a, b) => {
+                assert.isTrue(a === 0 || Number.isNaN(a), "f32 sort a is canonical NaN");
+                assert.isTrue(b === 0 || Number.isNaN(b), "f32 sort b is canonical NaN");
+                return 0;
+            });
+
+            if (typeof Float16Array === "function") {
+                const ab16 = new ArrayBuffer(6);
+                new Uint16Array(ab16).set([0xFF00, 0xFF01, 0]);
+                new Float16Array(ab16).sort((a, b) => {
+                    assert.isTrue(a === 0 || Number.isNaN(a), "f16 sort a is canonical NaN");
+                    assert.isTrue(b === 0 || Number.isNaN(b), "f16 sort b is canonical NaN");
+                    return 0;
+                });
+            }
+            assert.isTrue(seen.length > 0 && seen.every((t) => t === "number"), "all seen args have typeof number");
+        }
     }
 ];
 

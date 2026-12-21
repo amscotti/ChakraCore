@@ -152,7 +152,25 @@ Promise.all([
         function () { throw new Error("expected missing bytes file to reject"); },
         function (err) { assertEq(err instanceof Error, true, "missing bytes file rejects with Error"); }
     );
-    return Promise.all([neg1, neg2, neg3, neg4]);
+    // Polluted Object.prototype.type setter must not intercept import attributes.
+    var protoSetterCalls = 0;
+    Object.defineProperty(Object.prototype, "type", {
+        configurable: true,
+        get: function () { return "evil"; },
+        set: function () { protoSetterCalls++; }
+    });
+    var neg5 = import("./import_text_and_bytes_bom.txt", { with: { type: "text" } }).then(
+        function (mod) {
+            delete Object.prototype.type;
+            assertEq(protoSetterCalls, 0, "Object.prototype.type setter must not run during import attributes");
+            assertEq(mod, textNs, "polluted Object.prototype.type does not alter module resolution");
+        },
+        function (err) {
+            delete Object.prototype.type;
+            throw err;
+        }
+    );
+    return Promise.all([neg1, neg2, neg3, neg4, neg5]);
 }).then(function () {
     WScript.Echo("PASS");
 }, function (err) {

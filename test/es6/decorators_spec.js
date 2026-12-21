@@ -524,4 +524,32 @@ function maybeGC() {
     assertArrayEq(order, [10, 9, 8, 7, 6, 5, 4, 3, 2, 1], "reverse application order for >8 decorators");
 })();
 
+// 7. Elements install in textual source order after all 4 decorator passes.
+(function testElementInstallSourceOrder() {
+    function id(v) { return v; }
+
+    @id
+    class Overwrite {
+        accessor x = 1;
+        get x() { return 2; }
+    }
+    assertEq(new Overwrite().x, 2, "later getter overrides earlier accessor in source order");
+
+    @id
+    class KeyOrder {
+        accessor a = 1;
+        m() { return 42; }
+    }
+    assertArrayEq(Reflect.ownKeys(KeyOrder.prototype), ["constructor", "a", "m"], "decorated elements preserve source key order");
+
+    // Verify a decorated method does not overwrite an earlier accessor's key position
+    // and a later method overwrites an earlier accessor.
+    @id
+    class MethodOverAccessor {
+        accessor y = 1;
+        y() { return 9; }
+    }
+    assertEq(new MethodOverAccessor().y(), 9, "later method overrides earlier accessor in source order");
+})();
+
 print("PASS");

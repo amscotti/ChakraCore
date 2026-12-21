@@ -171,6 +171,15 @@ var tests = [
             assert.throws(function () {
                 JSON.stringify({ toJSON: function () { return 3n; } });
             }, TypeError);
+
+            // Reentrant replacer array converted to ES5Array via element coercion.
+            var sObj = new String("a");
+            var rep = [sObj, "x"];
+            sObj.toString = function () {
+                Object.defineProperty(rep, 1, { configurable: true, get: function () { return "b"; } });
+                return "a";
+            };
+            assert.areEqual('{"a":1,"b":2}', JSON.stringify({ a: 1, b: 2, x: 3 }, rep));
         }
     }
 ];

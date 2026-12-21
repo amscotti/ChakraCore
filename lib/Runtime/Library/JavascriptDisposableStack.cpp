@@ -859,42 +859,11 @@ namespace
             }
         }
 
-        JsUtil::List<TTD_PTR_ID, HeapAllocator> depOnList(&HeapAllocator::Instance);
-        if (this->pendingError != nullptr && TTD::JsSupport::IsVarComplexKind(this->pendingError))
-        {
-            depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(this->pendingError));
-        }
-        if (this->currentAwaitValue != nullptr && TTD::JsSupport::IsVarComplexKind(this->currentAwaitValue))
-        {
-            depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(this->currentAwaitValue));
-        }
-        for (uint32 i = 0; i < count; ++i)
-        {
-            TTD::NSSnapObjects::SnapDisposableResourceInfo* recInfo = info->Records + i;
-            if (recInfo->Resource != nullptr && TTD::JsSupport::IsVarComplexKind(recInfo->Resource))
-            {
-                depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(recInfo->Resource));
-            }
-            if (recInfo->DisposeMethod != nullptr && TTD::JsSupport::IsVarComplexKind(recInfo->DisposeMethod))
-            {
-                depOnList.Add(TTD_CONVERT_VAR_TO_PTR_ID(recInfo->DisposeMethod));
-            }
-        }
-
-        if (depOnList.Count() == 0)
-        {
-            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapDisposeCapabilityInfo*, TTD::NSSnapObjects::SnapObjectType::SnapDisposeCapability>(objData, info);
-        }
-        else
-        {
-            uint32 depOnCount = depOnList.Count();
-            TTD_PTR_ID* depOnArray = alloc.SlabAllocateArray<TTD_PTR_ID>(depOnCount);
-            for (uint32 i = 0; i < depOnCount; ++i)
-            {
-                depOnArray[i] = depOnList.Item(i);
-            }
-            TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapDisposeCapabilityInfo*, TTD::NSSnapObjects::SnapObjectType::SnapDisposeCapability>(objData, info, alloc, depOnCount, depOnArray);
-        }
+        // User values (resource, disposeMethod, pendingError, currentAwaitValue)
+        // can form cycles back to the owning DisposableStack/AsyncDisposableStack
+        // (e.g. `s.use(s)`). Emit no Pass-1 DepOn edges here and populate the
+        // capability's fields in Pass-2 DoAddtlValueInstantiation_SnapDisposeCapability.
+        TTD::NSSnapObjects::StdExtractSetKindSpecificInfo<TTD::NSSnapObjects::SnapDisposeCapabilityInfo*, TTD::NSSnapObjects::SnapObjectType::SnapDisposeCapability>(objData, info);
     }
 
     void JavascriptDisposableStack::MarkVisitKindSpecificPtrs(TTD::SnapshotExtractor* extractor)

@@ -2706,9 +2706,29 @@ namespace Js
             }
             RecyclableObject* iterator = VarTo<RecyclableObject>(iteratorVar);
 
-            DECLARE_TEMP_GUEST_ALLOCATOR(tempAlloc);
+            struct GuestArenaScratch
+            {
+                ScriptContext* scriptContext;
+                TempGuestArenaAllocatorObject* tempGuest;
+                ArenaAllocator* alloc;
+                GuestArenaScratch(ScriptContext* sc)
+                    : scriptContext(sc)
+                    , tempGuest(sc->GetTemporaryGuestAllocator(_u("Runtime")))
+                    , alloc(tempGuest->GetAllocator())
+                {
+                }
+                ~GuestArenaScratch()
+                {
+                    if (tempGuest != nullptr)
+                    {
+                        scriptContext->ReleaseTemporaryGuestAllocator(tempGuest);
+                    }
+                }
+                GuestArenaScratch(const GuestArenaScratch&) = delete;
+                GuestArenaScratch& operator=(const GuestArenaScratch&) = delete;
+            };
 
-            ACQUIRE_TEMP_GUEST_ALLOCATOR(tempAlloc, scriptContext, _u("Runtime"));
+            GuestArenaScratch scratch(scriptContext);
             {
                 // Create a temporary list to hold the items returned from the iterator.
                 // We will then iterate over this list and append those items into the object we will return.
@@ -2719,7 +2739,7 @@ namespace Js
                 //       for types we know such as TypedArray. We know the length of a TypedArray but we still
                 //       have to be careful in case there is a proxy which could return anything from [[Get]]
                 //       or the built-in @@iterator has been replaced.
-                JsUtil::List<Var, ArenaAllocator>* tempList = IteratorToList(iterator, scriptContext, tempAlloc);
+                JsUtil::List<Var, ArenaAllocator>* tempList = IteratorToList(iterator, scriptContext, scratch.alloc);
 
                 uint32 len = tempList->Count();
                 newObj = JavascriptOperators::NewObjectCreationHelper_ReentrancySafe(constructor, isDefaultConstructor, scriptContext->GetThreadContext(), [=]()->Js::Var
@@ -2768,7 +2788,6 @@ namespace Js
                     }
                 }
             }
-            RELEASE_TEMP_GUEST_ALLOCATOR(tempAlloc, scriptContext);
         }
         else
         {
@@ -2807,12 +2826,14 @@ namespace Js
             {
                 Var kValue;
 
-                // The items source could be anything, but we already know if it's a TypedArray or Array
+                // Re-check IsNonES5Array: constructor or mapFn may convert items
+                // into an ES5Array (e.g., via Object.defineProperty accessor),
+                // and JavascriptES5Array does not override DirectGetItem.
                 if (itemsTypedArrayBase)
                 {
                     kValue = itemsTypedArrayBase->DirectGetItem(k);
                 }
-                else if (itemsArray)
+                else if (itemsArray && JavascriptArray::IsNonES5Array(itemsArray))
                 {
                     kValue = itemsArray->DirectGetItem(k);
                 }
@@ -3013,16 +3034,36 @@ namespace Js
         Var selected = nullptr;
         RecyclableObject* newObj = nullptr;
 
-        DECLARE_TEMP_GUEST_ALLOCATOR(tempAlloc);
+        struct GuestArenaScratch
+        {
+            ScriptContext* scriptContext;
+            TempGuestArenaAllocatorObject* tempGuest;
+            ArenaAllocator* alloc;
+            GuestArenaScratch(ScriptContext* sc)
+                : scriptContext(sc)
+                , tempGuest(sc->GetTemporaryGuestAllocator(_u("Runtime")))
+                , alloc(tempGuest->GetAllocator())
+            {
+            }
+            ~GuestArenaScratch()
+            {
+                if (tempGuest != nullptr)
+                {
+                    scriptContext->ReleaseTemporaryGuestAllocator(tempGuest);
+                }
+            }
+            GuestArenaScratch(const GuestArenaScratch&) = delete;
+            GuestArenaScratch& operator=(const GuestArenaScratch&) = delete;
+        };
 
-        ACQUIRE_TEMP_GUEST_ALLOCATOR(tempAlloc, scriptContext, _u("Runtime"));
+        GuestArenaScratch scratch(scriptContext);
         {
             // Create a temporary list to hold the items selected by the callback function.
             // We will then iterate over this list and append those items into the object we will return.
             // We have to collect the items into this temporary list because we need to call the
             // new object constructor with a length of items and we don't know what length will be
             // until we know how many items we will collect.
-            JsUtil::List<Var, ArenaAllocator>* tempList = JsUtil::List<Var, ArenaAllocator>::New(tempAlloc);
+            JsUtil::List<Var, ArenaAllocator>* tempList = JsUtil::List<Var, ArenaAllocator>::New(scratch.alloc);
 
             for (uint32 k = 0; k < length; k++)
             {
@@ -3077,7 +3118,6 @@ namespace Js
                 }
             }
         }
-        RELEASE_TEMP_GUEST_ALLOCATOR(tempAlloc, scriptContext);
 
         return newObj;
     }
@@ -3749,8 +3789,8 @@ namespace Js
                 retVal = CALL_FUNCTION(scriptContext->GetThreadContext(),
                             compFn, CallInfo(CallFlags_Value, 3),
                             undefined,
-                            JavascriptNumber::ToVarNoCheck((double)x, scriptContext),
-                            JavascriptNumber::ToVarNoCheck((double)y, scriptContext));
+                            JavascriptNumber::ToVarWithCheck((double)x, scriptContext),
+                            JavascriptNumber::ToVarWithCheck((double)y, scriptContext));
             }
             END_SAFE_REENTRANT_CALL
 
@@ -3881,8 +3921,8 @@ namespace Js
                 retVal = CALL_FUNCTION(scriptContext->GetThreadContext(),
                             compFn, CallInfo(CallFlags_Value, 3),
                             undefined,
-                            JavascriptNumber::ToVarNoCheck(x, scriptContext),
-                            JavascriptNumber::ToVarNoCheck(y, scriptContext));
+                            JavascriptNumber::ToVarWithCheck(x, scriptContext),
+                            JavascriptNumber::ToVarWithCheck(y, scriptContext));
             }
             END_SAFE_REENTRANT_CALL
 

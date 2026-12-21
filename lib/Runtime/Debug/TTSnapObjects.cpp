@@ -2862,9 +2862,15 @@ namespace TTD
 
         Js::RecyclableObject* DoObjectInflation_SnapDisposeCapability(const SnapObject* snpObject, InflateMap* inflator)
         {
+            Js::ScriptContext* ctx = inflator->LookupScriptContext(snpObject->SnapType->ScriptContextLogId);
+            return Js::DisposeCapability::New(ctx);
+        }
+
+        void DoAddtlValueInstantiation_SnapDisposeCapability(const SnapObject* snpObject, Js::RecyclableObject* obj, InflateMap* inflator)
+        {
             const SnapDisposeCapabilityInfo* info = SnapObjectGetAddtlInfoAs<SnapDisposeCapabilityInfo*, SnapObjectType::SnapDisposeCapability>(snpObject);
             Js::ScriptContext* ctx = inflator->LookupScriptContext(snpObject->SnapType->ScriptContextLogId);
-            Js::DisposeCapability* capability = Js::DisposeCapability::New(ctx);
+            Js::DisposeCapability* capability = static_cast<Js::DisposeCapability*>(obj);
             capability->InitializeForTTD(
                 SnapInflateVar(info->PendingError, inflator),
                 SnapInflateVar(info->CurrentAwaitValue, inflator),
@@ -2882,7 +2888,6 @@ namespace TTD
                     recInfo->PassResourceAsArgument,
                     ctx);
             }
-            return capability;
         }
 
         void EmitAddtlInfo_SnapDisposeCapability(const SnapObject* snpObject, FileWriter* writer)

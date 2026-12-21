@@ -11617,7 +11617,10 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
             // user code. Getters therefore run in enumeration order, exactly
             // as before; only the final object's key order is normalized.
             // The key ids are plain ints in a leaf array, needing no tracing.
-            DynamicObject* stagedObject = scriptContext->GetLibrary()->CreateObject();
+            // Use a null-prototype staging object + InitProperty/GetOwnProperty
+            // so Object.prototype setters and "__proto__" cannot intercept or
+            // corrupt attribute values during collection.
+            DynamicObject* stagedObject = scriptContext->GetLibrary()->CreateObject(scriptContext->GetLibrary()->GetNull());
             PropertyId* keyIds = length > 0 ? RecyclerNewArrayLeaf(scriptContext->GetRecycler(), PropertyId, length) : nullptr;
             uint32 count = 0;
             for (uint32 i = 0; i < length; i++)
@@ -11644,8 +11647,8 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
                     *rejection = scriptContext->GetLibrary()->CreateTypeError();
                     return false;
                 }
-                // Fresh ordinary object: no setters can run here.
-                JavascriptOperators::SetProperty(stagedObject, stagedObject, keyId, value, scriptContext, PropertyOperation_None);
+                // Own data property on null-proto object: no setters or __proto__.
+                JavascriptOperators::InitProperty(stagedObject, keyId, value, PropertyOperation_None);
                 keyIds[count++] = keyId;
             }
             if (count == 0)
@@ -11692,13 +11695,15 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
                 }
                 keyIds[j] = key;
             }
-            DynamicObject* attributesObject = scriptContext->GetLibrary()->CreateObject();
+            DynamicObject* attributesObject = scriptContext->GetLibrary()->CreateObject(scriptContext->GetLibrary()->GetNull());
             for (uint32 i = 0; i < count; i++)
             {
-                // Plain data properties on a fresh ordinary object: no user
-                // code runs here.
-                Var value = JavascriptOperators::GetProperty(stagedObject, keyIds[i], scriptContext);
-                JavascriptOperators::SetProperty(attributesObject, attributesObject, keyIds[i], value, scriptContext, PropertyOperation_None);
+                // Own data properties on a null-proto object: no user code or
+                // Object.prototype.__proto__ setter runs here.
+                Var value = nullptr;
+                BOOL found = JavascriptOperators::GetOwnProperty(stagedObject, keyIds[i], &value, scriptContext, nullptr);
+                AssertOrFailFast(found);
+                JavascriptOperators::InitProperty(attributesObject, keyIds[i], value, PropertyOperation_None);
             }
             *attributes = attributesObject;
             return true;

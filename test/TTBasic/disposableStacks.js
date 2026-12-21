@@ -22,6 +22,12 @@ var asyncStack = new AsyncDisposableStack();
 asyncStack.defer(asyncDispose);
 var movedAsync = asyncStack.move();
 
+// Cyclic stacks must snapshot/inflate without overflowing the C++ call stack.
+var cyclicSync = new DisposableStack();
+cyclicSync.use(cyclicSync);
+var cyclicAsync = new AsyncDisposableStack();
+cyclicAsync.use(cyclicAsync);
+
 WScript.SetTimeout(step1, 20);
 
 function step1()

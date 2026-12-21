@@ -797,10 +797,22 @@ namespace Js
         Var* wrappedValues = stackValues;
         if (argCount > _countof(stackValues))
         {
-            wrappedValues = RecyclerNewArray(callerContext->GetRecycler(), Var, argCount);
+            Field(Var)* heapWrappedValues = RecyclerNewArrayZ(callerContext->GetRecycler(), Field(Var), argCount);
+            if (argCount == 0)
+            {
+                heapWrappedValues[0] = targetContext->GetLibrary()->GetUndefined();
+            }
+            else
+            {
+                for (uint32 i = 1; i < argCount; ++i)
+                {
+                    heapWrappedValues[i] = JavascriptShadowRealm::GetWrappedValue(targetContext, callerContext, args.Values[i]);
+                }
+                heapWrappedValues[0] = JavascriptShadowRealm::GetWrappedValue(targetContext, callerContext, args.Values[0]);
+            }
+            wrappedValues = unsafe_write_barrier_cast<Var*>(heapWrappedValues);
         }
-
-        if (argCount == 0)
+        else if (argCount == 0)
         {
             stackValues[0] = targetContext->GetLibrary()->GetUndefined();
         }

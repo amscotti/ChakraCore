@@ -840,11 +840,19 @@ napi_status NAPI_CDECL napi_create_external_arraybuffer(
   }
   // Publish before any synchronous detach/drain so a RootAndPublish failure
   // leaves *result untouched and never fires finalize_cb prematurely.
-  // Transfer point for rec ownership is inside JsCreateExternalArrayBuffer
-  // (callbackState); if publish fails, the buffer stays unrooted and GC's
-  // finalizer trampoline will enqueue/delete rec later.
+  // If publish fails, disarm and delete rec now so GC/teardown never calls
+  // finalize_cb after the caller frees external_data in its error handler.
   napi_status rs = RootAndPublish(env, buf, result);
   if (rs != napi_ok) {
+    if (rec != nullptr) {
+      ReleaseExtWeakRef(rec);
+      {
+        std::lock_guard<std::mutex> lk(g_ext_mutex);
+        EraseObjKeyLocked(rec->generation, buf, rec->id);
+        g_ext_records.erase(rec->id);
+      }
+      DeleteExtRecord(rec);
+    }
     return rs;
   }
   // Node semantics: external ArrayBuffer created with NULL pointer (and

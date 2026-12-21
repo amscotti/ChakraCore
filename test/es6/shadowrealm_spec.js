@@ -329,6 +329,32 @@ var tests = [
                 asyncFailures.push("bytes_module: " + err);
             });
         }
+    },
+    {
+        name: "WrappedFunction with >32 callable arguments keeps wrapped args rooted across GC",
+        body: function () {
+            var realm = new ShadowRealm();
+            var sumWrapped = realm.evaluate(
+                "(function () { var s = 0; for (var i = 0; i < arguments.length; i++) { var f = arguments[i]; s += f(); } return s; })"
+            );
+            var fns = [];
+            for (var i = 1; i <= 40; i++) {
+                (function (n) {
+                    var fn = function () { return n; };
+                    Object.defineProperty(fn, "name", {
+                        configurable: true,
+                        get: function () {
+                            if (typeof CollectGarbage === "function" && (n % 8 === 0)) {
+                                CollectGarbage();
+                            }
+                            return "fn" + n;
+                        }
+                    });
+                    fns.push(fn);
+                })(i);
+            }
+            assert.areEqual(820, sumWrapped.apply(undefined, fns), "40 wrapped callable args survive GC");
+        }
     }
 ];
 

@@ -831,6 +831,24 @@ var tests = [
             m.set(70000, 99);
             assert.areEqual(99, m.get(70000), "grown tail is writable");
         }
+    },
+    {
+        name: "immutable ArrayBuffer is rejected by asm.js linking and stays immutable",
+        body() {
+            function AsmModule(stdlib, foreign, buffer) {
+                "use asm";
+                var HEAP32 = new stdlib.Int32Array(buffer);
+                function write(v) { v = v | 0; HEAP32[0] = v; }
+                function read() { return HEAP32[0] | 0; }
+                return { write: write, read: read };
+            }
+            var imm = new ArrayBuffer(64 * 1024).transferToImmutable();
+            var m = AsmModule(this, {}, imm);
+            assert.areEqual(0, m.read(), "initial immutable read");
+            m.write(0x12345678);
+            assert.areEqual(0, m.read(), "asm.js fallback write leaves immutable buffer zero");
+            assert.areEqual(0, new Int32Array(imm)[0], "immutable buffer bytes unchanged");
+        }
     }
 ];
 

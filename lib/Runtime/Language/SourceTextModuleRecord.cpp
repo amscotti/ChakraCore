@@ -2666,12 +2666,12 @@ namespace Js
         // on a fresh ordinary object, so no user code runs during construction.
         // OOM (JavascriptException) propagates like the other allocations on
         // this path and is converted at the API boundary.
-        DynamicObject* attributesObject = library->CreateObject();
+        DynamicObject* attributesObject = library->CreateObject(library->GetNull());
         for (ModuleAttributeEntry* entry = attributes->head; entry != nullptr; entry = entry->next)
         {
             PropertyId propertyId = EnsurePropertyIdForIdentifier(entry->key);
             JavascriptString* value = JavascriptString::NewCopyBuffer(entry->value->Psz(), entry->value->Cch(), scriptContext);
-            JavascriptOperators::SetProperty(attributesObject, attributesObject, propertyId, value, scriptContext, PropertyOperation_None);
+            JavascriptOperators::InitProperty(attributesObject, propertyId, value, PropertyOperation_None);
         }
         return attributesObject;
     }

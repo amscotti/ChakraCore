@@ -1283,6 +1283,7 @@ namespace TTD
         };
 
         Js::RecyclableObject* DoObjectInflation_SnapDisposeCapability(const SnapObject* snpObject, InflateMap* inflator);
+        void DoAddtlValueInstantiation_SnapDisposeCapability(const SnapObject* snpObject, Js::RecyclableObject* obj, InflateMap* inflator);
         void EmitAddtlInfo_SnapDisposeCapability(const SnapObject* snpObject, FileWriter* writer);
         void ParseAddtlInfo_SnapDisposeCapability(SnapObject* snpObject, FileReader* reader, SlabAllocator& alloc);
 #if ENABLE_SNAPSHOT_COMPARE

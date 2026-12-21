@@ -194,5 +194,34 @@ function assertThrowsTypeError(fn, msg) {
         return v * 2;
     });
     assertEq(taMapRes.join(","), "8,10,12", "mapFn detaching TypedArray source after IteratorToList");
+
+    // Non-iterable array converted to ES5Array via defineProperty inside mapFn.
+    var es5Src = [1, 2, 3];
+    es5Src[Symbol.iterator] = undefined;
+    var es5Res = Uint8Array.from(es5Src, function (v, k) {
+        if (k === 0) Object.defineProperty(es5Src, 1, { configurable: true, get: function () { return 99; } });
+        return v;
+    });
+    assertEq(es5Res.join(","), "1,99,3", "ES5Array getter observed during TypedArray.from");
+
+    // Throwing mapFn on iterable path exercises GuestArenaScratch RAII release.
+    for (var i = 0; i < 16; i++) {
+        var threw = false;
+        try {
+            Uint8Array.from([1, 2, 3], function () { throw new Error("boom"); });
+        } catch (e) {
+            threw = true;
+        }
+        assertEq(threw, true, "throwing iterable mapFn propagates");
+    }
+    for (var j = 0; j < 16; j++) {
+        var threwFilter = false;
+        try {
+            new Uint8Array(64).filter(function () { throw new Error("filter boom"); });
+        } catch (e) {
+            threwFilter = true;
+        }
+        assertEq(threwFilter, true, "throwing filter callback propagates");
+    }
 })();
 print("pass");

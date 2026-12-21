@@ -2619,6 +2619,7 @@ JsCreateSyntheticModuleRecord(
         Js::Var specifierVar = nullptr;
         if (specifier != JS_INVALID_REFERENCE)
         {
+            VALIDATE_INCOMING_REFERENCE(specifier, scriptContext);
             if (!Js::VarIs<Js::JavascriptString>(specifier))
             {
                 return JsErrorInvalidArgument;

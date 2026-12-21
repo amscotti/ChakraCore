@@ -155,7 +155,15 @@ JSONStringifier::ReadReplacer(_In_opt_ Var replacer)
                     uint32 length = propertyArray->GetLength();
                     for (uint32 i = 0; i < length; i++)
                     {
-                        Var item = propertyArray->DirectGetItem(i);
+                        Var item = nullptr;
+                        if (JavascriptArray::IsNonES5Array(propertyArray))
+                        {
+                            item = propertyArray->DirectGetItem(i);
+                        }
+                        else if (!JavascriptOperators::GetItem(replacerObj, i, &item, this->scriptContext))
+                        {
+                            continue;
+                        }
                         this->AddToPropertyList(item, &propertyListBV);
                     }
                 }
