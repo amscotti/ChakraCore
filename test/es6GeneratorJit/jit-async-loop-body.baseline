@@ -30,10 +30,6 @@ basicAsync Loop 0 arguments[0] = 160
 Loop 3 completed
 ---BeginBackEnd: function: Array.prototype.values---
 ---EndBackEnd---
----BeginBackEnd: function: Anonymous function---
----EndBackEnd---
----BeginBackEnd: function: Anonymous function---
----EndBackEnd---
 Loop 4 k = 160
 Loop 4 k = 80
 Loop 4 k = 0

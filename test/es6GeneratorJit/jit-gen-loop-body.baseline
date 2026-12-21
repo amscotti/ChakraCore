@@ -24,10 +24,6 @@ Loop 4 k = 0
 Loop 4 completed
 ---BeginBackEnd: function: Array.prototype.values---
 ---EndBackEnd---
----BeginBackEnd: function: Anonymous function---
----EndBackEnd---
----BeginBackEnd: function: Anonymous function---
----EndBackEnd---
 yielded value = 80
 yielded value = 40
 yielded value = 0
