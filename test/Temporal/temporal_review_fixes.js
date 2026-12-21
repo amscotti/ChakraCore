@@ -428,4 +428,62 @@ if (typeof Intl !== "undefined") {
     }
 }
 
+// -----------------------------------------------------------------------------
+// 7. Wave 2 audit fixes: H7 (Chinese/Dangi until/add bounds & speed) and
+//    M9 (islamic-umalqura negative years < -5000 month-length consistency)
+// -----------------------------------------------------------------------------
+{
+    // H7: Large-span until and out-of-range add must finish fast and stay exact.
+    const t0 = Date.now();
+    const d1 = Temporal.PlainDate.from("-002000-01-01[u-ca=chinese]");
+    const d2 = Temporal.PlainDate.from("+002000-01-01[u-ca=chinese]");
+    const u = d1.until(d2, { largestUnit: "months" });
+    assertEq(u.toString(), "P49473M3D", "H7 chinese 4000y until");
+    assert(Date.now() - t0 < 2000, "H7 chinese 4000y until completes fast");
+
+    const t1 = Date.now();
+    assertThrows(
+        RangeError,
+        () => Temporal.PlainDate.from("2020-01-01[u-ca=chinese]").add({ months: 5000000 }),
+        "H7 chinese +5M months RangeError"
+    );
+    assertThrows(
+        RangeError,
+        () => Temporal.PlainDate.from("2020-01-01[u-ca=chinese]").add({ months: -5000000 }),
+        "H7 chinese -5M months RangeError"
+    );
+    assertThrows(
+        RangeError,
+        () => Temporal.PlainDate.from("2020-01-01[u-ca=dangi]").add({ months: 5000000 }),
+        "H7 dangi +5M months RangeError"
+    );
+    assert(Date.now() - t1 < 500, "H7 lunisolar out-of-range add fails fast");
+
+    // H7: add/until round-trip across ICU/Metonic boundary (-50000 and +50000).
+    for (const cal of ["chinese", "dangi"]) {
+        for (const baseY of [-50005, 49995]) {
+            const start = Temporal.PlainDate.from({ calendar: cal, year: baseY, month: 1, day: 1 });
+            const end = start.add({ months: 140 });
+            const diff = start.until(end, { largestUnit: "months" });
+            assertEq(diff.months, 140, "H7 " + cal + " boundary add/until months from " + baseY);
+            assertEq(diff.days, 0, "H7 " + cal + " boundary add/until days from " + baseY);
+            const back = end.add({ months: -140 });
+            assert(back.equals(start), "H7 " + cal + " boundary reverse add from " + baseY);
+        }
+    }
+
+    // M9: islamic-umalqura year < -5000 daysInMonth matches add({days}) month rollover.
+    for (let m = 1; m <= 12; ++m) {
+        const d = Temporal.PlainDate.from({ calendar: "islamic-umalqura", year: -6000, month: m, day: 1 });
+        const dim = d.daysInMonth;
+        assert(dim === 29 || dim === 30, "M9 umalqura -6000 m=" + m + " dim in {29,30}");
+        const lastDay = d.add({ days: dim - 1 });
+        assertEq(lastDay.month, m, "M9 umalqura -6000 m=" + m + " last day stays in month");
+        assertEq(lastDay.day, dim, "M9 umalqura -6000 m=" + m + " last day number");
+        const nextFirst = d.add({ days: dim });
+        assertEq(nextFirst.day, 1, "M9 umalqura -6000 m=" + m + " rollover day=1");
+        assertEq(nextFirst.month, (m % 12) + 1, "M9 umalqura -6000 m=" + m + " rollover month");
+    }
+}
+
 print("PASS");

@@ -841,6 +841,22 @@ var tests = [
             assert.areEqual("test", map.get(key), "1.0 should be equal to the key 1 and map to 'test'");
         }
     },
+
+    {
+        name: "Int64/UInt64 boundary numeric keys hash and compare consistently (M6)",
+        body: function () {
+            var map = new Map();
+            var keys = [0, Number.MAX_SAFE_INTEGER, Math.pow(2, 53), Math.pow(2, 63), -Math.pow(2, 63), Math.pow(2, 64)];
+            for (var i = 0; i < keys.length; i++) {
+                map.set(keys[i], i);
+            }
+            assert.isTrue(map.get(-0) === 0, "-0 matches +0");
+            for (var i = 0; i < keys.length; i++) {
+                assert.areEqual(i, map.get(keys[i]), "boundary key lookup index " + i);
+            }
+            assert.isTrue(map.get(Math.pow(2, 63) - 1) === Math.pow(2, 63) ? false : map.has(Math.pow(2, 63)), "2**63 present");
+        }
+    },
 ];
 
 testRunner.runTests(tests, { verbose: WScript.Arguments[0] != "summary" });

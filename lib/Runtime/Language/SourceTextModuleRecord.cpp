@@ -1087,8 +1087,8 @@ namespace Js
                             currentResolution->module != starResolution->module)
                         {
                             ambiguousResolution = true;
+                            return true;
                         }
-                        return true;
                     }
                 }
                 return false;

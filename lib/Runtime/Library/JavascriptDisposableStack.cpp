@@ -621,7 +621,8 @@ namespace
             _u("DisposableStack"),
             _u("Cannot move a disposed DisposableStack"));
 
-        DisposeCapability* movedCapability = stack->capability->MoveToNew(scriptContext);
+        DisposeCapability* movedCapability = stack->capability;
+        stack->capability = DisposeCapability::New(scriptContext);
         stack->disposed = true;
         return scriptContext->GetLibrary()->CreateDisposableStack(movedCapability);
     }
@@ -766,7 +767,8 @@ namespace
             _u("AsyncDisposableStack"),
             _u("Cannot move a disposed AsyncDisposableStack"));
 
-        DisposeCapability* movedCapability = stack->capability->MoveToNew(scriptContext);
+        DisposeCapability* movedCapability = stack->capability;
+        stack->capability = DisposeCapability::New(scriptContext);
         stack->disposed = true;
         return scriptContext->GetLibrary()->CreateAsyncDisposableStack(movedCapability);
     }

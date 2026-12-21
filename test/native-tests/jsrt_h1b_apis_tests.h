@@ -816,6 +816,132 @@ namespace JsrtH1bApisTests
             }
         }
 
+        // M1: Diamond export * followed by conflicting third export * must be ambiguous.
+        {
+            struct M1Mods
+            {
+                JsModuleRecord a = JS_INVALID_REFERENCE;
+                JsModuleRecord b = JS_INVALID_REFERENCE;
+                JsModuleRecord c = JS_INVALID_REFERENCE;
+                JsModuleRecord d = JS_INVALID_REFERENCE;
+                JsModuleRecord e = JS_INVALID_REFERENCE;
+            } mods;
+            JsSetContextData(ctx, &mods);
+            JsSetModuleHostInfo(JS_INVALID_REFERENCE, JsModuleHostInfo_FetchImportedModuleCallback,
+                reinterpret_cast<void*>(+[](JsModuleRecord, JsValueRef specRef, JsModuleRecord* out) -> JsErrorCode {
+                    JsContextRef c = JS_INVALID_REFERENCE;
+                    void* p = nullptr;
+                    if (JsGetCurrentContext(&c) != JsNoError || JsGetContextData(c, &p) != JsNoError || !p) return JsErrorFatal;
+                    M1Mods* m = static_cast<M1Mods*>(p);
+                    std::string s;
+                    if (!CopyJsString(specRef, &s)) return JsErrorInvalidArgument;
+                    if (s == "./a.mjs") { *out = m->a; return JsNoError; }
+                    if (s == "./b.mjs") { *out = m->b; return JsNoError; }
+                    if (s == "./c.mjs") { *out = m->c; return JsNoError; }
+                    if (s == "./d.mjs") { *out = m->d; return JsNoError; }
+                    if (s == "./e.mjs") { *out = m->e; return JsNoError; }
+                    return JsErrorInvalidArgument;
+                }));
+            auto makeMod = [&](const char* name, const char* src, JsSourceContext sc, JsModuleRecord* out) -> bool {
+                JsValueRef sp = JS_INVALID_REFERENCE, exc = JS_INVALID_REFERENCE;
+                JsCreateString(name, strlen(name), &sp);
+                if (JsInitializeModuleRecord(JS_INVALID_REFERENCE, sp, out) != JsNoError) return false;
+                return JsParseModuleSource(*out, sc, reinterpret_cast<byte*>(const_cast<char*>(src)),
+                    static_cast<unsigned>(strlen(src)), JsParseModuleSourceFlags_DataIsUTF8, &exc) == JsNoError;
+            };
+            if (!makeMod("./a.mjs", "export const x = 1;", 40, &mods.a) ||
+                !makeMod("./b.mjs", "export * from './a.mjs';", 41, &mods.b) ||
+                !makeMod("./c.mjs", "export * from './a.mjs';", 42, &mods.c) ||
+                !makeMod("./d.mjs", "export const x = 2;", 43, &mods.d) ||
+                !makeMod("./e.mjs", "export * from './b.mjs'; export * from './c.mjs'; export * from './d.mjs';", 44, &mods.e))
+            {
+                return Fail(T, "M1 module init/parse failed");
+            }
+            JsModuleRecord consumer = JS_INVALID_REFERENCE;
+            JsValueRef spCons = JS_INVALID_REFERENCE, excCons = JS_INVALID_REFERENCE;
+            const char* consSrc = "import { x } from './e.mjs'; globalThis.__m1x = x;";
+            JsCreateString("./cons.mjs", 10, &spCons);
+            if (JsInitializeModuleRecord(JS_INVALID_REFERENCE, spCons, &consumer) != JsNoError)
+            {
+                return Fail(T, "M1 consumer init failed");
+            }
+            JsErrorCode parseEc = JsParseModuleSource(consumer, 45, reinterpret_cast<byte*>(const_cast<char*>(consSrc)),
+                static_cast<unsigned>(strlen(consSrc)), JsParseModuleSourceFlags_DataIsUTF8, &excCons);
+            if (parseEc == JsNoError)
+            {
+                JsValueRef evalRes = JS_INVALID_REFERENCE;
+                JsErrorCode evalEc = JsModuleEvaluation(consumer, &evalRes);
+                if (evalEc == JsNoError)
+                {
+                    return Fail(T, "M1 diamond export * + conflicting export * must fail as ambiguous");
+                }
+            }
+            JsValueRef cleared = JS_INVALID_REFERENCE;
+            JsGetAndClearException(&cleared);
+            JsSetContextData(ctx, &host);
+            JsSetModuleHostInfo(JS_INVALID_REFERENCE, JsModuleHostInfo_FetchImportedModuleCallback,
+                reinterpret_cast<void*>(SynthFetchModule));
+        }
+
+        // M2: Deferred namespace evaluation on a throwing synthetic module must throw
+        // on first access and re-throw the exact cached error on subsequent access.
+        {
+            int deferEvalCount = 0;
+            JsModuleRecord deferFail = JS_INVALID_REFERENCE;
+            JsValueRef specDeferFail = JS_INVALID_REFERENCE;
+            JsCreateString("node:defer-fail", 15, &specDeferFail);
+            JsValueRef deferNames[1] = { kA };
+            if (JsCreateSyntheticModuleRecord(specDeferFail, deferNames, 1, EvalThrowSynth, &deferEvalCount, &deferFail) != JsNoError)
+            {
+                return Fail(T, "M2 create deferFail");
+            }
+            struct M2State
+            {
+                JsModuleRecord mod;
+            } m2{ deferFail };
+            JsSetContextData(ctx, &m2);
+            JsSetModuleHostInfo(JS_INVALID_REFERENCE, JsModuleHostInfo_FetchImportedModuleCallback,
+                reinterpret_cast<void*>(+[](JsModuleRecord, JsValueRef specRef, JsModuleRecord* out) -> JsErrorCode {
+                    JsContextRef c = JS_INVALID_REFERENCE;
+                    void* p = nullptr;
+                    if (JsGetCurrentContext(&c) != JsNoError || JsGetContextData(c, &p) != JsNoError || !p) return JsErrorFatal;
+                    std::string s;
+                    if (!CopyJsString(specRef, &s)) return JsErrorInvalidArgument;
+                    if (s == "node:defer-fail") { *out = static_cast<M2State*>(p)->mod; return JsNoError; }
+                    return JsErrorInvalidArgument;
+                }));
+            JsSetModuleHostInfo(JS_INVALID_REFERENCE, JsModuleHostInfo_NotifyModuleReadyCallback,
+                reinterpret_cast<void*>(+[](JsModuleRecord, JsValueRef) -> JsErrorCode { return JsNoError; }));
+            JsModuleRecord deferParent = JS_INVALID_REFERENCE;
+            JsValueRef spDP = JS_INVALID_REFERENCE, excDP = JS_INVALID_REFERENCE, evalRes = JS_INVALID_REFERENCE;
+            JsCreateString("./defer-parent.mjs", 18, &spDP);
+            const char* dpSrc =
+                "import defer * as ns from 'node:defer-fail';\n"
+                "let e1 = null, e2 = null;\n"
+                "try { ns.a; } catch (e) { e1 = e; }\n"
+                "try { ns.a; } catch (e) { e2 = e; }\n"
+                "globalThis.__m2Ok = (e1 !== null && e1 === e2 && e1.message === 'synthetic-boom');\n";
+            if (JsInitializeModuleRecord(JS_INVALID_REFERENCE, spDP, &deferParent) != JsNoError ||
+                JsParseModuleSource(deferParent, 46, reinterpret_cast<byte*>(const_cast<char*>(dpSrc)),
+                    static_cast<unsigned>(strlen(dpSrc)), JsParseModuleSourceFlags_DataIsUTF8, &excDP) != JsNoError ||
+                JsModuleEvaluation(deferParent, &evalRes) != JsNoError)
+            {
+                return Fail(T, "M2 deferParent evaluation failed");
+            }
+            JsValueRef m2Res = JS_INVALID_REFERENCE;
+            bool m2Ok = false;
+            if (!RunEval("globalThis.__m2Ok === true", "check-m2.js", &m2Res) ||
+                JsBooleanToBool(m2Res, &m2Ok) != JsNoError || !m2Ok || deferEvalCount != 1)
+            {
+                return Fail(T, "M2 deferred synthetic module must throw and re-throw same cached error once");
+            }
+            JsSetContextData(ctx, &host);
+            JsSetModuleHostInfo(JS_INVALID_REFERENCE, JsModuleHostInfo_FetchImportedModuleCallback,
+                reinterpret_cast<void*>(SynthFetchModule));
+            JsSetModuleHostInfo(JS_INVALID_REFERENCE, JsModuleHostInfo_NotifyModuleReadyCallback,
+                reinterpret_cast<void*>(SynthNotifyReady));
+        }
+
         JsSetCurrentContext(JS_INVALID_REFERENCE);
         JsDisposeRuntime(rt);
         return 0;

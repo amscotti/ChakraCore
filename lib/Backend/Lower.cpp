@@ -21649,6 +21649,7 @@ void Lowerer::GenerateFastArrayIsIn(IR::Instr * instr)
     IR::Opnd* src2 = instr->GetSrc2(); // bar
 
     if (
+        !src1->IsRegOpnd() ||
         !src1->GetValueType().IsLikelyInt() ||
         // Do not do a fast path if we know for sure we don't have an int
         src1->IsNotInt() ||

@@ -239,23 +239,27 @@ namespace Js
             static const struct
             {
                 const char16* singular;
+                size_t singularLen;
                 const char16* plural;
+                size_t pluralLen;
                 const char* name;
                 URelativeDateTimeUnit icu;
             } units[] = {
-                { _u("second"), _u("seconds"), "second", UDAT_REL_UNIT_SECOND },
-                { _u("minute"), _u("minutes"), "minute", UDAT_REL_UNIT_MINUTE },
-                { _u("hour"), _u("hours"), "hour", UDAT_REL_UNIT_HOUR },
-                { _u("day"), _u("days"), "day", UDAT_REL_UNIT_DAY },
-                { _u("week"), _u("weeks"), "week", UDAT_REL_UNIT_WEEK },
-                { _u("month"), _u("months"), "month", UDAT_REL_UNIT_MONTH },
-                { _u("quarter"), _u("quarters"), "quarter", UDAT_REL_UNIT_QUARTER },
-                { _u("year"), _u("years"), "year", UDAT_REL_UNIT_YEAR },
+                { _u("second"), 6, _u("seconds"), 7, "second", UDAT_REL_UNIT_SECOND },
+                { _u("minute"), 6, _u("minutes"), 7, "minute", UDAT_REL_UNIT_MINUTE },
+                { _u("hour"), 4, _u("hours"), 5, "hour", UDAT_REL_UNIT_HOUR },
+                { _u("day"), 3, _u("days"), 4, "day", UDAT_REL_UNIT_DAY },
+                { _u("week"), 4, _u("weeks"), 5, "week", UDAT_REL_UNIT_WEEK },
+                { _u("month"), 5, _u("months"), 6, "month", UDAT_REL_UNIT_MONTH },
+                { _u("quarter"), 7, _u("quarters"), 8, "quarter", UDAT_REL_UNIT_QUARTER },
+                { _u("year"), 4, _u("years"), 5, "year", UDAT_REL_UNIT_YEAR },
             };
-            const char16* sz = unit->GetSz();
+            const char16* chars = unit->GetString();
+            const size_t len = unit->GetLength();
             for (size_t i = 0; i < _countof(units); ++i)
             {
-                if (wcscmp(sz, units[i].singular) == 0 || wcscmp(sz, units[i].plural) == 0)
+                if ((len == units[i].singularLen && wmemcmp(chars, units[i].singular, len) == 0) ||
+                    (len == units[i].pluralLen && wmemcmp(chars, units[i].plural, len) == 0))
                 {
                     *outUnit = units[i].icu;
                     *outName = units[i].name;

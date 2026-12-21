@@ -1471,6 +1471,25 @@ namespace Js
 
         RegexMatchState state;
         PrimBeginMatch(state, scriptContext, pattern, inputStr, inputLength, true);
+        struct ScopedPrimMatch
+        {
+            RegexMatchState& state;
+            ScriptContext* scriptContext;
+            UnifiedRegex::RegexPattern* pattern;
+            bool active;
+            ScopedPrimMatch(RegexMatchState& s, ScriptContext* sc, UnifiedRegex::RegexPattern* p)
+                : state(s), scriptContext(sc), pattern(p), active(true) {}
+            void End()
+            {
+                if (active)
+                {
+                    active = false;
+                    PrimEndMatch(state, scriptContext, pattern);
+                }
+            }
+            ~ScopedPrimMatch() { End(); }
+        };
+        ScopedPrimMatch matchGuard(state, scriptContext, pattern);
 
         UnifiedRegex::GroupInfo lastActualMatch;
         UnifiedRegex::GroupInfo lastSuccessfulMatch;
@@ -1668,7 +1687,7 @@ namespace Js
             newString = scriptContext->GetLibrary()->GetEmptyString();
         }
 
-        PrimEndMatch(state, scriptContext, pattern);
+        matchGuard.End();
         PropagateLastMatch(scriptContext, isGlobal, isSticky, regularExpression, input, lastSuccessfulMatch, lastActualMatch, true, true);
         return newString;
     }

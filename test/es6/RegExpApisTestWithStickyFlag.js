@@ -251,6 +251,19 @@ var tests = [
         var expectedLastIndex = typeof RegExp.prototype[Symbol.split] === "function" ? 3 : 0;
         assertSplit(re, undefined, expectedLastIndex);
     }
+  },
+  {
+    name: "M4/M5 - anchored and sticky regex replace with GC/throw safety",
+    body: function () {
+        var re = /^foo/y;
+        assert.areEqual("barbaz", "foobaz".replace(re, "bar"));
+        var calls = 0;
+        assert.throws(function () {
+            "foofoo".replace(/foo/gy, { toString: function () { calls++; throw new Error("boom"); } });
+        }, Error);
+        assert.areEqual("barfoo", "foofoo".replace(/^foo/y, "bar"));
+        assert.areEqual("barbar", "foofoo".replace(/foo/gy, "bar"));
+    }
   }
 ];
 

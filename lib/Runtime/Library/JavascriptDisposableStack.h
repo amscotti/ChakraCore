@@ -49,8 +49,9 @@ namespace Js
     // - Owner & transfer: active JS frame register (`using` / `await using` opcodes),
     //   JavascriptDisposableStack, JavascriptAsyncDisposableStack, or an active
     //   JavascriptAsyncDisposableStackStepFunction closure stored in Promise reactions.
-    //   MoveToNew transfers `head` ownership to a fresh DisposeCapability and clears `head`
-    //   on the source capability; `disposed` transitions to true before disposal/move.
+    //   EntryMove transfers the DisposeCapability* directly to the new stack and installs
+    //   a fresh empty DisposeCapability on the source stack; `disposed` transitions to true
+    //   before disposal/move.
     // - Invalidation & reentrancy: `InvokeDisposeMethod` and promise resolution can reenter
     //   arbitrary JS and trigger GC; `disposed` is already true before disposal starts, and
     //   each step pops `head` before calling user code, keeping all remaining records,

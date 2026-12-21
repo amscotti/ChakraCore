@@ -335,6 +335,17 @@ const tests = [
             assert.areEqual("in 2 Tagen", before[1]);
         }
     },
+    {
+        name: "RelativeTimeFormat rejects units with embedded NUL bytes (H13)",
+        body() {
+            const rtf = new Intl.RelativeTimeFormat("en");
+            assert.throws(() => rtf.format(1, "day\0garbage"), RangeError);
+            assert.throws(() => rtf.formatToParts(1, "hour\0x"), RangeError);
+            assert.throws(() => rtf.format(1, "days\0"), RangeError);
+            assert.areEqual("in 1 day", rtf.format(1, "day"));
+            assert.areEqual("in 2 days", rtf.format(2, "days"));
+        }
+    },
 ];
 
 testRunner.runTests(tests, { verbose: WScript.Arguments[0] != "summary" });

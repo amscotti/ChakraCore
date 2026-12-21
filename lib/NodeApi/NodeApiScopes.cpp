@@ -212,14 +212,21 @@ napi_status OpenImpl(napi_env env, napi_handle_scope* result, bool escapable,
   ScopeState* st = nullptr;
   napi_status v = ValidateEnv(env, &st);
   if (v != napi_ok) return v;
-  if (result == nullptr) return napi_invalid_arg;
-  if (st->stack.empty()) return napi_generic_failure; /* no default: env bug */
+  if (result == nullptr) {
+    nodeapi::SetLastError(env, napi_invalid_arg, "open_handle_scope: null result");
+    return napi_invalid_arg;
+  }
+  if (st->stack.empty()) {
+    nodeapi::SetLastError(env, napi_generic_failure, "open_handle_scope: missing default scope");
+    return napi_generic_failure; /* no default: env bug */
+  }
   Scope* ns = PushScope(st, escapable, implicit, false);
   if (ns == nullptr) {
     nodeapi::SetLastError(env, napi_generic_failure, "scope allocation OOM");
     return napi_generic_failure;
   }
   *result = reinterpret_cast<napi_handle_scope>(ns);
+  nodeapi::ClearLastError(env);
   return napi_ok;
 }
 
@@ -232,13 +239,22 @@ napi_status CloseImpl(napi_env env, napi_handle_scope handle, bool expect_escapa
   ScopeState* st = nullptr;
   napi_status v = ValidateEnv(env, &st);
   if (v != napi_ok) return v;
-  if (handle == nullptr) return napi_invalid_arg;
+  if (handle == nullptr) {
+    nodeapi::SetLastError(env, napi_invalid_arg, "close_handle_scope: null scope");
+    return napi_invalid_arg;
+  }
   Scope* scope = AsScope(handle);
   long long idx = FindIndex(st->stack, scope);
-  if (idx < 0) return napi_invalid_arg; /* foreign or already closed */
+  if (idx < 0) {
+    nodeapi::SetLastError(env, napi_invalid_arg, "close_handle_scope: invalid scope");
+    return napi_invalid_arg; /* foreign or already closed */
+  }
   /* The default scope's handle is never handed out (R-SC-7); a match
    * here means a fabricated handle reached us. Refuse, release nothing. */
-  if (scope->is_default) return napi_generic_failure; /* env bug; impossible via valid handles */
+  if (scope->is_default) {
+    nodeapi::SetLastError(env, napi_generic_failure, "close_handle_scope: cannot close default scope");
+    return napi_generic_failure; /* env bug; impossible via valid handles */
+  }
   napi_status out = napi_ok;
   if (scope->escapable != expect_escapable) out = napi_handle_scope_mismatch;
   else if (static_cast<size_t>(idx) != st->stack.size() - 1) {
@@ -248,6 +264,11 @@ napi_status CloseImpl(napi_env env, napi_handle_scope handle, bool expect_escapa
    * Its roots are released on every path (no leak on misuse). */
   st->stack.erase(st->stack.begin() + static_cast<long long>(idx));
   ReleaseAndFreeScope(scope);
+  if (out == napi_ok) {
+    nodeapi::ClearLastError(env);
+  } else {
+    nodeapi::SetLastError(env, out, "close_handle_scope: handle scope mismatch");
+  }
   return out;
 }
 
@@ -319,15 +340,23 @@ napi_status NAPI_CDECL napi_escape_handle(napi_env env,
   napi_status v = ValidateEnv(env, &st);
   if (v != napi_ok) return v;
   if (scope == nullptr || escapee == nullptr || result == nullptr) {
+    nodeapi::SetLastError(env, napi_invalid_arg, "escape_handle: null argument");
     return napi_invalid_arg;
   }
   Scope* s = AsScope(reinterpret_cast<napi_handle_scope>(scope));
   long long idx = FindIndex(st->stack, s);
-  if (idx < 0) return napi_invalid_arg;
-  if (!s->escapable) return napi_invalid_arg; /* AMB-SC-1 spec choice */
+  if (idx < 0) {
+    nodeapi::SetLastError(env, napi_invalid_arg, "escape_handle: invalid scope");
+    return napi_invalid_arg;
+  }
+  if (!s->escapable) {
+    nodeapi::SetLastError(env, napi_invalid_arg, "escape_handle: scope is not escapable");
+    return napi_invalid_arg; /* AMB-SC-1 spec choice */
+  }
   if (s->escaped) {
     /* R-SC-4: second escape moves nothing; the first escape stands. */
     *result = escapee;
+    nodeapi::SetLastError(env, napi_escape_called_twice, "escape_handle: already escaped");
     return napi_escape_called_twice;
   }
   /* Locate the escapee's slot in this scope's list (identity by handle +
@@ -342,14 +371,21 @@ napi_status NAPI_CDECL napi_escape_handle(napi_env env,
     }
   }
   if (pos == s->roots.size()) {
-    if (idx == 0) return napi_generic_failure; /* no parent: env bug */
+    if (idx == 0) {
+      nodeapi::SetLastError(env, napi_generic_failure, "escape_handle: no parent scope");
+      return napi_generic_failure; /* no parent: env bug */
+    }
     napi_status rs = RootInto(env, st->stack[static_cast<size_t>(idx) - 1], st, escapee);
     if (rs != napi_ok) return rs;
     s->escaped = true;
     *result = escapee;
+    nodeapi::ClearLastError(env);
     return napi_ok;
   }
-  if (idx == 0) return napi_generic_failure; /* no parent: env bug */
+  if (idx == 0) {
+    nodeapi::SetLastError(env, napi_generic_failure, "escape_handle: no parent scope");
+    return napi_generic_failure; /* no parent: env bug */
+  }
 
   /* Move: transfer the entry (same id) to the parent list with NO
    * AddRef/Release pair -- ownership transfers, the JsAddRef count is
@@ -368,6 +404,7 @@ napi_status NAPI_CDECL napi_escape_handle(napi_env env,
   s->roots.erase(s->roots.begin() + static_cast<long long>(pos));
   s->escaped = true;
   *result = escapee;
+  nodeapi::ClearLastError(env);
   return napi_ok;
 }
 

@@ -499,6 +499,7 @@ napi_status ConsiderKey(napi_env env, napi_value level, JsValueRef key,
                         JsPropertyIdRef id_writable, JsPropertyIdRef id_enum,
                         JsPropertyIdRef id_conf, JsPropertyIdRef id_get,
                         JsPropertyIdRef id_set,
+                        bool need_dedup,
                         ScratchVector* out) {
   JsValueType kt = JsUndefined;
   JsErrorCode te = JsGetValueType(key, &kt);
@@ -506,12 +507,31 @@ napi_status ConsiderKey(napi_env env, napi_value level, JsValueRef key,
   const bool is_symbol = (kt == JsSymbol);
   const bool is_string = (kt == JsString);
   if (!is_symbol && !is_string) return napi_ok;  // unexpected; skip
-  // Dedup across levels (own first wins, shadowing proto keys).
-  for (size_t i = 0; i < out->size(); ++i) {
-    bool eq = false;
-    JsErrorCode ee = JsStrictEquals((*out)[i], key, &eq);
-    if (ee != JsNoError) return MapJsError(env, ee, "property-names: dedup");
-    if (eq) return napi_ok;
+  JsValueRef emitted = key;
+  if (conversion == napi_key_keep_numbers && is_string) {
+    std::vector<char> buf;
+    bool copy_oom = false;
+    if (CopyKeyString(key, &buf, &copy_oom)) {
+      uint32_t idx = 0;
+      if (ParseArrayIndexString(buf.data(), &idx)) {
+        emitted = IndexNumber(idx);
+      }
+    } else if (copy_oom) {
+      nodeapi::SetLastError(env, napi_generic_failure,
+                            "property-names: key copy OOM");
+      return napi_generic_failure;
+    }
+  }
+  // Dedup across levels (own first wins, shadowing proto keys). Compare the
+  // canonical emitted key so numeric keys under napi_key_keep_numbers match
+  // across prototype levels, and skip the O(N^2) loop on level 0.
+  if (need_dedup) {
+    for (size_t i = 0; i < out->size(); ++i) {
+      bool eq = false;
+      JsErrorCode ee = JsStrictEquals((*out)[i], emitted, &eq);
+      if (ee != JsNoError) return MapJsError(env, ee, "property-names: dedup");
+      if (eq) return napi_ok;
+    }
   }
   JsValueRef desc = JS_INVALID_REFERENCE;
   JsErrorCode e = JsObjectGetOwnPropertyDescriptor(ToJs(level), key, &desc);
@@ -549,21 +569,6 @@ napi_status ConsiderKey(napi_env env, napi_value level, JsValueRef key,
   if ((filter & napi_key_configurable) && !conf_b) return napi_ok;
   if ((filter & napi_key_writable) && !writable_b) return napi_ok;
 
-  JsValueRef emitted = key;
-  if (conversion == napi_key_keep_numbers && is_string) {
-    std::vector<char> buf;
-    bool copy_oom = false;
-    if (CopyKeyString(key, &buf, &copy_oom)) {
-      uint32_t idx = 0;
-      if (ParseArrayIndexString(buf.data(), &idx)) {
-        emitted = IndexNumber(idx);
-      }
-    } else if (copy_oom) {
-      nodeapi::SetLastError(env, napi_generic_failure,
-                            "property-names: key copy OOM");
-      return napi_generic_failure;
-    }
-  }
   if (!out->push(emitted)) {
     nodeapi::SetLastError(env, napi_generic_failure,
                           "property-names: scratch OOM");
@@ -644,7 +649,7 @@ napi_status CollectPropertyNames(napi_env env, napi_value object,
         if (le != JsNoError) return MapJsError(env, le, "property-names: element");
         napi_status s = ConsiderKey(env, level, el, filter, conversion,
                                    id_writable, id_enum, id_conf, id_get,
-                                   id_set, &keys);
+                                   id_set, depth_guard > 1, &keys);
         if (s != napi_ok) return s;
       }
     }
@@ -667,7 +672,7 @@ napi_status CollectPropertyNames(napi_env env, napi_value object,
         if (le != JsNoError) return MapJsError(env, le, "property-names: element");
         napi_status s = ConsiderKey(env, level, el, filter, conversion,
                                    id_writable, id_enum, id_conf, id_get,
-                                   id_set, &keys);
+                                   id_set, depth_guard > 1, &keys);
         if (s != napi_ok) return s;
       }
     }
@@ -1537,6 +1542,11 @@ napi_status NAPI_CDECL napi_define_properties(
     e = JsCreateObject(&desc_obj);
     if (e != JsNoError) return MapJsError(env, e, "define_properties: descriptor");
     ScratchRoot desc_root(desc_obj);
+    JsValueRef null_val = JS_INVALID_REFERENCE;
+    e = JsGetNullValue(&null_val);
+    if (e != JsNoError) return MapJsError(env, e, "define_properties: null proto");
+    e = JsSetPrototype(desc_obj, null_val);
+    if (e != JsNoError) return MapJsError(env, e, "define_properties: set null proto");
     JsValueRef v_writable = (d.attributes & napi_writable) ? btrue : bfalse;
     JsValueRef v_enum = (d.attributes & napi_enumerable) ? btrue : bfalse;
     JsValueRef v_conf = (d.attributes & napi_configurable) ? btrue : bfalse;
@@ -1589,6 +1599,7 @@ napi_status NAPI_CDECL napi_define_properties(
       JsHasException(&has);
       if (has) {
         JsGetAndClearException(&pendingExc);
+        ScratchRoot pendingExcRoot(pendingExc);
         bool is_ext = true;
         bool probe_ok = ProbeIsExtensible(ToJs(obj), &is_ext);
         if (probe_ok && !is_ext) {

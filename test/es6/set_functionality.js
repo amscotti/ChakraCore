@@ -773,6 +773,21 @@ var tests = [
             assert.isTrue(set.has("asdf"));
         }
     },
+
+    {
+        name: "Int64/UInt64 boundary numeric keys hash and compare consistently (M6)",
+        body: function () {
+            var set = new Set();
+            var keys = [0, Number.MAX_SAFE_INTEGER, Math.pow(2, 53), Math.pow(2, 63), -Math.pow(2, 63), Math.pow(2, 64)];
+            for (var i = 0; i < keys.length; i++) {
+                set.add(keys[i]);
+            }
+            assert.isTrue(set.has(-0), "-0 matches +0");
+            for (var i = 0; i < keys.length; i++) {
+                assert.isTrue(set.has(keys[i]), "boundary key present index " + i);
+            }
+        }
+    },
 ];
 
 testRunner.runTests(tests, { verbose: WScript.Arguments[0] != "summary" });

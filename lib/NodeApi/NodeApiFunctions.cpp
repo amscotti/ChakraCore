@@ -294,7 +294,7 @@ void SetBrandFailurePending(napi_env env) {
   nodeapi::SetLastError(env, napi_generic_failure,
                         "class constructor: brand allocation failed");
   JsValueRef msg = JS_INVALID_REFERENCE;
-  if (JsCreateString("class instance brand allocation failed", 36, &msg) != JsNoError) {
+  if (JsCreateString("class instance brand allocation failed", 38, &msg) != JsNoError) {
     return;
   }
   ScratchRoot msgRoot(msg);
@@ -525,6 +525,11 @@ napi_status CreateDescriptor(napi_env env, JsValueRef value, bool writable,
   JsErrorCode e = JsCreateObject(&desc);
   if (e != JsNoError) return MapJsError(env, e, "descriptor");
   ScratchRoot descRoot(desc);
+  JsValueRef nullVal = JS_INVALID_REFERENCE;
+  e = JsGetNullValue(&nullVal);
+  if (e != JsNoError) return MapJsError(env, e, "descriptor null proto");
+  e = JsSetPrototype(desc, nullVal);
+  if (e != JsNoError) return MapJsError(env, e, "descriptor set null proto");
   JsPropertyIdRef idValue = JS_INVALID_REFERENCE;
   JsPropertyIdRef idWritable = JS_INVALID_REFERENCE;
   JsPropertyIdRef idEnum = JS_INVALID_REFERENCE;
@@ -572,7 +577,7 @@ napi_status DefineOnId(napi_env env, JsValueRef obj, JsPropertyIdRef id,
 // (documented residual, same class as the N4.2 buffer marker).
 napi_status AttachAnchor(napi_env env, JsValueRef fn, JsValueRef external) {
   JsValueRef descStr = JS_INVALID_REFERENCE;
-  JsErrorCode e = JsCreateString("__chakraNodeApiThunk", 21, &descStr);
+  JsErrorCode e = JsCreateString("__chakraNodeApiThunk", 20, &descStr);
   if (e != JsNoError) return MapJsError(env, e, "anchor: desc string");
   ScratchRoot descStrRoot(descStr);
   JsValueRef sym = JS_INVALID_REFERENCE;

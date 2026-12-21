@@ -567,6 +567,11 @@ napi_status MarkBuffer(napi_env env, BufferState* st, JsValueRef ta) {
   JsErrorCode ec = JsCreateObject(&desc);
   if (ec != JsNoError) return MapJsError(env, ec, "mark: create descriptor");
   ScratchRoot descRoot(desc);
+  JsValueRef nullVal = JS_INVALID_REFERENCE;
+  ec = JsGetNullValue(&nullVal);
+  if (ec != JsNoError) return MapJsError(env, ec, "mark: null proto");
+  ec = JsSetPrototype(desc, nullVal);
+  if (ec != JsNoError) return MapJsError(env, ec, "mark: set null proto");
   JsValueRef trueVal = JS_INVALID_REFERENCE;
   ec = JsGetTrueValue(&trueVal);
   if (ec != JsNoError) return MapJsError(env, ec, "mark: true");

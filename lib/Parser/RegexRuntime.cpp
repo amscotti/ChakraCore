@@ -7000,7 +7000,10 @@ namespace UnifiedRegex
 
     void Program::FreeBody(ArenaAllocator* rtAllocator)
     {
-        if (tag != ProgramTag::InstructionsTag || !rep.insts.insts)
+        if ((tag != ProgramTag::InstructionsTag &&
+             tag != ProgramTag::BOIInstructionsTag &&
+             tag != ProgramTag::BOIInstructionsForStickyFlagTag) ||
+            !rep.insts.insts)
         {
             return;
         }

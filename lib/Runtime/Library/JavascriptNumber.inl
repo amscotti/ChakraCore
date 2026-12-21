@@ -273,13 +273,28 @@ namespace Js
         static const int bufSize = 256;
         char16 szBuffer[bufSize];
         char16 * psz = szBuffer;
-        char16 * pszToBeFreed = NULL;
+        struct ScopedMallocChar16
+        {
+            char16* ptr;
+            explicit ScopedMallocChar16(char16* p = nullptr) : ptr(p) {}
+            ~ScopedMallocChar16()
+            {
+                if (ptr != nullptr)
+                {
+                    free(ptr);
+                }
+            }
+            ScopedMallocChar16(const ScopedMallocChar16&) = delete;
+            ScopedMallocChar16& operator=(const ScopedMallocChar16&) = delete;
+        };
+
+        ScopedMallocChar16 pszToBeFreed;
         int nOut;
 
         if ((nOut = Js::NumberUtilities::FDblToStr(value, formatType, formatDigits, szBuffer, bufSize)) > bufSize )
         {
             int nOut1;
-            pszToBeFreed = psz = (char16 *)malloc(nOut * sizeof(char16));
+            pszToBeFreed.ptr = psz = (char16 *)malloc(nOut * sizeof(char16));
             if(0 == psz)
             {
                 Js::JavascriptError::ThrowOutOfMemoryError(scriptContext);
@@ -291,11 +306,6 @@ namespace Js
 
         // nOut includes room for terminating NUL
         JavascriptString* result = JavascriptString::NewCopyBuffer(psz, nOut - 1, scriptContext);
-
-        if(pszToBeFreed)
-        {
-            free(pszToBeFreed);
-        }
 
         return result;
     }

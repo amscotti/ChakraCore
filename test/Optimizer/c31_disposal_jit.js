@@ -370,7 +370,50 @@ testLoopTryFinallyDisposal();
 testIteratorDisposeWarm();
 testSyncUsingInJit();
 
+// M3: Reentrant use() whose [Symbol.dispose] getter calls stack.move() must
+// register the resource on the moved stack's capability (shared identity).
+(function testReentrantMove() {
+    var moved = null;
+    var disposed = [];
+    var stack = new DisposableStack();
+    var res = {
+        get [Symbol.dispose]() {
+            moved = stack.move();
+            return function () { disposed.push("sync"); };
+        }
+    };
+    stack.use(res);
+    assert(moved !== null, "reentrant move captured moved stack");
+    assertEqual(stack.disposed, true, "source stack disposed after reentrant move");
+    assertEqual(disposed.length, 0, "resource not disposed yet");
+    stack.dispose();
+    assertEqual(disposed.length, 0, "source stack dispose does not dispose moved resource");
+    moved.dispose();
+    assertEqual(disposed.join(","), "sync", "moved stack disposes resource registered during reentrant move");
+})();
+
 testAsyncStackWarm().then(
+    function () {
+        var movedAsync = null;
+        var disposedAsync = [];
+        var astack = new AsyncDisposableStack();
+        var ares = {
+            get [Symbol.asyncDispose]() {
+                movedAsync = astack.move();
+                return function () { disposedAsync.push("async"); return Promise.resolve(); };
+            }
+        };
+        astack.use(ares);
+        assert(movedAsync !== null, "reentrant async move captured moved stack");
+        assertEqual(astack.disposed, true, "async source stack disposed after reentrant move");
+        return astack.disposeAsync().then(function () {
+            assertEqual(disposedAsync.length, 0, "async source disposeAsync does not dispose moved resource");
+            return movedAsync.disposeAsync();
+        }).then(function () {
+            assertEqual(disposedAsync.join(","), "async", "async moved stack disposes resource registered during reentrant move");
+        });
+    }
+).then(
     function () {
         if (typeof WScript !== "undefined" && WScript.Echo) {
             WScript.Echo("PASS");

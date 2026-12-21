@@ -119,7 +119,7 @@ namespace Js
             {
                 int64 v = UnsafeVarTo<JavascriptInt64Number>(key)->GetValue();
                 double d = static_cast<double>(v);
-                if (v != static_cast<int64>(d))
+                if (d < -9223372036854775808.0 || d >= 9223372036854775808.0 || v != static_cast<int64>(d))
                 {
                     uint64 uv = static_cast<uint64>(v);
                     uv ^= uv >> 33;
@@ -132,7 +132,7 @@ namespace Js
             {
                 uint64 v = UnsafeVarTo<JavascriptUInt64Number>(key)->GetValue();
                 double d = static_cast<double>(v);
-                if (v != static_cast<uint64>(d))
+                if (d >= 18446744073709551616.0 || v != static_cast<uint64>(d))
                 {
                     uint64 uv = v;
                     uv ^= uv >> 33;

@@ -192,10 +192,7 @@ namespace Js
         SourceTextModuleRecord* sourceModule = SourceTextModuleRecord::FromHost(this->moduleRecord);
         if (sourceModule->IsSyntheticModule())
         {
-            if (!sourceModule->WasEvaluated())
-            {
-                sourceModule->ModuleEvaluation();
-            }
+            sourceModule->EvaluateModuleSync();
             return;
         }
         if (!sourceModule->IsModuleSCCEvaluated())

@@ -1523,6 +1523,53 @@ int main() {
   // already closed everything); assert the invariant explicitly.
   AtBaseline("roots: operator invariant");
 
+  // ------------------------------------------------------------------
+  // 10. Wave 2 M10: keep_numbers proto dedup & null-proto descriptor
+  // ------------------------------------------------------------------
+  std::fprintf(stdout, "-- case m10-hygiene --\n");
+  {
+    CaseScope sc;
+    JsValueRef objJs = Run(
+        "var p = { 0: 'proto0', 1: 'proto1' }; "
+        "var c = Object.create(p); c[0] = 'own0'; c;");
+    expect(objJs != JS_INVALID_REFERENCE, "m10: create child/proto");
+    napi_value names = nullptr;
+    expect_status(napi_get_all_property_names(
+                      g_env, reinterpret_cast<napi_value>(objJs),
+                      napi_key_include_prototypes, napi_key_enumerable,
+                      napi_key_keep_numbers, &names),
+                  napi_ok, "m10: get_all_property_names ok");
+    auto ext = ExtractArray(names);
+    int zero_count = 0;
+    int one_count = 0;
+    for (const auto& item : ext) {
+      if (!item.is_symbol && item.str == "<number>" && item.num == 0.0) ++zero_count;
+      if (!item.is_symbol && item.str == "<number>" && item.num == 1.0) ++one_count;
+    }
+    expect(zero_count == 1 && one_count == 1, "m10: numeric key 0 deduped across proto");
+    JsRelease(objJs, nullptr);
+
+    // Polluted Object.prototype setters must not intercept napi_define_properties descriptors.
+    JsValueRef targetJs = Run(
+        "globalThis.__m10SetterHits = 0; "
+        "Object.defineProperty(Object.prototype, 'value', { configurable: true, set() { globalThis.__m10SetterHits++; throw new Error('setter'); } }); "
+        "Object.defineProperty(Object.prototype, 'writable', { configurable: true, set() { globalThis.__m10SetterHits++; throw new Error('setter'); } }); "
+        "({});");
+    expect(targetJs != JS_INVALID_REFERENCE, "m10: create polluted target");
+    napi_value val = nullptr;
+    expect_status(napi_create_int32(g_env, 77, &val), napi_ok, "m10: create val");
+    napi_property_descriptor pd = {};
+    pd.utf8name = "k";
+    pd.value = val;
+    pd.attributes = napi_default;
+    expect_status(napi_define_properties(g_env, reinterpret_cast<napi_value>(targetJs), 1, &pd),
+                  napi_ok, "m10: define_properties ignores Object.prototype setters");
+    bool ok = RunBool("globalThis.__m10SetterHits === 0 && (delete Object.prototype.value, delete Object.prototype.writable, true)");
+    expect(ok, "m10: no setter hit and cleaned up");
+    JsRelease(targetJs, nullptr);
+  }
+  AtBaseline("m10-hygiene: ends at baseline");
+
   nodeapi_refs_test_destroy_env(g_env);
   expect(true, "teardown: env destroyed");
   JsSetCurrentContext(JS_INVALID_REFERENCE);

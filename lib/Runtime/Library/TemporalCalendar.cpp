@@ -1076,12 +1076,80 @@ namespace Js
                 return true;
             }
 
+            // Lightweight month-count query for Chinese/Dangi using an already-open
+            // UCalendar handle (avoids per-year ucal_open/ucal_close and 12-month walk).
+            // Returns 12 or 13 on success, or -1 if ICU cannot answer for `year`.
+            int32 IcuLunisolarMonthsInYear(
+                UCalendar* cal,
+                TemporalCalendarId calId,
+                int32 year,
+                int32 eyOffset,
+                ScriptContext* scriptContext)
+            {
+                LunisolarYearInfo cached;
+                if (LookupCalendarYearInfoCache(calId, year, &cached))
+                {
+                    return cached.monthsInYear;
+                }
+                UErrorCode st = U_ZERO_ERROR;
+                ucal_clear(cal);
+                ucal_set(cal, UCAL_EXTENDED_YEAR, year + eyOffset);
+                ucal_set(cal, UCAL_MONTH, 0);
+                ucal_set(cal, UCAL_IS_LEAP_MONTH, 0);
+                ucal_set(cal, UCAL_DATE, 1);
+                int32 diy = ucal_getLimit(cal, UCAL_DAY_OF_YEAR, UCAL_ACTUAL_MAXIMUM, &st);
+                if (st == U_MEMORY_ALLOCATION_ERROR && scriptContext != nullptr)
+                {
+                    JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                }
+                if (U_FAILURE(st) || diy < 300 || diy > 400)
+                {
+                    return -1;
+                }
+                return (diy > 365) ? 13 : 12;
+            }
+
+            int64 CountIcuLunisolarMonthsInRange(
+                TemporalCalendarId calId,
+                int64 startYear,
+                int64 endYear,
+                ScriptContext* scriptContext)
+            {
+                if (startYear >= endYear)
+                {
+                    return 0;
+                }
+                const char* loc = (calId == TemporalCalendarId::Chinese)
+                    ? "en@calendar=chinese"
+                    : "en@calendar=dangi";
+                UErrorCode st = U_ZERO_ERROR;
+                PlatformAgnostic::ICUHelpers::ScopedUCalendar cal(OpenUtcCalendar(loc, &st, scriptContext));
+                int32 eyOffset = 0;
+                const bool haveCal = (static_cast<UCalendar*>(cal) != nullptr) &&
+                    GetLunisolarEyOffset(cal, calId, &eyOffset, scriptContext);
+                int64 total = 0;
+                for (int64 y = startYear; y < endYear; ++y)
+                {
+                    int32 miy = haveCal
+                        ? IcuLunisolarMonthsInYear(cal, calId, static_cast<int32>(y), eyOffset, scriptContext)
+                        : -1;
+                    if (miy < 0)
+                    {
+                        LunisolarYearInfo info;
+                        BuildMetonicYearInfo(y, 1970, IsoToRd(1970, 2, 6), &info);
+                        miy = info.monthsInYear;
+                    }
+                    total += miy;
+                }
+                return total;
+            }
+
             bool GetIslamicUmalquraYearInfo(
                 int64 year,
                 LunisolarYearInfo* outInfo,
                 ScriptContext* scriptContext)
             {
-                if (year < -5000 || year > 5000)
+                if (year < -300000 || year > 300000)
                 {
                     return false;
                 }
@@ -1283,15 +1351,43 @@ namespace Js
                         OpenUtcCalendar("en@calendar=islamic-umalqura", &st, scriptContext));
                     if (static_cast<UCalendar*>(ucal) != nullptr)
                     {
+                        // Derive month length from month-start instants rather than
+                        // ucal_getLimit(UCAL_ACTUAL_MAXIMUM): ICU 79 returns 30 for
+                        // negative Umm al-Qura years, disagreeing with ucal_getMillis.
+                        double ms1 = 0.0;
+                        double ms2 = 0.0;
                         ucal_clear(ucal);
                         ucal_set(ucal, UCAL_EXTENDED_YEAR, static_cast<int32>(year));
                         ucal_set(ucal, UCAL_MONTH, ordMonth - 1);
                         ucal_set(ucal, UCAL_DATE, 1);
                         st = U_ZERO_ERROR;
-                        int32 dim = ucal_getLimit(ucal, UCAL_DATE, UCAL_ACTUAL_MAXIMUM, &st);
-                        if (U_SUCCESS(st) && dim >= 29 && dim <= 30)
+                        ms1 = ucal_getMillis(ucal, &st);
+                        if (st == U_MEMORY_ALLOCATION_ERROR && scriptContext != nullptr)
                         {
-                            return dim;
+                            JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                        }
+                        if (U_SUCCESS(st))
+                        {
+                            const int64 nextYear = (ordMonth == 12) ? (year + 1) : year;
+                            const int32 nextMonth = (ordMonth == 12) ? 0 : ordMonth;
+                            ucal_clear(ucal);
+                            ucal_set(ucal, UCAL_EXTENDED_YEAR, static_cast<int32>(nextYear));
+                            ucal_set(ucal, UCAL_MONTH, nextMonth);
+                            ucal_set(ucal, UCAL_DATE, 1);
+                            st = U_ZERO_ERROR;
+                            ms2 = ucal_getMillis(ucal, &st);
+                            if (st == U_MEMORY_ALLOCATION_ERROR && scriptContext != nullptr)
+                            {
+                                JavascriptError::ThrowOutOfMemoryError(scriptContext);
+                            }
+                            if (U_SUCCESS(st))
+                            {
+                                int64 dim64 = static_cast<int64>(std::floor((ms2 - ms1) / 86400000.0 + 0.5));
+                                if (dim64 >= 29 && dim64 <= 30)
+                                {
+                                    return static_cast<int32>(dim64);
+                                }
+                            }
                         }
                     }
 #endif
@@ -2813,7 +2909,7 @@ namespace Js
 #ifdef INTL_ICU
                 // Fast path via bounded 32-entry thread-local year layout cache.
                 int64 estY = FloorDiv64((rd - 227015LL) * 30LL + 10646LL, 10631LL);
-                if (estY >= -4998 && estY <= 4998)
+                if (estY >= -299990 && estY <= 299990)
                 {
                     LunisolarYearInfo info;
                     int64 candY = estY;
@@ -2873,10 +2969,21 @@ namespace Js
                     int32 m = ucal_get(ucal, UCAL_MONTH, &st) + 1;
                     int32 d = ucal_get(ucal, UCAL_DATE, &st);
                     int32 doy = ucal_get(ucal, UCAL_DAY_OF_YEAR, &st);
-                    int32 dim = ucal_getLimit(ucal, UCAL_DATE, UCAL_ACTUAL_MAXIMUM, &st);
-                    int32 diy = ucal_getLimit(ucal, UCAL_DAY_OF_YEAR, UCAL_ACTUAL_MAXIMUM, &st);
                     if (U_SUCCESS(st))
                     {
+                        LunisolarYearInfo fbInfo;
+                        int32 dim = 0;
+                        int32 diy = 0;
+                        if (m >= 1 && m <= 12 && GetIslamicUmalquraYearInfo(y, &fbInfo, scriptContext))
+                        {
+                            dim = fbInfo.monthDays[m - 1];
+                            diy = fbInfo.daysInYear;
+                        }
+                        else
+                        {
+                            dim = CalendarDaysInMonth(TemporalCalendarId::IslamicUmalqura, y, m, scriptContext);
+                            diy = IslamicTabularIsLeap(y) ? 355 : 354;
+                        }
                         outDate->year = y;
                         outDate->month = m;
                         outDate->day = d;
@@ -3635,6 +3742,61 @@ namespace Js
                 else
                 {
                     int64 rem = static_cast<int64>(ordMonth - 1) + dur.months;
+                    // O(1) bounds pre-check: Hebrew/Chinese/Dangi years have 12 or 13 months.
+                    if (rem > 0 && (rem / 13) > (300000LL - y))
+                    {
+                        return false;
+                    }
+                    if (rem < 0)
+                    {
+                        int64 negRem = (rem == std::numeric_limits<int64>::min())
+                            ? std::numeric_limits<int64>::max()
+                            : -rem;
+                        if ((negRem / 13) > (y + 300000LL))
+                        {
+                            return false;
+                        }
+                    }
+
+                    const bool isLunisolar = (cal == TemporalCalendarId::Chinese || cal == TemporalCalendarId::Dangi);
+#ifdef INTL_ICU
+                    const bool useIcuLunisolar = isLunisolar;
+                    struct LazyUCalendar
+                    {
+                        UCalendar* ptr;
+                        LazyUCalendar() : ptr(nullptr) {}
+                        ~LazyUCalendar()
+                        {
+                            if (ptr != nullptr)
+                            {
+                                ucal_close(ptr);
+                            }
+                        }
+                        LazyUCalendar(const LazyUCalendar&) = delete;
+                        LazyUCalendar& operator=(const LazyUCalendar&) = delete;
+                    };
+                    LazyUCalendar icuCal;
+                    int32 icuEyOffset = 0;
+                    bool icuInitAttempted = false;
+                    bool icuReady = false;
+                    auto ensureIcuCal = [&]() -> bool
+                    {
+                        if (!icuInitAttempted)
+                        {
+                            icuInitAttempted = true;
+                            const char* loc = (cal == TemporalCalendarId::Chinese)
+                                ? "en@calendar=chinese"
+                                : "en@calendar=dangi";
+                            UErrorCode st = U_ZERO_ERROR;
+                            icuCal.ptr = OpenUtcCalendar(loc, &st, scriptContext);
+                            icuReady = (icuCal.ptr != nullptr) &&
+                                GetLunisolarEyOffset(icuCal.ptr, cal, &icuEyOffset, scriptContext);
+                        }
+                        return icuReady;
+                    };
+#else
+                    const bool useIcuLunisolar = false;
+#endif
                     if (rem >= 0)
                     {
                         while (true)
@@ -3643,7 +3805,58 @@ namespace Js
                             {
                                 return false;
                             }
-                            int32 miy = CalendarMonthsInYear(cal, y, scriptContext);
+                            if (isLunisolar && rem >= 235)
+                            {
+                                // Every 19-year Metonic cycle outside ICU's range has exactly 235 months.
+                                if (!useIcuLunisolar)
+                                {
+                                    int64 cycles = rem / 235;
+                                    if (cycles > (300000LL - y) / 19 + 1)
+                                    {
+                                        return false;
+                                    }
+                                    y += cycles * 19;
+                                    rem -= cycles * 235;
+                                    continue;
+                                }
+                                if (y > kLunisolarIcuMaxYear)
+                                {
+                                    int64 cycles = rem / 235;
+                                    if (cycles > (300000LL - y) / 19 + 1)
+                                    {
+                                        return false;
+                                    }
+                                    y += cycles * 19;
+                                    rem -= cycles * 235;
+                                    continue;
+                                }
+                                if (y < kLunisolarIcuMinYear)
+                                {
+                                    int64 maxCyclesToMin = (kLunisolarIcuMinYear - y) / 19;
+                                    if (maxCyclesToMin > 0)
+                                    {
+                                        int64 cycles = rem / 235;
+                                        if (cycles > maxCyclesToMin)
+                                        {
+                                            cycles = maxCyclesToMin;
+                                        }
+                                        y += cycles * 19;
+                                        rem -= cycles * 235;
+                                        continue;
+                                    }
+                                }
+                            }
+                            int32 miy = -1;
+#ifdef INTL_ICU
+                            if (useIcuLunisolar && y >= kLunisolarIcuMinYear && y <= kLunisolarIcuMaxYear && ensureIcuCal())
+                            {
+                                miy = IcuLunisolarMonthsInYear(icuCal.ptr, cal, static_cast<int32>(y), icuEyOffset, scriptContext);
+                            }
+#endif
+                            if (miy < 0)
+                            {
+                                miy = CalendarMonthsInYear(cal, y, scriptContext);
+                            }
                             if (rem < miy)
                             {
                                 ordMonth = static_cast<int32>(rem) + 1;
@@ -3657,12 +3870,62 @@ namespace Js
                     {
                         while (rem < 0)
                         {
+                            if (isLunisolar && rem <= -235)
+                            {
+                                if (!useIcuLunisolar)
+                                {
+                                    int64 cycles = (-rem) / 235;
+                                    if (cycles > (y + 300000LL) / 19 + 1)
+                                    {
+                                        return false;
+                                    }
+                                    y -= cycles * 19;
+                                    rem += cycles * 235;
+                                    continue;
+                                }
+                                if (y <= kLunisolarIcuMinYear)
+                                {
+                                    int64 cycles = (-rem) / 235;
+                                    if (cycles > (y + 300000LL) / 19 + 1)
+                                    {
+                                        return false;
+                                    }
+                                    y -= cycles * 19;
+                                    rem += cycles * 235;
+                                    continue;
+                                }
+                                if (y > kLunisolarIcuMaxYear + 1)
+                                {
+                                    int64 maxCyclesToMax = (y - (kLunisolarIcuMaxYear + 1)) / 19;
+                                    if (maxCyclesToMax > 0)
+                                    {
+                                        int64 cycles = (-rem) / 235;
+                                        if (cycles > maxCyclesToMax)
+                                        {
+                                            cycles = maxCyclesToMax;
+                                        }
+                                        y -= cycles * 19;
+                                        rem += cycles * 235;
+                                        continue;
+                                    }
+                                }
+                            }
                             --y;
                             if (y < -300000LL)
                             {
                                 return false;
                             }
-                            int32 miy = CalendarMonthsInYear(cal, y, scriptContext);
+                            int32 miy = -1;
+#ifdef INTL_ICU
+                            if (useIcuLunisolar && y >= kLunisolarIcuMinYear && y <= kLunisolarIcuMaxYear && ensureIcuCal())
+                            {
+                                miy = IcuLunisolarMonthsInYear(icuCal.ptr, cal, static_cast<int32>(y), icuEyOffset, scriptContext);
+                            }
+#endif
+                            if (miy < 0)
+                            {
+                                miy = CalendarMonthsInYear(cal, y, scriptContext);
+                            }
                             rem += miy;
                         }
                         ordMonth = static_cast<int32>(rem) + 1;
@@ -3957,10 +4220,14 @@ namespace Js
                     if (yCur < hiY && yCur <= kLunisolarIcuMaxYear)
                     {
                         int64 segEnd = (hiY <= kLunisolarIcuMaxYear + 1) ? hiY : (kLunisolarIcuMaxYear + 1);
+#ifdef INTL_ICU
+                        spanMonths += CountIcuLunisolarMonthsInRange(cal, yCur, segEnd, scriptContext);
+#else
                         for (int64 y = yCur; y < segEnd; ++y)
                         {
                             spanMonths += CalendarMonthsInYear(cal, y, scriptContext);
                         }
+#endif
                         yCur = segEnd;
                     }
                     if (yCur < hiY)

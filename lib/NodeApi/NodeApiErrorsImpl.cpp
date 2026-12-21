@@ -223,6 +223,22 @@ napi_status CreateErrorCommon(napi_env env, ErrorKind kind, napi_value code,
   st = CreateErrorObject(env, kind, msgJs, &errJs);
   if (st != napi_ok) return st;
 
+  struct ScopedJsRef {
+    JsValueRef v;
+    bool owned;
+    explicit ScopedJsRef(JsValueRef val) : v(val), owned(false) {
+      if (v != JS_INVALID_REFERENCE) {
+        owned = (JsAddRef(v, nullptr) == JsNoError);
+      }
+    }
+    ~ScopedJsRef() {
+      if (owned) (void)JsRelease(v, nullptr);
+    }
+    ScopedJsRef(const ScopedJsRef&) = delete;
+    ScopedJsRef& operator=(const ScopedJsRef&) = delete;
+  };
+  ScopedJsRef errRoot(errJs);
+
   if (code != nullptr) {
     st = SetCodeProperty(env, errJs, AsJs(code));
     if (st != napi_ok) return st;
