@@ -124,6 +124,89 @@ namespace JsrtH1S4HardeningTests
 #if defined(__clang__) || defined(__GNUC__)
     __attribute__((noinline))
 #endif
+    static JsErrorCode ScrubAndCollectPass(JsRuntimeHandle rt, int depth)
+    {
+        volatile uintptr_t pad[64];
+        for (size_t i = 0; i < sizeof(pad) / sizeof(pad[0]); i++)
+        {
+            pad[i] = 0;
+        }
+        if (depth > 0)
+        {
+            return ScrubAndCollectPass(rt, depth - 1);
+        }
+        ScrubTestStack();
+        return JsCollectGarbage(rt);
+    }
+
+    static int CollectUntilAllFinalized(
+        JsRuntimeHandle rt,
+        const int* const* counts,
+        size_t numCounts,
+        bool checkContext,
+        JsContextRef expectedCtx,
+        const char* label)
+    {
+        const int kMaxGcPasses = 16;
+        for (int pass = 0; pass < kMaxGcPasses; pass++)
+        {
+            JSRT_H1_CHECK_EC(ScrubAndCollectPass(rt, pass % 4));
+            if (checkContext)
+            {
+                JsContextRef afterGcCtx = (expectedCtx == JS_INVALID_REFERENCE)
+                    ? reinterpret_cast<JsContextRef>(1)
+                    : JS_INVALID_REFERENCE;
+                JSRT_H1_CHECK_EC(JsGetCurrentContext(&afterGcCtx));
+                JSRT_H1_CHECK(afterGcCtx == expectedCtx,
+                    "JsrtCallbackState must restore active context after Dispose finalizers");
+            }
+
+            bool allDone = true;
+            for (size_t i = 0; i < numCounts; i++)
+            {
+                if (*counts[i] > 1)
+                {
+                    fprintf(stderr, "JSRT_H1 FAIL (%s:%d): %s duplicate finalizer (slot=%zu callCount=%d pass=%d)\n",
+                        __FILE__, __LINE__, label, i, *counts[i], pass + 1);
+                    return 1;
+                }
+                if (*counts[i] == 0)
+                {
+                    allDone = false;
+                }
+            }
+            if (allDone)
+            {
+                return 0;
+            }
+        }
+
+        for (size_t i = 0; i < numCounts; i++)
+        {
+            if (*counts[i] != 1)
+            {
+                fprintf(stderr, "JSRT_H1 FAIL (%s:%d): %s did not finalize exactly once after %d conservative GC passes (slot=%zu callCount=%d)\n",
+                    __FILE__, __LINE__, label, kMaxGcPasses, i, *counts[i]);
+                return 1;
+            }
+        }
+        return 0;
+    }
+
+#define JSRT_H1_CHECK_COUNT_EQ(actual, expected, msg) \
+    do { \
+        int actual__ = (actual); \
+        int expected__ = (expected); \
+        if (actual__ != expected__) { \
+            fprintf(stderr, "JSRT_H1 FAIL (%s:%d): %s (callCount=%d, expected=%d)\n", \
+                __FILE__, __LINE__, (msg), actual__, expected__); \
+            return 1; \
+        } \
+    } while (0)
+
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((noinline))
+#endif
     static JsErrorCode CreateUnrootedExternalObjectsForDispose(
         ReentrantFinalizeState* extObjState,
         ReentrantFinalizeState* inlineObjState,
@@ -173,6 +256,10 @@ namespace JsrtH1S4HardeningTests
         ec = JsDetachArrayBuffer(detachedAb);
         if (ec != JsNoError) return ec;
 
+        extObj = JS_INVALID_REFERENCE;
+        inlineObj = JS_INVALID_REFERENCE;
+        extAb = JS_INVALID_REFERENCE;
+        detachedAb = JS_INVALID_REFERENCE;
         return JsNoError;
     }
 
@@ -264,8 +351,17 @@ namespace JsrtH1S4HardeningTests
 
         JSRT_H1_CHECK_EC(CreateUnrootedExternalObjectsForDispose(
             &extObjState, &inlineObjState, &extAbState, &detachedAbState));
-        ScrubTestStack();
-        JSRT_H1_CHECK_EC(JsCollectGarbage(rt));
+        const int* ctxCounts[] = {
+            &extObjState.callCount,
+            &inlineObjState.callCount,
+            &extAbState.callCount,
+            &detachedAbState.callCount
+        };
+        if (CollectUntilAllFinalized(rt, ctxCounts, 4, true, ctx1,
+                "TestDisposeFinalizerReentrancyAndCallbackState(ctx1)") != 0)
+        {
+            return 1;
+        }
 
         // Caller's active context ctx1 must be restored by JsrtCallbackState
         // even though every finalizer switched to ctx2 and returned without restoring.
@@ -273,19 +369,19 @@ namespace JsrtH1S4HardeningTests
         JSRT_H1_CHECK_EC(JsGetCurrentContext(&afterGcCtx));
         JSRT_H1_CHECK(afterGcCtx == ctx1, "JsrtCallbackState must restore ctx1 after Dispose finalizers");
 
-        JSRT_H1_CHECK(extObjState.callCount == 1, "external object finalizer must fire once");
+        JSRT_H1_CHECK_COUNT_EQ(extObjState.callCount, 1, "external object finalizer must fire once");
         JSRT_H1_CHECK(extObjState.ctxMatchedOnEntry && extObjState.reentrantJsSucceeded,
             "external object Dispose must allow reentrant JS with ctx1 preserved");
 
-        JSRT_H1_CHECK(inlineObjState.callCount == 1, "inline external object finalizer must fire once");
+        JSRT_H1_CHECK_COUNT_EQ(inlineObjState.callCount, 1, "inline external object finalizer must fire once");
         JSRT_H1_CHECK(inlineObjState.ctxMatchedOnEntry && inlineObjState.reentrantJsSucceeded,
             "inline external object Dispose must allow reentrant JS with ctx1 preserved");
 
-        JSRT_H1_CHECK(extAbState.callCount == 1, "external ArrayBuffer finalizer must fire once");
+        JSRT_H1_CHECK_COUNT_EQ(extAbState.callCount, 1, "external ArrayBuffer finalizer must fire once");
         JSRT_H1_CHECK(extAbState.ctxMatchedOnEntry && extAbState.reentrantJsSucceeded,
             "external ArrayBuffer Dispose must allow reentrant JS under JsrtCallbackState");
 
-        JSRT_H1_CHECK(detachedAbState.callCount == 1, "detached external ArrayBuffer finalizer must fire once");
+        JSRT_H1_CHECK_COUNT_EQ(detachedAbState.callCount, 1, "detached external ArrayBuffer finalizer must fire once");
         JSRT_H1_CHECK(detachedAbState.ctxMatchedOnEntry && detachedAbState.reentrantJsSucceeded,
             "detached external ArrayBuffer Dispose must allow reentrant JS under JsrtCallbackState");
 
@@ -298,19 +394,32 @@ namespace JsrtH1S4HardeningTests
         JSRT_H1_CHECK_EC(CreateUnrootedExternalObjectsForDispose(
             &noCtxObjState, &noCtxInlineState, &noCtxAbState, &noCtxDetachedAbState));
         JSRT_H1_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));
-        ScrubTestStack();
-        JSRT_H1_CHECK_EC(JsCollectGarbage(rt));
+        const int* noCtxCounts[] = {
+            &noCtxObjState.callCount,
+            &noCtxInlineState.callCount,
+            &noCtxAbState.callCount,
+            &noCtxDetachedAbState.callCount
+        };
+        if (CollectUntilAllFinalized(rt, noCtxCounts, 4, true, JS_INVALID_REFERENCE,
+                "TestDisposeFinalizerReentrancyAndCallbackState(no-ctx)") != 0)
+        {
+            return 1;
+        }
         JsContextRef afterNoCtxGcCtx = ctx2;
         JSRT_H1_CHECK_EC(JsGetCurrentContext(&afterNoCtxGcCtx));
         JSRT_H1_CHECK(afterNoCtxGcCtx == JS_INVALID_REFERENCE,
             "JsrtCallbackState must clear s_tlvSlot back to JS_INVALID_REFERENCE when originalJsrtContext is nullptr");
-        JSRT_H1_CHECK(noCtxObjState.callCount == 1 && noCtxObjState.ctxMatchedOnEntry && noCtxObjState.reentrantJsSucceeded,
+        JSRT_H1_CHECK_COUNT_EQ(noCtxObjState.callCount, 1, "no-context GC external object Dispose must fire once");
+        JSRT_H1_CHECK(noCtxObjState.ctxMatchedOnEntry && noCtxObjState.reentrantJsSucceeded,
             "no-context GC external object Dispose must run reentrant JS cleanly");
-        JSRT_H1_CHECK(noCtxInlineState.callCount == 1 && noCtxInlineState.ctxMatchedOnEntry && noCtxInlineState.reentrantJsSucceeded,
+        JSRT_H1_CHECK_COUNT_EQ(noCtxInlineState.callCount, 1, "no-context GC inline external object Dispose must fire once");
+        JSRT_H1_CHECK(noCtxInlineState.ctxMatchedOnEntry && noCtxInlineState.reentrantJsSucceeded,
             "no-context GC inline external object Dispose must run reentrant JS cleanly");
-        JSRT_H1_CHECK(noCtxAbState.callCount == 1 && noCtxAbState.ctxMatchedOnEntry && noCtxAbState.reentrantJsSucceeded,
+        JSRT_H1_CHECK_COUNT_EQ(noCtxAbState.callCount, 1, "no-context GC external ArrayBuffer Dispose must fire once");
+        JSRT_H1_CHECK(noCtxAbState.ctxMatchedOnEntry && noCtxAbState.reentrantJsSucceeded,
             "no-context GC external ArrayBuffer Dispose must run reentrant JS cleanly");
-        JSRT_H1_CHECK(noCtxDetachedAbState.callCount == 1 && noCtxDetachedAbState.ctxMatchedOnEntry && noCtxDetachedAbState.reentrantJsSucceeded,
+        JSRT_H1_CHECK_COUNT_EQ(noCtxDetachedAbState.callCount, 1, "no-context GC detached ArrayBuffer Dispose must fire once");
+        JSRT_H1_CHECK(noCtxDetachedAbState.ctxMatchedOnEntry && noCtxDetachedAbState.reentrantJsSucceeded,
             "no-context GC detached ArrayBuffer Dispose must run reentrant JS cleanly");
 
         JSRT_H1_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));
@@ -396,25 +505,33 @@ namespace JsrtH1S4HardeningTests
         BeforeCollectState stateB = { 0, 2 };
         BeforeCollectState stateC = { 0, 3 };
         JSRT_H1_CHECK_EC(RegisterDedupBeforeCollect(&stateA, &stateB, &stateC));
-        ScrubTestStack();
-        JSRT_H1_CHECK_EC(JsCollectGarbage(rt));
+        const int* dedupCounts[] = { &stateA.callCount, &stateB.callCount, &stateC.callCount };
+        if (CollectUntilAllFinalized(rt, dedupCounts, 3, false, JS_INVALID_REFERENCE,
+                "TestBeforeCollectCallbackDedup") != 0)
+        {
+            return 1;
+        }
 
-        JSRT_H1_CHECK(stateA.callCount == 1,
+        JSRT_H1_CHECK_COUNT_EQ(stateA.callCount, 1,
             "duplicate (object, callback, callbackState) registration must fire once, not N times");
-        JSRT_H1_CHECK(stateB.callCount == 1,
+        JSRT_H1_CHECK_COUNT_EQ(stateB.callCount, 1,
             "distinct callbackState on same object must still fire once");
-        JSRT_H1_CHECK(stateC.callCount == 1,
+        JSRT_H1_CHECK_COUNT_EQ(stateC.callCount, 1,
             "distinct callback on same object must still fire once");
 
         BeforeCollectState stateA2 = { 0, 1 };
         BeforeCollectState stateB2 = { 0, 2 };
         JSRT_H1_CHECK_EC(RegisterUnregisterReregisterBeforeCollect(&stateA2, &stateB2));
-        ScrubTestStack();
-        JSRT_H1_CHECK_EC(JsCollectGarbage(rt));
+        const int* reregCounts[] = { &stateA2.callCount, &stateB2.callCount };
+        if (CollectUntilAllFinalized(rt, reregCounts, 2, false, JS_INVALID_REFERENCE,
+                "TestBeforeCollectCallbackDedup(rereg)") != 0)
+        {
+            return 1;
+        }
 
-        JSRT_H1_CHECK(stateA2.callCount == 1,
+        JSRT_H1_CHECK_COUNT_EQ(stateA2.callCount, 1,
             "re-registering after unregister must fire once");
-        JSRT_H1_CHECK(stateB2.callCount == 1,
+        JSRT_H1_CHECK_COUNT_EQ(stateB2.callCount, 1,
             "unregistering stateA must not remove sibling stateB");
 
         // Also test dedup on live object cleared at JsDisposeRuntime teardown.

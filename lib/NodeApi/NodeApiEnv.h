@@ -213,7 +213,7 @@ struct NodeEnv {
     void* data = nullptr;
     void* hint = nullptr;
   };
-  std::deque<PostedFinalizer> posted_finalizers;
+  std::vector<PostedFinalizer> posted_finalizers;
   bool posted_finalizer_scheduled = false;
 
   // Debug/test teardown log sink. nullptr in any non-probe build use.

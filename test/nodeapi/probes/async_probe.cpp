@@ -156,13 +156,22 @@ struct FakeHost {
   void* loop_ptr = reinterpret_cast<void*>(0x1A2B3C4D5E6F);
   std::function<void()> on_ref_loop;
   std::function<void()> on_unref_loop;
+  std::function<bool(void (*)(void*), void*)> custom_post_task;
+  bool fail_post_task = false; /* under m */
 };
 
 bool HostPostTask(void* ctx, void (*fn)(void*), void* arg) {
   auto* h = static_cast<FakeHost*>(ctx);
+  if (h->custom_post_task) {
+    h->post_task_calls.fetch_add(1, std::memory_order_relaxed);
+    return h->custom_post_task(fn, arg);
+  }
   std::lock_guard<std::mutex> lk(h->m);
-  h->tasks.push_back(Task{fn, arg});
   h->post_task_calls.fetch_add(1, std::memory_order_relaxed);
+  if (h->fail_post_task) {
+    return false;
+  }
+  h->tasks.push_back(Task{fn, arg});
   return true;
 }
 
@@ -1243,6 +1252,264 @@ int main() {
     Check(WaitWorkers(&host), "N2 workers exited");
     Check(WaitWorkers(&rhost), "N2 reentrant workers exited");
     std::printf("phaseN2: done\n");
+  }
+
+  /* ================================================================
+   * Phase R1: static-review regressions (drain-post failure recovery,
+   * finalize-post failure on worker vs owner thread, sticky non-last abort).
+   * ================================================================ */
+  {
+    /* R1a: failed drain post must not deadlock a blocking producer. */
+    FakeHost host;
+    chakra_nodeapi_host_services svc = ServicesFor(&host, false);
+    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "r1a",
+                                             &svc, &host);
+    Check(env != nullptr, "R1a create env");
+    napi_value name = NapiStr(env, "r1a-tsfn");
+    napi_value fn = EvalJS(env, "(function(){})");
+    struct R1aState {
+      std::atomic<int> calls{0};
+      std::atomic<int> fin{0};
+    } st;
+    auto cb = [](napi_env e, napi_value, void* ctx, void* data) {
+      (void)data;
+      auto* s = static_cast<R1aState*>(ctx);
+      if (e != nullptr) s->calls.fetch_add(1, std::memory_order_relaxed);
+    };
+    auto fin = [](napi_env, void*, void* hint) {
+      static_cast<R1aState*>(hint)->fin.fetch_add(1, std::memory_order_relaxed);
+    };
+    napi_threadsafe_function tsfn = nullptr;
+    CheckStatus(napi_create_threadsafe_function(env, fn, nullptr, name, 2, 2,
+                                                &st, fin, &st, cb, &tsfn),
+                napi_ok, "R1a create tsfn");
+    /* Deterministic Defect-1A interleaving:
+     *   post 1 (A initial drain): accept B while A outside mutex, then fail A
+     *   post 2 (A retry drain):   accept C (fills cap=2) while outside mutex,
+     *                             then fail retry -> [B, C] full & no drain
+     *   post 3 (D blocking call): must post replacement drain & unblock. */
+    std::atomic<int> post_n{0};
+    std::atomic<bool> b_entered{false};
+    std::atomic<bool> c_entered{false};
+    std::atomic<bool> allow_a_fail{false};
+    std::atomic<bool> allow_retry_fail{false};
+    std::atomic<napi_status> a_st{napi_ok};
+    std::atomic<bool> d_posted_drain{false};
+    host.custom_post_task = [&](void (*tfn)(void*), void* targ) -> bool {
+      int n = post_n.fetch_add(1, std::memory_order_acq_rel) + 1;
+      if (n == 1) {
+        b_entered.store(true, std::memory_order_release);
+        while (!allow_a_fail.load(std::memory_order_acquire)) {
+          std::this_thread::yield();
+        }
+        return false;
+      }
+      if (n == 2) {
+        c_entered.store(true, std::memory_order_release);
+        while (!allow_retry_fail.load(std::memory_order_acquire)) {
+          std::this_thread::yield();
+        }
+        return false;
+      }
+      d_posted_drain.store(true, std::memory_order_release);
+      std::lock_guard<std::mutex> lk(host.m);
+      host.tasks.push_back(Task{tfn, targ});
+      return true;
+    };
+    std::thread ta([&]() {
+      a_st.store(napi_call_threadsafe_function(
+                     tsfn, reinterpret_cast<void*>(1), napi_tsfn_nonblocking),
+                 std::memory_order_release);
+    });
+    while (!b_entered.load(std::memory_order_acquire)) {
+      std::this_thread::yield();
+    }
+    CheckStatus(napi_call_threadsafe_function(tsfn, reinterpret_cast<void*>(2),
+                                              napi_tsfn_nonblocking),
+                napi_ok, "R1a B accepted while drain_scheduled");
+    allow_a_fail.store(true, std::memory_order_release);
+    while (!c_entered.load(std::memory_order_acquire)) {
+      std::this_thread::yield();
+    }
+    CheckStatus(napi_call_threadsafe_function(tsfn, reinterpret_cast<void*>(3),
+                                              napi_tsfn_nonblocking),
+                napi_ok, "R1a C fills queue while retry in flight");
+    allow_retry_fail.store(true, std::memory_order_release);
+    ta.join();
+    CheckStatus(a_st.load(std::memory_order_acquire), napi_generic_failure,
+                "R1a A post failed");
+    std::atomic<napi_status> prod_st{napi_generic_failure};
+    std::atomic<bool> prod_done{false};
+    std::thread prod([&]() {
+      prod_st.store(napi_call_threadsafe_function(
+                        tsfn, reinterpret_cast<void*>(4), napi_tsfn_blocking),
+                    std::memory_order_release);
+      prod_done.store(true, std::memory_order_release);
+    });
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (std::chrono::steady_clock::now() < deadline) {
+      Pump(&host);
+      if (prod_done.load(std::memory_order_acquire)) break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    Check(prod_done.load(std::memory_order_acquire),
+          "R1a blocking producer finished without deadlock");
+    if (!prod_done.load(std::memory_order_acquire)) {
+      host.custom_post_task = nullptr;
+      (void)napi_release_threadsafe_function(tsfn, napi_tsfn_abort);
+    }
+    prod.join();
+    host.custom_post_task = nullptr;
+    Pump(&host);
+    Check(d_posted_drain.load(std::memory_order_acquire),
+          "R1a posted replacement drain");
+    CheckStatus(prod_st.load(std::memory_order_acquire), napi_ok,
+                "R1a blocking producer recovered without deadlock");
+    Check(st.calls.load(std::memory_order_acquire) == 3,
+          "R1a all three accepted items (B, C, D) delivered");
+    CheckStatus(napi_release_threadsafe_function(tsfn, napi_tsfn_release),
+                napi_ok, "R1a release 1");
+    CheckStatus(napi_release_threadsafe_function(tsfn, napi_tsfn_release),
+                napi_ok, "R1a release 2");
+    WaitFor(&host, [&]() { return st.fin.load() == 1; });
+    Check(st.fin.load() == 1 && NodeApiAsync_TsfnCount(env) == 0,
+          "R1a finalized cleanly");
+    chakra_nodeapi_destroy_env(env);
+  }
+
+  {
+    /* R1b: finalize post failure on worker returns generic_failure & allows
+     * retry; on owner thread it finalizes synchronously with balanced unref. */
+    FakeHost host;
+    chakra_nodeapi_host_services svc = ServicesFor(&host, false);
+    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "r1b",
+                                             &svc, &host);
+    Check(env != nullptr, "R1b create env");
+    napi_value name = NapiStr(env, "r1b-tsfn");
+    napi_value fn = EvalJS(env, "(function(){})");
+    std::atomic<int> fin_calls{0};
+    auto fin = [](napi_env, void*, void* hint) {
+      static_cast<std::atomic<int>*>(hint)->fetch_add(1,
+                                                      std::memory_order_relaxed);
+    };
+    napi_threadsafe_function tsfn_w = nullptr;
+    CheckStatus(napi_create_threadsafe_function(env, fn, nullptr, name, 0, 1,
+                                                nullptr, fin, &fin_calls,
+                                                nullptr, &tsfn_w),
+                napi_ok, "R1b create worker tsfn");
+    {
+      std::lock_guard<std::mutex> lk(host.m);
+      host.fail_post_task = true;
+    }
+    napi_status w_rel = napi_ok;
+    std::thread wt([&]() {
+      w_rel = napi_release_threadsafe_function(tsfn_w, napi_tsfn_release);
+    });
+    wt.join();
+    CheckStatus(w_rel, napi_generic_failure,
+                "R1b worker release reports failure when finalize post fails");
+    Check(NodeApiAsync_TsfnCount(env) == 1 && fin_calls.load() == 0,
+          "R1b worker failure keeps handle retryable");
+    {
+      std::lock_guard<std::mutex> lk(host.m);
+      host.fail_post_task = false;
+    }
+    CheckStatus(napi_release_threadsafe_function(tsfn_w, napi_tsfn_release),
+                napi_ok, "R1b retry release succeeds after host recovers");
+    WaitFor(&host, [&]() { return fin_calls.load() == 1; });
+    Check(fin_calls.load() == 1 && NodeApiAsync_TsfnCount(env) == 0,
+          "R1b worker handle finalized once");
+
+    /* Owner thread path: sync finalize when post_task fails. */
+    std::atomic<int> fin_owner{0};
+    napi_threadsafe_function tsfn_o = nullptr;
+    CheckStatus(napi_create_threadsafe_function(env, fn, nullptr, name, 0, 1,
+                                                nullptr, fin, &fin_owner,
+                                                nullptr, &tsfn_o),
+                napi_ok, "R1b create owner tsfn");
+    {
+      std::lock_guard<std::mutex> lk(host.m);
+      host.fail_post_task = true;
+    }
+    CheckStatus(napi_release_threadsafe_function(tsfn_o, napi_tsfn_release),
+                napi_ok, "R1b owner release sync-finalizes when post fails");
+    Check(fin_owner.load() == 1 && NodeApiAsync_TsfnCount(env) == 0 &&
+              host.ref_calls.load() == host.unref_calls.load(),
+          "R1b owner sync-finalize balanced loop ref");
+    {
+      std::lock_guard<std::mutex> lk(host.m);
+      host.fail_post_task = false;
+    }
+    chakra_nodeapi_destroy_env(env);
+  }
+
+  {
+    /* R1c: non-last napi_tsfn_abort is sticky, wakes blocked producers,
+     * rejects acquire/call, and aborts queued items instead of running JS. */
+    FakeHost host;
+    chakra_nodeapi_host_services svc = ServicesFor(&host, false);
+    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "r1c",
+                                             &svc, &host);
+    Check(env != nullptr, "R1c create env");
+    napi_value name = NapiStr(env, "r1c-tsfn");
+    napi_value fn = EvalJS(env, "(function(){})");
+    struct R1cState {
+      std::atomic<int> normal_calls{0};
+      std::atomic<int> abort_calls{0};
+      std::atomic<int> fin_calls{0};
+    } st;
+    auto cb = [](napi_env e, napi_value js_cb, void* ctx, void* data) {
+      (void)data;
+      auto* s = static_cast<R1cState*>(ctx);
+      if (e == nullptr || js_cb == nullptr) {
+        s->abort_calls.fetch_add(1, std::memory_order_relaxed);
+      } else {
+        s->normal_calls.fetch_add(1, std::memory_order_relaxed);
+      }
+    };
+    auto fin = [](napi_env, void*, void* hint) {
+      static_cast<R1cState*>(hint)->fin_calls.fetch_add(
+          1, std::memory_order_relaxed);
+    };
+    napi_threadsafe_function tsfn = nullptr;
+    CheckStatus(napi_create_threadsafe_function(env, fn, nullptr, name, 1, 2,
+                                                &st, fin, &st, cb, &tsfn),
+                napi_ok, "R1c create tsfn");
+    CheckStatus(napi_call_threadsafe_function(tsfn, reinterpret_cast<void*>(1),
+                                              napi_tsfn_nonblocking),
+                napi_ok, "R1c fill queue");
+    std::atomic<napi_status> prod_st{napi_ok};
+    std::atomic<bool> prod_started{false};
+    std::thread prod([&]() {
+      prod_started.store(true, std::memory_order_release);
+      prod_st.store(napi_call_threadsafe_function(
+                        tsfn, reinterpret_cast<void*>(2), napi_tsfn_blocking),
+                    std::memory_order_release);
+    });
+    while (!prod_started.load(std::memory_order_acquire)) {}
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    /* Non-last abort (refcount 2 -> 1). */
+    CheckStatus(napi_release_threadsafe_function(tsfn, napi_tsfn_abort),
+                napi_ok, "R1c non-last abort ok");
+    prod.join();
+    CheckStatus(prod_st.load(std::memory_order_acquire), napi_generic_failure,
+                "R1c blocked producer woke with failure");
+    CheckStatus(napi_acquire_threadsafe_function(tsfn), napi_generic_failure,
+                "R1c acquire after non-last abort returns failure");
+    CheckStatus(napi_call_threadsafe_function(tsfn, reinterpret_cast<void*>(3),
+                                              napi_tsfn_nonblocking),
+                napi_generic_failure,
+                "R1c call after non-last abort returns failure");
+    /* Later graceful release must not clear sticky abort. */
+    CheckStatus(napi_release_threadsafe_function(tsfn, napi_tsfn_release),
+                napi_ok, "R1c final graceful release ok");
+    WaitFor(&host, [&]() { return st.fin_calls.load() == 1; });
+    Check(st.normal_calls.load() == 0 && st.abort_calls.load() == 1,
+          "R1c queued item aborted instead of invoking JS");
+    Check(st.fin_calls.load() == 1 && NodeApiAsync_TsfnCount(env) == 0,
+          "R1c finalized cleanly");
+    chakra_nodeapi_destroy_env(env);
+    std::printf("phaseR1: done\n");
   }
 
   /* Final quiet: no workers/tasks remain anywhere (all hosts destroyed). */

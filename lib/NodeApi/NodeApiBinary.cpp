@@ -266,6 +266,7 @@ struct ExternalRecord {
   node_api_basic_finalize finalize_cb = nullptr;
   void* finalize_data = nullptr;
   void* finalize_hint = nullptr;
+  ExternalRecord* next_queued = nullptr;  // intrusive FIFO link after claim
 };
 
 std::mutex g_ext_mutex;
@@ -278,11 +279,79 @@ std::unordered_map<uint64_t, ExternalRecord*> g_ext_records;
 // Live external ArrayBuffers per generation (JsValueRef key -> token id)
 // for synchronous claim on napi_detach_arraybuffer.
 std::unordered_map<uint64_t, std::unordered_map<JsValueRef, uint64_t>> g_ext_by_obj;
-std::unordered_map<uint64_t, std::vector<ExternalRecord*>> g_ext_queues;
+// Allocation-free intrusive FIFO queue of claimed ExternalRecords awaiting
+// owner-thread finalizer drain (across all live generations). Using an
+// intrusive list ensures EnqueueRecord never allocates or throws after a
+// record has been claimed from g_ext_records.
+ExternalRecord* g_ext_queue_head = nullptr;
+ExternalRecord* g_ext_queue_tail = nullptr;
 
 // Live-record accounting for tests/probes (A8-1 proof): incremented when a
 // record is allocated, decremented when it is deleted on any path.
 std::atomic<size_t> g_ext_live_records{0};
+
+void PushExtQueueLocked(ExternalRecord* rec) noexcept {
+  rec->next_queued = nullptr;
+  if (g_ext_queue_tail != nullptr) {
+    g_ext_queue_tail->next_queued = rec;
+  } else {
+    g_ext_queue_head = rec;
+  }
+  g_ext_queue_tail = rec;
+}
+
+ExternalRecord* PopFirstExtQueueForGenLocked(uint64_t generation) noexcept {
+  ExternalRecord* prev = nullptr;
+  ExternalRecord* cur = g_ext_queue_head;
+  while (cur != nullptr) {
+    if (cur->generation == generation) {
+      if (prev != nullptr) {
+        prev->next_queued = cur->next_queued;
+      } else {
+        g_ext_queue_head = cur->next_queued;
+      }
+      if (cur == g_ext_queue_tail) {
+        g_ext_queue_tail = prev;
+      }
+      cur->next_queued = nullptr;
+      return cur;
+    }
+    prev = cur;
+    cur = cur->next_queued;
+  }
+  return nullptr;
+}
+
+ExternalRecord* TakeAllExtQueueForGenLocked(uint64_t generation) noexcept {
+  ExternalRecord* match_head = nullptr;
+  ExternalRecord* match_tail = nullptr;
+  ExternalRecord* prev = nullptr;
+  ExternalRecord* cur = g_ext_queue_head;
+  while (cur != nullptr) {
+    ExternalRecord* next = cur->next_queued;
+    if (cur->generation == generation) {
+      if (prev != nullptr) {
+        prev->next_queued = next;
+      } else {
+        g_ext_queue_head = next;
+      }
+      if (cur == g_ext_queue_tail) {
+        g_ext_queue_tail = prev;
+      }
+      cur->next_queued = nullptr;
+      if (match_tail != nullptr) {
+        match_tail->next_queued = cur;
+      } else {
+        match_head = cur;
+      }
+      match_tail = cur;
+    } else {
+      prev = cur;
+    }
+    cur = next;
+  }
+  return match_head;
+}
 
 void EraseObjKeyLocked(uint64_t generation, JsValueRef ab_key, uint64_t id) {
   if (ab_key == JS_INVALID_REFERENCE) return;
@@ -328,20 +397,12 @@ void EnqueueRecord(ExternalRecord* rec) {
     DeleteExtRecord(rec);
     return;
   }
-  bool pushed = false;
   {
     std::lock_guard<std::mutex> lk(g_ext_mutex);
-    try {
-      g_ext_queues[gen].push_back(rec);
-      pushed = true;
-    } catch (...) {
-      DeleteExtRecord(rec);
-    }
+    PushExtQueueLocked(rec);
   }
   // Wake the host event loop (outside g_ext_mutex, deduped + lease-safe).
-  if (pushed) {
-    nodeapi::NotifyFinalizerEnqueued(env_handle, gen);
-  }
+  nodeapi::NotifyFinalizerEnqueued(env_handle, gen);
 }
 
 // GC-side trampoline (JsFinalizeCallback): runs on arbitrary GC thread
@@ -407,16 +468,15 @@ void DrainExternalFinalizers(napi_env env) {
   if (!env) return;
   uint64_t gen = 0;
   if (!nodeapi::LookupLiveEnvGeneration(static_cast<void*>(env), &gen)) return;
-  std::vector<ExternalRecord*> to_run;
+  ExternalRecord* to_run = nullptr;
   {
     std::lock_guard<std::mutex> lk(g_ext_mutex);
-    auto it = g_ext_queues.find(gen);
-    if (it != g_ext_queues.end()) {
-      to_run = std::move(it->second);
-      g_ext_queues.erase(it);
-    }
+    to_run = TakeAllExtQueueForGenLocked(gen);
   }
-  for (auto* rec : to_run) {
+  while (to_run != nullptr) {
+    ExternalRecord* rec = to_run;
+    to_run = rec->next_queued;
+    rec->next_queued = nullptr;
     ReleaseExtWeakRef(rec);
     InvokeExternalFinalizerWithScope(rec);
     DeleteExtRecord(rec);
@@ -430,8 +490,11 @@ bool NodeApiBinary_HasQueuedForEnv(napi_env env) {
     return false;
   }
   std::lock_guard<std::mutex> lk(g_ext_mutex);
-  auto it = g_ext_queues.find(gen);
-  return it != g_ext_queues.end() && !it->second.empty();
+  for (ExternalRecord* cur = g_ext_queue_head; cur != nullptr;
+       cur = cur->next_queued) {
+    if (cur->generation == gen) return true;
+  }
+  return false;
 }
 
 // Destroy step 6 backstop (Closing env, context entered, owner thread):
@@ -456,14 +519,8 @@ void NodeApiBinary_TeardownForEnv(napi_env env, uint64_t generation) {
     ExternalRecord* rec = nullptr;
     {
       std::lock_guard<std::mutex> lk(g_ext_mutex);
-      auto qit = g_ext_queues.find(generation);
-      if (qit != g_ext_queues.end() && !qit->second.empty()) {
-        rec = qit->second.front();
-        qit->second.erase(qit->second.begin());
-        if (qit->second.empty()) {
-          g_ext_queues.erase(qit);
-        }
-      } else {
+      rec = PopFirstExtQueueForGenLocked(generation);
+      if (rec == nullptr) {
         for (auto rit = g_ext_records.begin(); rit != g_ext_records.end();
              ++rit) {
           if (rit->second != nullptr && rit->second->generation == generation) {
@@ -508,14 +565,8 @@ void NodeApiBinary_DestroyForEnv(napi_env env, uint64_t generation) {
     {
       std::lock_guard<std::mutex> lk(g_ext_mutex);
       g_ext_by_obj.erase(generation);
-      auto qit = g_ext_queues.find(generation);
-      if (qit != g_ext_queues.end() && !qit->second.empty()) {
-        rec = qit->second.front();
-        qit->second.erase(qit->second.begin());
-        if (qit->second.empty()) {
-          g_ext_queues.erase(qit);
-        }
-      } else {
+      rec = PopFirstExtQueueForGenLocked(generation);
+      if (rec == nullptr) {
         for (auto rit = g_ext_records.begin(); rit != g_ext_records.end();
              ++rit) {
           if (rit->second != nullptr && rit->second->generation == generation) {
@@ -538,8 +589,9 @@ size_t NodeApiBinary_ExternalLiveCount() {
 size_t NodeApiBinary_ExternalQueuedCount() {
   std::lock_guard<std::mutex> lk(g_ext_mutex);
   size_t n = 0;
-  for (const auto& kv : g_ext_queues) {
-    n += kv.second.size();
+  for (ExternalRecord* cur = g_ext_queue_head; cur != nullptr;
+       cur = cur->next_queued) {
+    n++;
   }
   return n;
 }
@@ -861,29 +913,13 @@ napi_status NAPI_CDECL napi_create_external_arraybuffer(
   if (external_data == nullptr) {
     (void)JsDetachArrayBuffer(buf);
     if (rec != nullptr) {
-      bool enqueue_failed = false;
       {
         std::lock_guard<std::mutex> lk(g_ext_mutex);
         EraseObjKeyLocked(rec->generation, buf, rec->id);
         g_ext_records.erase(rec->id);
-        try {
-          g_ext_queues[rec->generation].push_back(rec);
-        } catch (...) {
-          enqueue_failed = true;
-        }
+        PushExtQueueLocked(rec);
       }
-      if (enqueue_failed) {
-        ReleaseExtWeakRef(rec);
-        if (rec->finalize_cb != nullptr) {
-          try {
-            rec->finalize_cb(rec->env, rec->finalize_data, rec->finalize_hint);
-          } catch (...) {
-          }
-        }
-        DeleteExtRecord(rec);
-      } else {
-        DrainExternalFinalizers(env);
-      }
+      DrainExternalFinalizers(env);
     }
   }
   nodeapi::ClearLastError(env);
@@ -989,7 +1025,6 @@ napi_status NAPI_CDECL napi_detach_arraybuffer(napi_env env,
   uint64_t gen = 0;
   if (nodeapi::LookupLiveEnvGeneration(static_cast<void*>(env), &gen)) {
     ExternalRecord* detached_rec = nullptr;
-    bool enqueue_failed = false;
     {
       std::lock_guard<std::mutex> lk(g_ext_mutex);
       auto git = g_ext_by_obj.find(gen);
@@ -1009,25 +1044,10 @@ napi_status NAPI_CDECL napi_detach_arraybuffer(napi_env env,
         }
       }
       if (detached_rec != nullptr) {
-        try {
-          g_ext_queues[gen].push_back(detached_rec);
-        } catch (...) {
-          enqueue_failed = true;
-        }
+        PushExtQueueLocked(detached_rec);
       }
     }
-    if (enqueue_failed && detached_rec != nullptr) {
-      ReleaseExtWeakRef(detached_rec);
-      if (detached_rec->finalize_cb != nullptr) {
-        try {
-          detached_rec->finalize_cb(detached_rec->env,
-                                    detached_rec->finalize_data,
-                                    detached_rec->finalize_hint);
-        } catch (...) {
-        }
-      }
-      DeleteExtRecord(detached_rec);
-    } else if (detached_rec != nullptr) {
+    if (detached_rec != nullptr) {
       DrainExternalFinalizers(env);
     }
   }

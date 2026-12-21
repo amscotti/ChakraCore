@@ -1265,6 +1265,49 @@ namespace Js
         return HeapNew(ArrayBufferContentForDelayedFree<FreeFn>, content, bufferLength, GetScriptContext()->GetRecycler(), freeFn);
     }
 
+    namespace
+    {
+        // Allocate RefCountedBuffer without relying on operator new's
+        // missing noexcept specifier (which allows compilers to elide the
+        // nullptr check before running the constructor).
+        RefCountedBuffer* AllocRefCountedBufferNoThrow(BYTE* buffer)
+        {
+            void* mem = HeapAllocator::Instance.NoThrowAlloc(sizeof(RefCountedBuffer));
+            if (mem == nullptr)
+            {
+                return nullptr;
+            }
+            return new (mem) RefCountedBuffer(buffer);
+        }
+
+        // Owns a raw backing buffer and its Recycler external-memory charge
+        // until ownership is committed into bufferContent.
+        struct PartialArrayBufferGuard
+        {
+            BYTE* buffer;
+            uint32 chargedBytes;
+            Recycler* recycler;
+            ArrayBuffer::FreeFn freeFn;
+
+            ~PartialArrayBufferGuard()
+            {
+                if (buffer != nullptr)
+                {
+                    freeFn(buffer);
+                    if (recycler != nullptr && chargedBytes > 0)
+                    {
+                        recycler->ReportExternalMemoryFailure(chargedBytes);
+                    }
+                }
+            }
+
+            void Release()
+            {
+                buffer = nullptr;
+            }
+        };
+    }
+
     template <class Allocator>
     ArrayBuffer::ArrayBuffer(uint32 length, DynamicType * type, Allocator allocator) :
         ArrayBufferBase(type), bufferContent(nullptr), bufferLength(0),
@@ -1307,12 +1350,25 @@ namespace Js
             }
             else
             {
+                FreeFn freeFn = free;
+#if ENABLE_FAST_ARRAYBUFFER
+                if (allocator == AsmJsVirtualAllocator || allocator == WasmVirtualAllocator)
+                {
+                    freeFn = FreeMemAlloc;
+                }
+#endif
+                PartialArrayBufferGuard guard{ buffer, length, recycler, freeFn };
+                RefCountedBuffer* localContent = AllocRefCountedBufferNoThrow(buffer);
+                if (localContent == nullptr)
+                {
+                    JavascriptError::ThrowOutOfMemoryError(GetScriptContext());
+                }
                 bufferLength = length;
                 maxByteLength = length;
                 allocatedByteLength = length;
                 ZeroMemory(buffer, bufferLength);
-                RefCountedBuffer* localContent = HeapNew(RefCountedBuffer, buffer);
                 this->bufferContent = localContent;
+                guard.Release();
             }
         }
     }
@@ -1363,11 +1419,25 @@ namespace Js
                 JavascriptError::ThrowOutOfMemoryError(GetScriptContext());
             }
 
+            FreeFn freeFn = free;
+#if ENABLE_FAST_ARRAYBUFFER
+            if (allocator == AsmJsVirtualAllocator || allocator == WasmVirtualAllocator)
+            {
+                freeFn = FreeMemAlloc;
+            }
+#endif
+            PartialArrayBufferGuard guard{ buffer, maxByteLength, recycler, freeFn };
+            RefCountedBuffer* localContent = AllocRefCountedBufferNoThrow(buffer);
+            if (localContent == nullptr)
+            {
+                JavascriptError::ThrowOutOfMemoryError(GetScriptContext());
+            }
             // Only the initially visible prefix needs zero-initialization;
             // Resize zeroes bytes as they are exposed by later growth.
             ZeroMemory(buffer, length);
-            this->bufferContent = HeapNew(RefCountedBuffer, buffer);
+            this->bufferContent = localContent;
             this->allocatedByteLength = maxByteLength;
+            guard.Release();
         }
 
         this->bufferLength = length;
@@ -1700,8 +1770,21 @@ namespace Js
                 JavascriptError::ThrowOutOfMemoryError(GetScriptContext());
             }
 
-            RefCountedBuffer* localContent = HeapNew(RefCountedBuffer, buffer);
+            FreeFn freeFn = free;
+#if ENABLE_FAST_ARRAYBUFFER
+            if (allocator == AsmJsVirtualAllocator || allocator == WasmVirtualAllocator)
+            {
+                freeFn = FreeMemAlloc;
+            }
+#endif
+            PartialArrayBufferGuard guard{ buffer, 0, nullptr, freeFn };
+            RefCountedBuffer* localContent = AllocRefCountedBufferNoThrow(buffer);
+            if (localContent == nullptr)
+            {
+                JavascriptError::ThrowOutOfMemoryError(GetScriptContext());
+            }
             this->bufferContent = localContent;
+            guard.Release();
         }
         if (bufferContent == nullptr)
         {

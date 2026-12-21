@@ -74,8 +74,18 @@ struct DeferredRecord {
  *     freeing `q` (preventing any late/teardown wrap finalizer on `ctx` from
  *     invoking `ProviderContinuation(task, freed_q)`), release all remaining
  *     queued task roots, and then `delete q` (closing A8-3 cleanly). */
+struct PromiseTaskNode {
+  JsValueRef task = JS_INVALID_REFERENCE;
+  PromiseTaskNode* next = nullptr;
+};
+
 struct PromiseQueue {
-  std::deque<JsValueRef> tasks;
+  /* Singly-linked FIFO queue: default construction is noexcept and never
+   * allocates (unlike libstdc++'s std::deque), and teardown drains without
+   * allocating so no std::bad_alloc can escape the C API boundary. */
+  PromiseTaskNode* head = nullptr;
+  PromiseTaskNode* tail = nullptr;
+  size_t count = 0;
   std::mutex mutex;
   size_t ref_count = 0;
 };
@@ -103,13 +113,22 @@ void ProviderContinuation(JsValueRef task, void* state) {
    * root means we cannot keep it, so dropping degrades to the same
    * pending behaviour as no callback). */
   if (JsAddRef(task, nullptr) != JsNoError) return;
-  std::lock_guard<std::mutex> lk(q->mutex);
-  try {
-    q->tasks.push_back(task);
-  } catch (...) {
+  PromiseTaskNode* node = new (std::nothrow) PromiseTaskNode();
+  if (node == nullptr) {
     /* OOM: release the just-taken root, drop the task. */
     (void)JsRelease(task, nullptr);
+    return;
   }
+  node->task = task;
+  node->next = nullptr;
+  std::lock_guard<std::mutex> lk(q->mutex);
+  if (q->tail != nullptr) {
+    q->tail->next = node;
+  } else {
+    q->head = node;
+  }
+  q->tail = node;
+  q->count++;
 }
 
 PromiseQueue* GetQueueLocked(JsContextRef ctx) {
@@ -258,7 +277,11 @@ napi_status SettleCommon(napi_env env, napi_deferred deferred,
 extern "C" {
 
 NodeApiPromiseState* NodeApiPromise_CreateState(void) {
-  return reinterpret_cast<NodeApiPromiseState*>(new (std::nothrow) PromiseState());
+  try {
+    return reinterpret_cast<NodeApiPromiseState*>(new (std::nothrow) PromiseState());
+  } catch (...) {
+    return nullptr;
+  }
 }
 
 void NodeApiPromise_DestroyForEnv(napi_env env) {
@@ -305,13 +328,19 @@ void NodeApiPromise_DestroyForEnv(napi_env env) {
   if (JsGetCurrentContext(&cur) == JsNoError && cur == ctx) {
     (void)JsSetPromiseContinuationCallback(nullptr, nullptr);
   }
-  std::deque<JsValueRef> leftover;
+  PromiseTaskNode* leftover = nullptr;
   {
     std::lock_guard<std::mutex> lk(q->mutex);
-    leftover.swap(q->tasks);
+    leftover = q->head;
+    q->head = nullptr;
+    q->tail = nullptr;
+    q->count = 0;
   }
-  for (JsValueRef t : leftover) {
-    (void)JsRelease(t, nullptr);
+  while (leftover != nullptr) {
+    PromiseTaskNode* node = leftover;
+    leftover = node->next;
+    (void)JsRelease(node->task, nullptr);
+    delete node;
   }
   delete q;
 }
@@ -344,7 +373,11 @@ void NodeApiPromise_EnsureContinuationInstalled(napi_env env) {
       st->installed_context = ctx;
       return;
     }
-    q = new (std::nothrow) PromiseQueue();
+    try {
+      q = new (std::nothrow) PromiseQueue();
+    } catch (...) {
+      return;
+    }
     if (q == nullptr) return;
     q->ref_count = 1;
     try {
@@ -438,9 +471,13 @@ napi_status NodeApiPromise_Pump(napi_env env, size_t max_tasks,
     JsValueRef task = JS_INVALID_REFERENCE;
     {
       std::lock_guard<std::mutex> lk(q->mutex);
-      if (q->tasks.empty()) break;
-      task = q->tasks.front();
-      q->tasks.pop_front();
+      if (q->head == nullptr) break;
+      PromiseTaskNode* node = q->head;
+      q->head = node->next;
+      if (q->head == nullptr) q->tail = nullptr;
+      q->count--;
+      task = node->task;
+      delete node;
     }
     JsValueRef undef = JS_INVALID_REFERENCE;
     if (JsGetUndefinedValue(&undef) != JsNoError) {
@@ -479,7 +516,7 @@ size_t NodeApiPromise_QueueDepth(napi_env env) {
   PromiseQueue* q = reinterpret_cast<PromiseState*>(raw)->queue;
   if (q == nullptr) return 0;
   std::lock_guard<std::mutex> lk(q->mutex);
-  return q->tasks.size();
+  return q->count;
 }
 
 #ifdef CHAKRA_NODEAPI_TEST_HOOKS

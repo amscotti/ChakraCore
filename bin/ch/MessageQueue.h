@@ -297,14 +297,17 @@ public:
         MessageBase *tmp = entry.message;
 
         // 64-bit difference: a far-future due time (e.g. UINT32_MAX ms from
-        // a clamped waitAsync timeout) no longer wraps negative. Sleep takes
-        // a DWORD, which covers the maximum possible gap; clamp defensively.
-        const long long waitTime = (long long)(tmp->GetTime() - GetTickCount64());
-        if (waitTime > 0)
+        // a clamped waitAsync timeout) no longer wraps negative. Never pass
+        // INFINITE (0xFFFFFFFF) to Win32 Sleep; split waits > 0xFFFFFFFE ms.
+        static const long long kMaxFiniteSleepMs = 0xFFFFFFFEll;
+        long long remaining = (long long)(tmp->GetTime() - GetTickCount64());
+        while (remaining > 0)
         {
-            unsigned long long clamped =
-                waitTime > (long long)UINT32_MAX ? (unsigned long long)UINT32_MAX : (unsigned long long)waitTime;
-            Sleep((DWORD)clamped);
+            const DWORD sleepMs = remaining > kMaxFiniteSleepMs
+                ? (DWORD)kMaxFiniteSleepMs
+                : (DWORD)remaining;
+            Sleep(sleepMs);
+            remaining = (long long)(tmp->GetTime() - GetTickCount64());
         }
 
         return tmp;

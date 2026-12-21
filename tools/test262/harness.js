@@ -9,6 +9,31 @@
 const ChakraAgent = require('eshost/lib/agents/chakra');
 ChakraAgent.runtime = ChakraAgent.runtime.replace(/Date\.now\(\)/g, 'WScript.monotonicNow()') + `
 delete $262.IsHTMLDDA;
+if (typeof globalThis.setTimeout === 'undefined' &&
+    typeof WScript === 'object' &&
+    typeof WScript.SetTimeout === 'function') {
+    globalThis.setTimeout = function(callback, delay) {
+        if (arguments.length > 2) {
+            var args = [];
+            for (var i = 2; i < arguments.length; i++) {
+                args.push(arguments[i]);
+            }
+            return WScript.SetTimeout(function() {
+                callback.apply(undefined, args);
+            }, delay === undefined ? 0 : delay);
+        }
+        return WScript.SetTimeout(callback, delay === undefined ? 0 : delay);
+    };
+}
+if (typeof globalThis.clearTimeout === 'undefined' &&
+    typeof WScript === 'object' &&
+    typeof WScript.ClearTimeout === 'function') {
+    globalThis.clearTimeout = function(id) {
+        if (id !== undefined) {
+            WScript.ClearTimeout(id);
+        }
+    };
+}
 $262.detachArrayBuffer = function(buffer) {
     // Already-detached buffers have no backing block to transfer; return
     // cleanly per Test262 $DETACHBUFFER expectations (e.g. after transferToImmutable).
