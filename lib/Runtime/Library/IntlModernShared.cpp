@@ -2110,7 +2110,7 @@ namespace Js
 
             static IntlBoundState* New(Recycler* recycler, IntlModernState* target)
             {
-                return RecyclerNewWithBarrierFinalized(recycler, IntlBoundState, target);
+                return RecyclerNewWithBarrier(recycler, IntlBoundState, target);
             }
 
             IntlModernState* GetTarget() const { return target; }

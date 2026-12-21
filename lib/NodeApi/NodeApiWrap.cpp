@@ -1642,10 +1642,10 @@ void nodeapi_wrap_drain(napi_env env) {
   nodeapi::NodeEnv* nenv = ToNodeEnv(env);
   if (!nenv) return;
   if (ContextTagTable* table = LookupTagTable(nenv)) {
-    DrainTagQueue(table);
+    MaybeDrainTags(table);
   }
   WrapState* st = LookupState(nenv, false);
-  if (st) DrainState(env, st);
+  if (st) MaybeDrain(env, st);
 }
 
 bool nodeapi_wrap_has_queued(napi_env env) {

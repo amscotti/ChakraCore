@@ -320,6 +320,26 @@ var tests = [
             assert.areEqual(4, "zzabc".search(/(?<=[ab]{2})c/), "fresh pattern after GC");
         }
     },
+    {
+        name: "Wave 3: lazy full-input reversal on multi-KB global lookbehind (non-u and /gu + surrogates)",
+        body() {
+            const chunk = "abcd1234";
+            const s = chunk.repeat(600);
+            const m = s.match(/(?<=ab)cd/g);
+            assert.areEqual(600, m.length, "non-u global lookbehind count");
+            assert.areEqual("cd", m[0], "non-u first");
+            assert.areEqual("cd", m[599], "non-u last");
+
+            const uStr = "a\uD83D\uDE00b".repeat(500);
+            const um = uStr.match(/(?<=a\uD83D\uDE00)b/gu);
+            assert.areEqual(500, um.length, "/gu astral global lookbehind count");
+
+            // Mid-surrogate lastIndex snaps back to pair start under /gu.
+            const mid = new RegExp("(?<=a\uD83D\uDE00)b", "gu");
+            mid.lastIndex = 2;
+            assert.areEqual("b", mid.exec("a\uD83D\uDE00b")[0], "mid-pair snaps back cleanly under /gu");
+        }
+    },
 ];
 
 testRunner.runTests(tests, { verbose: WScript.Arguments[0] != "summary" });

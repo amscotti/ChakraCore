@@ -5291,48 +5291,74 @@ namespace UnifiedRegex
             subReversed = true;
             if (realPos > 0)
             {
-                Char* const scratch = RecyclerNewArrayLeaf(matcher.recycler, Char, realPos);
-                if ((matcher.program->flags & (UnifiedRegex::UnicodeRegexFlag | UnifiedRegex::UnicodeSetsRegexFlag)) != 0)
+                const bool isUnicode =
+                    (matcher.program->flags & (UnifiedRegex::UnicodeRegexFlag | UnifiedRegex::UnicodeSetsRegexFlag)) != 0;
+                // A mid-surrogate-pair realPos cannot slice a whole-input code-point reversal.
+                const bool splitsSurrogate = isUnicode
+                    && realPos < matcher.realLength
+                    && Js::NumberUtilities::IsSurrogateLowerPart(matcher.realInput[realPos - 1])
+                    && Js::NumberUtilities::IsSurrogateUpperPart(matcher.realInput[realPos]);
+
+                auto reverseInto = [&](Char* dst, CharCount srcLen)
                 {
-                    // u-mode: reverse by CODE POINTS, keeping surrogate pairs'
-                    // units in order, so code-point-oriented u-mode atoms,
-                    // classes, and backreferences see a valid string (unit-wise
-                    // reversal would present every astral character as two
-                    // lone surrogates). Lone surrogates are their own code
-                    // points. Mirrored u-mode literals are code-point
-                    // reversed to match (Parser::MirrorLiteral); all frame
-                    // offsets a u-mode sub-match can land on are code-point
-                    // boundaries, for which frameBase - offset is still the
-                    // exact real coordinate (for a code point at real span
-                    // end e, its frame start is realPos - e).
-                    CharCount o = 0;
-                    CharCount i = realPos;
-                    while (i > 0)
+                    if (isUnicode)
                     {
-                        const Char c = matcher.realInput[i - 1];
-                        if (Js::NumberUtilities::IsSurrogateUpperPart(c) && i >= 2
-                            && Js::NumberUtilities::IsSurrogateLowerPart(matcher.realInput[i - 2]))
+                        // u-mode: reverse by CODE POINTS, keeping surrogate pairs'
+                        // units in order, so code-point-oriented u-mode atoms,
+                        // classes, and backreferences see a valid string (unit-wise
+                        // reversal would present every astral character as two
+                        // lone surrogates). Lone surrogates are their own code
+                        // points. Mirrored u-mode literals are code-point
+                        // reversed to match (Parser::MirrorLiteral); all frame
+                        // offsets a u-mode sub-match can land on are code-point
+                        // boundaries, for which frameBase - offset is still the
+                        // exact real coordinate (for a code point at real span
+                        // end e, its frame start is realPos - e).
+                        CharCount o = 0;
+                        CharCount i = srcLen;
+                        while (i > 0)
                         {
-                            scratch[o++] = matcher.realInput[i - 2];
-                            scratch[o++] = c;
-                            i -= 2;
+                            const Char c = matcher.realInput[i - 1];
+                            if (Js::NumberUtilities::IsSurrogateUpperPart(c) && i >= 2
+                                && Js::NumberUtilities::IsSurrogateLowerPart(matcher.realInput[i - 2]))
+                            {
+                                dst[o++] = matcher.realInput[i - 2];
+                                dst[o++] = c;
+                                i -= 2;
+                            }
+                            else
+                            {
+                                dst[o++] = c;
+                                i -= 1;
+                            }
                         }
-                        else
+                        Assert(o == srcLen);
+                    }
+                    else
+                    {
+                        for (CharCount i = 0; i < srcLen; i++)
                         {
-                            scratch[o++] = c;
-                            i -= 1;
+                            dst[i] = matcher.realInput[srcLen - 1 - i];
                         }
                     }
-                    Assert(o == realPos);
+                };
+
+                if (!splitsSurrogate)
+                {
+                    if (matcher.reversedRealInput == nullptr)
+                    {
+                        Char* const rev = RecyclerNewArrayLeaf(matcher.recycler, Char, matcher.realLength);
+                        reverseInto(rev, matcher.realLength);
+                        matcher.reversedRealInput = rev;
+                    }
+                    subBuf = matcher.reversedRealInput + (matcher.realLength - realPos);
                 }
                 else
                 {
-                    for (CharCount i = 0; i < realPos; i++)
-                    {
-                        scratch[i] = matcher.realInput[realPos - 1 - i];
-                    }
+                    Char* const scratch = RecyclerNewArrayLeaf(matcher.recycler, Char, realPos);
+                    reverseInto(scratch, realPos);
+                    subBuf = scratch;
                 }
-                subBuf = scratch;
             }
             else
             {
@@ -6032,6 +6058,7 @@ namespace UnifiedRegex
         , recycler(scriptContext->GetRecycler())
         , previousQcTime(0)
         , realInput(nullptr)
+        , reversedRealInput(nullptr)
         , realLength(0)
         , frameBase(0)
         , frameReversed(false)
@@ -6712,6 +6739,7 @@ namespace UnifiedRegex
             AutoMatchReset(Matcher* m, const Char* const input, const CharCount inputLength) : matcher(m)
             {
                 m->realInput = input;
+                m->reversedRealInput = nullptr;
                 m->realLength = inputLength;
                 m->frameBase = 0;
                 m->frameReversed = false;
@@ -6721,6 +6749,7 @@ namespace UnifiedRegex
             ~AutoMatchReset()
             {
                 matcher->realInput = nullptr;
+                matcher->reversedRealInput = nullptr;
                 matcher->realLength = 0;
                 matcher->frameBase = 0;
                 matcher->frameReversed = false;

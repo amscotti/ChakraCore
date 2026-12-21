@@ -409,6 +409,27 @@ const tests = [
             assert.areEqual("[object Intl.Segmenter]", Object.prototype.toString.call(m));
             assert.areEqual("[object Segmenter String Iterator]", Object.prototype.toString.call(m.segment("a")[Symbol.iterator]()));
         }
+    },
+    {
+        name: "Wave 3: O(N) iterator text attachment across long strings and early break + GC",
+        body: function () {
+            const wordSeg = new Intl.Segmenter("en", { granularity: "word" });
+            const text = "alpha beta gamma delta ".repeat(200);
+            const parts = Array.from(wordSeg.segment(text));
+            let offset = 0;
+            for (let i = 0; i < parts.length; i++) {
+                assert.areEqual(offset, parts[i].index, "word segment index " + i);
+                assert.areEqual(text.slice(offset, offset + parts[i].segment.length), parts[i].segment, "word segment slice " + i);
+                offset += parts[i].segment.length;
+            }
+            assert.areEqual(text.length, offset, "word segments cover full input");
+            // Early break followed by GC must detach cleanly in Dispose().
+            let partial = wordSeg.segment(text)[Symbol.iterator]();
+            assert.areEqual("alpha", partial.next().value.segment);
+            assert.areEqual(" ", partial.next().value.segment);
+            partial = null;
+            churn();
+        }
     }
 ];
 

@@ -278,20 +278,35 @@ CommonNumber:
         _Out_ const PropertyRecord** propertyRecord,
         _Out_opt_ PropertyString** propString)
     {
-        // A same-context PropertyString is a primitive string that already
-        // carries its cached PropertyRecord. Cross-context values fall through
-        // to ToString, which marshals/clones them into this script context.
-        if (!TaggedNumber::Is(argument) && VirtualTableInfo<PropertyString>::HasVirtualTable(argument))
+        // Same-context primitive strings skip ToPrimitive/ToString dispatch.
+        // PropertyString already carries its cached PropertyRecord directly.
+        if (!TaggedNumber::Is(argument))
         {
-            PropertyString* propertyString = UnsafeVarTo<PropertyString>(argument);
-            if (propertyString->GetScriptContext() == scriptContext)
+            if (VirtualTableInfo<PropertyString>::HasVirtualTable(argument))
             {
-                propertyString->GetPropertyRecord(propertyRecord);
-                if (propString)
+                PropertyString* propertyString = UnsafeVarTo<PropertyString>(argument);
+                if (propertyString->GetScriptContext() == scriptContext)
                 {
-                    *propString = propertyString;
+                    propertyString->GetPropertyRecord(propertyRecord);
+                    if (propString)
+                    {
+                        *propString = propertyString;
+                    }
+                    return argument;
                 }
-                return argument;
+            }
+            else if (VarIs<JavascriptString>(argument))
+            {
+                JavascriptString* str = UnsafeVarTo<JavascriptString>(argument);
+                if (str->GetScriptContext() == scriptContext)
+                {
+                    str->GetPropertyRecord(propertyRecord);
+                    if (propString)
+                    {
+                        *propString = nullptr;
+                    }
+                    return argument;
+                }
             }
         }
 

@@ -34,72 +34,62 @@ namespace Js
             const uint16x8_t vSurrogateMask = vdupq_n_u16(0xF800);
             const uint16x8_t vSurrogateTag = vdupq_n_u16(0xD800);
 
-            while (index < bufferEnd)
+            while (bufferEnd - index >= 16)
             {
-                if (bufferEnd - index >= 16)
+                const uint16_t* p = reinterpret_cast<const uint16_t*>(index);
+                uint16x8_t v0 = vld1q_u16(p);
+                uint16x8_t v1 = vld1q_u16(p + 8);
+                uint16x8_t m0 = vorrq_u16(
+                    vorrq_u16(vcltq_u16(v0, vSpace), vceqq_u16(v0, vQuote)),
+                    vorrq_u16(vceqq_u16(v0, vSlash), vceqq_u16(vandq_u16(v0, vSurrogateMask), vSurrogateTag)));
+                uint16x8_t m1 = vorrq_u16(
+                    vorrq_u16(vcltq_u16(v1, vSpace), vceqq_u16(v1, vQuote)),
+                    vorrq_u16(vceqq_u16(v1, vSlash), vceqq_u16(vandq_u16(v1, vSurrogateMask), vSurrogateTag)));
+                if (vmaxvq_u16(vorrq_u16(m0, m1)) != 0)
                 {
-                    const uint16_t* p = reinterpret_cast<const uint16_t*>(index);
-                    uint16x8_t v0 = vld1q_u16(p);
-                    uint16x8_t v1 = vld1q_u16(p + 8);
-                    uint16x8_t m0 = vorrq_u16(
-                        vorrq_u16(vcltq_u16(v0, vSpace), vceqq_u16(v0, vQuote)),
-                        vorrq_u16(vceqq_u16(v0, vSlash), vceqq_u16(vandq_u16(v0, vSurrogateMask), vSurrogateTag)));
-                    uint16x8_t m1 = vorrq_u16(
-                        vorrq_u16(vcltq_u16(v1, vSpace), vceqq_u16(v1, vQuote)),
-                        vorrq_u16(vceqq_u16(v1, vSlash), vceqq_u16(vandq_u16(v1, vSurrogateMask), vSurrogateTag)));
-                    if (vmaxvq_u16(vorrq_u16(m0, m1)) == 0)
-                    {
-                        index += 16;
-                        continue;
-                    }
+                    break;
                 }
-                if (bufferEnd - index >= 8)
+                index += 16;
+            }
+            while (bufferEnd - index >= 8)
+            {
+                uint16x8_t v = vld1q_u16(reinterpret_cast<const uint16_t*>(index));
+                uint16x8_t m = vorrq_u16(
+                    vorrq_u16(vcltq_u16(v, vSpace), vceqq_u16(v, vQuote)),
+                    vorrq_u16(vceqq_u16(v, vSlash), vceqq_u16(vandq_u16(v, vSurrogateMask), vSurrogateTag)));
+                if (vmaxvq_u16(m) != 0)
                 {
-                    uint16x8_t v = vld1q_u16(reinterpret_cast<const uint16_t*>(index));
-                    uint16x8_t m = vorrq_u16(
-                        vorrq_u16(vcltq_u16(v, vSpace), vceqq_u16(v, vQuote)),
-                        vorrq_u16(vceqq_u16(v, vSlash), vceqq_u16(vandq_u16(v, vSurrogateMask), vSurrogateTag)));
-                    if (vmaxvq_u16(m) == 0)
-                    {
-                        index += 8;
-                        continue;
-                    }
+                    break;
                 }
-                if (NeedsNoEscaping(*index))
-                {
-                    ++index;
-                    continue;
-                }
-                break;
+                index += 8;
+            }
+            while (index < bufferEnd && NeedsNoEscaping(*index))
+            {
+                ++index;
             }
 #else
             auto hasZero16 = [](uint64 x) -> uint64
             {
                 return (x - 0x0001000100010001ULL) & ~x & 0x8000800080008000ULL;
             };
-            while (index < bufferEnd)
+            while (bufferEnd - index >= 4)
             {
-                if (bufferEnd - index >= 4)
+                uint64 w;
+                memcpy(&w, index, sizeof(w));
+                uint64 special =
+                    hasZero16(w & 0xFFE0FFE0FFE0FFE0ULL) |
+                    hasZero16(w ^ 0x0022002200220022ULL) |
+                    hasZero16(w ^ 0x005C005C005C005CULL) |
+                    hasZero16((w & 0xF800F800F800F800ULL) ^ 0xD800D800D800D800ULL);
+                if (special != 0)
                 {
-                    uint64 w;
-                    memcpy(&w, index, sizeof(w));
-                    uint64 special =
-                        hasZero16(w & 0xFFE0FFE0FFE0FFE0ULL) |
-                        hasZero16(w ^ 0x0022002200220022ULL) |
-                        hasZero16(w ^ 0x005C005C005C005CULL) |
-                        hasZero16((w & 0xF800F800F800F800ULL) ^ 0xD800D800D800D800ULL);
-                    if (special == 0)
-                    {
-                        index += 4;
-                        continue;
-                    }
+                    break;
                 }
-                if (NeedsNoEscaping(*index))
-                {
-                    ++index;
-                    continue;
-                }
-                break;
+                index += 4;
+            }
+            while (index < bufferEnd && NeedsNoEscaping(*index))
+            {
+                ++index;
             }
 #endif
             return index;

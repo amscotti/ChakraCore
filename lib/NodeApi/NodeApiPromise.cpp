@@ -75,7 +75,7 @@ struct DeferredRecord {
  *     invoking `ProviderContinuation(task, freed_q)`), release all remaining
  *     queued task roots, and then `delete q` (closing A8-3 cleanly). */
 struct PromiseQueue {
-  std::vector<JsValueRef> tasks;
+  std::deque<JsValueRef> tasks;
   std::mutex mutex;
   size_t ref_count = 0;
 };
@@ -305,7 +305,7 @@ void NodeApiPromise_DestroyForEnv(napi_env env) {
   if (JsGetCurrentContext(&cur) == JsNoError && cur == ctx) {
     (void)JsSetPromiseContinuationCallback(nullptr, nullptr);
   }
-  std::vector<JsValueRef> leftover;
+  std::deque<JsValueRef> leftover;
   {
     std::lock_guard<std::mutex> lk(q->mutex);
     leftover.swap(q->tasks);
@@ -440,7 +440,7 @@ napi_status NodeApiPromise_Pump(napi_env env, size_t max_tasks,
       std::lock_guard<std::mutex> lk(q->mutex);
       if (q->tasks.empty()) break;
       task = q->tasks.front();
-      q->tasks.erase(q->tasks.begin());
+      q->tasks.pop_front();
     }
     JsValueRef undef = JS_INVALID_REFERENCE;
     if (JsGetUndefinedValue(&undef) != JsNoError) {

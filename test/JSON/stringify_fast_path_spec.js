@@ -181,6 +181,32 @@ var tests = [
             };
             assert.areEqual('{"a":1,"b":2}', JSON.stringify({ a: 1, b: 2, x: 3 }, rep));
         }
+    },
+    {
+        name: "Wave 3: escape-run SIMD scan covers all lane offsets, adjacents, and surrogates",
+        body: function () {
+            var base = "abcdefghijklmnopqrstuvwxyz012345";
+            for (var pos = 0; pos <= 18; pos++) {
+                var cases = [
+                    [base.slice(0, pos) + '"' + base.slice(pos), '\\"'],
+                    [base.slice(0, pos) + '\\' + base.slice(pos), '\\\\'],
+                    [base.slice(0, pos) + '\n' + base.slice(pos), '\\n'],
+                    [base.slice(0, pos) + '\u0007' + base.slice(pos), '\\u0007'],
+                    [base.slice(0, pos) + '\uD83D' + base.slice(pos), '\\ud83d'],
+                    [base.slice(0, pos) + '\uDE00' + base.slice(pos), '\\ude00'],
+                    [base.slice(0, pos) + '\uD83D\uDE00' + base.slice(pos), '\uD83D\uDE00']
+                ];
+                for (var c = 0; c < cases.length; c++) {
+                    var input = cases[c][0];
+                    var expected = '"' + base.slice(0, pos) + cases[c][1] + base.slice(pos) + '"';
+                    assert.areEqual(expected, JSON.stringify(input), "pos=" + pos + " case=" + c);
+                    assert.areEqual(input, JSON.parse(expected), "roundtrip pos=" + pos + " case=" + c);
+                }
+            }
+            // Adjacent escapes across 16-lane boundary.
+            var dense = 'a"b\\c\nd\u0000e\uD83D\uDE00f\uD83Dg\uDE00h'.repeat(8);
+            assert.areEqual(dense, JSON.parse(JSON.stringify(dense)), "dense escapes roundtrip");
+        }
     }
 ];
 

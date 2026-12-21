@@ -1990,6 +1990,7 @@ namespace UnifiedRegex
         // C++ stack for the whole match, so any GC triggered from
         // QueryContinue pins the buffer via conservative stack scanning.
         FieldNoBarrier(const Char*) realInput;
+        Field(Char*) reversedRealInput;
         Field(CharCount) realLength;
         Field(CharCount) frameBase;
         Field(bool) frameReversed;

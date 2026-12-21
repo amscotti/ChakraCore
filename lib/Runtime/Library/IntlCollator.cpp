@@ -671,41 +671,6 @@ namespace Js
             const char16* rightRaw = right->GetSz();
             charcount_t rightLen = right->GetLength();
 
-            // Pure-ASCII strings (< 0x80) are unconditionally in Unicode Normalization Form C,
-            // so skip TempArenaAllocator setup and ICU NFC normalization checks on the hot path.
-            bool bothAscii = true;
-            for (charcount_t i = 0; i < leftLen; ++i)
-            {
-                if (leftRaw[i] >= 0x80)
-                {
-                    bothAscii = false;
-                    break;
-                }
-            }
-            if (bothAscii)
-            {
-                for (charcount_t i = 0; i < rightLen; ++i)
-                {
-                    if (rightRaw[i] >= 0x80)
-                    {
-                        bothAscii = false;
-                        break;
-                    }
-                }
-            }
-            if (bothAscii)
-            {
-                static_assert(UCOL_LESS == -1 && UCOL_EQUAL == 0 && UCOL_GREATER == 1,
-                    "ucol_strcoll return values must match ECMA-402 CompareStrings");
-                UCollationResult res = ucol_strcoll(
-                    coll,
-                    reinterpret_cast<const UChar*>(leftRaw),
-                    static_cast<int32_t>(leftLen),
-                    reinterpret_cast<const UChar*>(rightRaw),
-                    static_cast<int32_t>(rightLen));
-                return static_cast<int>(res);
-            }
-
             // The collator is opened with UCOL_NORMALIZATION_MODE enabled, so
             // ICU performs canonical equivalence itself. A manual NFC pre-pass
             // is unnecessary and rejects valid ECMAScript strings containing

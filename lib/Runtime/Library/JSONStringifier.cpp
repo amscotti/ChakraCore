@@ -856,10 +856,17 @@ JSONStringifier::CalculateStringElementLength(_In_ JavascriptString* str)
     const uint16x8_t vSlash = vdupq_n_u16(0x005C);
     const uint16x8_t vSurrogateMask = vdupq_n_u16(0xF800);
     const uint16x8_t vSurrogateTag = vdupq_n_u16(0xD800);
+#else
+    auto hasZero16 = [](uint64 x) -> uint64
+    {
+        return (x - 0x0001000100010001ULL) & ~x & 0x8000800080008000ULL;
+    };
+#endif
 
     while (index < bufferEnd)
     {
-        if (index + 16 <= bufferEnd)
+#if defined(__aarch64__)
+        while (index + 16 <= bufferEnd)
         {
             const uint16_t* p = reinterpret_cast<const uint16_t*>(index);
             uint16x8_t v0 = vld1q_u16(p);
@@ -870,32 +877,26 @@ JSONStringifier::CalculateStringElementLength(_In_ JavascriptString* str)
             uint16x8_t m1 = vorrq_u16(
                 vorrq_u16(vcltq_u16(v1, vSpace), vceqq_u16(v1, vQuote)),
                 vorrq_u16(vceqq_u16(v1, vSlash), vceqq_u16(vandq_u16(v1, vSurrogateMask), vSurrogateTag)));
-            if (vmaxvq_u16(vorrq_u16(m0, m1)) == 0)
+            if (vmaxvq_u16(vorrq_u16(m0, m1)) != 0)
             {
-                index += 16;
-                continue;
+                break;
             }
+            index += 16;
         }
-        if (index + 8 <= bufferEnd)
+        while (index + 8 <= bufferEnd)
         {
             uint16x8_t v = vld1q_u16(reinterpret_cast<const uint16_t*>(index));
             uint16x8_t m = vorrq_u16(
                 vorrq_u16(vcltq_u16(v, vSpace), vceqq_u16(v, vQuote)),
                 vorrq_u16(vceqq_u16(v, vSlash), vceqq_u16(vandq_u16(v, vSurrogateMask), vSurrogateTag)));
-            if (vmaxvq_u16(m) == 0)
+            if (vmaxvq_u16(m) != 0)
             {
-                index += 8;
-                continue;
+                break;
             }
+            index += 8;
         }
 #else
-    auto hasZero16 = [](uint64 x) -> uint64
-    {
-        return (x - 0x0001000100010001ULL) & ~x & 0x8000800080008000ULL;
-    };
-    while (index < bufferEnd)
-    {
-        if (index + 4 <= bufferEnd)
+        while (index + 4 <= bufferEnd)
         {
             uint64 w;
             memcpy(&w, index, sizeof(w));
@@ -904,41 +905,58 @@ JSONStringifier::CalculateStringElementLength(_In_ JavascriptString* str)
                 hasZero16(w ^ 0x0022002200220022ULL) |
                 hasZero16(w ^ 0x005C005C005C005CULL) |
                 hasZero16((w & 0xF800F800F800F800ULL) ^ 0xD800D800D800D800ULL);
-            if (special == 0)
+            if (special != 0)
             {
-                index += 4;
-                continue;
+                break;
             }
+            index += 4;
         }
 #endif
-        char16 currentCharacter = *index;
+        if (index >= bufferEnd)
+        {
+            break;
+        }
 
-        // Some characters may require an escape sequence. We can use the escapeMapCount table
-        // to determine how many extra characters are needed
-        if (currentCharacter < _countof(LazyJSONString::escapeMapCount))
+        // Advance past the clean scalar prefix inside the matched lane without
+        // restarting SIMD on every safe code unit.
+        while (index < bufferEnd)
         {
-            escapedStrLength += LazyJSONString::escapeMapCount[currentCharacter];
-        }
-        else if (utf8::IsLowSurrogateChar(currentCharacter))
-        {
-            // Lone trailing-surrogate code units should be escaped.
-            // They will always need 5 extra characters for the escape sequence, ie: \udbff
-            escapedStrLength += 5;
-        }
-        else if (utf8::IsHighSurrogateChar(currentCharacter))
-        {
-            if (index + 1 < bufferEnd && utf8::IsLowSurrogateChar(*(index + 1)))
+            char16 currentCharacter = *index;
+            if (currentCharacter >= _u(' ') && currentCharacter != _u('"') && currentCharacter != _u('\\')
+                && !utf8::IsHighSurrogateChar(currentCharacter) && !utf8::IsLowSurrogateChar(currentCharacter))
             {
-                // Regular surrogate pairs are handled normally - skip the trailing-surrogate code unit.
-                index++;
+                ++index;
+                continue;
             }
-            else
+
+            // Some characters may require an escape sequence. We can use the escapeMapCount table
+            // to determine how many extra characters are needed
+            if (currentCharacter < _countof(LazyJSONString::escapeMapCount))
             {
-                // High-surrogate code unit not followed by a trailing-surrogate code unit should be escaped.
+                escapedStrLength += LazyJSONString::escapeMapCount[currentCharacter];
+            }
+            else if (utf8::IsLowSurrogateChar(currentCharacter))
+            {
+                // Lone trailing-surrogate code units should be escaped.
+                // They will always need 5 extra characters for the escape sequence, ie: \udbff
                 escapedStrLength += 5;
             }
+            else if (utf8::IsHighSurrogateChar(currentCharacter))
+            {
+                if (index + 1 < bufferEnd && utf8::IsLowSurrogateChar(*(index + 1)))
+                {
+                    // Regular surrogate pairs are handled normally - skip the trailing-surrogate code unit.
+                    index++;
+                }
+                else
+                {
+                    // High-surrogate code unit not followed by a trailing-surrogate code unit should be escaped.
+                    escapedStrLength += 5;
+                }
+            }
+            ++index;
+            break;
         }
-        ++index;
     }
     if (escapedStrLength > UINT32_MAX)
     {

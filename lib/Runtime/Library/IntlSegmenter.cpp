@@ -150,18 +150,35 @@ namespace Js
         private:
             Field(JavascriptString*) string;
             FieldNoBarrier(int32_t) index;
+            FieldNoBarrier(bool) textAttached;
 
         public:
             IntlSegmentIteratorState(JavascriptString* string, SegmentGranularity granularity) :
                 IntlSegmentBreakStateBase(IntlModern::IntlModernKind::SegmentIterator, granularity),
                 string(string),
-                index(0)
+                index(0),
+                textAttached(false)
             {
             }
 
             JavascriptString* GetString() const { return string; }
             int32_t GetIndex() const { return index; }
             void SetIndex(int32_t value) { index = value; }
+            bool IsTextAttached() const { return textAttached; }
+            void SetTextAttached(bool value) { textAttached = value; }
+
+            virtual void Dispose(bool isShutdown) override
+            {
+                UBreakIterator* bi = GetBreakIterator();
+                if (textAttached && bi != nullptr)
+                {
+                    static const UChar kEmpty = 0;
+                    UErrorCode resetError = U_ZERO_ERROR;
+                    ubrk_setText(bi, &kEmpty, 0, &resetError);
+                    textAttached = false;
+                }
+                IntlSegmentBreakStateBase::Dispose(isShutdown);
+            }
         };
 
         struct SegmentBounds
@@ -625,14 +642,36 @@ namespace Js
         UBreakIterator* bi = iterator->GetBreakIterator();
         bool isWord = iterator->GetGranularity() == SegmentGranularity::Word;
 
-        SegmentBounds bounds = { 0, 0, false };
-        bool ok = bi != nullptr && FindSegmentBounds(bi, text, length, index, false, isWord, &bounds);
-        if (!ok)
+        if (bi == nullptr)
         {
             ThrowBreakIteratorFailure(scriptContext, U_INVALID_STATE_ERROR);
         }
+        if (!iterator->IsTextAttached())
+        {
+            UErrorCode status = U_ZERO_ERROR;
+            ubrk_setText(bi, reinterpret_cast<const UChar*>(text), length, &status);
+            if (U_FAILURE(status))
+            {
+                ThrowBreakIteratorFailure(scriptContext, status);
+            }
+            iterator->SetTextAttached(true);
+        }
+        int32_t end = ubrk_following(bi, index);
+        if (end == UBRK_DONE)
+        {
+            end = length;
+        }
+        SegmentBounds bounds = { index, end, isWord && ubrk_getRuleStatus(bi) >= UBRK_WORD_NONE_LIMIT };
+        if (end >= length)
+        {
+            // Detach immediately on exhaustion so Recycler text is not held past completion.
+            static const UChar kEmpty = 0;
+            UErrorCode resetError = U_ZERO_ERROR;
+            ubrk_setText(bi, &kEmpty, 0, &resetError);
+            iterator->SetTextAttached(false);
+        }
         DynamicObject* value = CreateSegmentDataObject(scriptContext, pinnedString, text, bounds, isWord);
-        iterator->SetIndex(bounds.end);
+        iterator->SetIndex(end);
         result = library->CreateIteratorResultObject(value, false);
         LEAVE_PINNED_SCOPE();
         return result;
