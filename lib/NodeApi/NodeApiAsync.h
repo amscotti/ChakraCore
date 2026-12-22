@@ -90,7 +90,20 @@
 //   Queued items: 1 per queued TsfnItem (state_refs increment at enqueue,
 //            decrement at drain/abort delivery). Graceful release
 //            (napi_tsfn_release) delivers queued items before finalize;
-//            abort release (napi_tsfn_abort) drops them without JS.
+//            abort release (napi_tsfn_abort) is sticky even on a non-last
+//            release (rejects subsequent acquire/call with
+//            napi_generic_failure, wakes blocked producers, and aborts
+//            queued items without JS), while finalization still waits for
+//            thread_count to reach 0 (or env destroy).
+//   Failed finalize post: if post_task refuses the finalize task on the
+//            last release and no drain task has already been accepted by
+//            post_task (drain_posted), napi_release_threadsafe_function
+//            returns napi_generic_failure without running user callbacks
+//            synchronously, without marking the handle finalized, and
+//            without allowing any mid-post drain to claim finalization.
+//            A failure therefore unambiguously means the handle is still
+//            live and retryable via another release; env destroy finalizes
+//            any remaining live TSFNs.
 //   Pending finalize: 1 while a finalize task is posted/queued but not
 //            yet executed on the env thread (exactly-once guard).
 // Teardown (env destroy) aborts queued items and runs
@@ -253,7 +266,9 @@
 //     nonblocking (or full + blocking-from-env) => queue_full WITHOUT
 //     enqueuing (item not allocated / freed). Enqueued => ok (drain
 //     scheduled via post_task; post_task false => generic_failure with
-//     rollback dequeue + state_ref drop).
+//     rollback dequeue + state_ref drop if rollback succeeds, else ok
+//     when drain/finalize/teardown already claimed the item and owns
+//     cleanup).
 //     Release: underflow (thread_count already 0) => generic_failure.
 //     Abort mode drops queued items (state_ref drops, items freed).
 //     Reaching 0 schedules finalize exactly once (pending-finalize

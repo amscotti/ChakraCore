@@ -1569,6 +1569,34 @@ int main() {
     bool ok = RunBool("globalThis.__m10SetterHits === 0 && (delete Object.prototype.value, delete Object.prototype.writable, true)");
     expect(ok, "m10: no setter hit and cleaned up");
     JsRelease(targetJs, nullptr);
+
+    // Keys containing embedded NUL bytes must not collapse to numeric index keys
+    // under napi_key_keep_numbers (e.g. "1\u0000x" and "1\u0000y" vs inherited "1").
+    JsValueRef nulJs = Run(
+        "var __nulP = { '1': 'proto1' }; "
+        "var __nulC = Object.create(__nulP); "
+        "__nulC['1\\u0000x'] = 'a'; "
+        "__nulC['1\\u0000y'] = 'b'; "
+        "__nulC;");
+    expect(nulJs != JS_INVALID_REFERENCE, "m10: create nul-key object");
+    napi_value nulNames = nullptr;
+    expect_status(napi_get_all_property_names(
+                      g_env, reinterpret_cast<napi_value>(nulJs),
+                      napi_key_include_prototypes, napi_key_enumerable,
+                      napi_key_keep_numbers, &nulNames),
+                  napi_ok, "m10: keep_numbers with NUL keys ok");
+    auto nulExt = ExtractArray(nulNames);
+    const std::string wantX("1\0x", 3);
+    const std::string wantY("1\0y", 3);
+    int sawNum1 = 0, sawX = 0, sawY = 0;
+    for (const auto& item : nulExt) {
+      if (!item.is_symbol && item.str == "<number>" && item.num == 1.0) ++sawNum1;
+      if (!item.is_symbol && item.str == wantX) ++sawX;
+      if (!item.is_symbol && item.str == wantY) ++sawY;
+    }
+    expect(nulExt.size() == 3 && sawX == 1 && sawY == 1 && sawNum1 == 1,
+           "m10: keep_numbers preserves NUL keys and inherited numeric 1");
+    JsRelease(nulJs, nullptr);
   }
   AtBaseline("m10-hygiene: ends at baseline");
 

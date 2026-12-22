@@ -442,15 +442,12 @@ napi_status SetField(napi_env env, JsValueRef desc, JsPropertyIdRef id,
 
 
 
-// True iff `s` (NUL-terminated UTF-8) is a canonical array index:
-// all digits, no leading zero unless exactly "0", value < 2^32-1
+// True iff `s` (explicit byte length, embedded NUL allowed) is a canonical
+// array index: all digits, no leading zero unless exactly "0", value < 2^32-1
 // (spec Array Index bound; 2^32-1 itself is not an array index).
-bool ParseArrayIndexString(const char* s, uint32_t* out) {
-  if (s == nullptr || s[0] == '\0') return false;
+bool ParseArrayIndexString(const char* s, size_t len, uint32_t* out) {
+  if (s == nullptr || len == 0) return false;
   uint64_t n = 0;
-  bool leading_zero_restricted = false;
-  (void)leading_zero_restricted;
-  size_t len = std::strlen(s);
   for (size_t i = 0; i < len; ++i) {
     if (s[i] < '0' || s[i] > '9') return false;
     n = n * 10 + static_cast<uint64_t>(s[i] - '0');
@@ -468,7 +465,9 @@ bool ParseArrayIndexString(const char* s, uint32_t* out) {
 // (bad_alloc/length_error) returns false with *oom_out=true (H1);
 // callers must map oom_out to napi_generic_failure, not silent skip.
 bool CopyKeyString(JsValueRef key, std::vector<char>* out,
+                   size_t* len_out = nullptr,
                    bool* oom_out = nullptr) {
+  if (len_out) *len_out = 0;
   if (oom_out) *oom_out = false;
   size_t needed = 0;
   if (JsCopyString(key, nullptr, 0, &needed) != JsNoError) return false;
@@ -486,6 +485,7 @@ bool CopyKeyString(JsValueRef key, std::vector<char>* out,
   if (JsCopyString(key, out->data(), out->size(), &written) != JsNoError)
     return false;
   (*out)[written] = '\0';
+  if (len_out) *len_out = written;
   return true;
 }
 
@@ -510,10 +510,11 @@ napi_status ConsiderKey(napi_env env, napi_value level, JsValueRef key,
   JsValueRef emitted = key;
   if (conversion == napi_key_keep_numbers && is_string) {
     std::vector<char> buf;
+    size_t key_len = 0;
     bool copy_oom = false;
-    if (CopyKeyString(key, &buf, &copy_oom)) {
+    if (CopyKeyString(key, &buf, &key_len, &copy_oom)) {
       uint32_t idx = 0;
-      if (ParseArrayIndexString(buf.data(), &idx)) {
+      if (ParseArrayIndexString(buf.data(), key_len, &idx)) {
         emitted = IndexNumber(idx);
       }
     } else if (copy_oom) {

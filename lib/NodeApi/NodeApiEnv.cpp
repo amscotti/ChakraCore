@@ -815,7 +815,7 @@ void DrainPostedFinalizersOneBatch(napi_env env_value) {
   }
   env->posted_finalizer_scheduled = false;
   if (env->posted_finalizers.empty()) return;
-  std::deque<NodeEnv::PostedFinalizer> batch =
+  std::vector<NodeEnv::PostedFinalizer> batch =
       std::move(env->posted_finalizers);
   env->posted_finalizers.clear();
   ContextGuard guard(env_value);
@@ -909,7 +909,12 @@ napi_env chakra_nodeapi_create_env(
     const chakra_nodeapi_host_services* services, void* host_ctx) {
   if (runtime == nullptr || context == nullptr) return nullptr;
 
-  nodeapi::NodeEnv* env = new (std::nothrow) nodeapi::NodeEnv();
+  nodeapi::NodeEnv* env = nullptr;
+  try {
+    env = new (std::nothrow) nodeapi::NodeEnv();
+  } catch (...) {
+    return nullptr;
+  }
   if (env == nullptr) return nullptr;
   env->runtime = runtime;
   env->context = context;

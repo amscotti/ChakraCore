@@ -106,6 +106,42 @@ class TestRunPatterns(unittest.TestCase):
                 subprocess.Popen = orig_popen
             self.assertTrue(fake.killed)
 
+    def test_harness_set_timeout_shim(self):
+        import shutil
+        import subprocess
+        harness_path = Path(__file__).with_name("harness.js")
+        src = harness_path.read_text(encoding="utf-8")
+        start = src.index("if (typeof globalThis.setTimeout === 'undefined'")
+        end = src.index("$262.detachArrayBuffer =")
+        snippet = src[start:end]
+        self.assertIn("WScript.SetTimeout", snippet)
+        self.assertIn("WScript.ClearTimeout", snippet)
+        node = shutil.which("node")
+        if node is not None:
+            script = (
+                "const calls = []; const cleared = [];\n"
+                "const WScript = {\n"
+                "  SetTimeout(fn, ms) { calls.push([fn, ms]); return 77; },\n"
+                "  ClearTimeout(id) { cleared.push(id); },\n"
+                "};\n"
+                "const g = {};\n"
+                "const globalThis = g;\n"
+                + snippet + "\n"
+                "let gotArgs = null;\n"
+                "const id1 = g.setTimeout(function(a, b) { gotArgs = [a, b]; });\n"
+                "if (id1 !== 77 || calls[0][1] !== 0) throw new Error('default delay');\n"
+                "const id2 = g.setTimeout(function(a, b) { gotArgs = [a, b]; }, 12, 'x', 42);\n"
+                "if (id2 !== 77 || calls[1][1] !== 12) throw new Error('extra args delay');\n"
+                "calls[1][0]();\n"
+                "if (gotArgs[0] !== 'x' || gotArgs[1] !== 42) throw new Error('extra args pass');\n"
+                "g.clearTimeout(undefined);\n"
+                "g.clearTimeout(77);\n"
+                "if (cleared.length !== 1 || cleared[0] !== 77) throw new Error('clearTimeout');\n"
+                "console.log('HARNESS_TIMER_SHIM_OK');\n"
+            )
+            proc = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+            self.assertIn("HARNESS_TIMER_SHIM_OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
