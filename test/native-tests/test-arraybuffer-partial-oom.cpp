@@ -121,7 +121,7 @@ bool EvalBool(const char* name, const char* script, bool* out) {
   return JsBooleanToBool(res, out) == JsNoError;
 }
 
-int RunWasmGrowZeroCase() {
+int RunWasmGrowZeroCase(JsRuntimeHandle rt) {
   bool has_wasm = false;
   if (!EvalBool("check-wasm", "typeof WebAssembly === 'object' && typeof WebAssembly.Memory === 'function'", &has_wasm) ||
       !has_wasm) {
@@ -131,15 +131,16 @@ int RunWasmGrowZeroCase() {
 
   // Pre-parse and warm up __doGrow so calling it via JsCallFunction hits the
   // raw-buffer constructor's RefCountedBuffer allocation directly.
+  const size_t kWasmBytes = 16u * 65536u;  // 1 MiB
   const char* setup =
-      "var __m = new WebAssembly.Memory({ initial: 1, maximum: 4 });"
+      "var __m = new WebAssembly.Memory({ initial: 16, maximum: 20 });"
       "new Uint8Array(__m.buffer).fill(65);"
       "function __doGrow() {"
       "  try { __m.grow(0); return 'grew'; }"
       "  catch (e) { return (e instanceof RangeError) ? 'range' : ('other:' + e); }"
       "}"
       "__doGrow();"
-      "__m = new WebAssembly.Memory({ initial: 1, maximum: 4 });"
+      "__m = new WebAssembly.Memory({ initial: 16, maximum: 20 });"
       "new Uint8Array(__m.buffer).fill(65);"
       "__m.buffer;";
   JsValueRef src = JS_INVALID_REFERENCE;
@@ -154,7 +155,7 @@ int RunWasmGrowZeroCase() {
 
   uint8_t* data = nullptr;
   unsigned int len = 0;
-  if (JsGetArrayBufferStorage(ab, &data, &len) != JsNoError || data == nullptr || len != 65536u) {
+  if (JsGetArrayBufferStorage(ab, &data, &len) != JsNoError || data == nullptr || len != kWasmBytes) {
     std::printf("FAIL: wasm_grow_zero storage (len=%u)\n", len);
     return 1;
   }
@@ -169,32 +170,46 @@ int RunWasmGrowZeroCase() {
     return 1;
   }
 
-  g_protected_ptr = data;
-  g_protected_freed = false;
-  g_one_small_fired = false;
-  g_fail_one_small = true;
-  JsValueRef res = JS_INVALID_REFERENCE;
-  JsErrorCode err = JsCallFunction(fn, &global, 1, &res);
-  g_fail_one_small = false;
+  (void)JsCollectGarbage(rt);
+  (void)JsCollectGarbage(rt);
+  size_t m0 = 0;
+  (void)JsGetRuntimeMemoryUsage(rt, &m0);
 
-  if (err != JsNoError) {
-    std::printf("FAIL: wasm_grow_zero JsCallFunction err=%d\n", static_cast<int>(err));
-    g_protected_ptr = nullptr;
-    return 1;
+  const int kIters = 10;
+  int fired_iters = 0;
+  int range_iters = 0;
+  bool freed_live = false;
+  for (int i = 0; i < kIters; ++i) {
+    g_protected_ptr = data;
+    g_protected_freed = false;
+    g_one_small_fired = false;
+    g_fail_one_small = true;
+    JsValueRef res = JS_INVALID_REFERENCE;
+    JsErrorCode err = JsCallFunction(fn, &global, 1, &res);
+    g_fail_one_small = false;
+
+    if (err != JsNoError) {
+      std::printf("FAIL: wasm_grow_zero iter %d JsCallFunction err=%d\n",
+                  i, static_cast<int>(err));
+      g_protected_ptr = nullptr;
+      return 1;
+    }
+
+    char tag[32]{};
+    size_t tag_len = 0;
+    (void)JsCopyString(res, tag, sizeof(tag) - 1, &tag_len);
+    tag[tag_len] = '\0';
+
+    if (g_one_small_fired) fired_iters++;
+    if (std::strcmp(tag, "range") == 0) range_iters++;
+    if (g_protected_freed) freed_live = true;
   }
-
-  char tag[32]{};
-  size_t tag_len = 0;
-  (void)JsCopyString(res, tag, sizeof(tag) - 1, &tag_len);
-  tag[tag_len] = '\0';
-
-  const bool freed_live = g_protected_freed;
   g_protected_ptr = nullptr;
 
   const char* verify_script =
       "(function() {"
       "  var u = new Uint8Array(__m.buffer);"
-      "  if (u.length !== 65536) return false;"
+      "  if (u.length !== 1048576) return false;"
       "  for (var i = 0; i < u.length; i++) { if (u[i] !== 65) return false; }"
       "  return true;"
       "})()";
@@ -203,9 +218,15 @@ int RunWasmGrowZeroCase() {
     bytes_ok = false;
   }
 
-  std::printf("wasm_grow_zero: fired=%d tag=%s freed_live=%d bytes_ok=%d\n",
-              g_one_small_fired ? 1 : 0, tag, freed_live ? 1 : 0, bytes_ok ? 1 : 0);
-  if (!g_one_small_fired || std::strcmp(tag, "range") != 0 || freed_live || !bytes_ok) {
+  (void)JsCollectGarbage(rt);
+  size_t m1 = 0;
+  (void)JsGetRuntimeMemoryUsage(rt, &m1);
+  long long delta = static_cast<long long>(m1) - static_cast<long long>(m0);
+
+  std::printf("wasm_grow_zero: iters=%d fired=%d range=%d freed_live=%d bytes_ok=%d mem_delta=%lld\n",
+              kIters, fired_iters, range_iters, freed_live ? 1 : 0, bytes_ok ? 1 : 0, delta);
+  if (fired_iters != kIters || range_iters != kIters || freed_live || !bytes_ok ||
+      delta >= static_cast<long long>(kWasmBytes)) {
     std::printf("FAIL: wasm_grow_zero\n");
     return 1;
   }
@@ -261,7 +282,7 @@ int main() {
   fails += RunCase(rt, "resizable_ab_3mb",
                    "try { new ArrayBuffer(1024, { maxByteLength: 3000000 }); } catch (e) { 'caught'; }",
                    kSize);
-  fails += RunWasmGrowZeroCase();
+  fails += RunWasmGrowZeroCase(rt);
 
   (void)JsSetCurrentContext(JS_INVALID_REFERENCE);
   (void)JsDisposeRuntime(rt);

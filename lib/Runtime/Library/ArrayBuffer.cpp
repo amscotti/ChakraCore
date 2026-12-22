@@ -1296,16 +1296,19 @@ namespace Js
                 if (buffer != nullptr)
                 {
                     freeFn(buffer);
-                    if (recycler != nullptr && chargedBytes > 0)
-                    {
-                        recycler->ReportExternalMemoryFailure(chargedBytes);
-                    }
+                }
+                if (recycler != nullptr && chargedBytes > 0)
+                {
+                    recycler->ReportExternalMemoryFailure(chargedBytes);
                 }
             }
 
             void Release()
             {
                 buffer = nullptr;
+                chargedBytes = 0;
+                recycler = nullptr;
+                freeFn = nullptr;
             }
         };
     }
