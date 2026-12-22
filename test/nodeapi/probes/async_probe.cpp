@@ -1378,8 +1378,10 @@ int main() {
   }
 
   {
-    /* R1b: finalize post failure on worker returns generic_failure & allows
-     * retry; on owner thread it finalizes synchronously with balanced unref. */
+    /* R1b: finalize post failure on worker AND owner threads returns
+     * napi_generic_failure without synchronous reentrancy and stays
+     * retryable; mid-post drain_scheduled (not yet drain_posted) must
+     * NOT cause last release to falsely report napi_ok (Finding 3). */
     FakeHost host;
     chakra_nodeapi_host_services svc = ServicesFor(&host, false);
     napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "r1b",
@@ -1420,7 +1422,8 @@ int main() {
     Check(fin_calls.load() == 1 && NodeApiAsync_TsfnCount(env) == 0,
           "R1b worker handle finalized once");
 
-    /* Owner thread path: sync finalize when post_task fails. */
+    /* Owner thread path: must NOT run finalize synchronously; returns
+     * napi_generic_failure and finalizes on retry with balanced loop ref. */
     std::atomic<int> fin_owner{0};
     napi_threadsafe_function tsfn_o = nullptr;
     CheckStatus(napi_create_threadsafe_function(env, fn, nullptr, name, 0, 1,
@@ -1432,14 +1435,151 @@ int main() {
       host.fail_post_task = true;
     }
     CheckStatus(napi_release_threadsafe_function(tsfn_o, napi_tsfn_release),
-                napi_ok, "R1b owner release sync-finalizes when post fails");
-    Check(fin_owner.load() == 1 && NodeApiAsync_TsfnCount(env) == 0 &&
-              host.ref_calls.load() == host.unref_calls.load(),
-          "R1b owner sync-finalize balanced loop ref");
+                napi_generic_failure,
+                "R1b owner release returns failure without sync finalize");
+    Check(fin_owner.load() == 0 && NodeApiAsync_TsfnCount(env) == 1,
+          "R1b owner failure does not finalize synchronously");
     {
       std::lock_guard<std::mutex> lk(host.m);
       host.fail_post_task = false;
     }
+    CheckStatus(napi_release_threadsafe_function(tsfn_o, napi_tsfn_release),
+                napi_ok, "R1b owner retry release succeeds");
+    WaitFor(&host, [&]() { return fin_owner.load() == 1; });
+    Check(fin_owner.load() == 1 && NodeApiAsync_TsfnCount(env) == 0 &&
+              host.ref_calls.load() == host.unref_calls.load(),
+          "R1b owner retry finalized once with balanced loop ref");
+
+    /* Finding 3 race: thread A sets drain_scheduled=true and pauses in
+     * post_task (drain_posted is still false). Thread B makes the last
+     * release whose finalize post fails -> must return generic_failure
+     * (not ok). Then A's post fails, leaving no drain and no finalize. */
+    std::atomic<int> fin_race{0};
+    napi_threadsafe_function tsfn_r = nullptr;
+    CheckStatus(napi_create_threadsafe_function(env, fn, nullptr, name, 0, 1,
+                                                nullptr, fin, &fin_race,
+                                                nullptr, &tsfn_r),
+                napi_ok, "R1b-race create tsfn");
+    std::atomic<bool> a_in_post{false};
+    std::atomic<bool> allow_a_fail{false};
+    std::atomic<int> race_posts{0};
+    host.custom_post_task = [&](void (*tfn)(void*), void* targ) -> bool {
+      int n = race_posts.fetch_add(1, std::memory_order_acq_rel) + 1;
+      if (n == 1) {
+        a_in_post.store(true, std::memory_order_release);
+        while (!allow_a_fail.load(std::memory_order_acquire)) {
+          std::this_thread::yield();
+        }
+        return false;
+      }
+      if (n == 2) {
+        return false; /* refuse B's finalize post while A is mid-post */
+      }
+      std::lock_guard<std::mutex> lk(host.m);
+      host.tasks.push_back(Task{tfn, targ});
+      return true;
+    };
+    std::thread ta_race([&]() {
+      (void)napi_call_threadsafe_function(tsfn_r, reinterpret_cast<void*>(1),
+                                          napi_tsfn_nonblocking);
+    });
+    while (!a_in_post.load(std::memory_order_acquire)) {
+      std::this_thread::yield();
+    }
+    napi_status b_rel = napi_release_threadsafe_function(tsfn_r, napi_tsfn_release);
+    allow_a_fail.store(true, std::memory_order_release);
+    ta_race.join();
+    host.custom_post_task = nullptr;
+    CheckStatus(b_rel, napi_generic_failure,
+                "R1b-race release fails when drain only mid-post");
+    Check(fin_race.load() == 0 && NodeApiAsync_TsfnCount(env) == 1,
+          "R1b-race handle remains live and retryable");
+    CheckStatus(napi_release_threadsafe_function(tsfn_r, napi_tsfn_release),
+                napi_ok, "R1b-race retry release succeeds");
+    WaitFor(&host, [&]() { return fin_race.load() == 1; });
+    Check(fin_race.load() == 1 && NodeApiAsync_TsfnCount(env) == 0 &&
+              host.ref_calls.load() == host.unref_calls.load(),
+          "R1b-race finalized once with balanced loop ref");
+
+    /* Finding 4: nonblocking and owner-thread callers must repost a
+     * replacement drain on a stuck full queue after host recovery. */
+    auto test_stuck_queue_recovery = [&](const char* label,
+                                         bool owner_blocking) {
+      std::atomic<int> calls{0};
+      std::atomic<int> fins{0};
+      struct RecState {
+        std::atomic<int>* calls;
+        std::atomic<int>* fins;
+      } rstate{&calls, &fins};
+      auto rcb = [](napi_env e, napi_value, void* ctx, void* data) {
+        (void)data;
+        if (e != nullptr) {
+          static_cast<RecState*>(ctx)->calls->fetch_add(
+              1, std::memory_order_relaxed);
+        }
+      };
+      auto rfin = [](napi_env, void*, void* hint) {
+        static_cast<RecState*>(hint)->fins->fetch_add(
+            1, std::memory_order_relaxed);
+      };
+      napi_threadsafe_function rtsfn = nullptr;
+      CheckStatus(napi_create_threadsafe_function(
+                      env, fn, nullptr, name, 2, 1, &rstate, rfin, &rstate,
+                      rcb, &rtsfn),
+                  napi_ok, label);
+      std::atomic<int> pn{0};
+      std::atomic<bool> b_go{false};
+      std::atomic<bool> c_go{false};
+      std::atomic<bool> a_rel{false};
+      std::atomic<bool> r_rel{false};
+      std::atomic<bool> reposted{false};
+      host.custom_post_task = [&](void (*tfn)(void*), void* targ) -> bool {
+        int n = pn.fetch_add(1, std::memory_order_acq_rel) + 1;
+        if (n == 1) {
+          b_go.store(true, std::memory_order_release);
+          while (!a_rel.load(std::memory_order_acquire)) std::this_thread::yield();
+          return false;
+        }
+        if (n == 2) {
+          c_go.store(true, std::memory_order_release);
+          while (!r_rel.load(std::memory_order_acquire)) std::this_thread::yield();
+          return false;
+        }
+        reposted.store(true, std::memory_order_release);
+        std::lock_guard<std::mutex> lk(host.m);
+        host.tasks.push_back(Task{tfn, targ});
+        return true;
+      };
+      std::thread ta([&]() {
+        (void)napi_call_threadsafe_function(rtsfn, reinterpret_cast<void*>(1),
+                                            napi_tsfn_nonblocking);
+      });
+      while (!b_go.load(std::memory_order_acquire)) std::this_thread::yield();
+      (void)napi_call_threadsafe_function(rtsfn, reinterpret_cast<void*>(2),
+                                          napi_tsfn_nonblocking);
+      a_rel.store(true, std::memory_order_release);
+      while (!c_go.load(std::memory_order_acquire)) std::this_thread::yield();
+      (void)napi_call_threadsafe_function(rtsfn, reinterpret_cast<void*>(3),
+                                          napi_tsfn_nonblocking);
+      r_rel.store(true, std::memory_order_release);
+      ta.join();
+      /* Queue is full (2/2) with !drain_scheduled; host has recovered. */
+      napi_status got = napi_call_threadsafe_function(
+          rtsfn, reinterpret_cast<void*>(4),
+          owner_blocking ? napi_tsfn_blocking : napi_tsfn_nonblocking);
+      CheckStatus(got, napi_queue_full, label);
+      Check(reposted.load(std::memory_order_acquire), label);
+      Pump(&host);
+      host.custom_post_task = nullptr;
+      Check(calls.load(std::memory_order_acquire) == 2, label);
+      CheckStatus(napi_release_threadsafe_function(rtsfn, napi_tsfn_release),
+                  napi_ok, label);
+      WaitFor(&host, [&]() { return fins.load() == 1; });
+      Check(fins.load() == 1, label);
+    };
+    test_stuck_queue_recovery("R1a-nonblocking reposts stuck drain", false);
+    test_stuck_queue_recovery("R1a-owner-blocking reposts stuck drain", true);
+
     chakra_nodeapi_destroy_env(env);
   }
 

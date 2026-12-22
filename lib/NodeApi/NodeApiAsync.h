@@ -90,7 +90,18 @@
 //   Queued items: 1 per queued TsfnItem (state_refs increment at enqueue,
 //            decrement at drain/abort delivery). Graceful release
 //            (napi_tsfn_release) delivers queued items before finalize;
-//            abort release (napi_tsfn_abort) drops them without JS.
+//            abort release (napi_tsfn_abort) is sticky even on a non-last
+//            release (rejects subsequent acquire/call with
+//            napi_generic_failure, wakes blocked producers, and aborts
+//            queued items without JS), while finalization still waits for
+//            thread_count to reach 0 (or env destroy).
+//   Failed finalize post: if post_task refuses the finalize task on the
+//            last release and no drain task has already been accepted by
+//            post_task (drain_posted), napi_release_threadsafe_function
+//            returns napi_generic_failure without running user callbacks
+//            synchronously and without marking the handle finalized. A
+//            subsequent release retries scheduling finalization, and
+//            env destroy finalizes any remaining live TSFNs.
 //   Pending finalize: 1 while a finalize task is posted/queued but not
 //            yet executed on the env thread (exactly-once guard).
 // Teardown (env destroy) aborts queued items and runs

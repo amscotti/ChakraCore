@@ -19,7 +19,6 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
-#include <deque>
 #include <mutex>
 #include <new>
 #include <thread>
@@ -81,6 +80,81 @@ struct AsyncWork {
  * direct-form values off-thread. */
 struct TsfnItem {
   void* data = nullptr;
+  TsfnItem* next = nullptr;
+};
+
+/* Allocation-free intrusive FIFO queue of TsfnItem nodes. Default
+ * construction, push, pop, erase, and swap never allocate, so drain,
+ * finalize, and release paths cannot throw std::bad_alloc across C API
+ * boundaries on either libstdc++ or libc++. */
+struct TsfnItemList {
+  TsfnItem* head = nullptr;
+  TsfnItem* tail = nullptr;
+  size_t count = 0;
+
+  bool empty() const noexcept { return head == nullptr; }
+  size_t size() const noexcept { return count; }
+
+  void push_back(TsfnItem* item) noexcept {
+    item->next = nullptr;
+    if (tail != nullptr) {
+      tail->next = item;
+    } else {
+      head = item;
+    }
+    tail = item;
+    count++;
+  }
+
+  TsfnItem* front() const noexcept { return head; }
+
+  void pop_front() noexcept {
+    if (head == nullptr) return;
+    TsfnItem* old = head;
+    head = old->next;
+    old->next = nullptr;
+    if (head == nullptr) tail = nullptr;
+    count--;
+  }
+
+  bool remove(TsfnItem* target) noexcept {
+    TsfnItem* prev = nullptr;
+    TsfnItem* cur = head;
+    while (cur != nullptr) {
+      if (cur == target) {
+        if (prev != nullptr) {
+          prev->next = cur->next;
+        } else {
+          head = cur->next;
+        }
+        if (cur == tail) tail = prev;
+        cur->next = nullptr;
+        count--;
+        return true;
+      }
+      prev = cur;
+      cur = cur->next;
+    }
+    return false;
+  }
+
+  void swap(TsfnItemList& other) noexcept {
+    TsfnItem* th = head;
+    TsfnItem* tt = tail;
+    size_t tc = count;
+    head = other.head;
+    tail = other.tail;
+    count = other.count;
+    other.head = th;
+    other.tail = tt;
+    other.count = tc;
+  }
+
+  void clear() noexcept {
+    head = nullptr;
+    tail = nullptr;
+    count = 0;
+  }
 };
 
 /* One napi_threadsafe_function state. The record address IS the handle.
@@ -107,14 +181,16 @@ struct TsfnState {
   std::atomic<int64_t> thread_count{0};
   std::mutex mutex;
   std::condition_variable cv;
-  std::deque<TsfnItem*> queue;
+  TsfnItemList queue;
   bool closing = false; /* env teardown: new calls fail, queue aborted */
   bool finalizing = false; /* finalize scheduled (exactly-once) */
   bool finalized = false; /* finalize executed (exactly-once) */
   bool finalize_post_failed = false; /* last release post_task failed */
   bool abort_on_finalize = false; /* abort requested (sticky) or teardown */
   bool is_ref = true; /* starts ref'd; env-thread only */
-  bool drain_scheduled = false; /* env-thread drain coalescing (under mutex) */
+  bool drain_scheduled = false; /* drain posting or posted (under mutex) */
+  bool drain_posted = false; /* drain accepted by post_task (under mutex) */
+  uint64_t drain_seq = 0; /* distinguishes post generations (under mutex) */
   std::atomic<int> state_refs{1}; /* native free refs (owner + in-flight ops/items) */
 };
 
@@ -510,9 +586,12 @@ void WorkCompleteTramp(void* arg) {
  * Invokes call_js_cb(NULL, NULL, context, data) per Node-API TSFN contract so
  * addons can free per-call native payloads (e.g. napi-rs / node-addon-api)
  * before thread_finalize_cb runs and frees context. */
-void AbortTsfnItems(TsfnState* st, std::deque<TsfnItem*>& leftover,
+void AbortTsfnItems(TsfnState* st, TsfnItemList& leftover,
                     napi_threadsafe_function_call_js cb, void* context) {
-  for (TsfnItem* item : leftover) {
+  TsfnItem* item = leftover.head;
+  leftover.clear();
+  while (item != nullptr) {
+    TsfnItem* next = item->next;
     void* data = item->data;
     delete item;
     if (cb != nullptr) {
@@ -522,8 +601,8 @@ void AbortTsfnItems(TsfnState* st, std::deque<TsfnItem*>& leftover,
       }
     }
     DropTsfnRef(st);
+    item = next;
   }
-  leftover.clear();
 }
 
 void DeliverTsfnItem(TsfnState* st, napi_env env, TsfnItem* item,
@@ -570,7 +649,7 @@ void DeliverTsfnItem(TsfnState* st, napi_env env, TsfnItem* item,
 }
 
 void FinishTsfnFinalize(TsfnState* st, napi_env env,
-                        std::deque<TsfnItem*>& leftover,
+                        TsfnItemList& leftover,
                         napi_threadsafe_function_call_js call_js_cb,
                         void* context, napi_finalize finalize_cb,
                         void* finalize_data, const char* throw_msg);
@@ -602,7 +681,7 @@ void TsfnDrainTramp(void* arg) {
       /* Owner thread during env Closing: abort remaining queue without JS,
        * invoking call_js_cb(NULL, NULL, context, data) outside st->mutex
        * (skip if already finalized so context is never touched post-free). */
-      std::deque<TsfnItem*> leftover;
+      TsfnItemList leftover;
       napi_threadsafe_function_call_js cb = nullptr;
       void* context = nullptr;
       bool claim_finalize = false;
@@ -624,6 +703,7 @@ void TsfnDrainTramp(void* arg) {
           }
         }
         st->drain_scheduled = false;
+        st->drain_posted = false;
         st->cv.notify_all();
       }
       if (claim_finalize) {
@@ -639,7 +719,10 @@ void TsfnDrainTramp(void* arg) {
        * or race with env-thread teardown. Drop task ref and let env-thread
        * teardown own cleanup. */
       std::lock_guard<std::mutex> lk(st->mutex);
-      if (st->queue.empty()) st->drain_scheduled = false;
+      if (st->queue.empty()) {
+        st->drain_scheduled = false;
+        st->drain_posted = false;
+      }
       st->cv.notify_all();
     }
     DropTsfnRef(st);
@@ -651,18 +734,19 @@ void TsfnDrainTramp(void* arg) {
   void* fin_data = nullptr;
   void* fin_context = nullptr;
   napi_threadsafe_function_call_js fin_call_js = nullptr;
-  std::deque<TsfnItem*> fin_leftover;
+  TsfnItemList fin_leftover;
   for (;;) {
     TsfnItem* item = nullptr;
     napi_threadsafe_function_call_js cb = nullptr;
     JsValueRef func = JS_INVALID_REFERENCE;
     void* context = nullptr;
-    std::deque<TsfnItem*> aborted_leftover;
+    TsfnItemList aborted_leftover;
     bool aborted = false;
     {
       std::lock_guard<std::mutex> lk(st->mutex);
       if (st->queue.empty()) {
         st->drain_scheduled = false;
+        st->drain_posted = false;
         if (st->finalize_post_failed && !st->finalized && !st->finalizing) {
           st->finalized = true;
           st->finalizing = true;
@@ -679,6 +763,7 @@ void TsfnDrainTramp(void* arg) {
       if (st->closing || st->finalized || st->abort_on_finalize) {
         aborted_leftover.swap(st->queue);
         st->drain_scheduled = false;
+        st->drain_posted = false;
         cb = st->call_js_cb;
         context = st->context;
         if (st->finalize_post_failed && !st->finalized && !st->finalizing) {
@@ -739,7 +824,7 @@ void TsfnDrainTramp(void* arg) {
  * implicit napi_handle_scope when Alive (falling back to direct call in
  * Closing so native cleanup always runs), and drops the owner ref. */
 void FinishTsfnFinalize(TsfnState* st, napi_env env,
-                        std::deque<TsfnItem*>& leftover,
+                        TsfnItemList& leftover,
                         napi_threadsafe_function_call_js call_js_cb,
                         void* context, napi_finalize finalize_cb,
                         void* finalize_data, const char* throw_msg) {
@@ -839,7 +924,7 @@ bool FinalizeTsfnOnOwnerThread(TsfnState* st, napi_env env) {
   void* finalize_data = nullptr;
   void* context = nullptr;
   napi_threadsafe_function_call_js call_js_cb = nullptr;
-  std::deque<TsfnItem*> leftover;
+  TsfnItemList leftover;
   {
     std::lock_guard<std::mutex> lk(st->mutex);
     if (!st->finalized) {
@@ -853,6 +938,7 @@ bool FinalizeTsfnOnOwnerThread(TsfnState* st, napi_env env) {
       call_js_cb = st->call_js_cb;
       leftover.swap(st->queue);
       st->drain_scheduled = false;
+      st->drain_posted = false;
       st->cv.notify_all();
     }
   }
@@ -899,11 +985,10 @@ bool ScheduleFinalize(TsfnState* st) {
     if (st->finalized) return true;
     st->finalizing = false;
     st->finalize_post_failed = true;
-    /* If a drain task is already in flight, it will observe
-     * finalize_post_failed under st->mutex before exiting and finalize
-     * on the env thread. Otherwise caller must run owner-thread sync
-     * fallback or return napi_generic_failure for retry. */
-    if (st->drain_scheduled) {
+    /* Only trust a drain task that post_task has already accepted
+     * (drain_posted). A drain that is merely mid-post (drain_scheduled)
+     * may still be refused by the host, which would strand finalization. */
+    if (st->drain_posted) {
       return true;
     }
     return false;
@@ -921,7 +1006,7 @@ void FinalizeTsfnSync(TsfnState* st, napi_env env, bool abort_queue) {
   void* finalize_data = nullptr;
   void* context = nullptr;
   napi_threadsafe_function_call_js call_js_cb = nullptr;
-  std::deque<TsfnItem*> leftover;
+  TsfnItemList leftover;
   {
     std::lock_guard<std::mutex> lk(st->mutex);
     if (st->finalized) return;
@@ -935,6 +1020,7 @@ void FinalizeTsfnSync(TsfnState* st, napi_env env, bool abort_queue) {
     (void)abort_queue; /* teardown always aborts (no JS delivery) */
     leftover.swap(st->queue);
     st->drain_scheduled = false;
+    st->drain_posted = false;
     st->cv.notify_all();
   }
   if (!claim) return;
@@ -1632,6 +1718,7 @@ napi_status NAPI_CDECL napi_call_threadsafe_function(
   /* Enqueue with queue-full / blocking discipline. */
   TsfnItem* item = nullptr;
   bool need_drain = false;
+  uint64_t drain_seq = 0;
   napi_status wait_result = napi_ok;
   {
     std::unique_lock<std::mutex> lk(st->mutex);
@@ -1644,19 +1731,14 @@ napi_status NAPI_CDECL napi_call_threadsafe_function(
       bool full = (st->max_queue_size != 0 &&
                    st->queue.size() >= st->max_queue_size);
       if (!full) break;
-      if (raw_blocking != static_cast<decltype(raw_blocking)>(napi_tsfn_blocking)) {
-        wait_result = napi_queue_full;
-        break;
-      }
-      /* Blocking: never deadlock the env thread (only drainer). */
-      if (std::this_thread::get_id() == st->owner_thread) {
-        wait_result = napi_queue_full;
-        break;
-      }
       /* If a prior drain post failed and left the queue full with no drain
-       * scheduled, post a replacement drain before sleeping for space. */
+       * scheduled, post a replacement drain before returning queue_full or
+       * sleeping for space (covers nonblocking, owner-thread, and blocking
+       * callers uniformly). */
       if (!st->drain_scheduled && !st->queue.empty()) {
         st->drain_scheduled = true;
+        st->drain_posted = false;
+        uint64_t my_seq = ++st->drain_seq;
         lk.unlock();
         bool posted = false;
         TsfnTaskArg* task_arg = MakeTsfnTaskArg(st);
@@ -1668,12 +1750,32 @@ napi_status NAPI_CDECL napi_call_threadsafe_function(
         delete task_arg;
         lk.lock();
         if (!posted) {
-          st->drain_scheduled = false;
+          if (st->drain_seq == my_seq) {
+            st->drain_scheduled = false;
+            st->drain_posted = false;
+          }
           st->cv.notify_all();
           wait_result = napi_generic_failure;
           break;
         }
+        if (st->drain_scheduled && st->drain_seq == my_seq) {
+          st->drain_posted = true;
+        }
+        if (raw_blocking != static_cast<decltype(raw_blocking)>(napi_tsfn_blocking) ||
+            std::this_thread::get_id() == st->owner_thread) {
+          wait_result = napi_queue_full;
+          break;
+        }
         continue;
+      }
+      if (raw_blocking != static_cast<decltype(raw_blocking)>(napi_tsfn_blocking)) {
+        wait_result = napi_queue_full;
+        break;
+      }
+      /* Blocking: never deadlock the env thread (only drainer). */
+      if (std::this_thread::get_id() == st->owner_thread) {
+        wait_result = napi_queue_full;
+        break;
       }
       /* Wait for space/abort/unscheduled drain (releases the TSFN mutex). */
       st->cv.wait(lk, [&st]() {
@@ -1688,21 +1790,17 @@ napi_status NAPI_CDECL napi_call_threadsafe_function(
       return wait_result;
     }
     /* Allocate the item. OOM => generic_failure (NOT queue_full). */
-    try {
-      item = new TsfnItem();
-    } catch (...) {
+    item = new (std::nothrow) TsfnItem();
+    if (item == nullptr) {
       return napi_generic_failure;
     }
     item->data = data;
-    try {
-      st->queue.push_back(item);
-    } catch (...) {
-      delete item;
-      return napi_generic_failure;
-    }
+    st->queue.push_back(item);
     st->state_refs.fetch_add(1, std::memory_order_acq_rel); /* item ref */
     if (!st->drain_scheduled) {
       st->drain_scheduled = true;
+      st->drain_posted = false;
+      drain_seq = ++st->drain_seq;
       need_drain = true;
     }
   }
@@ -1718,23 +1816,31 @@ napi_status NAPI_CDECL napi_call_threadsafe_function(
       if (posted) task_arg = nullptr;
     }
     delete task_arg;
-    if (!posted) {
+    if (posted) {
+      std::lock_guard<std::mutex> lk(st->mutex);
+      if (st->drain_scheduled && st->drain_seq == drain_seq) {
+        st->drain_posted = true;
+      }
+    } else {
       /* Roll back this enqueue (item + flag). No external call runs
        * under the TSFN mutex (R-ENV-12): remove under the lock, then
        * retry the drain post for any concurrent items outside it. */
       bool keep_flag = false;
       bool removed = false;
+      uint64_t retry_seq = 0;
       {
         std::lock_guard<std::mutex> lk(st->mutex);
-        for (auto it = st->queue.begin(); it != st->queue.end(); ++it) {
-          if (*it == item) {
-            st->queue.erase(it);
-            removed = true;
-            break;
-          }
-        }
+        removed = st->queue.remove(item);
         keep_flag = !st->queue.empty();
-        if (!keep_flag) st->drain_scheduled = false;
+        if (!keep_flag) {
+          if (st->drain_seq == drain_seq) {
+            st->drain_scheduled = false;
+            st->drain_posted = false;
+          }
+        } else {
+          retry_seq = ++st->drain_seq;
+          st->drain_posted = false;
+        }
         st->cv.notify_all();
       }
       if (removed) {
@@ -1752,11 +1858,16 @@ napi_status NAPI_CDECL napi_call_threadsafe_function(
           if (retried) retry_arg = nullptr;
         }
         delete retry_arg;
-        if (!retried) {
-          std::lock_guard<std::mutex> lk(st->mutex);
+        std::lock_guard<std::mutex> lk(st->mutex);
+        if (retried) {
+          if (st->drain_scheduled && st->drain_seq == retry_seq) {
+            st->drain_posted = true;
+          }
+        } else if (st->drain_seq == retry_seq) {
           st->drain_scheduled = false;
-          st->cv.notify_all();
+          st->drain_posted = false;
         }
+        st->cv.notify_all();
       }
       return napi_generic_failure;
     }
@@ -1792,7 +1903,6 @@ napi_status NAPI_CDECL napi_release_threadsafe_function(
   if (st == nullptr) return napi_generic_failure; /* stale (G3) */
   ScopedTsfnRef op_ref(st);
   bool need_finalize = false;
-  bool is_owner_thread = (std::this_thread::get_id() == st->owner_thread);
   const bool is_abort =
       (raw_mode == static_cast<decltype(raw_mode)>(napi_tsfn_abort));
   {
@@ -1833,10 +1943,11 @@ napi_status NAPI_CDECL napi_release_threadsafe_function(
     }
   }
   if (need_finalize) {
+    /* Do not run queued JS or thread_finalize_cb synchronously inside
+     * napi_release_threadsafe_function (even on the owner thread): return
+     * napi_generic_failure so the caller can retry once post_task recovers
+     * (or let destroy_env finalize on teardown). */
     if (!ScheduleFinalize(st)) {
-      if (is_owner_thread && FinalizeTsfnOnOwnerThread(st, st->env)) {
-        return napi_ok;
-      }
       return napi_generic_failure;
     }
   }

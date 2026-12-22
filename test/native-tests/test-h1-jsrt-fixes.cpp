@@ -121,24 +121,6 @@ namespace JsrtH1S4HardeningTests
         }
     }
 
-#if defined(__clang__) || defined(__GNUC__)
-    __attribute__((noinline))
-#endif
-    static JsErrorCode ScrubAndCollectPass(JsRuntimeHandle rt, int depth)
-    {
-        volatile uintptr_t pad[64];
-        for (size_t i = 0; i < sizeof(pad) / sizeof(pad[0]); i++)
-        {
-            pad[i] = 0;
-        }
-        if (depth > 0)
-        {
-            return ScrubAndCollectPass(rt, depth - 1);
-        }
-        ScrubTestStack();
-        return JsCollectGarbage(rt);
-    }
-
     static int CollectUntilAllFinalized(
         JsRuntimeHandle rt,
         const int* const* counts,
@@ -150,7 +132,8 @@ namespace JsrtH1S4HardeningTests
         const int kMaxGcPasses = 16;
         for (int pass = 0; pass < kMaxGcPasses; pass++)
         {
-            JSRT_H1_CHECK_EC(ScrubAndCollectPass(rt, pass % 4));
+            ScrubTestStack();
+            JSRT_H1_CHECK_EC(JsCollectGarbage(rt));
             if (checkContext)
             {
                 JsContextRef afterGcCtx = (expectedCtx == JS_INVALID_REFERENCE)
@@ -351,6 +334,9 @@ namespace JsrtH1S4HardeningTests
 
         JSRT_H1_CHECK_EC(CreateUnrootedExternalObjectsForDispose(
             &extObjState, &inlineObjState, &extAbState, &detachedAbState));
+        // Scrub directly from this frame so the dead callee frame (e.g.
+        // CreateUnrootedExternalObjectsForDispose) is wiped with no gap.
+        ScrubTestStack();
         const int* ctxCounts[] = {
             &extObjState.callCount,
             &inlineObjState.callCount,
@@ -360,6 +346,8 @@ namespace JsrtH1S4HardeningTests
         if (CollectUntilAllFinalized(rt, ctxCounts, 4, true, ctx1,
                 "TestDisposeFinalizerReentrancyAndCallbackState(ctx1)") != 0)
         {
+            (void)JsSetCurrentContext(JS_INVALID_REFERENCE);
+            (void)JsDisposeRuntime(rt);
             return 1;
         }
 
@@ -394,6 +382,7 @@ namespace JsrtH1S4HardeningTests
         JSRT_H1_CHECK_EC(CreateUnrootedExternalObjectsForDispose(
             &noCtxObjState, &noCtxInlineState, &noCtxAbState, &noCtxDetachedAbState));
         JSRT_H1_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));
+        ScrubTestStack();
         const int* noCtxCounts[] = {
             &noCtxObjState.callCount,
             &noCtxInlineState.callCount,
@@ -403,6 +392,8 @@ namespace JsrtH1S4HardeningTests
         if (CollectUntilAllFinalized(rt, noCtxCounts, 4, true, JS_INVALID_REFERENCE,
                 "TestDisposeFinalizerReentrancyAndCallbackState(no-ctx)") != 0)
         {
+            (void)JsSetCurrentContext(JS_INVALID_REFERENCE);
+            (void)JsDisposeRuntime(rt);
             return 1;
         }
         JsContextRef afterNoCtxGcCtx = ctx2;
@@ -505,10 +496,13 @@ namespace JsrtH1S4HardeningTests
         BeforeCollectState stateB = { 0, 2 };
         BeforeCollectState stateC = { 0, 3 };
         JSRT_H1_CHECK_EC(RegisterDedupBeforeCollect(&stateA, &stateB, &stateC));
+        ScrubTestStack();
         const int* dedupCounts[] = { &stateA.callCount, &stateB.callCount, &stateC.callCount };
         if (CollectUntilAllFinalized(rt, dedupCounts, 3, false, JS_INVALID_REFERENCE,
                 "TestBeforeCollectCallbackDedup") != 0)
         {
+            (void)JsSetCurrentContext(JS_INVALID_REFERENCE);
+            (void)JsDisposeRuntime(rt);
             return 1;
         }
 
@@ -522,10 +516,13 @@ namespace JsrtH1S4HardeningTests
         BeforeCollectState stateA2 = { 0, 1 };
         BeforeCollectState stateB2 = { 0, 2 };
         JSRT_H1_CHECK_EC(RegisterUnregisterReregisterBeforeCollect(&stateA2, &stateB2));
+        ScrubTestStack();
         const int* reregCounts[] = { &stateA2.callCount, &stateB2.callCount };
         if (CollectUntilAllFinalized(rt, reregCounts, 2, false, JS_INVALID_REFERENCE,
                 "TestBeforeCollectCallbackDedup(rereg)") != 0)
         {
+            (void)JsSetCurrentContext(JS_INVALID_REFERENCE);
+            (void)JsDisposeRuntime(rt);
             return 1;
         }
 

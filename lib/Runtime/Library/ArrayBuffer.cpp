@@ -1272,7 +1272,9 @@ namespace Js
         // nullptr check before running the constructor).
         RefCountedBuffer* AllocRefCountedBufferNoThrow(BYTE* buffer)
         {
-            void* mem = HeapAllocator::Instance.NoThrowAlloc(sizeof(RefCountedBuffer));
+            HeapAllocator* alloc = TRACK_ALLOC_INFO(
+                &HeapAllocator::Instance, RefCountedBuffer, HeapAllocator, 0, (size_t)-1);
+            void* mem = alloc->NoThrowAlloc(sizeof(RefCountedBuffer));
             if (mem == nullptr)
             {
                 return nullptr;
@@ -1487,8 +1489,19 @@ namespace Js
 
         if (buffer != nullptr)
         {
-            RefCountedBuffer* localContent = HeapNew(RefCountedBuffer, buffer);
+            PartialArrayBufferGuard guard{
+                isExternal ? nullptr : buffer,
+                isExternal ? 0u : length,
+                isExternal ? nullptr : this->GetRecycler(),
+                free
+            };
+            RefCountedBuffer* localContent = AllocRefCountedBufferNoThrow(buffer);
+            if (localContent == nullptr)
+            {
+                JavascriptError::ThrowOutOfMemoryError(GetScriptContext());
+            }
             this->bufferContent = localContent;
+            guard.Release();
         }
     }
 
