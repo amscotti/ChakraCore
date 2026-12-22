@@ -645,6 +645,14 @@ void DeliverTsfnItem(TsfnState* st, napi_env env, TsfnItem* item,
     if (NodeApiScopes_IsOpen(env, implicit)) {
       (void)napi_close_handle_scope(env, implicit);
     }
+  } else if (cb != nullptr) {
+    /* Cannot open an implicit delivery scope (e.g. handle-scope OOM): use
+     * the existing null-env cleanup convention so the addon can release
+     * per-call native payloads before finalization runs. */
+    try {
+      cb(nullptr, nullptr, context, data);
+    } catch (...) {
+    }
   }
   DropTsfnRef(st); /* item ref */
 }
@@ -1057,32 +1065,22 @@ void AsyncCleanupHook(void* arg) {
   if (ast == nullptr) return;
   napi_env env = ast->env;
   try {
-  /* Snapshot owned sets (env-thread only; no lock needed, but copy to
-   * avoid mutation during finalize callbacks that may create/delete
-   * records -- they cannot (Closing blocks create), but finalize
-   * callbacks erase their own handles, so iterate over copies). */
-  std::vector<TsfnState*> tsfns;
-  std::vector<AsyncWork*> works;
-  try {
-    tsfns.assign(ast->tsfns.begin(), ast->tsfns.end());
-    works.assign(ast->works.begin(), ast->works.end());
-  } catch (...) {
-    /* OOM snapshotting during teardown: best effort (records leak by
-     * allocator exhaustion; destroy still completes). Fall through to
-     * map erase/free with whatever was snapshotted. */
+  /* Drain owned sets directly without allocating a snapshot so teardown
+   * still closes, wakes, unrefs, and finalizes remaining TSFNs/works under
+   * OOM. Env is already Closing, so no new entries can be inserted. */
+  for (TsfnState* st : ast->tsfns) {
+    std::lock_guard<std::mutex> lk(st->mutex);
+    st->closing = true;
+    st->abort_on_finalize = true;
+    st->cv.notify_all(); /* wake blocking callers (they fail) */
   }
-  /* TSFNs first: finalize callbacks may cancel works. Mark closing so
-   * concurrent cross-thread calls fail fast. */
-  for (TsfnState* st : tsfns) {
-    {
-      std::lock_guard<std::mutex> lk(st->mutex);
-      st->closing = true;
-      st->abort_on_finalize = true;
-      st->cv.notify_all(); /* wake blocking callers (they fail) */
-    }
-  }
-  for (TsfnState* st : tsfns) {
+  while (!ast->tsfns.empty()) {
+    TsfnState* st = *ast->tsfns.begin();
     FinalizeTsfnSync(st, env, /*abort_queue=*/true);
+    auto it = ast->tsfns.find(st);
+    if (it != ast->tsfns.end()) {
+      ast->tsfns.erase(it);
+    }
   }
   /* Works: cancel in-flight (flag + best-effort host cancel), drop
    * owner refs for all owned records. Idle records free now; in-flight
@@ -1091,7 +1089,10 @@ void AsyncCleanupHook(void* arg) {
   chakra_nodeapi_host_services svc{};
   void* host_ctx = nullptr;
   FetchServices(env, &svc, &host_ctx);
-  for (AsyncWork* w : works) {
+  while (!ast->works.empty()) {
+    auto wit = ast->works.begin();
+    AsyncWork* w = *wit;
+    ast->works.erase(wit);
     int s = LoadWorkState(w);
     if (s == kWorkQueued || s == kWorkExecuting) {
       w->cancel_requested.store(true, std::memory_order_release);
@@ -1885,7 +1886,11 @@ napi_status NAPI_CDECL napi_call_threadsafe_function(
         }
         st->cv.notify_all();
       }
-      return napi_generic_failure;
+      /* Only a successful rollback (removed == true) returns payload
+       * ownership to the caller. If drain, finalize, or teardown already
+       * claimed the item, that path owns cleanup (including calling
+       * call_js_cb(NULL, NULL, context, data)), so return napi_ok. */
+      return removed ? napi_generic_failure : napi_ok;
     }
   }
   return napi_ok;

@@ -1704,6 +1704,122 @@ int main() {
     Check(st.fin_calls.load() == 1 && NodeApiAsync_TsfnCount(env) == 0,
           "R1c finalized cleanly");
     chakra_nodeapi_destroy_env(env);
+  }
+
+  {
+    /* R1d (Astra Finding 1): if teardown claims a queued item and runs its
+     * abort callback while a worker's drain post_task is in flight and that
+     * post is then refused, napi_call_threadsafe_function MUST return napi_ok
+     * so caller and abort callback do not both free the payload. */
+    FakeHost host;
+    chakra_nodeapi_host_services svc = ServicesFor(&host, false);
+    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "r1d",
+                                             &svc, &host);
+    Check(env != nullptr, "R1d create env");
+    napi_value name = NapiStr(env, "r1d-tsfn");
+    napi_value fn = EvalJS(env, "(function(){})");
+    struct R1dState {
+      std::atomic<int> normal_calls{0};
+      std::atomic<int> abort_calls{0};
+      std::atomic<int> fin_calls{0};
+    } st;
+    auto cb = [](napi_env e, napi_value js_cb, void* ctx, void* data) {
+      (void)data;
+      auto* s = static_cast<R1dState*>(ctx);
+      if (e == nullptr || js_cb == nullptr) {
+        s->abort_calls.fetch_add(1, std::memory_order_relaxed);
+      } else {
+        s->normal_calls.fetch_add(1, std::memory_order_relaxed);
+      }
+    };
+    auto fin = [](napi_env, void*, void* hint) {
+      static_cast<R1dState*>(hint)->fin_calls.fetch_add(
+          1, std::memory_order_relaxed);
+    };
+    napi_threadsafe_function tsfn = nullptr;
+    CheckStatus(napi_create_threadsafe_function(env, fn, nullptr, name, 0, 1,
+                                                &st, fin, &st, cb, &tsfn),
+                napi_ok, "R1d create tsfn");
+    std::atomic<bool> in_post{false};
+    std::atomic<bool> allow_refuse{false};
+    host.custom_post_task = [&](void (*)(void*), void*) -> bool {
+      in_post.store(true, std::memory_order_release);
+      while (!allow_refuse.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      return false;
+    };
+    std::atomic<napi_status> call_st{napi_generic_failure};
+    std::atomic<int> caller_cleanup{0};
+    std::thread producer([&]() {
+      int payload = 42;
+      napi_status s = napi_call_threadsafe_function(
+          tsfn, &payload, napi_tsfn_nonblocking);
+      call_st.store(s, std::memory_order_release);
+      if (s != napi_ok) {
+        caller_cleanup.fetch_add(1, std::memory_order_relaxed);
+      }
+    });
+    while (!in_post.load(std::memory_order_acquire)) {
+      std::this_thread::yield();
+    }
+    /* Teardown runs AsyncCleanupHook (aborting the queued item and finalizing
+     * the TSFN) before waiting for the worker's DispatchHostPostTask lease. */
+    std::thread unblocker([&]() {
+      while (st.abort_calls.load(std::memory_order_acquire) == 0 ||
+             st.fin_calls.load(std::memory_order_acquire) == 0) {
+        std::this_thread::yield();
+      }
+      allow_refuse.store(true, std::memory_order_release);
+    });
+    chakra_nodeapi_destroy_env(env);
+    unblocker.join();
+    producer.join();
+    host.custom_post_task = nullptr;
+    CheckStatus(call_st.load(std::memory_order_acquire), napi_ok,
+                "R1d call returns ok when teardown already claimed item");
+    Check(caller_cleanup.load(std::memory_order_acquire) +
+                  st.abort_calls.load(std::memory_order_acquire) == 1 &&
+              caller_cleanup.load(std::memory_order_acquire) == 0 &&
+              st.normal_calls.load(std::memory_order_acquire) == 0 &&
+              st.fin_calls.load(std::memory_order_acquire) == 1,
+          "R1d exactly one cleanup via abort callback before finalize");
+    Check(host.ref_calls.load(std::memory_order_acquire) ==
+              host.unref_calls.load(std::memory_order_acquire),
+          "R1d balanced loop refs");
+
+    /* Symmetric check: refused post before teardown -> rollback succeeds,
+     * returns napi_generic_failure, caller cleans up once, abort runs 0x. */
+    FakeHost host2;
+    chakra_nodeapi_host_services svc2 = ServicesFor(&host2, false);
+    napi_env env2 = chakra_nodeapi_create_env(g_runtime, g_context, "r1d-sym",
+                                              &svc2, &host2);
+    Check(env2 != nullptr, "R1d-sym create env");
+    napi_value name2 = NapiStr(env2, "r1d-sym-tsfn");
+    napi_value fn2 = EvalJS(env2, "(function(){})");
+    R1dState st2;
+    napi_threadsafe_function tsfn2 = nullptr;
+    CheckStatus(napi_create_threadsafe_function(env2, fn2, nullptr, name2, 0, 1,
+                                                &st2, fin, &st2, cb, &tsfn2),
+                napi_ok, "R1d-sym create tsfn");
+    host2.custom_post_task = [](void (*)(void*), void*) -> bool {
+      return false;
+    };
+    int payload2 = 43;
+    napi_status s2 = napi_call_threadsafe_function(
+        tsfn2, &payload2, napi_tsfn_nonblocking);
+    int caller_cleanup2 = (s2 != napi_ok) ? 1 : 0;
+    host2.custom_post_task = nullptr;
+    chakra_nodeapi_destroy_env(env2);
+    CheckStatus(s2, napi_generic_failure,
+                "R1d-sym call fails when rollback succeeds");
+    Check(caller_cleanup2 == 1 &&
+              st2.abort_calls.load(std::memory_order_acquire) == 0 &&
+              st2.normal_calls.load(std::memory_order_acquire) == 0 &&
+              st2.fin_calls.load(std::memory_order_acquire) == 1 &&
+              host2.ref_calls.load(std::memory_order_acquire) ==
+                  host2.unref_calls.load(std::memory_order_acquire),
+          "R1d-sym caller cleans up once with balanced loop refs");
     std::printf("phaseR1: done\n");
   }
 
