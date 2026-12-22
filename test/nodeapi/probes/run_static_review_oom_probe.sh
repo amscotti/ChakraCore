@@ -47,13 +47,21 @@ if [ "$(uname -s)" = "Linux" ]; then
     exit 1
   fi
   CXXFLAGS="-std=gnu++17 -O2 -g -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi"
+  run_probe_cxx() { "$CXX_BIN" "$@"; }
 else
+  TARGET="aarch64-macos.26.0"
+  SDK=$(xcrun --show-sdk-path 2>/dev/null || true)
+  if [ -z "$SDK" ]; then
+    echo "run_static_review_oom_probe: cannot locate macOS SDK (xcrun failed)" >&2
+    exit 1
+  fi
   ENGINE_NAME="libChakraCore.dylib"
   ENGINE_TEST="zig-out/bin/libChakraCore.dylib"
   LINK_SYSTEM="-framework CoreFoundation -framework Security"
   RPATH_FLAG="-Wl,-rpath,@executable_path"
-  CXX_BIN="clang++"
-  CXXFLAGS="-std=gnu++17 -O2 -g -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi"
+  CXX_BIN="zig c++"
+  CXXFLAGS="-target $TARGET --sysroot $SDK -std=gnu++17 -O2 -g -mcpu=apple_m1 -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem $SDK/usr/include -F/System/Library/Frameworks"
+  run_probe_cxx() { run_zig c++ "$@"; }
 fi
 
 run_profile() {
@@ -68,7 +76,7 @@ run_profile() {
     return 1
   fi
   # shellcheck disable=SC2086
-  "$CXX_BIN" $CXXFLAGS \
+  run_probe_cxx $CXXFLAGS \
     lib/NodeApi/NodeApiEnv.cpp \
     lib/NodeApi/NodeApiLifetime.cpp \
     lib/NodeApi/NodeApiRefs.cpp \

@@ -31,7 +31,13 @@ import run as bench_run
 
 
 def write_stub_ch(path, body):
-    """Create an executable Python stub ch script."""
+    """Create an executable stub ch wrapper (.cmd on Windows, #! script on POSIX)."""
+    if sys.platform == "win32":
+        py_path = path.with_suffix(".py")
+        py_path.write_text(f"{body}\n", encoding="utf-8")
+        cmd_path = path.with_suffix(".cmd")
+        cmd_path.write_text(f'@echo off\r\n"{sys.executable}" "{py_path}" %*\r\n', encoding="utf-8")
+        return cmd_path
     path.write_text(f"#!{sys.executable}\n{body}\n", encoding="utf-8")
     os.chmod(path, 0o755)
     return path
@@ -112,6 +118,19 @@ print("### SCORE: 12345")
             payload = json.loads(out_json.read_text(encoding="utf-8"))
             self.assertEqual(payload["flags"], [])
             self.assertEqual(payload["results"][0]["median"], 12345.0)
+
+    def test_write_stub_ch_win32_uses_cmd_wrapper(self):
+        with tempfile.TemporaryDirectory(prefix="stub-win32-") as tmp:
+            root = Path(tmp)
+            with mock.patch.object(sys, "platform", "win32"):
+                stub = write_stub_ch(root / "stub_ch.py", "print('ok')")
+            self.assertEqual(stub.suffix, ".cmd")
+            self.assertTrue(stub.is_file())
+            self.assertTrue((root / "stub_ch.py").is_file())
+            cmd_txt = stub.read_text(encoding="utf-8")
+            self.assertIn("@echo off", cmd_txt)
+            self.assertIn(sys.executable, cmd_txt)
+            self.assertIn(str(root / "stub_ch.py"), cmd_txt)
 
 
 class SelectionAndMathTests(unittest.TestCase):

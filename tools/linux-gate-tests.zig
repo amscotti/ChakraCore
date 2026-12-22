@@ -206,8 +206,14 @@ test "Phase-4 TUs present in tables_linux.zig / linux.zig with zero duplicates a
         }
     }
 
-    // Unified Pattern A leaf Zig codec exists on disk and is wired in linux.zig.
+    // Unified Pattern A leaf Zig codec exists on disk, stays freestanding
+    // (trapPanic avoids std.Io.Threaded TLS R_X86_64_TPOFF32 under Debug+TSan),
+    // and is wired in linux.zig.
     try cwd.access(io, "lib/ZigCodec/zig_codec.zig", .{});
+    const zig_codec_src = try cwd.readFileAlloc(io, "lib/ZigCodec/zig_codec.zig", allocator, .limited(64 * 1024));
+    defer allocator.free(zig_codec_src);
+    try std.testing.expect(std.mem.indexOf(u8, zig_codec_src, "pub const panic =") != null);
+    try std.testing.expect(std.mem.indexOf(u8, zig_codec_src, "trapPanic") != null);
     const linux_src = @embedFile("build/linux.zig");
     try std.testing.expect(std.mem.indexOf(u8, linux_src, "\"lib/ZigCodec/zig_codec.zig\"") != null);
 

@@ -155,8 +155,17 @@ DWORD RuntimeThreadData::ThreadProc()
         DWORD waitMs = INFINITE;
         if (!agentQueue->IsEmpty())
         {
-            const long long delta = (long long)(agentQueue->NextDueTime() - GetTickCount64());
-            waitMs = delta <= 0 ? 0 : (delta > (long long)0xFFFFFFFE ? 0xFFFFFFFE : (DWORD)delta);
+            const unsigned long long dueUs = agentQueue->NextDueTime();
+            const unsigned long long nowUs = CH_MESSAGE_QUEUE_NOW_US();
+            if (dueUs <= nowUs)
+            {
+                waitMs = 0;
+            }
+            else
+            {
+                const unsigned long long remMs = (dueUs - nowUs + 999ULL) / 1000ULL;
+                waitMs = remMs > 0xFFFFFFFEULL ? 0xFFFFFFFEu : static_cast<DWORD>(remMs);
+            }
         }
 
         HANDLE handles[] = { this->hevntReceivedBroadcast, this->hevntShutdown };

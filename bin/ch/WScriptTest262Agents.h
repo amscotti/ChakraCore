@@ -12,7 +12,9 @@ JsValueRef WScriptJsrt::MonotonicNowCallback(JsValueRef callee, bool isConstruct
     HRESULT hr = S_OK;
     JsValueRef result;
 
-    IfJsrtErrorSetGo(ChakraRTInterface::JsDoubleToNumber(static_cast<double>(std::chrono::steady_clock::now().time_since_epoch().count()) / 1e6 /* ns in ms */, &result));
+    const double nowMs = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    IfJsrtErrorSetGo(ChakraRTInterface::JsDoubleToNumber(nowMs, &result));
     return result;
 
 Error:
@@ -255,7 +257,28 @@ JsValueRef __stdcall WScriptJsrt::SleepCallback(JsValueRef callee, bool isConstr
     {
         double timeout = 0.0;
         ChakraRTInterface::JsNumberToDouble(arguments[1], &timeout);
-        Sleep((DWORD)timeout);
+        if (timeout > 0.0 && std::isfinite(timeout))
+        {
+            static const double kMaxFiniteSleepMs = static_cast<double>(0xFFFFFFFEu);
+            const auto deadline = std::chrono::steady_clock::now() +
+                std::chrono::microseconds(static_cast<long long>(std::ceil(timeout * 1000.0)));
+            for (;;)
+            {
+                const auto now = std::chrono::steady_clock::now();
+                if (now >= deadline)
+                {
+                    break;
+                }
+                const double remMs = std::chrono::duration<double, std::milli>(deadline - now).count();
+                const double clampedMs = remMs > kMaxFiniteSleepMs ? kMaxFiniteSleepMs : remMs;
+                const DWORD sleepMs = clampedMs <= 1.0 ? 1u : static_cast<DWORD>(std::ceil(clampedMs));
+                Sleep(sleepMs);
+            }
+        }
+        else if (timeout == 0.0)
+        {
+            Sleep(0);
+        }
     }
 
 Error:

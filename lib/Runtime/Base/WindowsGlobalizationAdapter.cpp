@@ -419,9 +419,9 @@ namespace Js
         return hr;
     }
 
-    HRESULT WindowsGlobalizationAdapter::CreateTimeZoneOnCalendar(_In_ DelayLoadWindowsGlobalization *library, _Out_::ITimeZoneOnCalendar**  result)
+    HRESULT WindowsGlobalizationAdapter::CreateTimeZoneOnCalendar(_In_ DelayLoadWindowsGlobalization *library, _Out_ ITimeZoneOnCalendar**  result)
     {
-        AutoCOMPtr<::ICalendar> calendar;
+        AutoCOMPtr<ICalendar> calendar;
 
         HRESULT hr = S_OK;
 
@@ -437,7 +437,7 @@ namespace Js
         IfFailedReturn(this->calendarFactory->CreateCalendarDefaultCalendarAndClock(defaultLanguages.Get(), &calendar));
 
         // Get ITimeZoneOnCalendar part of calendar object
-        IfFailedReturn(calendar->QueryInterface(__uuidof(::ITimeZoneOnCalendar), reinterpret_cast<void**>(result)));
+        IfFailedReturn(calendar->QueryInterface(__uuidof(ITimeZoneOnCalendar), reinterpret_cast<void**>(result)));
 
         return hr;
     }

@@ -2520,7 +2520,6 @@ DEFINE_ISXLOCALEAVAILABLE(PR, uloc)
             return ret;
         }
     };
-#endif
 
     struct BigIntNumberFormatField
     {
@@ -2842,6 +2841,7 @@ DEFINE_ISXLOCALEAVAILABLE(PR, uloc)
         }
         return nfpb.ToPartsArray();
     }
+#endif
 
     Var IntlEngineInterfaceExtensionObject::EntryIntl_FormatNumber(RecyclableObject* function, CallInfo callInfo, ...)
     {

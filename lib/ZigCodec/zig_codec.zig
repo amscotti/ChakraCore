@@ -8,6 +8,20 @@
 // leak internal Zig codec symbols.
 
 const builtin = @import("builtin");
+const std = @import("std");
+
+// Keep non-test builds freestanding: Zig's default panic handler pulls in
+// std.debug/std.Io.Threaded TLS symbols that emit R_X86_64_TPOFF32 relocations
+// under -O Debug -fsanitize-thread, breaking libChakraCore.so linking on Linux.
+fn trapPanic(_: []const u8, _: ?usize) noreturn {
+    @branchHint(.cold);
+    @trap();
+}
+
+pub const panic = if (builtin.is_test)
+    std.debug.FullPanic(std.debug.defaultPanic)
+else
+    std.debug.FullPanic(trapPanic);
 
 pub const u8a = @import("u8a_codec.zig");
 pub const strtod = @import("strtod.zig");

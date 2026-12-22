@@ -96,11 +96,28 @@ JS_NATIVE_API_DIR = VENDOR_DIR / "js-native-api"
 EXAMPLES_DIR = VENDOR_DIR / "examples" / "src"
 SHIMS_DIR = NODEAPI_TEST_DIR / "shims"
 HEADERS_INC = REPO_ROOT / "include" / "nodeapi"
+HOST_EXT = ".exe" if sys.platform == "win32" else ""
 HOST_BIN_CANDIDATES = [
-    REPO_ROOT / "zig-out" / "bin" / "ch-nodeapi",           # test profile
-    REPO_ROOT / "out" / "jit" / "bin" / "ch-nodeapi",       # jit profile
-    REPO_ROOT / "tools" / "nodeapi" / "ch-nodeapi",         # legacy path
+    REPO_ROOT / "zig-out" / "bin" / f"ch-nodeapi{HOST_EXT}",     # test profile
+    REPO_ROOT / "out" / "jit" / "bin" / f"ch-nodeapi{HOST_EXT}", # jit profile
+    REPO_ROOT / "tools" / "nodeapi" / f"ch-nodeapi{HOST_EXT}",   # legacy path
 ]
+
+
+def find_windows_provider_lib(host_bin: str) -> Path | None:
+    """Locate libChakraNodeApi.lib for linking Windows .node addons."""
+    cands: list[Path] = []
+    if host_bin:
+        hp = Path(host_bin).resolve()
+        cands.append(hp.parent.parent / "lib" / "libChakraNodeApi.lib")
+    cands.extend([
+        REPO_ROOT / "zig-out" / "lib" / "libChakraNodeApi.lib",
+        REPO_ROOT / "out" / "release-shared" / "lib" / "libChakraNodeApi.lib",
+    ])
+    for cand in cands:
+        if cand.is_file():
+            return cand
+    return None
 def find_host_bin() -> str:
     env = os.environ.get("CHAKRA_NODEAPI_HOST", "")
     if env and Path(env).is_file():
@@ -549,7 +566,15 @@ def build_target(work_root: Path, entry: Entry, zig: str,
 
         is_cpp = any(s.endswith(".cc") for s in rel_sources)
         compiler = "c++" if is_cpp else "cc"
-        cmd = [zig, compiler, "-shared", "-fPIC", "-O2"]
+        cmd = [zig, compiler]
+        if sys.platform == "win32":
+            prov_lib = find_windows_provider_lib(find_host_bin())
+            if prov_lib is None:
+                return False, "libChakraNodeApi.lib not found (build `zig build ch-nodeapi` first)", built_addons
+            cmd += ["-target", "x86_64-windows-msvc", "-shared", "-O2",
+                    "-fms-runtime-lib=static", "-DBUILDING_NODE_EXTENSION"]
+        else:
+            cmd += ["-shared", "-fPIC", "-O2"]
         explicit_ver = target.explicit_napi_version() if target else None
         if explicit_ver is not None:
             cmd.append(f"-DNAPI_VERSION={explicit_ver}")
@@ -562,6 +587,8 @@ def build_target(work_root: Path, entry: Entry, zig: str,
             cmd.append("-undefined")
             cmd.append("dynamic_lookup")
         cmd += ["-o", str(addon)] + sources
+        if sys.platform == "win32":
+            cmd.append(str(prov_lib))
         # -O2 (Release-like): matches node-gyp Release (the vendored runners
         # require() ./build/Release/...). At -O0 `zig cc` inserts array
         # bounds checks that abort on test_object's intentional OOB read
@@ -585,9 +612,12 @@ def run_entry(entry: Entry, work_root: Path, addons: list[Path],
     work_test = work_test_dir(work_root, entry)
     driver = work_test / entry.driver
     env = dict(os.environ)
-    env["NODE_PATH"] = SHIMS_DIR.as_posix() + (
+    env["NODE_PATH"] = str(SHIMS_DIR) + (
         os.pathsep + env["NODE_PATH"] if env.get("NODE_PATH") else "")
-    env["NODEAPI_BUILD_DIR"] = (work_test / "build" / "Release").as_posix()
+    env["NODEAPI_BUILD_DIR"] = str(work_test / "build" / "Release")
+    if sys.platform == "win32" and host == "ch-nodeapi" and host_bin:
+        bin_dir = str(Path(host_bin).resolve().parent)
+        env["PATH"] = bin_dir + (os.pathsep + env["PATH"] if env.get("PATH") else "")
     if host == "ch-nodeapi":
         timeout_ms = max(1000, int(timeout) * 1000)
         cmd = [host_bin, "--pump-timeout-ms", str(timeout_ms)]

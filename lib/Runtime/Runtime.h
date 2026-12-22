@@ -607,6 +607,10 @@ enum tagDEBUG_EVENT_INFO_TYPE
 #ifdef ENABLE_INTL_OBJECT
 #ifdef INTL_WINGLOB
 
+// Keep these delay-load wrappers inside namespace Js so they do not conflict
+// with <winstring.h>'s extern "C" STDAPI declarations under Clang-MSVC.
+namespace Js
+{
 //The "helper" methods below are to resolve external symbol references to our delay-loaded libraries.
 inline HRESULT WindowsCreateString(_In_reads_opt_(length) const WCHAR * sourceString, UINT32 length, _Outptr_result_maybenull_ _Result_nullonfailure_ HSTRING * string)
 {
@@ -637,6 +641,7 @@ inline HRESULT WindowsDuplicateString(_In_opt_ HSTRING original, _Outptr_result_
 {
     return ThreadContext::GetContextForCurrentThread()->GetWindowsGlobalizationLibrary()->WindowsDuplicateString(original, newString);
 }
+} // namespace Js
 
 #endif // INTL_WINGLOB
 #endif // ENABLE_INTL_OBJECT

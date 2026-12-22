@@ -27,18 +27,26 @@ namespace ChakraRTInterface {
 inline void JsTTDNotifyYield() {}
 }
 
-static unsigned long long g_fake_tick = 1000;
+static unsigned long long g_fake_tick_us = 1000ULL * 1000ULL;
 static std::vector<DWORD> g_sleeps;
+static bool g_simulate_early_wake = false;
+static bool g_early_woke_once = false;
 
-static unsigned long long GetTickCount64() { return g_fake_tick; }
+#define CH_MESSAGE_QUEUE_NOW_US() (g_fake_tick_us)
 static void Sleep(DWORD ms) {
   g_sleeps.push_back(ms);
   if (ms == INFINITE) {
     // Do not hang in test; record and stop.
-    g_fake_tick += (1ULL << 40);
+    g_fake_tick_us += (1ULL << 40) * 1000ULL;
     return;
   }
-  g_fake_tick += ms;
+  if (g_simulate_early_wake && !g_early_woke_once && ms >= 2) {
+    // Simulate Windows 15.625 ms early timer wakeup (0.5 ms short).
+    g_early_woke_once = true;
+    g_fake_tick_us += static_cast<unsigned long long>(ms) * 1000ULL - 500ULL;
+    return;
+  }
+  g_fake_tick_us += static_cast<unsigned long long>(ms) * 1000ULL;
 }
 
 #include "bin/ch/MessageQueue.h"
@@ -51,6 +59,7 @@ struct TestMsg : public MessageBase {
 };
 
 int main() {
+  // 1. Finite UINT32_MAX delay must never pass Win32 Sleep(INFINITE).
   MessageQueue q;
   q.InsertSorted(new TestMsg(std::numeric_limits<uint32_t>::max()));
   MessageBase* m = q.PopAndWait();
@@ -75,6 +84,21 @@ int main() {
     std::printf("FAIL: total_slept=%llu != UINT32_MAX\n", total_slept);
     return 1;
   }
-  std::printf("PASS: finite wait never passed Sleep(INFINITE)\n");
+
+  // 2. Early Sleep wakeup must loop until monotonic deadline passes.
+  g_sleeps.clear();
+  g_fake_tick_us = 2000ULL * 1000ULL;
+  g_simulate_early_wake = true;
+  g_early_woke_once = false;
+  const unsigned long long start_us = g_fake_tick_us;
+  q.InsertSorted(new TestMsg(10));
+  MessageBase* m2 = q.PopAndWait();
+  delete m2;
+  if (g_sleeps.size() < 2 || g_fake_tick_us < start_us + 10000ULL) {
+    std::printf("FAIL: early wake did not re-sleep until deadline (calls=%zu elapsed_us=%llu)\n",
+                g_sleeps.size(), g_fake_tick_us - start_us);
+    return 1;
+  }
+  std::printf("PASS: finite wait never passed Sleep(INFINITE) and re-slept on early wake\n");
   return 0;
 }

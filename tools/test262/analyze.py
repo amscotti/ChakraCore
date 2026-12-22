@@ -72,11 +72,11 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 
-MARKER_PATTERN = re.compile(r'^CH_NEGATIVE_PHASE: (parse|resolution|runtime)$', re.MULTILINE)
+MARKER_PATTERN = re.compile(r'^CH_NEGATIVE_PHASE: (parse|resolution|runtime)\r?$', re.MULTILINE)
 
 
 def load_policy(path):
-    policy = json.loads(Path(path).read_text())
+    policy = json.loads(Path(path).read_text(encoding='utf-8'))
     category = {}
     for tag, entry in policy['features'].items():
         category[tag] = entry['category']
@@ -602,8 +602,8 @@ def main():
         parser.error('--results is required unless --self-test')
     _, category, flag_tags = load_policy(args.policy)
     try:
-        records = json.loads(args.results.read_text())
-        summary = json.loads(args.summary.read_text()) if args.summary else None
+        records = json.loads(args.results.read_text(encoding='utf-8'))
+        summary = json.loads(args.summary.read_text(encoding='utf-8')) if args.summary else None
         report = analyze(records, category, flag_tags, summary)
     except ValueError as error:
         print(f'ABORT: {error}', file=sys.stderr)
@@ -613,9 +613,9 @@ def main():
               **report}
     text = render_text(report)
     if args.out_json:
-        args.out_json.write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
+        args.out_json.write_text(json.dumps(report, indent=2, sort_keys=True) + '\n', encoding='utf-8')
     if args.out_text:
-        args.out_text.write_text(text)
+        args.out_text.write_text(text, encoding='utf-8')
     print(text, end='')
     return 0
 

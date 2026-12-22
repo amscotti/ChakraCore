@@ -74,7 +74,7 @@ ENGINE_PATHS = ('lib', 'pal', 'bin')  # engine-source trees for attribution
 def load_register():
     if not REGISTER.is_file():
         raise ValueError(f'baseline register missing: {REGISTER}')
-    register = json.loads(REGISTER.read_text())
+    register = json.loads(REGISTER.read_text(encoding='utf-8'))
     if not isinstance(register.get('runs'), list) or not register['runs']:
         raise ValueError(f'baseline register has no runs: {REGISTER}')
     return register
@@ -104,8 +104,8 @@ def run_corpus(binary, output, jobs, node):
 
 
 def analyze_run(results_path, summary_path):
-    records = json.loads(results_path.read_text())
-    summary = json.loads(summary_path.read_text())
+    records = json.loads(results_path.read_text(encoding='utf-8'))
+    summary = json.loads(summary_path.read_text(encoding='utf-8'))
     _, category, flag_tags = analyze.load_policy(HERE / 'edition-policy.json')
     report = analyze.analyze(records, category, flag_tags, summary)
     report['policy_sha256'] = hashlib.sha256(
@@ -182,7 +182,7 @@ def receipt_hints(files):
     for name in files:
         basename = Path(name).name
         hits = [corpus[doc.name].name for doc in docs
-                if basename in doc.read_text(errors='replace')]
+                if basename in doc.read_text(encoding='utf-8', errors='replace')]
         if hits:
             hints[name] = hits
     return hints
@@ -433,8 +433,9 @@ def main():
                              f'timeout={summary["timeout_ms"]}, expected the certified '
                              f'{CERTIFIED_JOBS}/{CERTIFIED_TIMEOUT_MS}')
     (results_dir / 'refresh-analysis.json').write_text(
-        json.dumps({'results': str(results_path), **report}, indent=2, sort_keys=True) + '\n')
-    (results_dir / 'refresh-analysis.txt').write_text(analyze.render_text(report))
+        json.dumps({'results': str(results_path), **report}, indent=2, sort_keys=True) + '\n',
+        encoding='utf-8')
+    (results_dir / 'refresh-analysis.txt').write_text(analyze.render_text(report), encoding='utf-8')
 
     # 3. Delta join vs the previous certified run.
     register = load_register()
@@ -444,9 +445,9 @@ def main():
         prev_results = prev_dir / 'results.json'
         if not prev_results.is_file():
             raise ValueError(f'--previous has no results.json: {args.previous}')
-        previous_records = json.loads(prev_results.read_text())
+        previous_records = json.loads(prev_results.read_text(encoding='utf-8'))
         prev_summary_path = prev_dir / 'summary.json'
-        previous_commit = (json.loads(prev_summary_path.read_text())
+        previous_commit = (json.loads(prev_summary_path.read_text(encoding='utf-8'))
                            .get('engine_commit') if prev_summary_path.is_file() else None)
         if args.previous_commit:
             previous_commit = args.previous_commit
@@ -457,7 +458,7 @@ def main():
         entry = previous_from_register(register)
         if entry is not None:
             previous_records = json.loads(
-                (ROOT / entry['results_dir'] / 'results.json').read_text())
+                (ROOT / entry['results_dir'] / 'results.json').read_text(encoding='utf-8'))
             previous_commit = entry.get('engine_commit')
             register_entry = entry
     join = None
@@ -470,14 +471,14 @@ def main():
 
     # 4. Dated report.
     text = render_report(summary, report, join, attribution, register_entry, results_dir)
-    (results_dir / 'refresh-report.md').write_text(text)
+    (results_dir / 'refresh-report.md').write_text(text, encoding='utf-8')
     print(text, end='')
     entry = register_entry_for(summary, report, results_dir)
     if args.publish:
         if not any(run['id'] == entry['id'] and run['engine_commit'] == entry['engine_commit']
                    for run in register['runs']):
             register['runs'].append(entry)
-            REGISTER.write_text(json.dumps(register, indent=2) + '\n')
+            REGISTER.write_text(json.dumps(register, indent=2) + '\n', encoding='utf-8')
             print(f'[refresh] published register entry {entry["id"]} '
                   f'(commit the register file manually)', flush=True)
     else:

@@ -5,22 +5,26 @@
 //-------------------------------------------------------------------------------------------------------
 #pragma once
 #include <atomic>
+#include <chrono>
+
+#ifndef CH_MESSAGE_QUEUE_NOW_US
+static inline unsigned long long ChMessageQueueNowUs()
+{
+    return static_cast<unsigned long long>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+#define CH_MESSAGE_QUEUE_NOW_US() ChMessageQueueNowUs()
+#endif
 
 class MessageBase
 {
 private:
-    // Absolute due time in 64-bit monotonic ticks (PAL GetTickCount64, ms).
-    // This must stay 64-bit: 32-bit storage wrapped for large valid delays
-    // (the timer continuation callback can receive up to UINT32_MAX ms ~
-    // 49.7 days -- Atomics.waitAsync clamps there -- and GetTickCount itself
-    // wraps every ~49.7 days), which made a far-future task due in the past
-    // so it fired immediately instead of staying pending.
-    //
-    // Precision: the tick source is millisecond-truncated from a monotonic
-    // clock, and PAL Sleep is served against CLOCK_REALTIME, so the single
-    // Sleep in PopAndWait may wake a few milliseconds before the monotonic
-    // deadline (the queue does not re-check after sleeping). The host timer
-    // contract is a minimum delay, not sub-millisecond precision.
+    // Absolute due time in 64-bit monotonic microseconds (steady_clock).
+    // Microsecond precision avoids Windows' 15.625 ms GetTickCount64()
+    // quantum and matches WScript.monotonicNow(). 64-bit storage avoids
+    // wrapping for large valid delays (Atomics.waitAsync clamps to UINT32_MAX
+    // ms ~ 49.7 days).
     unsigned long long m_time;
     unsigned int m_id;
 
@@ -29,10 +33,12 @@ private:
     MessageBase(const MessageBase&);
 
 public:
-    MessageBase(unsigned int time) : m_time(time), m_id(s_messageCount.fetch_add(1, std::memory_order_relaxed)) { }
+    MessageBase(unsigned int timeMs) :
+        m_time(static_cast<unsigned long long>(timeMs) * 1000ULL),
+        m_id(s_messageCount.fetch_add(1, std::memory_order_relaxed)) { }
     virtual ~MessageBase() { }
 
-    void BeginTimer() { m_time += GetTickCount64(); };
+    void BeginTimer() { m_time += CH_MESSAGE_QUEUE_NOW_US(); };
     unsigned long long GetTime() { return m_time; };
     unsigned int GetId() { return m_id; };
 
@@ -296,18 +302,27 @@ public:
         ListEntry entry = m_timedQueue.Pop();
         MessageBase *tmp = entry.message;
 
-        // 64-bit difference: a far-future due time (e.g. UINT32_MAX ms from
-        // a clamped waitAsync timeout) no longer wraps negative. Never pass
-        // INFINITE (0xFFFFFFFF) to Win32 Sleep; split waits > 0xFFFFFFFE ms.
-        static const long long kMaxFiniteSleepMs = 0xFFFFFFFEll;
-        long long remaining = (long long)(tmp->GetTime() - GetTickCount64());
-        while (remaining > 0)
+        // 64-bit microsecond deadline check against steady_clock. Never pass
+        // INFINITE (0xFFFFFFFF) to Win32 Sleep; split waits > 0xFFFFFFFE ms
+        // and loop if Sleep wakes slightly before the monotonic deadline.
+        static const unsigned long long kMaxFiniteSleepMs = 0xFFFFFFFEULL;
+        for (;;)
         {
-            const DWORD sleepMs = remaining > kMaxFiniteSleepMs
-                ? (DWORD)kMaxFiniteSleepMs
-                : (DWORD)remaining;
+            const unsigned long long nowUs = CH_MESSAGE_QUEUE_NOW_US();
+            if (nowUs >= tmp->GetTime())
+            {
+                break;
+            }
+            const unsigned long long remUs = tmp->GetTime() - nowUs;
+            unsigned long long remMs = (remUs + 999ULL) / 1000ULL;
+            if (remMs == 0)
+            {
+                remMs = 1;
+            }
+            const DWORD sleepMs = remMs > kMaxFiniteSleepMs
+                ? static_cast<DWORD>(kMaxFiniteSleepMs)
+                : static_cast<DWORD>(remMs);
             Sleep(sleepMs);
-            remaining = (long long)(tmp->GetTime() - GetTickCount64());
         }
 
         return tmp;
@@ -318,9 +333,8 @@ public:
         return m_immediateQueue.IsEmpty() && m_timedQueue.IsEmpty();
     }
 
-    // Absolute due time of the earliest message. Requires !IsEmpty(); callers
-    // use it to compute how long their event loop may block before a delayed
-    // task (e.g. an Atomics.waitAsync timeout/monitor task) becomes due.
+    // Absolute due time of the earliest message in monotonic microseconds
+    // (0 for immediate microtasks). Requires !IsEmpty().
     unsigned long long NextDueTime() const
     {
         Assert(!IsEmpty());
@@ -339,7 +353,7 @@ public:
             return true;
         }
         return !m_timedQueue.IsEmpty() &&
-            (long long)(m_timedQueue.Peek().time - GetTickCount64()) <= 0;
+            m_timedQueue.Peek().time <= CH_MESSAGE_QUEUE_NOW_US();
     }
 
     // Pop the earliest message iff it is already due; nullptr otherwise.
@@ -352,7 +366,7 @@ public:
             return m_immediateQueue.Pop().message;
         }
         if (m_timedQueue.IsEmpty() ||
-            (long long)(m_timedQueue.Peek().time - GetTickCount64()) > 0)
+            m_timedQueue.Peek().time > CH_MESSAGE_QUEUE_NOW_US())
         {
             return nullptr;
         }

@@ -257,6 +257,7 @@ namespace PlatformAgnostic
             return static_cast<charcount_t>(resultStringLength);
         }
 
+#ifdef INTL_ICU
         template<bool toUpper>
         charcount_t ChangeStringLinguisticCaseForLocale(
             const char16* sourceString,
@@ -289,6 +290,7 @@ namespace PlatformAgnostic
             *pErrorOut = TranslateUErrorCode(errorCode);
             return static_cast<charcount_t>(resultStringLength);
         }
+#endif
 
         bool IsIdStart(codepoint_t ch)
         {
@@ -377,8 +379,10 @@ template charcount_t ChangeStringLinguisticCase<true, true>(const char16* source
 template charcount_t ChangeStringLinguisticCase<true, false>(const char16* sourceString, charcount_t sourceLength, char16* destString, charcount_t destLength, ApiError* pErrorOut);
 template charcount_t ChangeStringLinguisticCase<false, true>(const char16* sourceString, charcount_t sourceLength, char16* destString, charcount_t destLength, ApiError* pErrorOut);
 template charcount_t ChangeStringLinguisticCase<false, false>(const char16* sourceString, charcount_t sourceLength, char16* destString, charcount_t destLength, ApiError* pErrorOut);
+#ifdef INTL_ICU
 template charcount_t ChangeStringLinguisticCaseForLocale<true>(const char16* sourceString, charcount_t sourceLength, char16* destString, charcount_t destLength, const char* locale, ApiError* pErrorOut);
 template charcount_t ChangeStringLinguisticCaseForLocale<false>(const char16* sourceString, charcount_t sourceLength, char16* destString, charcount_t destLength, const char* locale, ApiError* pErrorOut);
+#endif
 
 } // namespace UnicodeText
 } // namespace PlatformAgnostic

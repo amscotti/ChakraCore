@@ -98,11 +98,28 @@ VENDOR_DIR = NODEAPI_TEST_DIR / "vendor"
 NA_DIR = VENDOR_DIR / "node-addon-api"
 SHIMS_DIR = NODEAPI_TEST_DIR / "shims"
 HEADERS_INC = REPO_ROOT / "include" / "nodeapi"
-HOST_CANDIDATES = [REPO_ROOT / "tools" / "nodeapi" / "ch-nodeapi",
-                   REPO_ROOT / "zig-out" / "bin" / "ch-nodeapi"]
-PROVIDER_PATH = (REPO_ROOT / "zig-out" / "lib" / "libChakraNodeApi.so"
-                 if sys.platform.startswith("linux")
-                 else REPO_ROOT / "zig-out" / "lib" / "libChakraNodeApi.dylib")
+HOST_EXT = ".exe" if sys.platform == "win32" else ""
+HOST_CANDIDATES = [REPO_ROOT / "tools" / "nodeapi" / f"ch-nodeapi{HOST_EXT}",
+                   REPO_ROOT / "zig-out" / "bin" / f"ch-nodeapi{HOST_EXT}"]
+PROVIDER_PATH = (REPO_ROOT / "zig-out" / "bin" / "libChakraNodeApi.dll"
+                 if sys.platform == "win32"
+                 else (REPO_ROOT / "zig-out" / "lib" / "libChakraNodeApi.so"
+                       if sys.platform.startswith("linux")
+                       else REPO_ROOT / "zig-out" / "lib" / "libChakraNodeApi.dylib"))
+
+
+def find_windows_provider_lib(host: Path | None) -> Path | None:
+    cands: list[Path] = []
+    if host is not None:
+        cands.append(host.resolve().parent.parent / "lib" / "libChakraNodeApi.lib")
+    cands.extend([
+        REPO_ROOT / "zig-out" / "lib" / "libChakraNodeApi.lib",
+        REPO_ROOT / "out" / "release-shared" / "lib" / "libChakraNodeApi.lib",
+    ])
+    for cand in cands:
+        if cand.is_file():
+            return cand
+    return None
 RESULTS_DIR = NODEAPI_TEST_DIR / "results"
 DEFAULT_RESULTS = RESULTS_DIR / "node-addon-api.json"
 
@@ -553,8 +570,7 @@ def find_node(explicit: str | None) -> Path | None:
 
 
 def find_host() -> Path | None:
-    for cand in [REPO_ROOT / "tools" / "nodeapi" / "ch-nodeapi",
-                 REPO_ROOT / "zig-out" / "bin" / "ch-nodeapi"]:
+    for cand in HOST_CANDIDATES:
         if cand.is_file() and os.access(cand, os.X_OK):
             return cand
     return None
@@ -604,6 +620,7 @@ def build_group(work_root: Path, work_test: Path, group: str, spec: dict,
     mini.parent.mkdir(parents=True, exist_ok=True)
     mini.write_text(mini_binding_source(spec.get("inits", [(spec.get("key"), spec.get("init"))])))
     sources = [str(work_test / s) for s in spec["sources"]] + [str(mini)]
+    link_libs: list[str] = []
     if sys.platform.startswith("linux"):
         cxxflags = [
             "c++", "-target", "x86_64-linux-gnu",
@@ -614,7 +631,21 @@ def build_group(work_root: Path, work_test: Path, group: str, spec: dict,
             f"-I{work_test / 'test' / 'common'}",
             "-isystem", "/usr/include",
         ]
-    else:
+    elif sys.platform == "win32":
+        prov_lib = find_windows_provider_lib(find_host())
+        if prov_lib is None:
+            return False, "libChakraNodeApi.lib not found (build `zig build ch-nodeapi` first)"
+        cxxflags = [
+            "c++", "-target", "x86_64-windows-msvc",
+            "-std=gnu++17", "-O2", "-shared",
+            "-fms-runtime-lib=static", "-DBUILDING_NODE_EXTENSION",
+            f"-DNAPI_VERSION={NAPI_VERSION}",
+            "-DNODE_GYP_MODULE_NAME=addon",
+            f"-I{HEADERS_INC}", f"-I{work_test}",
+            f"-I{work_test / 'test' / 'common'}",
+        ]
+        link_libs.append(str(prov_lib))
+    elif sys.platform == "darwin":
         target = "aarch64-macos.26.0"
         sdk = subprocess.run(["xcrun", "--show-sdk-path"],
                              capture_output=True, text=True).stdout.strip()
@@ -625,10 +656,11 @@ def build_group(work_root: Path, work_test: Path, group: str, spec: dict,
             "-DNODE_GYP_MODULE_NAME=addon",
             f"-I{HEADERS_INC}", f"-I{work_test}",
             f"-I{work_test / 'test' / 'common'}",
+            "-undefined", "dynamic_lookup",
         ]
-        if sys.platform == "darwin":
-            cxxflags += ["-undefined", "dynamic_lookup"]
-    cmd = gate_lock_command("zig", *cxxflags, "-o", str(out_addon), *sources)
+    else:
+        return False, f"unsupported platform: {sys.platform}"
+    cmd = gate_lock_command("zig", *cxxflags, "-o", str(out_addon), *sources, *link_libs)
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True,
                               timeout=600)
@@ -656,6 +688,9 @@ def run_ch_nodeapi(host: Path, provider: Path, addon: Path, driver: Path,
     env["NODE_PATH"] = str(SHIMS_DIR) + (
         os.pathsep + env["NODE_PATH"] if env.get("NODE_PATH") else "")
     env["NODEAPI_BUILD_DIR"] = str(addon.parent)
+    if sys.platform == "win32":
+        bin_dir = str(host.resolve().parent)
+        env["PATH"] = bin_dir + (os.pathsep + env["PATH"] if env.get("PATH") else "")
     cmd = [str(host), "--provider", str(provider),
            "--addon", str(addon), "--driver", str(driver)]
     proc = subprocess.run(cmd, capture_output=True, text=True,
