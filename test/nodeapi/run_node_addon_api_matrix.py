@@ -101,24 +101,51 @@ HEADERS_INC = REPO_ROOT / "include" / "nodeapi"
 HOST_EXT = ".exe" if sys.platform == "win32" else ""
 HOST_CANDIDATES = [REPO_ROOT / "tools" / "nodeapi" / f"ch-nodeapi{HOST_EXT}",
                    REPO_ROOT / "zig-out" / "bin" / f"ch-nodeapi{HOST_EXT}"]
-PROVIDER_PATH = (REPO_ROOT / "zig-out" / "bin" / "libChakraNodeApi.dll"
-                 if sys.platform == "win32"
-                 else (REPO_ROOT / "zig-out" / "lib" / "libChakraNodeApi.so"
-                       if sys.platform.startswith("linux")
-                       else REPO_ROOT / "zig-out" / "lib" / "libChakraNodeApi.dylib"))
+PROVIDER_LIB_NAMES = (
+    ("libChakraNodeApi.dll", "ChakraNodeApi.dll")
+    if sys.platform == "win32"
+    else (("libChakraNodeApi.so",) if sys.platform.startswith("linux")
+          else ("libChakraNodeApi.dylib",))
+)
 
 
-def find_windows_provider_lib(host: Path | None) -> Path | None:
-    cands: list[Path] = []
-    if host is not None:
-        cands.append(host.resolve().parent.parent / "lib" / "libChakraNodeApi.lib")
-    cands.extend([
-        REPO_ROOT / "zig-out" / "lib" / "libChakraNodeApi.lib",
-        REPO_ROOT / "out" / "release-shared" / "lib" / "libChakraNodeApi.lib",
-    ])
-    for cand in cands:
+def find_provider(host: Path | None) -> Path | None:
+    """Resolve provider library matching ch-nodeapi.cpp precedence.
+
+    Honors explicit CHAKRA_NODEAPI_PROVIDER when set; otherwise searches only
+    the selected host's installation (same dir, ../lib, and on Windows ../bin)
+    so host, provider, and import library stay from the same build.
+    """
+    env = os.environ.get("CHAKRA_NODEAPI_PROVIDER", "").strip()
+    if env:
+        p = Path(env)
+        return p.resolve() if p.is_file() else None
+    if host is None:
+        return None
+    host_dir = host.resolve().parent
+    subdirs = (
+        (host_dir, host_dir.parent / "lib", host_dir.parent / "bin")
+        if sys.platform == "win32"
+        else (host_dir, host_dir.parent / "lib")
+    )
+    for sub in subdirs:
+        for name in PROVIDER_LIB_NAMES:
+            cand = sub / name
+            if cand.is_file():
+                return cand.resolve()
+    return None
+
+
+def find_windows_provider_lib(host: Path | None,
+                              provider: Path | None = None) -> Path | None:
+    anchor = provider if provider is not None else host
+    if anchor is None:
+        return None
+    base = anchor.resolve().parent
+    for cand in (base.parent / "lib" / "libChakraNodeApi.lib",
+                 base / "libChakraNodeApi.lib"):
         if cand.is_file():
-            return cand
+            return cand.resolve()
     return None
 
 
@@ -599,10 +626,10 @@ def find_host() -> Path | None:
     if env:
         p = Path(env)
         if p.is_file() and os.access(p, os.X_OK):
-            return p
+            return p.resolve()
     for cand in HOST_CANDIDATES:
         if cand.is_file() and os.access(cand, os.X_OK):
-            return cand
+            return cand.resolve()
     return None
 
 
@@ -718,14 +745,20 @@ def place_addon(work_test: Path, addon: Path) -> Path:
 
 def run_ch_nodeapi(host: Path, provider: Path, addon: Path, driver: Path,
                    timeout: int) -> tuple[int, str, str]:
+    host_abs = host.resolve()
+    provider_abs = provider.resolve()
     env = dict(os.environ)
     env["NODE_PATH"] = str(SHIMS_DIR) + (
         os.pathsep + env["NODE_PATH"] if env.get("NODE_PATH") else "")
     env["NODEAPI_BUILD_DIR"] = str(addon.parent)
     if sys.platform == "win32":
-        bin_dir = str(host.resolve().parent)
-        env["PATH"] = bin_dir + (os.pathsep + env["PATH"] if env.get("PATH") else "")
-    cmd = [str(host), "--provider", str(provider),
+        path_dirs: list[str] = []
+        for d in (str(provider_abs.parent), str(host_abs.parent)):
+            if d not in path_dirs:
+                path_dirs.append(d)
+        existing = env.get("PATH", "")
+        env["PATH"] = os.pathsep.join(path_dirs) + (os.pathsep + existing if existing else "")
+    cmd = [str(host_abs), "--provider", str(provider_abs),
            "--addon", str(addon), "--driver", str(driver)]
     proc = subprocess.run(cmd, capture_output=True, text=True,
                           timeout=timeout, cwd=str(driver.parent), env=env)
@@ -781,7 +814,7 @@ def main() -> int:
 
     plat = host_platform()
     host = find_host()
-    provider = PROVIDER_PATH if PROVIDER_PATH.is_file() else None
+    provider = find_provider(host)
     node = find_node(args.node)
 
     results: list[dict] = []
@@ -806,7 +839,11 @@ def main() -> int:
                 group_of[d] = name
         want_ch = args.hosts in ("both", "ch-nodeapi")
         want_node = args.hosts in ("both", "node-direct")
-        win_prov_lib = find_windows_provider_lib(host) if (sys.platform == "win32" and want_ch) else None
+        win_prov_lib = (
+            find_windows_provider_lib(host, provider)
+            if (sys.platform == "win32" and want_ch)
+            else None
+        )
         win_node_lib = find_windows_node_lib(node) if (sys.platform == "win32" and want_node) else None
 
         def get_addon_for_host(group: str, spec: dict, target_host: str) -> tuple[Path | None, str]:
@@ -829,7 +866,7 @@ def main() -> int:
                     if lib is None:
                         built_win[key] = None
                         if target_host == "ch-nodeapi":
-                            return None, "libChakraNodeApi.lib not found (build `zig build ch-nodeapi` first)"
+                            return None, "libChakraNodeApi.lib not found alongside selected provider/host"
                         return None, "node.lib not found for node-direct on win32 (set NODEAPI_NODE_LIB)"
                     out = work_root / "built" / target_host / f"{group}.node"
                     out.parent.mkdir(parents=True, exist_ok=True)
@@ -851,40 +888,40 @@ def main() -> int:
             driver = work_test / tid
             if want_ch:
                 rec = {"test": tid, "platform": plat, "group": group,
-                       "host": "ch-nodeapi", "build": "ok"}
+                       "host": "ch-nodeapi", "build": "skipped"}
                 if host is None or provider is None:
                     rec.update(status="skip", reason=PROVIDER_GAP,
-                               detail="ch-nodeapi host binary and/or "
-                                      "zig-out/lib/libChakraNodeApi.so (Linux) / "
-                                      ".dylib (macOS) / zig-out/bin/libChakraNodeApi.dll (Windows) "
-                                      "not found (build via gate-locked "
-                                      "`zig build ch-nodeapi`)")
+                               detail="ch-nodeapi host binary and/or matching "
+                                      "libChakraNodeApi provider (.so/.dylib/.dll) "
+                                      "not found (set CHAKRA_NODEAPI_HOST / "
+                                      "CHAKRA_NODEAPI_PROVIDER or build via "
+                                      "gate-locked `zig build ch-nodeapi`)")
                 else:
                     addon, build_log = get_addon_for_host(group, spec, "ch-nodeapi")
                     if addon is None:
                         rec.update(status="fail", reason="build failed",
                                    build="failed", detail=build_log.strip()[-1500:])
                     else:
+                        rec["build"] = "ok"
                         try:
                             code, out, err = run_ch_nodeapi(
                                 host, provider, addon, driver, args.timeout)
                         except subprocess.TimeoutExpired:
-                            results.append({**rec, "status": "fail",
-                                            "reason": "timeout",
-                                            "detail": f"exceeded {args.timeout}s"})
-                            continue
-                        tail = ((out or "") + "\n" + (err or "")).strip()
-                        if code == 0:
-                            rec.update(status="pass", reason="",
-                                       detail=tail[-1500:])
+                            rec.update(status="fail", reason="timeout",
+                                       detail=f"exceeded {args.timeout}s")
                         else:
-                            rec.update(status="fail",
-                                       reason=f"exit {code}",
-                                       detail=tail[-1500:])
+                            tail = ((out or "") + "\n" + (err or "")).strip()
+                            if code == 0:
+                                rec.update(status="pass", reason="",
+                                           detail=tail[-1500:])
+                            else:
+                                rec.update(status="fail",
+                                           reason=f"exit {code}",
+                                           detail=tail[-1500:])
                 results.append(rec)
             if want_node:
                 rec = {"test": tid, "platform": plat, "group": group,
-                       "host": "node-direct", "build": "ok"}
+                       "host": "node-direct", "build": "skipped"}
                 if node is None:
                     rec.update(status="skip", reason=PROVIDER_GAP,
                                detail="node binary not found (set "
@@ -892,7 +929,6 @@ def main() -> int:
                                       "26.5.0)")
                 elif sys.platform == "win32" and win_node_lib is None:
                     rec.update(status="skip", reason=PROVIDER_GAP,
-                               build="skipped",
                                detail="node.lib import library not found for node-direct on win32 "
                                       "(set NODEAPI_NODE_LIB or install node-gyp headers)")
                 else:
@@ -901,23 +937,23 @@ def main() -> int:
                         rec.update(status="fail", reason="build failed",
                                    build="failed", detail=build_log.strip()[-1500:])
                     else:
+                        rec["build"] = "ok"
                         try:
                             code, out, err = run_node_direct(node, driver,
                                                              work_test,
                                                              args.timeout)
                         except subprocess.TimeoutExpired:
-                            results.append({**rec, "status": "fail",
-                                            "reason": "timeout",
-                                            "detail": f"exceeded {args.timeout}s"})
-                            continue
-                        tail = ((out or "") + "\n" + (err or "")).strip()
-                        if code == 0:
-                            rec.update(status="pass", reason="",
-                                       detail=tail[-1500:])
+                            rec.update(status="fail", reason="timeout",
+                                       detail=f"exceeded {args.timeout}s")
                         else:
-                            rec.update(status="fail",
-                                       reason=f"exit {code}",
-                                       detail=tail[-1500:])
+                            tail = ((out or "") + "\n" + (err or "")).strip()
+                            if code == 0:
+                                rec.update(status="pass", reason="",
+                                           detail=tail[-1500:])
+                            else:
+                                rec.update(status="fail",
+                                           reason=f"exit {code}",
+                                           detail=tail[-1500:])
                 results.append(rec)
         for tid in skip_ids:
             record_skip(tid)

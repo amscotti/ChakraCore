@@ -83,8 +83,8 @@ elif [ "$(uname -s)" = "Darwin" ]; then
   LINK_SYSTEM="-framework CoreFoundation -framework Security"
   RPATH_FLAG="-Wl,-rpath,@executable_path"
   CXX_BIN="zig c++"
-  CXXFLAGS="-target $TARGET --sysroot $SDK -std=gnu++17 -O2 -g ${MCPU_FLAG:+$MCPU_FLAG }-Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem $SDK/usr/include -F/System/Library/Frameworks"
-  run_probe_cxx() { run_zig c++ "$@"; }
+  CXXFLAGS="-target $TARGET -std=gnu++17 -O2 -g ${MCPU_FLAG:+$MCPU_FLAG }-Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -F/System/Library/Frameworks"
+  run_probe_cxx() { run_zig c++ --sysroot "$SDK" -isystem "$SDK/usr/include" "$@"; }
 else
   echo "run_static_review_oom_probe: unsupported OS: $(uname -s)" >&2
   exit 1
