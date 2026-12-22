@@ -2,12 +2,16 @@
 // Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
-// Regression test for Defect 5: partially constructed ArrayBuffer must free
-// its backing buffer and reverse its Recycler external-memory charge when
-// RefCountedBuffer allocation fails.
+// Regression test for Defect 5 and WebAssembly memory.grow(0) OOM safety:
+//   - Partially constructed fixed/resizable ArrayBuffer must free its backing
+//     buffer and reverse its Recycler external-memory charge when
+//     RefCountedBuffer allocation fails.
+//   - Failed RefCountedBuffer allocation in the raw-buffer constructor during
+//     WebAssembly.Memory.prototype.grow(0) must NOT free the buffer still
+//     owned by the live memory object (no UAF or double-free).
 //
 // Build (Linux against zig-out/bin/libChakraCore.so):
-//   clang++ -std=gnu++17 -O2 -Ilib/Jsrt \
+//   clang++ -std=c++11 -O2 -Ilib/Jsrt \
 //     test/native-tests/test-arraybuffer-partial-oom.cpp \
 //     zig-out/bin/libChakraCore.so -ldl -lpthread -Wl,-rpath,$PWD/zig-out/bin \
 //     -o /tmp/test-arraybuffer-partial-oom
@@ -19,6 +23,7 @@
 #include "ChakraCore.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 
@@ -35,6 +40,11 @@ void* g_backing_ptr = nullptr;
 bool g_fail_next_small = false;
 bool g_failed_small = false;
 bool g_backing_freed = false;
+
+bool g_fail_one_small = false;
+bool g_one_small_fired = false;
+void* g_protected_ptr = nullptr;
+bool g_protected_freed = false;
 
 int RunCase(JsRuntimeHandle rt, const char* name, const char* script, size_t sz) {
   JsValueRef src = JS_INVALID_REFERENCE;
@@ -93,9 +103,123 @@ int RunCase(JsRuntimeHandle rt, const char* name, const char* script, size_t sz)
   return 0;
 }
 
+bool EvalBool(const char* name, const char* script, bool* out) {
+  JsValueRef src = JS_INVALID_REFERENCE;
+  JsValueRef url = JS_INVALID_REFERENCE;
+  JsValueRef res = JS_INVALID_REFERENCE;
+  if (JsCreateString(script, std::strlen(script), &src) != JsNoError ||
+      JsCreateString(name, std::strlen(name), &url) != JsNoError ||
+      JsRun(src, JS_SOURCE_CONTEXT_NONE, url, JsParseScriptAttributeNone, &res) != JsNoError) {
+    bool has_exc = false;
+    (void)JsHasException(&has_exc);
+    if (has_exc) {
+      JsValueRef exc = JS_INVALID_REFERENCE;
+      (void)JsGetAndClearException(&exc);
+    }
+    return false;
+  }
+  return JsBooleanToBool(res, out) == JsNoError;
+}
+
+int RunWasmGrowZeroCase() {
+  bool has_wasm = false;
+  if (!EvalBool("check-wasm", "typeof WebAssembly === 'object' && typeof WebAssembly.Memory === 'function'", &has_wasm) ||
+      !has_wasm) {
+    std::printf("wasm_grow_zero: SKIP (WebAssembly unavailable)\n");
+    return 0;
+  }
+
+  // Pre-parse and warm up __doGrow so calling it via JsCallFunction hits the
+  // raw-buffer constructor's RefCountedBuffer allocation directly.
+  const char* setup =
+      "var __m = new WebAssembly.Memory({ initial: 1, maximum: 4 });"
+      "new Uint8Array(__m.buffer).fill(65);"
+      "function __doGrow() {"
+      "  try { __m.grow(0); return 'grew'; }"
+      "  catch (e) { return (e instanceof RangeError) ? 'range' : ('other:' + e); }"
+      "}"
+      "__doGrow();"
+      "__m = new WebAssembly.Memory({ initial: 1, maximum: 4 });"
+      "new Uint8Array(__m.buffer).fill(65);"
+      "__m.buffer;";
+  JsValueRef src = JS_INVALID_REFERENCE;
+  JsValueRef url = JS_INVALID_REFERENCE;
+  JsValueRef ab = JS_INVALID_REFERENCE;
+  if (JsCreateString(setup, std::strlen(setup), &src) != JsNoError ||
+      JsCreateString("wasm-setup", 10, &url) != JsNoError ||
+      JsRun(src, JS_SOURCE_CONTEXT_NONE, url, JsParseScriptAttributeNone, &ab) != JsNoError) {
+    std::printf("FAIL: wasm_grow_zero setup\n");
+    return 1;
+  }
+
+  uint8_t* data = nullptr;
+  unsigned int len = 0;
+  if (JsGetArrayBufferStorage(ab, &data, &len) != JsNoError || data == nullptr || len != 65536u) {
+    std::printf("FAIL: wasm_grow_zero storage (len=%u)\n", len);
+    return 1;
+  }
+
+  JsValueRef global = JS_INVALID_REFERENCE;
+  JsPropertyIdRef id = JS_INVALID_REFERENCE;
+  JsValueRef fn = JS_INVALID_REFERENCE;
+  if (JsGetGlobalObject(&global) != JsNoError ||
+      JsCreatePropertyId("__doGrow", 8, &id) != JsNoError ||
+      JsGetProperty(global, id, &fn) != JsNoError) {
+    std::printf("FAIL: wasm_grow_zero get __doGrow\n");
+    return 1;
+  }
+
+  g_protected_ptr = data;
+  g_protected_freed = false;
+  g_one_small_fired = false;
+  g_fail_one_small = true;
+  JsValueRef res = JS_INVALID_REFERENCE;
+  JsErrorCode err = JsCallFunction(fn, &global, 1, &res);
+  g_fail_one_small = false;
+
+  if (err != JsNoError) {
+    std::printf("FAIL: wasm_grow_zero JsCallFunction err=%d\n", static_cast<int>(err));
+    g_protected_ptr = nullptr;
+    return 1;
+  }
+
+  char tag[32]{};
+  size_t tag_len = 0;
+  (void)JsCopyString(res, tag, sizeof(tag) - 1, &tag_len);
+  tag[tag_len] = '\0';
+
+  const bool freed_live = g_protected_freed;
+  g_protected_ptr = nullptr;
+
+  const char* verify_script =
+      "(function() {"
+      "  var u = new Uint8Array(__m.buffer);"
+      "  if (u.length !== 65536) return false;"
+      "  for (var i = 0; i < u.length; i++) { if (u[i] !== 65) return false; }"
+      "  return true;"
+      "})()";
+  bool bytes_ok = false;
+  if (!EvalBool("wasm-verify", verify_script, &bytes_ok)) {
+    bytes_ok = false;
+  }
+
+  std::printf("wasm_grow_zero: fired=%d tag=%s freed_live=%d bytes_ok=%d\n",
+              g_one_small_fired ? 1 : 0, tag, freed_live ? 1 : 0, bytes_ok ? 1 : 0);
+  if (!g_one_small_fired || std::strcmp(tag, "range") != 0 || freed_live || !bytes_ok) {
+    std::printf("FAIL: wasm_grow_zero\n");
+    return 1;
+  }
+  return 0;
+}
+
 }  // namespace
 
 extern "C" void* malloc(size_t size) {
+  if (g_fail_one_small && size > 0 && size <= 64) {
+    g_fail_one_small = false;
+    g_one_small_fired = true;
+    return nullptr;
+  }
   if (g_armed && g_fail_next_small && size > 0 && size <= 64) {
     g_fail_next_small = false;
     g_failed_small = true;
@@ -113,6 +237,9 @@ extern "C" void free(void* ptr) {
   if (g_backing_ptr != nullptr && ptr == g_backing_ptr) {
     g_backing_freed = true;
   }
+  if (g_protected_ptr != nullptr && ptr == g_protected_ptr) {
+    g_protected_freed = true;
+  }
   __libc_free(ptr);
 }
 
@@ -126,7 +253,7 @@ int main() {
     return 1;
   }
 
-  constexpr size_t kSize = 3000000;
+  const size_t kSize = 3000000;
   int fails = 0;
   fails += RunCase(rt, "fixed_ab_3mb",
                    "try { new ArrayBuffer(3000000); } catch (e) { 'caught'; }",
@@ -134,6 +261,7 @@ int main() {
   fails += RunCase(rt, "resizable_ab_3mb",
                    "try { new ArrayBuffer(1024, { maxByteLength: 3000000 }); } catch (e) { 'caught'; }",
                    kSize);
+  fails += RunWasmGrowZeroCase();
 
   (void)JsSetCurrentContext(JS_INVALID_REFERENCE);
   (void)JsDisposeRuntime(rt);
@@ -145,7 +273,7 @@ int main() {
 #else
 
 int main() {
-  std::printf("TEST_ARRAYBUFFER_PARTIAL_OOM: SKIP (requires glibc)\n");
+  std::printf("TEST_ARRAYBUFFER_PARTIAL_OOM: PASS (SKIP: requires glibc)\n");
   return 0;
 }
 

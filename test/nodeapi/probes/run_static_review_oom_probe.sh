@@ -1,0 +1,112 @@
+#!/bin/sh
+#-------------------------------------------------------------------------------------------------------
+# Copyright (c) ChakraCore Project Contributors. All rights reserved.
+# Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+#-------------------------------------------------------------------------------------------------------
+# Static-review OOM regression probe runner (Defects 3, 4, and TSFN release OOM).
+#
+# Builds static_review_oom_probe.cpp + the provider TUs against the test-profile
+# engine shared library using the system C++ compiler (so Linux exercises libstdc++
+# where default-constructed std::deque allocates) and runs it.
+#
+# Env overrides:
+#   CC_GATE_LOCK=path  Optional gate-lock wrapper script (disabled by default)
+#   SKIP_BUILD=1       reuse already-built engine dylibs (CI fast path)
+#
+# Usage (from the repo root; engines build first unless SKIP_BUILD=1):
+#   sh test/nodeapi/probes/run_static_review_oom_probe.sh
+
+set -eu
+
+REPO=$(cd "$(dirname "$0")/../../.." && pwd)
+cd "$REPO"
+
+GATE=${CC_GATE_LOCK:-}
+
+run_zig() {
+  if [ -n "$GATE" ] && [ -x "$GATE" ]; then
+    "$GATE" mise exec -- zig "$@"
+  elif command -v mise >/dev/null 2>&1; then
+    mise exec -- zig "$@"
+  else
+    zig "$@"
+  fi
+}
+
+if [ "$(uname -s)" = "Linux" ]; then
+  ENGINE_NAME="libChakraCore.so"
+  ENGINE_TEST="zig-out/bin/libChakraCore.so"
+  LINK_SYSTEM="-ldl -lpthread"
+  RPATH_FLAG="-Wl,-rpath,\$ORIGIN"
+  if command -v clang++ >/dev/null 2>&1; then
+    CXX_BIN="clang++"
+  elif command -v g++ >/dev/null 2>&1; then
+    CXX_BIN="g++"
+  else
+    echo "run_static_review_oom_probe: no system C++ compiler found" >&2
+    exit 1
+  fi
+  CXXFLAGS="-std=gnu++17 -O2 -g -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi"
+else
+  ENGINE_NAME="libChakraCore.dylib"
+  ENGINE_TEST="zig-out/bin/libChakraCore.dylib"
+  LINK_SYSTEM="-framework CoreFoundation -framework Security"
+  RPATH_FLAG="-Wl,-rpath,@executable_path"
+  CXX_BIN="clang++"
+  CXXFLAGS="-std=gnu++17 -O2 -g -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi"
+fi
+
+run_profile() {
+  profile="$1"
+  engine_lib="$2"
+  out_bin="$3"
+
+  echo "===== profile: $profile (engine: $engine_lib, cxx: $CXX_BIN) ====="
+  if [ ! -f "$engine_lib" ]; then
+    echo "run_static_review_oom_probe: engine dylib missing for $profile: $engine_lib" >&2
+    echo "hint: run it via: zig build libChakraNodeApi" >&2
+    return 1
+  fi
+  # shellcheck disable=SC2086
+  "$CXX_BIN" $CXXFLAGS \
+    lib/NodeApi/NodeApiEnv.cpp \
+    lib/NodeApi/NodeApiLifetime.cpp \
+    lib/NodeApi/NodeApiRefs.cpp \
+    lib/NodeApi/NodeApiScopes.cpp \
+    lib/NodeApi/NodeApiValues.cpp \
+    lib/NodeApi/NodeApiErrorsImpl.cpp \
+    lib/NodeApi/NodeApiObjects.cpp \
+    lib/NodeApi/NodeApiFunctions.cpp \
+    lib/NodeApi/NodeApiBinary.cpp \
+    lib/NodeApi/NodeApiPromise.cpp \
+    lib/NodeApi/NodeApiScript.cpp \
+    lib/NodeApi/NodeApiWrap.cpp \
+    lib/NodeApi/NodeApiBuffers.cpp \
+    lib/NodeApi/NodeApiAsync.cpp \
+    lib/NodeApi/NodeApiAsyncContext.cpp \
+    lib/NodeApi/NodeApiHost.cpp \
+    test/nodeapi/probes/static_review_oom_probe.cpp \
+    "$engine_lib" \
+    $LINK_SYSTEM \
+    $RPATH_FLAG \
+    -o "$out_bin"
+  cp "$engine_lib" "$(dirname "$out_bin")/$ENGINE_NAME"
+  "$out_bin"
+}
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/static-review-oom-probe.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+
+if [ "${SKIP_BUILD:-0}" != "1" ]; then
+  echo "===== building test-profile engine (zig build libChakraNodeApi) ====="
+  run_zig build libChakraNodeApi
+fi
+
+rc=0
+run_profile "test" "$REPO/$ENGINE_TEST" "$WORK/static-review-oom-probe-test" || rc=$?
+
+if [ $rc -ne 0 ]; then
+  echo "run_static_review_oom_probe: FAILED (see output above)" >&2
+  exit 1
+fi
+echo "run_static_review_oom_probe: ALL PASS (test)"

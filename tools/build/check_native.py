@@ -72,8 +72,8 @@ import common
 EXPECTED_IGNORES = 8
 SHARED_PASS = "test-shared-basic : PASS"
 SHARED_IGNORE = "Ignoring test-shared-basic"
-# All 7 shared suites executed by test/native-tests/test_native.sh:
-# test-shared-basic plus the 6 RUN_SHARED_SINGLE_CPP embedding suites.
+# All 9 shared suites executed by test/native-tests/test_native.sh:
+# test-shared-basic plus the 8 RUN_SHARED_SINGLE_CPP embedding suites.
 SHARED_EXTRA_SUITES = (
     "test-timer-cancel",
     "test-detach-arraybuffer",
@@ -82,6 +82,7 @@ SHARED_EXTRA_SUITES = (
     "test-async-context",
     "test-inspector-profiler",
     "test-h1-ergonomics",
+    "test-arraybuffer-partial-oom",
 )
 SHARED_SUITES = ("test-shared-basic",) + SHARED_EXTRA_SUITES
 # The 8 static suites (test/native-tests/test-static-*), each required

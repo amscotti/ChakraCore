@@ -1489,11 +1489,14 @@ namespace Js
 
         if (buffer != nullptr)
         {
+            // Roll back only the external-memory charge on failure; the caller
+            // still owns `buffer` until this constructor succeeds (e.g.
+            // WebAssemblyArrayBuffer::GrowMemory(0) passes the live buffer).
             PartialArrayBufferGuard guard{
-                isExternal ? nullptr : buffer,
+                nullptr,
                 isExternal ? 0u : length,
                 isExternal ? nullptr : this->GetRecycler(),
-                free
+                nullptr
             };
             RefCountedBuffer* localContent = AllocRefCountedBufferNoThrow(buffer);
             if (localContent == nullptr)

@@ -119,6 +119,30 @@ RUN_SHARED_SINGLE_CPP "test-h1b-jsrt-apis.cpp" "test-h1b-jsrt-apis"
 RUN_SHARED_SINGLE_CPP "test-async-context.cpp" "test-async-context"
 RUN_SHARED_SINGLE_CPP "test-inspector-profiler.cpp" "test-inspector-profiler"
 RUN_SHARED_SINGLE_CPP "test-h1-ergonomics.cpp" "test-h1-ergonomics"
+RUN_SHARED_SINGLE_CPP "test-arraybuffer-partial-oom.cpp" "test-arraybuffer-partial-oom"
+
+# standalone header tests (no engine link)
+RUN_HEADER_SINGLE_CPP () {
+    local SRC_FILE=$1
+    TEST_PATH=$2
+    if [[ -f "${SRC_FILE}" ]]; then
+        echo "Testing ${TEST_PATH}"
+        local BIN_FILE="./${TEST_PATH}.o"
+        SAFE_RUN "${CXX} -std=c++14 -O2 -I\"${ROOT_DIR}\" \"${SRC_FILE}\" -o \"${BIN_FILE}\""
+        RES=$(${BIN_FILE})
+        local cpp_status=$?
+        SAFE_RUN "rm -rf \"${BIN_FILE}\""
+        if [[ $cpp_status != 0 ]]; then
+            echo "${TEST_PATH} FAILED"
+            echo "${BIN_FILE} exited ${cpp_status}"
+            echo -e "$RES"
+            exit 1
+        fi
+        TEST "PASS"
+    fi
+}
+
+RUN_HEADER_SINGLE_CPP "test-message-queue-sleep.cpp" "test-message-queue-sleep"
 
 # test python
 #RUN_CMD "test-python" "python helloWorld.py ${BUILD_TYPE} ${CH_DIR%/*}/libChakraCore.${EXTENSION}"

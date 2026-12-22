@@ -185,7 +185,8 @@ struct TsfnState {
   bool closing = false; /* env teardown: new calls fail, queue aborted */
   bool finalizing = false; /* finalize scheduled (exactly-once) */
   bool finalized = false; /* finalize executed (exactly-once) */
-  bool finalize_post_failed = false; /* last release post_task failed */
+  bool finalize_post_failed = false; /* last release returned failure; retry allowed */
+  bool drain_finalize_handoff = false; /* last release returned ok via drain_posted */
   bool abort_on_finalize = false; /* abort requested (sticky) or teardown */
   bool is_ref = true; /* starts ref'd; env-thread only */
   bool drain_scheduled = false; /* drain posting or posted (under mutex) */
@@ -693,9 +694,10 @@ void TsfnDrainTramp(void* arg) {
           leftover.swap(st->queue);
           cb = st->call_js_cb;
           context = st->context;
-          if (st->finalize_post_failed && !st->finalizing) {
+          if (st->drain_finalize_handoff && !st->finalizing) {
             st->finalized = true;
             st->finalizing = true;
+            st->drain_finalize_handoff = false;
             st->finalize_post_failed = false;
             claim_finalize = true;
             finalize_cb = st->finalize_cb;
@@ -747,9 +749,10 @@ void TsfnDrainTramp(void* arg) {
       if (st->queue.empty()) {
         st->drain_scheduled = false;
         st->drain_posted = false;
-        if (st->finalize_post_failed && !st->finalized && !st->finalizing) {
+        if (st->drain_finalize_handoff && !st->finalized && !st->finalizing) {
           st->finalized = true;
           st->finalizing = true;
+          st->drain_finalize_handoff = false;
           st->finalize_post_failed = false;
           claim_finalize = true;
           fin_cb = st->finalize_cb;
@@ -766,9 +769,10 @@ void TsfnDrainTramp(void* arg) {
         st->drain_posted = false;
         cb = st->call_js_cb;
         context = st->context;
-        if (st->finalize_post_failed && !st->finalized && !st->finalizing) {
+        if (st->drain_finalize_handoff && !st->finalized && !st->finalizing) {
           st->finalized = true;
           st->finalizing = true;
+          st->drain_finalize_handoff = false;
           st->finalize_post_failed = false;
           claim_finalize = true;
           fin_cb = st->finalize_cb;
@@ -930,6 +934,7 @@ bool FinalizeTsfnOnOwnerThread(TsfnState* st, napi_env env) {
     if (!st->finalized) {
       st->finalized = true;
       st->finalizing = true;
+      st->drain_finalize_handoff = false;
       st->finalize_post_failed = false;
       claim = true;
       finalize_cb = st->finalize_cb;
@@ -984,14 +989,23 @@ bool ScheduleFinalize(TsfnState* st) {
     std::lock_guard<std::mutex> lk(st->mutex);
     if (st->finalized) return true;
     st->finalizing = false;
-    st->finalize_post_failed = true;
-    /* Only trust a drain task that post_task has already accepted
-     * (drain_posted). A drain that is merely mid-post (drain_scheduled)
-     * may still be refused by the host, which would strand finalization. */
+    /* Only hand off finalization to a drain that post_task has already
+     * accepted (drain_posted). If no drain is accepted, return false so
+     * napi_release_threadsafe_function returns napi_generic_failure and
+     * a mid-post drain that later runs will NOT steal finalization. */
     if (st->drain_posted) {
+      st->drain_finalize_handoff = true;
+      st->finalize_post_failed = false;
       return true;
     }
+    st->drain_finalize_handoff = false;
+    st->finalize_post_failed = true;
     return false;
+  }
+  {
+    std::lock_guard<std::mutex> lk(st->mutex);
+    st->drain_finalize_handoff = false;
+    st->finalize_post_failed = false;
   }
   return true;
 }
@@ -1012,6 +1026,8 @@ void FinalizeTsfnSync(TsfnState* st, napi_env env, bool abort_queue) {
     if (st->finalized) return;
     st->finalized = true;
     st->finalizing = true;
+    st->drain_finalize_handoff = false;
+    st->finalize_post_failed = false;
     claim = true;
     finalize_cb = st->finalize_cb;
     finalize_data = st->finalize_data;

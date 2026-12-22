@@ -1501,6 +1501,61 @@ int main() {
               host.ref_calls.load() == host.unref_calls.load(),
           "R1b-race finalized once with balanced loop ref");
 
+    /* Adversarial review 2 (Finding 2): if a last release returns
+     * napi_generic_failure while a drain is mid-post, and the host then
+     * ACCEPTS that drain, the drain must NOT claim finalization. A failed
+     * release must unambiguously mean the handle is still live and retryable. */
+    std::atomic<int> fin_ambig{0};
+    napi_threadsafe_function tsfn_a = nullptr;
+    CheckStatus(napi_create_threadsafe_function(env, fn, nullptr, name, 0, 1,
+                                                nullptr, fin, &fin_ambig,
+                                                nullptr, &tsfn_a),
+                napi_ok, "R1b-ambig create tsfn");
+    std::atomic<bool> a2_in_post{false};
+    std::atomic<bool> allow_a2_ok{false};
+    std::atomic<int> ambig_posts{0};
+    host.custom_post_task = [&](void (*tfn)(void*), void* targ) -> bool {
+      int n = ambig_posts.fetch_add(1, std::memory_order_acq_rel) + 1;
+      if (n == 1) {
+        a2_in_post.store(true, std::memory_order_release);
+        while (!allow_a2_ok.load(std::memory_order_acquire)) {
+          std::this_thread::yield();
+        }
+        std::lock_guard<std::mutex> lk(host.m);
+        host.tasks.push_back(Task{tfn, targ});
+        return true; /* host accepts drain AFTER B returned failure */
+      }
+      if (n == 2) {
+        return false; /* refuse B's finalize post while A is mid-post */
+      }
+      std::lock_guard<std::mutex> lk(host.m);
+      host.tasks.push_back(Task{tfn, targ});
+      return true;
+    };
+    std::thread ta_ambig([&]() {
+      (void)napi_call_threadsafe_function(tsfn_a, reinterpret_cast<void*>(1),
+                                          napi_tsfn_nonblocking);
+    });
+    while (!a2_in_post.load(std::memory_order_acquire)) {
+      std::this_thread::yield();
+    }
+    napi_status b_ambig =
+        napi_release_threadsafe_function(tsfn_a, napi_tsfn_release);
+    allow_a2_ok.store(true, std::memory_order_release);
+    ta_ambig.join();
+    host.custom_post_task = nullptr;
+    CheckStatus(b_ambig, napi_generic_failure,
+                "R1b-ambig release fails when drain only mid-post");
+    Pump(&host); /* drain runs after host accepted it */
+    Check(fin_ambig.load() == 0 && NodeApiAsync_TsfnCount(env) == 1,
+          "R1b-ambig drain did not steal finalize after failed release");
+    CheckStatus(napi_release_threadsafe_function(tsfn_a, napi_tsfn_release),
+                napi_ok, "R1b-ambig retry release succeeds");
+    WaitFor(&host, [&]() { return fin_ambig.load() == 1; });
+    Check(fin_ambig.load() == 1 && NodeApiAsync_TsfnCount(env) == 0 &&
+              host.ref_calls.load() == host.unref_calls.load(),
+          "R1b-ambig finalized once on retry with balanced loop ref");
+
     /* Finding 4: nonblocking and owner-thread callers must repost a
      * replacement drain on a stuck full queue after host recovery. */
     auto test_stuck_queue_recovery = [&](const char* label,

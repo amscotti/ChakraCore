@@ -99,9 +99,11 @@
 //            last release and no drain task has already been accepted by
 //            post_task (drain_posted), napi_release_threadsafe_function
 //            returns napi_generic_failure without running user callbacks
-//            synchronously and without marking the handle finalized. A
-//            subsequent release retries scheduling finalization, and
-//            env destroy finalizes any remaining live TSFNs.
+//            synchronously, without marking the handle finalized, and
+//            without allowing any mid-post drain to claim finalization.
+//            A failure therefore unambiguously means the handle is still
+//            live and retryable via another release; env destroy finalizes
+//            any remaining live TSFNs.
 //   Pending finalize: 1 while a finalize task is posted/queued but not
 //            yet executed on the env thread (exactly-once guard).
 // Teardown (env destroy) aborts queued items and runs
