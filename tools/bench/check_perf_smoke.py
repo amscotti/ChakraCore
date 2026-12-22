@@ -976,7 +976,7 @@ def _write_stub_ch(path, code):
         py_path = path.with_suffix(".py")
         py_path.write_text(f"{code}\n", encoding="utf-8")
         cmd_path = path.with_suffix(".cmd")
-        cmd_path.write_text(f'@echo off\r\n"{sys.executable}" "{py_path}" %*\r\n', encoding="utf-8")
+        cmd_path.write_text(f'@echo off\r\n"{sys.executable}" "{py_path}" %*\r\n', encoding="utf-8", newline="")
         return cmd_path
     path.write_text(f"#!{sys.executable}\n{code}\n", encoding="utf-8")
     os.chmod(path, 0o755)

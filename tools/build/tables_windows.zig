@@ -107,6 +107,8 @@ pub const clang_msvc_warnings: []const []const u8 = &.{
     "-Wno-unused-command-line-argument",
     // SDK winrt headers include each other with mixed case on Windows.
     "-Wno-nonportable-include-path",
+    // SDK winrt/roapi.h has an empty extern "C" struct that trips -Wextern-c-compat under -Werror.
+    "-Wno-extern-c-compat",
     // `#pragma optimize("g", on)` in InterpreterLoop.inl triggers clang ignored-pragmas under -Werror.
     "-Wno-ignored-pragmas",
 };

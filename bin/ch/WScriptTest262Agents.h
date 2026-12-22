@@ -5,6 +5,8 @@
 //-------------------------------------------------------------------------------------------------------
 #pragma once
 
+#include <cmath>
+
 JsValueRef WScriptJsrt::MonotonicNowCallback(JsValueRef callee, bool isConstructCall, JsValueRef *arguments, unsigned short argumentCount, void *callbackState)
 {
     LPCWSTR errorMessage = _u("invalid call to WScript.monotonicNow");
@@ -93,7 +95,7 @@ JsValueRef __stdcall WScriptJsrt::BroadcastCallback(JsValueRef callee, bool isCo
             {
                 RuntimeThreadData* child = enqueued[idx].child;
                 uint64_t targetSeq = enqueued[idx].targetSeq;
-                const ULONGLONG startMs = GetTickCount64();
+                const auto startTime = std::chrono::steady_clock::now();
                 bool departed = false;
                 while (child->consumedBroadcastSeq.load() < targetSeq)
                 {
@@ -102,17 +104,19 @@ JsValueRef __stdcall WScriptJsrt::BroadcastCallback(JsValueRef callee, bool isCo
                         departed = true;
                         break;
                     }
-                    ULONGLONG elapsed = GetTickCount64() - startMs;
-                    if (elapsed >= 5000)
+                    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - startTime).count();
+                    if (elapsedMs >= 5000)
                     {
                         break;
                     }
-                    DWORD slice = (DWORD)((5000 - elapsed) < 50 ? (5000 - elapsed) : 50);
+                    DWORD slice = static_cast<DWORD>((5000 - elapsedMs) < 50 ? (5000 - elapsedMs) : 50);
                     WaitForSingleObject(child->hevntBroadcastConsumed, slice);
                 }
                 if (child->consumedBroadcastSeq.load() < targetSeq && !departed)
                 {
-                    ULONGLONG waitedMs = GetTickCount64() - startMs;
+                    const auto waitedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - startTime).count();
                     {
                         StderrLock lock;
                         fwprintf(stderr, _u("live agent did not acknowledge broadcast (waited %llu ms)\n"),
@@ -260,8 +264,13 @@ JsValueRef __stdcall WScriptJsrt::SleepCallback(JsValueRef callee, bool isConstr
         if (timeout > 0.0 && std::isfinite(timeout))
         {
             static const double kMaxFiniteSleepMs = static_cast<double>(0xFFFFFFFEu);
+            // Clamp before casting to long long to avoid UB on huge finite timeouts
+            // (e.g. 1e20) and overflow in steady_clock::time_point addition.
+            static const double kMaxDurationUs = 1.0e15;
+            const double rawUs = std::ceil(timeout * 1000.0);
+            const double clampedUs = (std::isfinite(rawUs) && rawUs <= kMaxDurationUs) ? rawUs : kMaxDurationUs;
             const auto deadline = std::chrono::steady_clock::now() +
-                std::chrono::microseconds(static_cast<long long>(std::ceil(timeout * 1000.0)));
+                std::chrono::microseconds(static_cast<long long>(clampedUs));
             for (;;)
             {
                 const auto now = std::chrono::steady_clock::now();

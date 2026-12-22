@@ -72,7 +72,7 @@ namespace Js
             {
                 if (hasMore)
                 {
-                    return WindowsDuplicateString(items[currentPosition], current);
+                    return Js::WindowsDuplicateString(items[currentPosition], current);
                 }
                 else
                 {
@@ -135,7 +135,7 @@ namespace Js
             HRESULT hr = S_OK;
             const char16 *name = _u("Js.HSTRINGIterator");
 
-            hr = WindowsCreateString(name, static_cast<UINT32>(wcslen(name)), runtimeName);
+            hr = Js::WindowsCreateString(name, static_cast<UINT32>(wcslen(name)), runtimeName);
             return hr;
         }
         IFACEMETHOD(GetTrustLevel)(_Out_ TrustLevel* trustLvl)
@@ -194,7 +194,7 @@ namespace Js
             HRESULT hr = S_OK;
             // Return type that does not exist in metadata
             const char16 *name = _u("Js.HSTRINGIterable");
-            hr = WindowsCreateString(name, static_cast<UINT32>(wcslen(name)), runtimeName);
+            hr = Js::WindowsCreateString(name, static_cast<UINT32>(wcslen(name)), runtimeName);
             return hr;
         }
         IFACEMETHOD(GetTrustLevel)(_Out_ TrustLevel* trustLvl)

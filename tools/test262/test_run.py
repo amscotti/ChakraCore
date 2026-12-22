@@ -171,15 +171,18 @@ class TestRunPatterns(unittest.TestCase):
         import subprocess
         harness_path = Path(__file__).with_name("harness.js")
         src = harness_path.read_text(encoding="utf-8")
-        start = src.index("ChakraAgent.prototype.normalizeResult =")
+        start = src.index("const origNormalizeResult =")
         end = src.index("const validatorPath =")
         snippet = src[start:end]
         node = shutil.which("node")
         if node is not None:
             script = (
                 "function ChakraAgent() {}\n"
+                "let origCalled = false;\n"
+                "ChakraAgent.prototype.normalizeResult = function(res) { origCalled = true; return { ...res, extra: 42 }; };\n"
                 + snippet + "\n"
                 "const r = new ChakraAgent().normalizeResult({stdout: 'a\\r\\nb\\n', stderr: 'x\\r\\ny'});\n"
+                "if (!origCalled || r.extra !== 42) throw new Error('original normalizeResult not wrapped');\n"
                 "if (r.stdout !== 'a\\nb\\n' || r.stderr !== 'x\\ny') throw new Error('CRLF normalize failed');\n"
                 "console.log('NORMALIZE_CRLF_OK');\n"
             )

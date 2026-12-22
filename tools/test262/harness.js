@@ -184,7 +184,11 @@ eshost.createAgent = function(type, options) {
     return createAgent(type, options);
 };
 
+const origNormalizeResult = ChakraAgent.prototype.normalizeResult;
 ChakraAgent.prototype.normalizeResult = function(result) {
+    if (typeof origNormalizeResult === 'function') {
+        result = origNormalizeResult.call(this, result);
+    }
     if (!result || typeof result !== 'object') {
         return result;
     }

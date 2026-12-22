@@ -17,12 +17,14 @@
 
 #include "RuntimeCommon.h"
 
+#ifdef INTL_ICU
 // ICU C headers belong at global scope: including them inside the
 // namespace below would nest ICU's symbols (and its include guards)
 // under UnifiedRegex::UnicodeProperty, breaking any second includer.
 #include <unicode/uchar.h>
 #include <unicode/uscript.h>
 #include <unicode/uset.h>
+#endif
 
 namespace UnifiedRegex
 {
@@ -90,6 +92,7 @@ namespace UnifiedRegex
         // resolved escape.
         bool BuildCodePointSet(const Resolved& resolved, ArenaAllocator* allocator, CharSet<codepoint_t>& result);
 
+#ifdef INTL_ICU
         // ---------------------------------------------------------------------------
         // Implementation (this header is consumed only by RegexParser.cpp; all
         // property data comes from ICU 79.1). A USet opened in
@@ -1083,5 +1086,56 @@ namespace UnifiedRegex
             setGuard.Close();
             return ok;
         }
+#else // !INTL_ICU
+        inline bool Resolve(const char16*, CharCount, const char16*, CharCount, bool, Resolved*)
+        {
+            return false;
+        }
+
+        inline bool BuildStringPropertySet(const Resolved&, ArenaAllocator*, CharSet<codepoint_t>&, StringCollector*)
+        {
+            return false;
+        }
+
+        inline bool BuildCodePointSet(const Resolved&, ArenaAllocator*, CharSet<codepoint_t>&)
+        {
+            return false;
+        }
+
+        struct PropertyCompiledCache
+        {
+            static void FreeEntryBuffers(char16* bmpPairs, int32 numBmpPairs, codepoint_t* astralPairs, int32 numAstralPairs)
+            {
+                if (bmpPairs != nullptr)
+                {
+                    NoCheckHeapDeleteArray(numBmpPairs * 2, bmpPairs);
+                }
+                if (astralPairs != nullptr)
+                {
+                    NoCheckHeapDeleteArray(numAstralPairs * 2, astralPairs);
+                }
+            }
+
+            template <typename Callback>
+            bool TryWithCachedRanges(const Resolved&, bool, bool, bool, ArenaAllocator*, Callback)
+            {
+                return false;
+            }
+
+            void Insert(
+                const Resolved&, bool, bool, bool,
+                char16* bmpPairs, int32 numBmpPairs,
+                codepoint_t* astralPairs, int32 numAstralPairs)
+            {
+                FreeEntryBuffers(bmpPairs, numBmpPairs, astralPairs, numAstralPairs);
+            }
+        };
+
+        inline PropertyCompiledCache& GetPropertyCompiledCache()
+        {
+            static PropertyCompiledCache s_compiledCache;
+            return s_compiledCache;
+        }
+#endif // INTL_ICU
     }
 }

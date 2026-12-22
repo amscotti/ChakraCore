@@ -5,7 +5,13 @@
 //-------------------------------------------------------------------------------------------------------
 #pragma once
 #include <atomic>
+// Guard against ChakraCore SAL macro `#define __valid` colliding with
+// libstdc++ `<bits/parse_numbers.h>` (`using __valid = true_type;`)
+// pulled in transitively by `<chrono>` on Linux sanitizer builds.
+#pragma push_macro("__valid")
+#undef __valid
 #include <chrono>
+#pragma pop_macro("__valid")
 
 #ifndef CH_MESSAGE_QUEUE_NOW_US
 static inline unsigned long long ChMessageQueueNowUs()
@@ -270,7 +276,7 @@ public:
     // semantics require the continuation queued by a finished callback to
     // run before the next macrotask (timer), so immediate messages live in
     // `m_immediateQueue` (logical due time 0, drained strictly before any
-    // entry in `m_timedQueue`, whose due time is always GetTickCount64()+delay).
+    // entry in `m_timedQueue`, whose due time is always steady_clock us + delay).
     // Without this, an immediate task stamped "now" could land after an
     // already-queued timer whose absolute due time is <= now (a slow earlier
     // callback overrunning a pending timer's deadline, or a timer stamped in

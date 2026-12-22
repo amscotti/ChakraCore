@@ -118,6 +118,31 @@ def find_windows_provider_lib(host_bin: str) -> Path | None:
         if cand.is_file():
             return cand
     return None
+
+
+def find_windows_node_lib(node_bin: str) -> Path | None:
+    """Locate Node's node.lib import library for node-direct on Windows."""
+    cands: list[Path] = []
+    env_lib = os.environ.get("NODEAPI_NODE_LIB", "").strip()
+    if env_lib:
+        cands.append(Path(env_lib))
+    if node_bin:
+        np = Path(node_bin).resolve()
+        cands.extend([
+            np.parent / "node.lib",
+            np.parent / "lib" / "node.lib",
+            np.parent.parent / "lib" / "node.lib",
+        ])
+        ver = probe_node_version(node_bin).lstrip("v")
+        if ver:
+            local_app = os.environ.get("LOCALAPPDATA", "")
+            if local_app:
+                cands.append(Path(local_app) / "node-gyp" / "Cache" / ver / "x64" / "node.lib")
+            cands.append(Path.home() / ".node-gyp" / ver / "x64" / "node.lib")
+    for cand in cands:
+        if cand.is_file():
+            return cand
+    return None
 def find_host_bin() -> str:
     env = os.environ.get("CHAKRA_NODEAPI_HOST", "")
     if env and Path(env).is_file():
@@ -540,7 +565,9 @@ def work_test_dir(work_root: Path, entry: Entry) -> Path:
 
 
 def build_target(work_root: Path, entry: Entry, zig: str,
-                 headers_inc: Path) -> tuple[bool, str, list[Path]]:
+                 headers_inc: Path,
+                 used_host: str = "ch-nodeapi",
+                 link_lib: Path | None = None) -> tuple[bool, str, list[Path]]:
     """Build all required targets for an entry. Returns (ok, build_log, addon_paths)."""
     work_test = work_test_dir(work_root, entry)
     gyp = work_test / "binding.gyp"
@@ -555,6 +582,14 @@ def build_target(work_root: Path, entry: Entry, zig: str,
     built_addons: list[Path] = []
     logs: list[str] = []
 
+    if sys.platform == "win32" and link_lib is None:
+        if used_host == "ch-nodeapi":
+            link_lib = find_windows_provider_lib(find_host_bin())
+            if link_lib is None:
+                return False, "libChakraNodeApi.lib not found (build `zig build ch-nodeapi` first)", built_addons
+        else:
+            return False, "node.lib not found for node-direct on win32 (set NODEAPI_NODE_LIB)", built_addons
+
     for tname in target_names:
         target = by_name.get(tname, targets[0] if len(targets) == 1 else None)
         rel_sources = target.sources if target else []
@@ -568,9 +603,9 @@ def build_target(work_root: Path, entry: Entry, zig: str,
         compiler = "c++" if is_cpp else "cc"
         cmd = [zig, compiler]
         if sys.platform == "win32":
-            prov_lib = find_windows_provider_lib(find_host_bin())
-            if prov_lib is None:
-                return False, "libChakraNodeApi.lib not found (build `zig build ch-nodeapi` first)", built_addons
+            if is_cpp:
+                # Avoid mixing Zig's bundled libc++/libcxxabi with MSVC vcruntime_typeinfo.h.
+                cmd.append("-nostdlib++")
             cmd += ["-target", "x86_64-windows-msvc", "-shared", "-O2",
                     "-fms-runtime-lib=static", "-DBUILDING_NODE_EXTENSION"]
         else:
@@ -587,8 +622,8 @@ def build_target(work_root: Path, entry: Entry, zig: str,
             cmd.append("-undefined")
             cmd.append("dynamic_lookup")
         cmd += ["-o", str(addon)] + sources
-        if sys.platform == "win32":
-            cmd.append(str(prov_lib))
+        if sys.platform == "win32" and link_lib is not None:
+            cmd.append(str(link_lib))
         # -O2 (Release-like): matches node-gyp Release (the vendored runners
         # require() ./build/Release/...). At -O0 `zig cc` inserts array
         # bounds checks that abort on test_object's intentional OOB read
@@ -699,6 +734,14 @@ def _run_entries(entries, work_root, args, plat, used_host,
                  zig, host_bin, node_bin):
     prepare_work_root(work_root)
     results: list[dict] = []
+    win_link_lib: Path | None = None
+    win_node_lib_missing = False
+    if sys.platform == "win32":
+        if used_host == "ch-nodeapi":
+            win_link_lib = find_windows_provider_lib(host_bin)
+        elif used_host == "node-direct":
+            win_link_lib = find_windows_node_lib(node_bin)
+            win_node_lib_missing = win_link_lib is None
     for entry in entries:
         base = {"test": entry.test_id, "platform": plat,
                 "target": entry.target, "driver": entry.driver,
@@ -722,7 +765,15 @@ def _run_entries(entries, work_root, args, plat, used_host,
                             "node not found on PATH/mise pin)",
                             "host": "none", "build": "skipped"})
             continue
-        ok, log, addons = build_target(work_root, entry, zig, HEADERS_INC)
+        if sys.platform == "win32" and used_host == "node-direct" and win_node_lib_missing:
+            results.append({**base, "status": "skip",
+                            "reason": PROVIDER_GAP,
+                            "detail": "node.lib import library not found for node-direct on win32 "
+                            "(set NODEAPI_NODE_LIB or install node-gyp headers)",
+                            "host": used_host, "build": "skipped"})
+            continue
+        ok, log, addons = build_target(work_root, entry, zig, HEADERS_INC,
+                                       used_host=used_host, link_lib=win_link_lib)
         if not ok:
             results.append({**base, "status": "fail",
                             "reason": "build failed",
