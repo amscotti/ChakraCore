@@ -266,7 +266,9 @@
 //     nonblocking (or full + blocking-from-env) => queue_full WITHOUT
 //     enqueuing (item not allocated / freed). Enqueued => ok (drain
 //     scheduled via post_task; post_task false => generic_failure with
-//     rollback dequeue + state_ref drop).
+//     rollback dequeue + state_ref drop if rollback succeeds, else ok
+//     when drain/finalize/teardown already claimed the item and owns
+//     cleanup).
 //     Release: underflow (thread_count already 0) => generic_failure.
 //     Abort mode drops queued items (state_ref drops, items freed).
 //     Reaching 0 schedules finalize exactly once (pending-finalize

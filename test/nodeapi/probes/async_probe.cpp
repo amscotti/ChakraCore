@@ -1742,9 +1742,16 @@ int main() {
                 napi_ok, "R1d create tsfn");
     std::atomic<bool> in_post{false};
     std::atomic<bool> allow_refuse{false};
+    std::atomic<bool> wait_timed_out{false};
+    const auto kWaitLimit = std::chrono::seconds(5);
     host.custom_post_task = [&](void (*)(void*), void*) -> bool {
       in_post.store(true, std::memory_order_release);
+      auto deadline = std::chrono::steady_clock::now() + kWaitLimit;
       while (!allow_refuse.load(std::memory_order_acquire)) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+          wait_timed_out.store(true, std::memory_order_release);
+          break;
+        }
         std::this_thread::yield();
       }
       return false;
@@ -1760,14 +1767,24 @@ int main() {
         caller_cleanup.fetch_add(1, std::memory_order_relaxed);
       }
     });
+    auto post_deadline = std::chrono::steady_clock::now() + kWaitLimit;
     while (!in_post.load(std::memory_order_acquire)) {
+      if (std::chrono::steady_clock::now() >= post_deadline) {
+        wait_timed_out.store(true, std::memory_order_release);
+        break;
+      }
       std::this_thread::yield();
     }
     /* Teardown runs AsyncCleanupHook (aborting the queued item and finalizing
      * the TSFN) before waiting for the worker's DispatchHostPostTask lease. */
     std::thread unblocker([&]() {
+      auto deadline = std::chrono::steady_clock::now() + kWaitLimit;
       while (st.abort_calls.load(std::memory_order_acquire) == 0 ||
              st.fin_calls.load(std::memory_order_acquire) == 0) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+          wait_timed_out.store(true, std::memory_order_release);
+          break;
+        }
         std::this_thread::yield();
       }
       allow_refuse.store(true, std::memory_order_release);
@@ -1776,6 +1793,8 @@ int main() {
     unblocker.join();
     producer.join();
     host.custom_post_task = nullptr;
+    Check(!wait_timed_out.load(std::memory_order_acquire),
+          "R1d waits completed without timeout");
     CheckStatus(call_st.load(std::memory_order_acquire), napi_ok,
                 "R1d call returns ok when teardown already claimed item");
     Check(caller_cleanup.load(std::memory_order_acquire) +

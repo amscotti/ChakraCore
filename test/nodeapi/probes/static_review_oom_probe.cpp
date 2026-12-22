@@ -374,6 +374,9 @@ void TestDestroyEnvWithLiveTsfnUnderOom(JsRuntimeHandle rt, JsContextRef ctx) {
   Check(ord.count == 2 && ord.events[0] == 2 && ord.events[1] == 3,
         "destroy-oom: queued item aborted then live TSFN finalized under OOM");
   Check(host.ref_calls == host.unref_calls, "destroy-oom: balanced loop refs");
+  // Pump the accepted stale drain task so its TsfnTaskArg is freed cleanly.
+  MiniPump(&host);
+  Check(ord.count == 2, "destroy-oom: stale drain task adds no callbacks");
 }
 
 }  // namespace

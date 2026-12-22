@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #if defined(__linux__) && defined(__GLIBC__)
@@ -195,11 +196,13 @@ int RunWasmGrowZeroCase(JsRuntimeHandle rt) {
     JsErrorCode err = JsCallFunction(fn, &global, 1, &res);
     g_fail_one_small = false;
 
-    // Stop immediately without reading the buffer if protected storage was freed.
+    // Stop the isolated process immediately without reading the buffer or
+    // disposing the runtime (which could double-free if the bug returned).
     if (g_protected_freed.load(std::memory_order_acquire)) {
       g_protected_ptr.store(nullptr, std::memory_order_release);
       std::printf("FAIL: wasm_grow_zero protected storage freed at iter %d\n", i);
-      return 1;
+      std::fflush(stdout);
+      std::_Exit(1);
     }
 
     if (err != JsNoError) {
