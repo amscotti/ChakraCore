@@ -397,6 +397,10 @@ test "libChakraNodeApiStub links ChakraCore.lib without full 168-export .def" {
     const sdk_src = @embedFile("build/sdk_metadata.zig");
     try std.testing.expect(std.mem.indexOf(u8, sdk_src, "-lversion -ldbghelp -lcabinet") != null);
     try std.testing.expect(std.mem.indexOf(u8, sdk_src, "version;dbghelp;cabinet") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sdk_src, "-lruntimeobject") != null);
+    try std.testing.expect(std.mem.indexOf(u8, sdk_src, ";runtimeobject") != null);
+    try std.testing.expect(std.mem.indexOf(u8, win_src, "if (icu != .icu4c) dll_link.addArg(\"-lruntimeobject\");") != null);
+    try std.testing.expect(std.mem.indexOf(u8, win_src, "if (icu != .icu4c) ch_link.addArg(\"-lruntimeobject\");") != null);
 
     const stub_src = @embedFile("nodeapi/stub/stub_provider.cpp");
     try std.testing.expect(std.mem.indexOf(u8, stub_src, "STUB_HOST_EXPORT") != null);

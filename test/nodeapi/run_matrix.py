@@ -104,19 +104,51 @@ HOST_BIN_CANDIDATES = [
 ]
 
 
-def find_windows_provider_lib(host_bin: str) -> Path | None:
-    """Locate libChakraNodeApi.lib for linking Windows .node addons."""
-    cands: list[Path] = []
-    if host_bin:
-        hp = Path(host_bin).resolve()
-        cands.append(hp.parent.parent / "lib" / "libChakraNodeApi.lib")
-    cands.extend([
-        REPO_ROOT / "zig-out" / "lib" / "libChakraNodeApi.lib",
-        REPO_ROOT / "out" / "release-shared" / "lib" / "libChakraNodeApi.lib",
-    ])
-    for cand in cands:
+PROVIDER_LIB_NAMES = (
+    ("libChakraNodeApi.dll", "ChakraNodeApi.dll")
+    if sys.platform == "win32"
+    else (("libChakraNodeApi.so",) if sys.platform.startswith("linux")
+          else ("libChakraNodeApi.dylib",))
+)
+
+
+def find_provider(host_bin: str) -> str:
+    """Resolve provider library matching ch-nodeapi.cpp precedence.
+
+    Honors explicit CHAKRA_NODEAPI_PROVIDER when set; otherwise searches only
+    the selected host's installation (same dir, ../lib, and on Windows ../bin)
+    so host, provider, and import library stay from the same build.
+    """
+    env = os.environ.get("CHAKRA_NODEAPI_PROVIDER", "").strip()
+    if env:
+        p = Path(env)
+        return str(p.resolve()) if p.is_file() else ""
+    if not host_bin:
+        return ""
+    host_dir = Path(host_bin).resolve().parent
+    subdirs = (
+        (host_dir, host_dir.parent / "lib", host_dir.parent / "bin")
+        if sys.platform == "win32"
+        else (host_dir, host_dir.parent / "lib")
+    )
+    for sub in subdirs:
+        for name in PROVIDER_LIB_NAMES:
+            cand = sub / name
+            if cand.is_file():
+                return str(cand.resolve())
+    return ""
+
+
+def find_windows_provider_lib(host_bin: str, provider_bin: str = "") -> Path | None:
+    """Locate libChakraNodeApi.lib from the selected provider/host installation."""
+    anchor = provider_bin or host_bin
+    if not anchor:
+        return None
+    base = Path(anchor).resolve().parent
+    for cand in (base.parent / "lib" / "libChakraNodeApi.lib",
+                 base / "libChakraNodeApi.lib"):
         if cand.is_file():
-            return cand
+            return cand.resolve()
     return None
 
 
@@ -144,12 +176,14 @@ def find_windows_node_lib(node_bin: str) -> Path | None:
             return cand
     return None
 def find_host_bin() -> str:
-    env = os.environ.get("CHAKRA_NODEAPI_HOST", "")
-    if env and Path(env).is_file():
-        return env
+    env = os.environ.get("CHAKRA_NODEAPI_HOST", "").strip()
+    if env:
+        p = Path(env)
+        if p.is_file():
+            return str(p.resolve())
     for cand in HOST_BIN_CANDIDATES:
         if cand.is_file():
-            return str(cand)
+            return str(cand.resolve())
     return ""
 RESULTS_DIR = NODEAPI_TEST_DIR / "results"
 DEFAULT_RESULTS = RESULTS_DIR / "results.json"
@@ -584,9 +618,10 @@ def build_target(work_root: Path, entry: Entry, zig: str,
 
     if sys.platform == "win32" and link_lib is None:
         if used_host == "ch-nodeapi":
-            link_lib = find_windows_provider_lib(find_host_bin())
+            host_b = find_host_bin()
+            link_lib = find_windows_provider_lib(host_b, find_provider(host_b))
             if link_lib is None:
-                return False, "libChakraNodeApi.lib not found (build `zig build ch-nodeapi` first)", built_addons
+                return False, "libChakraNodeApi.lib not found alongside selected provider/host", built_addons
         else:
             return False, "node.lib not found for node-direct on win32 (set NODEAPI_NODE_LIB)", built_addons
 
@@ -642,7 +677,7 @@ def build_target(work_root: Path, entry: Entry, zig: str,
 
 def run_entry(entry: Entry, work_root: Path, addons: list[Path],
               host: str, host_bin: str, node_bin: str,
-              timeout: int) -> tuple[int, str, str]:
+              timeout: int, provider_bin: str = "") -> tuple[int, str, str]:
     """Execute the JS driver. Returns (exit_code, stdout, stderr)."""
     work_test = work_test_dir(work_root, entry)
     driver = work_test / entry.driver
@@ -650,12 +685,22 @@ def run_entry(entry: Entry, work_root: Path, addons: list[Path],
     env["NODE_PATH"] = str(SHIMS_DIR) + (
         os.pathsep + env["NODE_PATH"] if env.get("NODE_PATH") else "")
     env["NODEAPI_BUILD_DIR"] = str(work_test / "build" / "Release")
-    if sys.platform == "win32" and host == "ch-nodeapi" and host_bin:
-        bin_dir = str(Path(host_bin).resolve().parent)
-        env["PATH"] = bin_dir + (os.pathsep + env["PATH"] if env.get("PATH") else "")
     if host == "ch-nodeapi":
+        host_abs = str(Path(host_bin).resolve())
+        provider_abs = str(Path(provider_bin).resolve()) if provider_bin else ""
+        if sys.platform == "win32":
+            path_dirs: list[str] = []
+            if provider_abs:
+                path_dirs.append(str(Path(provider_abs).parent))
+            host_dir = str(Path(host_abs).parent)
+            if host_dir not in path_dirs:
+                path_dirs.append(host_dir)
+            existing = env.get("PATH", "")
+            env["PATH"] = os.pathsep.join(path_dirs) + (os.pathsep + existing if existing else "")
         timeout_ms = max(1000, int(timeout) * 1000)
-        cmd = [host_bin, "--pump-timeout-ms", str(timeout_ms)]
+        cmd = [host_abs, "--pump-timeout-ms", str(timeout_ms)]
+        if provider_abs:
+            cmd += ["--provider", provider_abs]
         for addon in addons:
             cmd += ["--addon", str(addon)]
         cmd += ["--driver", str(driver)]
@@ -734,11 +779,12 @@ def _run_entries(entries, work_root, args, plat, used_host,
                  zig, host_bin, node_bin):
     prepare_work_root(work_root)
     results: list[dict] = []
+    provider_bin = find_provider(host_bin) if used_host == "ch-nodeapi" else ""
     win_link_lib: Path | None = None
     win_node_lib_missing = False
     if sys.platform == "win32":
         if used_host == "ch-nodeapi":
-            win_link_lib = find_windows_provider_lib(host_bin)
+            win_link_lib = find_windows_provider_lib(host_bin, provider_bin)
         elif used_host == "node-direct":
             win_link_lib = find_windows_node_lib(node_bin)
             win_node_lib_missing = win_link_lib is None
@@ -765,6 +811,14 @@ def _run_entries(entries, work_root, args, plat, used_host,
                             "node not found on PATH/mise pin)",
                             "host": "none", "build": "skipped"})
             continue
+        if used_host == "ch-nodeapi" and not provider_bin:
+            results.append({**base, "status": "skip",
+                            "reason": PROVIDER_GAP,
+                            "detail": "matching libChakraNodeApi provider "
+                            "(.so/.dylib/.dll) not found (set "
+                            "CHAKRA_NODEAPI_PROVIDER or build beside host)",
+                            "host": used_host, "build": "skipped"})
+            continue
         if sys.platform == "win32" and used_host == "node-direct" and win_node_lib_missing:
             results.append({**base, "status": "skip",
                             "reason": PROVIDER_GAP,
@@ -788,7 +842,8 @@ def _run_entries(entries, work_root, args, plat, used_host,
         try:
             code, out, err = run_entry(
                 entry, work_root, addons, used_host,
-                host_bin, node_bin, entry_timeout)
+                host_bin, node_bin, entry_timeout,
+                provider_bin=provider_bin)
         except subprocess.TimeoutExpired:
             results.append({**base, "status": "fail",
                             "reason": "timeout",

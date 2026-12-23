@@ -1214,6 +1214,9 @@ pub fn build(b: *std.Build) void {
         dll_link.addArg("-Wl,--no-whole-archive");
         addWinLibs(dll_link, tables.chakracore_win_libs);
         addIcuLinkFlags(&ctx, dll_link);
+        // INTL_WINGLOB (enabled by -Dicu=windows and -Dicu=none) pulls in WRL/WinRT
+        // inline helpers referencing RoOriginateError and WindowsDeleteString.
+        if (icu != .icu4c) dll_link.addArg("-lruntimeobject");
         dll_res = .{ .dll = dll_out, .implib = implib_out, .link = dll_link };
     }
 
@@ -1229,6 +1232,7 @@ pub fn build(b: *std.Build) void {
         ch_link.addFileArg(static_chakracore_lib.?);
         addWinLibs(ch_link, tables.ch_win_libs);
         addIcuLinkFlags(&ctx, ch_link);
+        if (icu != .icu4c) ch_link.addArg("-lruntimeobject");
         if (debug_crt_paths) |dcp| {
             for (debugStaticLinkFlags(arena, dcp)) |f| ch_link.addArg(f);
         }
