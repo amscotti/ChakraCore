@@ -81,6 +81,38 @@ ChakraAgent.prototype.createChildProcess = async function(...args) {
 // clear and the reads. Cost is re-reading dependency files per scenario.
 const fs = require('fs');
 const path = require('path');
+
+// Parse --includes-dir=<dir> from argv so -module runs can execute sta.js and
+// assert.js in global scope before any imported sibling modules evaluate
+// (matching Test262 INTERPRETING.md).
+let globalPreludeSource = '';
+const includesArg = process.argv.find(arg => arg.startsWith('--includes-dir='));
+if (includesArg) {
+    const includesDir = includesArg.slice('--includes-dir='.length);
+    const parts = [];
+    for (const name of ['sta.js', 'assert.js']) {
+        const p = path.join(includesDir, name);
+        try {
+            if (fs.statSync(p).isFile()) {
+                parts.push(fs.readFileSync(p, 'utf8'));
+            }
+        } catch (_) {}
+    }
+    if (parts.length > 0) {
+        globalPreludeSource = parts.join('\n');
+    }
+}
+
+function makeModuleGlobalsLoaderSource(preludeSource) {
+    return (
+        'if (typeof globalThis.assert === "undefined" && ' +
+        'typeof WScript === "object" && ' +
+        'typeof WScript.LoadScript === "function") {\n' +
+        '    WScript.LoadScript(' + JSON.stringify(preludeSource) + ');\n' +
+        '}\n'
+    );
+}
+
 const { rawSource } = require('eshost/lib/dependencies');
 const evaluate = ChakraAgent.prototype.evalScript;
 ChakraAgent.prototype.evalScript = async function(code, ...rest) {
@@ -151,6 +183,26 @@ ChakraAgent.prototype.evalScript = async function(code, ...rest) {
                     'function asyncTest(',
                     'if (typeof globalThis === "object" && !Object.prototype.hasOwnProperty.call(globalThis, "$DONE") && typeof $DONE === "function") { globalThis.$DONE = $DONE; }\nfunction asyncTest('
                 )
+            };
+        }
+
+        if (globalPreludeSource &&
+            code.attrs && code.attrs.flags && code.attrs.flags.module &&
+            !code.attrs.flags.raw &&
+            !(code.attrs.negative && (code.attrs.negative.phase === 'parse' || code.attrs.negative.phase === 'resolution')) &&
+            /\b(?:import|export)\b[^;\r\n]*\bfrom\s*['"]\.\/|\bimport\s*['"]\.\//.test(code.contents)) {
+            // In -module runs, eshost prepends sta.js/assert.js to the entry module
+            // body, which evaluates AFTER imported modules in post-order DFS.
+            // Prepend a helper import so sta.js/assert.js run in global scope first.
+            const helperName = '__t262_harness_globals.js';
+            const helperPath = path.join(outDir, helperName);
+            if (!fs.existsSync(helperPath)) {
+                fs.writeFileSync(helperPath, makeModuleGlobalsLoaderSource(globalPreludeSource), 'utf8');
+                copiedFixtures.push(helperPath);
+            }
+            code = {
+                ...code,
+                contents: `import "./${helperName}";\n` + code.contents,
             };
         }
     }

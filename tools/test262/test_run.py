@@ -206,6 +206,35 @@ class TestRunPatterns(unittest.TestCase):
             found = {p.name for p in run.shared_library_paths(exe)}
             self.assertEqual(found, {"ChakraCore.dll", "libChakraCore.dylib", "libChakraCore.so"})
 
+    def test_harness_module_globals_loader(self):
+        import shutil
+        import subprocess
+        harness_path = Path(__file__).with_name("harness.js")
+        src = harness_path.read_text(encoding="utf-8")
+        start = src.index("function makeModuleGlobalsLoaderSource(")
+        end = src.index("const { rawSource } =")
+        snippet = src[start:end]
+        self.assertIn("__t262_harness_globals.js", src)
+        self.assertIn("--includes-dir=", src)
+        node = shutil.which("node")
+        if node is not None:
+            script = (
+                snippet + "\n"
+                "let loaded = null;\n"
+                "const WScript = { LoadScript(s) { loaded = s; } };\n"
+                "const globalThis = {};\n"
+                "const code = makeModuleGlobalsLoaderSource('function assert(){} // \"q\"\\nline2');\n"
+                "new Function('globalThis', 'WScript', code)(globalThis, WScript);\n"
+                "if (loaded !== 'function assert(){} // \"q\"\\nline2') throw new Error('unexpected prelude: ' + loaded);\n"
+                "loaded = null;\n"
+                "globalThis.assert = () => {};\n"
+                "new Function('globalThis', 'WScript', code)(globalThis, WScript);\n"
+                "if (loaded !== null) throw new Error('should not reload when assert already defined');\n"
+                "console.log('MODULE_GLOBALS_LOADER_OK');\n"
+            )
+            proc = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+            self.assertIn("MODULE_GLOBALS_LOADER_OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
