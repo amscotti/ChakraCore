@@ -575,3 +575,31 @@ reported `true` for `RegExp.prototype.global`, which is getter-only).
 - `lib/Common/DataStructures/SparseBitVector.h`: add missing `ChakraCore Project Contributors` copyright header line required by `check_copyright.sh`.
 - `tools/package/test_package_tools.py`: use plain non-ELF stub bytes in dummy fixtures so `verify_package.py` skips `readelf -d` on non-ELF test stubs on Linux.
 - `tools/linux-gate-tests.zig`: assert `.use_llvm = true`, `.stack_check = false`, and `-fno-sanitize=...,function` in `tools/build/linux.zig`.
+
+---
+
+## 14. Native Ubuntu 24.04 x86_64 Certification & PR #2/#3 Closeout (2026-12-21 to 2026-12-23)
+
+Status: **complete on Ubuntu 24.04 x86_64 (`modernize/baseline`: `041a161be` certified, PR #2 `820bf54c9` and PR #3 `c48b65c02` merged).**
+Host: Ubuntu 24.04 x86_64 (glibc `2.39`, ICU `74.2`), Zig `0.17.0`, Node `v26.5.0`, Test262 corpus `2e0a5676`.
+
+| Gate | Result (`041a161be`) | Notes |
+|---|---|---|
+| Test262 Broad | **92,741 / 93,141 (99.57%)** | Corpus `2e0a5676` |
+| Test262 ES2025 | **80,152 / 80,544 (99.51%)** | Negative-phase audit: **8,752 / 8,752 (`0` suspects)** |
+| Test262 `intl402` | **6,534 / 6,764 (96.60%)** | Lower than macOS/Windows because ICU `74.2` is older than corpus `2e0a5676` |
+| Regression (`interpreted`) | **3,082 / 0** | `zig build check-regression` |
+| Regression (`dynapogo`) | **2,531 / 0** | `zig build check-regression` |
+| WebAssembly P1 | **407 / 407** | `check-wasm` |
+| FullJit | **707 / 707** | `check-fulljit` |
+| ASan / UBSan | **37 / 37** | Both lanes clean |
+| Node-API | **168 / 168** exports, **21 / 21** probes | **22 / 22** probes after PR #2 added `run_static_review_oom_probe.sh` |
+| Package | **6 / 6** | `check-package` |
+| Benchmarks (JIT) | **65 / 65** | `tools/bench/run.py` |
+| Benchmarks (Interpreter) | **62 / 65** | Timeouts on `Octane/zlib.js`, `JetStream/container.cpp.js`, `JetStream/gcc-loops.cpp.js` |
+
+### Gaps Closed in PR #2 (`820bf54c9`) & PR #3 (`c48b65c02`)
+
+- **Linux TSan `zig_codec.o` link failure (`R_X86_64_TPOFF32`):** Added a freestanding `trapPanic` handler in `lib/ZigCodec/zig_codec.zig` (non-test builds), preventing Zig's default panic handler from pulling `std.Io.Threaded` TLS symbols into Debug+TSan `zig_codec.o` (0 `TPOFF32` relocations, `__tsan_func_entry` preserved; guarded in `tools/linux-gate-tests.zig`). Note: hosted Linux CI does not yet run TSan; GC-level TSan triage is tracked in Phase B.
+- **Linux sanitizer `<chrono>` macro collision:** Added `#pragma push_macro("__valid")` / `#undef __valid` around `<chrono>` in `bin/ch/MessageQueue.h` to avoid colliding with libstdc++ `<bits/parse_numbers.h>`.
+- **Monotonic timers & Node-API OOM hardening:** Inherited PR #2 intrusive TSFN/binary/promise queues + `PartialArrayBufferGuard` + `setTimeout` harness shim, and PR #3 `steady_clock` microsecond `MessageQueue` / `RuntimeThreadData` / `WScriptTest262Agents.h` hardening.

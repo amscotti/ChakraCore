@@ -1058,3 +1058,35 @@ Consolidated macOS ARM64 (`modernize/baseline` at `d3393ca36` over Wave 4: Waves
 - **P3 (`722c56641`):** Completed TTD parity for decorators, ShadowRealm, Promise reaction state, and disposable stacks; landed Windows ICU policy and Windows/gate hardening.
 - **Second-pass review (`d43822ab4`, style `d3393ca36`):** Unified object-like Node-API type checks and propagated brand allocation failures; fixed Windows path handling in Promise reaction TTD tests; GC-rooted late-promoted cross-agent waiters; preserved nonzero decimal underflow within ICU's exponent range; protected external SAB finalizers with `JsrtCallbackState`; targeted active ShadowRealm contexts for immutable bytes-module values; and restored Field-safe `BaseDictionary::Clear`, exact-integer radix fast path, and export-publication ordering.
 - **Verification:** Regression **`2242/0` `test`** and **`2294/0` `debug-static`** (`TTBasic 156/0`), `check-native`, `check-nodeapi` 168 exports, `check-exports` 288 exports, `experimental_v10_probe` **`291/291`** (single-profile runner support), plus hosted **Linux CI `9/9` jobs and Windows CI `6/6` jobs green**. Residual low-risk/unverified items remain deferred in the execution queue above.
+
+---
+
+## 39. 3-OS Native Certification, PR #2 Review & PR #3 Cert-Gap Closeout (2026-12-20 to 2026-12-23)
+
+Following the 20-commit performance pass (`48cbf62ca..5a2199293`) and the 5-track full-engine audit Waves 1-3 (`38ae517e6..041a161be`, incl. `a0128eb56` Node-API probe fix and `041a161be` `es6GeneratorJit` `-testtrace:Backend` baseline update after native `ArrayIterator` factory), all three platforms were natively certified on `modernize/baseline`:
+
+| Host | Test262 Broad | ES2025 | `intl402` | Neg-Phase | Regression (Interp / Dynapogo) | WASM / FullJit | Node-API | Benchmarks (JIT / Interp) |
+|---|---|---|---|---|---|---|---|---|
+| **macOS ARM64** (ICU 79.1) | **92,975 / 93,141 (99.82%)** | **80,386 / 80,544 (99.80%)** | **6,742 / 6,764 (99.67%)** | 8,752/8,752 (0) | B1 14/14, ASan/UBSan 37/37 | 407/407 / 1,024/0 | 168, 21/21 probes (22/22 post-PR #2), matrix 43/27/0 | 64/64 |
+| **Linux x86_64** (glibc 2.39, ICU 74.2) | **92,741 / 93,141 (99.57%)** | **80,152 / 80,544 (99.51%)** | 6,534 / 6,764 (96.60%) | 8,752/8,752 (0) | 3,082/0 / 2,531/0 (ASan/UBSan 37/37) | 407/407 / 707/0 | 168/168, 21/21 probes, pkg 6/6 | 65/65 / 62/65 |
+| **Windows Server 2022 x64** (ICU 79.1) | **92,936 / 93,141 (99.78%)** | **80,349 / 80,544 (99.76%)** | **6,742 / 6,764 (99.67%)** | 8,752/8,752 (0) | 3,080/0 / 2,526/0 | 407/407 / 706/706 | 168/168, perf smoke 8/8 | 65/65 / 62/65 |
+
+### Landed Remediation PRs on `modernize/baseline`
+
+- **PR #2 (`820bf54c9`, merged 2026-12-22):** Fixed static-review and adversarial-review defects across Node-API (intrusive allocation-free TSFN/binary/promise queues, sticky `napi_tsfn_abort`, handle-scope OOM fallback, allocation-free teardown), `ArrayBuffer` (`AllocRefCountedBufferNoThrow`, `PartialArrayBufferGuard`, Wasm `grow(0)` UAF fix), length-aware `ParseArrayIndexString`, Win32 `Sleep` split avoiding `Sleep(INFINITE)`, `tools/test262/harness.js` `setTimeout`/`clearTimeout` shim, and added `run_static_review_oom_probe.sh` (probe #22).
+- **PR #3 (`c48b65c02`, merged 2026-12-23):** Closed all 6 certification gaps across Linux, macOS, and Windows:
+  1. Linux TSan `zig_codec.o` `R_X86_64_TPOFF32` eliminated via freestanding `trapPanic` in `lib/ZigCodec/zig_codec.zig` (guarded in `tools/linux-gate-tests.zig`) + `#pragma push_macro("__valid")` around `<chrono>` in `bin/ch/MessageQueue.h`.
+  2. Windows `-Dicu=windows` and `-Dicu=none` compile/link fixes (`IntlEngineInterfaceExtensionObject.cpp`, `ChakraICU.h`, `Runtime.h` `namespace Js`, `WindowsGlobalizationAdapter.cpp`, `JsrtCore.cpp`, `JavascriptString.cpp`, `UnicodeText.ICU.cpp`, `RegexUnicodeProperty.h` `!INTL_ICU` stubs, `tables_windows.zig` `-Wno-extern-c-compat`, `windows.zig` / `sdk_metadata.zig` `-lruntimeobject`).
+  3. `Atomics.wait`/`waitAsync` monotonic precision: QPC deadline loop + 1-day slicing in Win32 `SharedArrayBuffer.cpp`, `steady_clock` microsecond `MessageQueue.h` / `RuntimeThreadData.cpp` with early-wake re-sleep, hardened `WScriptTest262Agents.h` (`<cmath>`, `1.0e15` us clamp, `steady_clock` broadcast acks). Verified **`352/352 PASS`** on macOS `Atomics/wait` + `waitAsync` at `--jobs 1`.
+  4. Unmodified Test262 CRLF & UTF-8 portability (`harness.js` chained `normalizeResult`, `MARKER_PATTERN` `\r?`, explicit UTF-8 across `run.py`/`analyze.py`/`refresh_baseline.py`, `-c core.autocrlf=false`, `ChakraCore.dll` tracking).
+  5. Cross-OS Node-API matrices (`run_matrix.py` / `run_node_addon_api_matrix.py`): `.exe`, isolated `find_provider`, `-nostdlib++`, per-host Windows import libs (`libChakraNodeApi.lib` / `node.lib`), `PATH` prepending, explicit `win32`/`darwin`/`linux` branches (no `xcrun` outside macOS).
+  6. Windows bench tooling: `.cmd` stubs with `newline=""` CRLF in `check_perf_smoke.py` / `test_bench_tools.py` + `win32` `os.access` mock + explicit UTF-8 output in `tools/bench/run.py`.
+  - Plus macOS `run_static_review_oom_probe.sh` fix (`zig c++` on Darwin with dynamic arch/macOS detection and quoted SDK paths, avoiding ld64 `___dso_handle` error while keeping system `clang++`/`g++` on Linux).
+
+### Verified Disposition of Remaining Shared Test262 Residuals
+
+- **`E11-1` proper tail calls (`34` scenarios):** Deferred / non-goal.
+- **Decorator `yield` syntax (`6` scenarios):** `decorators` is tagged `post-ES2025-proposal` in `tools/test262/edition-policy.json`; keeping ECMA-262 11.2.2 strict-mode enforcement (`3B-4`, `test/es7/opus_pass3b_decorators.js`).
+- **`P-8` non-extensible private fields (`2` scenarios):** `nonextensible-applies-to-private` is Stage-1 `post-ES2025-proposal`; preserving ES2025 `OP_InitPrivateMethod` and existing `P-8` behavior.
+- **`ambiguous-export-bindings` (`1` scenario):** Verified NOT an engine `ResolveExport` bug; Test262 sibling import calls top-level `assert.sameValue` before the entry module's `sta.js`/`assert.js` prelude runs in `-module` mode. Addressed in Phase B via `tools/test262/harness.js` global prelude loader.
+- **Detailed platform receipts:** [b4-linux-run.md](b4-linux-run.md) §14 and [b6-windows-run.md](b6-windows-run.md).

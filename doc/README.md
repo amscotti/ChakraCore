@@ -1,10 +1,11 @@
 # ChakraCore Documentation
 
-For `modernize/baseline` Waves 1-12 + deepseek-fixes audit closeout (`2026-12-19`, HEAD `d3393ca36` / closeout `d43822ab4`: `2242/0` `test`, `2294/0` `debug-static`, `707/0` `check-fulljit` / `1024/0` `--all-jit-suites`, `726/0` `jit-debug`, `407/407` interp & `280/407` JIT WASM P1 with `0` `jit-debug` assertions, `168` Node-API exports, `288` libChakraCore exports [`273 _Js*`] with `0` leaked, hosted Linux CI `9/9` & Windows CI `6/6` jobs green, Wave 10 full Test262 `99.82%` broad `92,974/93,141` & `99.80%` ES2025 `80,379/80,544` / `--intl402` `99.82%` `99,724/99,905` [`intl402` `2,550/2,552` ES2025, `0` genuine engine defects], Wave 12 focused Test262 `441/0`, Wave 10 micro `1.3336x` Node `v26.5.0` & macro SunSpider `0.752x` / Kraken `0.496x` / Octane `0.507x` / JetStream `0.428x`), start with the
+For `modernize/baseline` 3-OS native certification & PR #2/#3 closeout (`2026-12-23`, HEAD `c48b65c02`; certified on `041a161be` across macOS ARM64 `99.82%` broad / `99.80%` ES2025, Linux x86_64 `99.57%` / `99.51%` [ICU `74.2`], and Windows Server 2022 x64 `99.78%` / `99.76%`; negative-phase `8,752/8,752` on all 3 OSes; `22/22` Node-API probes; `168` Node-API exports; `288` libChakraCore exports [`273 _Js*`, `0` leaked]; macOS `Atomics` `--jobs 1` `352/352`; Linux TSan link fixed), start with the
+[3-OS certification & PR #2/#3 closeout](open-cards.md#39-3-os-native-certification-pr-2-review--pr-3-cert-gap-closeout-2026-12-20-to-2026-12-23),
+[Linux receipt](b4-linux-run.md),
+[Windows receipt](b6-windows-run.md),
 [Waves 5-12 & Audit certification](open-cards.md#38-waves-5-12--independent-multi-model-audit-certification-2026-12-15-to-2026-12-19),
-[Waves 1-4 certification](open-cards.md#37-waves-1-4-final-integration--macos-arm64-certification-2026-12-14),
-[integrated results](performance-updates.md#integrated-results),
-and [reproduction steps](performance-updates.md#reproducing-the-checks).
+and [integrated results](performance-updates.md#integrated-results).
 The comparison baseline is `989480b1a`. The original engine and legacy
 build inventory remains pinned to `97e68c917`. See
 [vision-and-roadmap.md](vision-and-roadmap.md) for strategic positioning and
@@ -25,7 +26,8 @@ primary receipts.
 | [architecture-and-readiness-review.md](architecture-and-readiness-review.md) | System architecture, layout, P0/P1 Mac fixes, 4-profile test matrix, Test262 `refresh-2026-11-16`, residuals, and Linux readiness |
 | [linux-handoff.md](linux-handoff.md) | Linux x64 bring-up and revalidation handoff: Phase-4 (`G0-phase4`) 10-step runbook (§0A), `G0` baseline runbook (§0), build overrides, sanitizers, Node-API, and CI checklist |
 | [windows-handoff.md](windows-handoff.md) | **B6 Windows x64 `zig build` bring-up and certification handoff**: VS 2022 / WinSDK / `vcpkg` ICU4C prerequisites, 10-step runbook, troubleshooting, and `b6-windows-run.md` receipt template |
-| [b4-linux-run.md](b4-linux-run.md) | Native Linux x64 behavior proofs and `G0` single-pass revalidation receipt (`8b447ac48..1bf42d1f6`) |
+| [b4-linux-run.md](b4-linux-run.md) | Native Linux x64 behavior proofs, `G0` revalidation, and Ubuntu 24.04 x86_64 certification (`041a161be` + PR #2/#3 `c48b65c02`) |
+| [b6-windows-run.md](b6-windows-run.md) | Native Windows Server 2022 x64 certification receipt (`041a161be`) and PR #2/#3 gap closeout (`c48b65c02`) |
 | [perf-baseline.md](perf-baseline.md) | Darwin ARM64 quiet-machine benchmark receipts (`baseline` vs `HEAD` JIT/Interpreter across SunSpider, Kraken, Octane, JetStream) |
 | [performance-updates.md](performance-updates.md) | Number formatting, arrays, typed arrays, JSON, ECMAScript fixes, TTD compatibility, Test262 and interleaved A/B results |
 | [Microbenchmarks](../tools/bench/micro/README.md) | Operation definitions, timing units, checksums and limits on historical comparisons |

@@ -27,7 +27,19 @@ and copy operations. It also corrects observable ECMAScript behavior:
   additional edge cases. Text snapshot replay accepts older Symbol and Proxy
   records [with limitations](doc/performance-updates.md#runtime-behavior-after-c13).
 
-### macOS ARM64 results (2026-12-19, Waves 1-12 & deepseek-fixes closeout on `modernize/baseline`)
+### 3-OS Native Certification Results (2026-12-23, `modernize/baseline` @ `c48b65c02`)
+
+Natively certified across macOS ARM64, Ubuntu 24.04 x86_64, and Windows Server 2022 x64 on `041a161be` (Test262 `2e0a5676`, Zig `0.17.0`, Node `v26.5.0`), followed by PR #2 (`820bf54c9`) and PR #3 (`c48b65c02`) closing all 6 surfaced certification gaps (Linux TSan `zig_codec.o` relocation, Windows `-Dicu={windows,none}` builds, `Atomics` monotonic wait precision, unmodified Test262 CRLF/UTF-8, Windows Node-API matrices, and Windows bench stubs):
+
+| Host | Test262 Broad | ES2025 | `intl402` | Regression / FullJit / WASM | Node-API & Extras |
+|---|---|---|---|---|---|
+| **macOS ARM64** (ICU 79.1) | **92,975 / 93,141 (99.82%)** | **80,386 / 80,544 (99.80%)** | **6,742 / 6,764 (99.67%)** | B1 14/14, FullJit `1,024/0`, WASM `407/407`, ASan/UBSan `37/37` | `168` exports, `22/22` probes, matrix `43/27/0`, `Atomics` `--jobs 1` `352/352`, JIT bench `64/64` |
+| **Linux x86_64** (glibc 2.39, ICU 74.2) | **92,741 / 93,141 (99.57%)** | **80,152 / 80,544 (99.51%)** | 6,534 / 6,764 (96.60%) | `3,082/0` interp, `2,531/0` dynapogo, FullJit `707/0`, WASM `407/407`, ASan/UBSan `37/37` | `168/168` exports, `22/22` probes, pkg `6/6`, JIT bench `65/65`, interp `62/65` |
+| **Windows Server 2022 x64** (ICU 79.1) | **92,936 / 93,141 (99.78%)** | **80,349 / 80,544 (99.76%)** | **6,742 / 6,764 (99.67%)** | `3,080/0` interp, `2,526/0` dynapogo, FullJit `706/706`, WASM `407/407` | `168/168` exports, perf smoke `8/8`, JIT bench `65/65`, interp `62/65` |
+
+Negative-phase audit passed **8,752 / 8,752 (`0` suspects)** on all three hosts. See [doc/open-cards.md §39](doc/open-cards.md#39-3-os-native-certification-pr-2-review--pr-3-cert-gap-closeout-2026-12-20-to-2026-12-23), [doc/b4-linux-run.md](doc/b4-linux-run.md), and [doc/b6-windows-run.md](doc/b6-windows-run.md).
+
+### macOS ARM64 Wave 5-12 Historical Results (2026-12-19, `d3393ca36`)
 
 Certified on `modernize/baseline` at `d3393ca36` (Waves 1-12, including independent multi-model audit remediation Passes 1-3B and the deepseek-fixes audit closeout `d43822ab4`; full Test262 and cross-engine benchmark sweeps measured at Wave 10 `a7dd0c828` with focused Wave 12 Test262 `441/0` and `release-jit` smoke `8/8`):
 
@@ -45,8 +57,9 @@ Five-pair interleaved microbenchmarks vs `modernize/baseline` (`989480b1a`, 2026
 These measurements reflect Waves 1-4 integration on `modernize/baseline` (superseding the
 [earlier ES2025 edition result](doc/q3-es2026-wave3.md) of 80,195/80,544 = 99.57%
 at `Q3`, and building on the [integrated working tree](doc/performance-updates.md#integrated-results)).
-Hosted Linux (`9/9` jobs) and Windows (`6/6` jobs) CI are green. **Native Linux x64 and Windows x64 manual certification and release packaging remain deferred.** See the
-[Waves 5-12 verification matrix](doc/open-cards.md#38-waves-5-12--independent-multi-model-audit-certification-2026-12-15-to-2026-12-19),
+Hosted Linux and Windows CI are green and **all three platforms (macOS ARM64, Linux x86_64, Windows Server 2022 x64) are now natively certified.** See the
+[3-OS certification & PR #2/#3 closeout](doc/open-cards.md#39-3-os-native-certification-pr-2-review--pr-3-cert-gap-closeout-2026-12-20-to-2026-12-23),
+[Linux receipt](doc/b4-linux-run.md), [Windows receipt](doc/b6-windows-run.md),
 [reproduction steps](doc/performance-updates.md#reproducing-the-checks),
 [Linux runbook](doc/linux-handoff.md) and [Windows runbook](doc/windows-handoff.md).
 
@@ -115,9 +128,9 @@ All active platform builds use the Zig `0.17.0` front end pinned in [mise.toml](
 
 | Platform | Target / Toolchain | Default Install | Verification & Handoff |
 |---|---|---|---|
-| **macOS ARM64** | `aarch64-macos.26.0`, Xcode 26.5 SDK, Homebrew `icu4c` | `zig-out/` (`out/<profile>/`) | [Waves 5-12 & closeout results](#macos-arm64-results-2026-12-19-waves-1-12--deepseek-fixes-closeout-on-modernizebaseline); CI [.github/workflows/zig-macos.yml](.github/workflows/zig-macos.yml) |
-| **Linux x64** | `x86_64-linux-gnu` (Ubuntu 24.04: `glibc 2.39`, `ICU 74`, `clang` for sanitizers) | `zig-out/` (`out/<profile>/`) | Native verification pending; [Linux runbook](doc/linux-handoff.md) §0A; CI [.github/workflows/zig-linux.yml](.github/workflows/zig-linux.yml) |
-| **Windows x64** | `x86_64-windows-msvc`, VS 2022 Build Tools + Win10/11 SDK (`ml64.exe` only; no `midl.exe`/`mc.exe`), `vcpkg` `icu:x64-windows` | `zig-out\` (`out\<profile>\`) | `B6` bring-up + `VS_VERSION_INFO`/`debug-static` fixes landed, awaiting native certification; runbook [doc/windows-handoff.md](doc/windows-handoff.md); CI [.github/workflows/zig-windows.yml](.github/workflows/zig-windows.yml) |
+| **macOS ARM64** | `aarch64-macos.26.0`, Xcode 26.5 SDK, Homebrew `icu4c` | `zig-out/` (`out/<profile>/`) | Certified (`c48b65c02`); [results](#3-os-native-certification-results-2026-12-23-modernizebaseline--c48b65c02); CI [.github/workflows/zig-macos.yml](.github/workflows/zig-macos.yml) |
+| **Linux x64** | `x86_64-linux-gnu` (Ubuntu 24.04: `glibc 2.39`, `ICU 74`, `clang` for sanitizers) | `zig-out/` (`out/<profile>/`) | Certified (`c48b65c02`); [receipt](doc/b4-linux-run.md), [runbook](doc/linux-handoff.md) §0A; CI [.github/workflows/zig-linux.yml](.github/workflows/zig-linux.yml) |
+| **Windows x64** | `x86_64-windows-msvc`, VS 2022 Build Tools + Win10/11 SDK (`ml64.exe` only; no `midl.exe`/`mc.exe`), `vcpkg` `icu:x64-windows` | `zig-out\` (`out\<profile>\`) | Certified (`c48b65c02`); [receipt](doc/b6-windows-run.md), [runbook](doc/windows-handoff.md); CI [.github/workflows/zig-windows.yml](.github/workflows/zig-windows.yml) |
 
 ### macOS ARM64
 
