@@ -972,8 +972,15 @@ def run_single_mode(
 
 
 def _write_stub_ch(path, code):
+    if sys.platform == "win32":
+        py_path = path.with_suffix(".py")
+        py_path.write_text(f"{code}\n", encoding="utf-8")
+        cmd_path = path.with_suffix(".cmd")
+        cmd_path.write_text(f'@echo off\r\n"{sys.executable}" "{py_path}" %*\r\n', encoding="utf-8", newline="")
+        return cmd_path
     path.write_text(f"#!{sys.executable}\n{code}\n", encoding="utf-8")
     os.chmod(path, 0o755)
+    return path
 
 
 def self_test():
@@ -990,8 +997,7 @@ def self_test():
         root = Path(tmp)
         trace_log = root / "schedule.log"
 
-        stub_base = root / "stub_base.py"
-        _write_stub_ch(stub_base, f"""
+        stub_base = _write_stub_ch(root / "stub_base.py", f"""
 import os, sys
 from pathlib import Path
 script = sys.argv[-1]
@@ -1007,8 +1013,7 @@ else:
     print("### TIME: 100 ms")
 """)
 
-        stub_fast = root / "stub_fast.py"
-        _write_stub_ch(stub_fast, f"""
+        stub_fast = _write_stub_ch(root / "stub_fast.py", f"""
 import sys
 script = sys.argv[-1]
 flags = sys.argv[1:-1]
@@ -1023,8 +1028,7 @@ else:
     print("### TIME: 92 ms")
 """)
 
-        stub_slow_time = root / "stub_slow_time.py"
-        _write_stub_ch(stub_slow_time, """
+        stub_slow_time = _write_stub_ch(root / "stub_slow_time.py", """
 import sys
 script = sys.argv[-1]
 if "stanford-crypto-ccm.js" in script:
@@ -1035,8 +1039,7 @@ else:
     print("### TIME: 100 ms")
 """)
 
-        stub_slow_score = root / "stub_slow_score.py"
-        _write_stub_ch(stub_slow_score, """
+        stub_slow_score = _write_stub_ch(root / "stub_slow_score.py", """
 import sys
 script = sys.argv[-1]
 if "crypto.js" in script:
@@ -1047,32 +1050,27 @@ else:
     print("### TIME: 100 ms")
 """)
 
-        stub_crash = root / "stub_crash.py"
-        _write_stub_ch(stub_crash, """
+        stub_crash = _write_stub_ch(root / "stub_crash.py", """
 import sys
 print("### TIME: 100 ms")
 sys.stderr.write("fatal abort\\n")
 raise SystemExit(11)
 """)
 
-        stub_no_marker = root / "stub_no_marker.py"
-        _write_stub_ch(stub_no_marker, """
+        stub_no_marker = _write_stub_ch(root / "stub_no_marker.py", """
 print("done without marker")
 """)
 
-        stub_wrong_marker = root / "stub_wrong_marker.py"
-        _write_stub_ch(stub_wrong_marker, """
+        stub_wrong_marker = _write_stub_ch(root / "stub_wrong_marker.py", """
 print("### TIME: 100 ms")
 """)
 
-        stub_hang = root / "stub_hang.py"
-        _write_stub_ch(stub_hang, """
+        stub_hang = _write_stub_ch(root / "stub_hang.py", """
 import time
 time.sleep(10)
 """)
 
-        stub_esbigint = root / "stub_esbigint.py"
-        _write_stub_ch(stub_esbigint, """
+        stub_esbigint = _write_stub_ch(root / "stub_esbigint.py", """
 import sys
 script = sys.argv[-1]
 flags = sys.argv[1:-1]
@@ -1127,8 +1125,7 @@ else:
         # 2b. High-variance (mad/median > 15%) regression is treated cleanly as INCONCLUSIVE (rc=0),
         #     while low-variance regression fails hard (rc=1).
         var_log = root / "var_counter.txt"
-        stub_noisy = root / "stub_noisy.py"
-        _write_stub_ch(stub_noisy, f"""
+        stub_noisy = _write_stub_ch(root / "stub_noisy.py", f"""
 import sys
 p = {str(var_log)!r}
 try:

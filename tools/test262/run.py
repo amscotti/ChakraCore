@@ -21,7 +21,7 @@ import threading
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-LOCK = json.loads((HERE / 'test262.lock.json').read_text())
+LOCK = json.loads((HERE / 'test262.lock.json').read_text(encoding='utf-8'))
 DEFAULT_PATTERNS = ('test/language/**/*.js', 'test/built-ins/**/*.js', 'test/annexB/**/*.js')
 INTL402_PATTERN = 'test/intl402/**/*.js'
 DEFAULT_GIT_TIMEOUT = 30
@@ -52,9 +52,12 @@ def artifact_identity(binary):
 
 
 def shared_library_paths(binary):
-    """Engine shared libraries sitting beside the binary (libChakraCore.*)."""
-    return sorted(path for path in binary.parent.glob('libChakraCore.*')
-                  if path.suffix in ('.dylib', '.so'))
+    """Engine shared libraries sitting beside the binary (libChakraCore.* / ChakraCore.dll)."""
+    return sorted(
+        path for path in binary.parent.glob('*')
+        if (path.name.startswith('libChakraCore.') and path.suffix in ('.dylib', '.so'))
+        or path.name == 'ChakraCore.dll'
+    )
 
 
 def resolve_engine_dylib(binary):
@@ -102,8 +105,9 @@ def checkout(directory, prepare):
                             LOCK['repository']], check=True, timeout=DEFAULT_GIT_TIMEOUT)
         subprocess.run(['git', '-C', str(directory), 'fetch', '--depth=1', 'origin',
                         LOCK['revision']], check=True, timeout=DEFAULT_FETCH_TIMEOUT)
-        subprocess.run(['git', '-C', str(directory), 'checkout', '--detach',
-                        LOCK['revision']], check=True, timeout=DEFAULT_FETCH_TIMEOUT)
+        subprocess.run(['git', '-C', str(directory), '-c', 'core.autocrlf=false',
+                        'checkout', '--detach', LOCK['revision']], check=True,
+                       timeout=DEFAULT_FETCH_TIMEOUT)
     revision = subprocess.check_output(['git', '-C', str(directory), 'rev-parse', 'HEAD'],
                                        text=True, timeout=DEFAULT_GIT_TIMEOUT).strip()
     if revision != LOCK['revision']:
@@ -124,7 +128,7 @@ def acquire_output_lock(output):
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
         try:
-            holder = lock.read_text().strip()
+            holder = lock.read_text(encoding='utf-8').strip()
         except OSError:
             holder = 'unknown pid'
         raise ValueError(f'output directory is locked by another run ({holder}): {output}; '
@@ -152,7 +156,7 @@ def harness(binary, corpus, patterns, output, args, controls=False):
         errors = output.with_suffix('.stderr.log')
         environment = os.environ.copy()
         environment['TMPDIR'] = str(temporary)
-        with output.open('w') as raw, errors.open('w') as stderr:
+        with output.open('w', encoding='utf-8') as raw, errors.open('w', encoding='utf-8') as stderr:
             process = subprocess.Popen(command, cwd=corpus, stdout=subprocess.PIPE,
                                        stderr=stderr, text=True, encoding='utf-8', env=environment)
             run_timeout = getattr(args, 'run_timeout', DEFAULT_RUN_TIMEOUT)
@@ -214,14 +218,14 @@ def harness(binary, corpus, patterns, output, args, controls=False):
                     timer.cancel()
         if rc or not records or not opened or not closed:
             raise ValueError(f'harness failed or emitted no scenarios (rc={rc}); see {errors}')
-        skips = [json.loads(line[len('TEST262_SKIP:'):]) for line in errors.read_text().splitlines()
+        skips = [json.loads(line[len('TEST262_SKIP:'):]) for line in errors.read_text(encoding='utf-8').splitlines()
                  if line.startswith('TEST262_SKIP:')]
         return records, command, skips
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
 
 
-MARKER_PATTERN = re.compile(r'^CH_NEGATIVE_PHASE: (parse|resolution|runtime)$', re.MULTILINE)
+MARKER_PATTERN = re.compile(r'^CH_NEGATIVE_PHASE: (parse|resolution|runtime)\r?$', re.MULTILINE)
 
 
 def marker_evidence(record):
@@ -443,7 +447,7 @@ def main():
         # Rewrite results.json so the recorded records carry the re-judged
         # outcomes and phase evidence (the harness wrote its raw stream
         # before judging).
-        (args.output / 'results.json').write_text(json.dumps(records) + '\n')
+        (args.output / 'results.json').write_text(json.dumps(records) + '\n', encoding='utf-8')
     totals = Counter('passed' if record['result']['pass'] else 'failed' for record in records)
     engine_commit, engine_dirty = engine_identity()
     features = {}
@@ -487,7 +491,7 @@ def main():
                         'corpus includes post-ES2025 proposals; use edition-policy.json + analyze.py '
                         'for the edition-selected score'],
     }
-    (args.output / 'summary.json').write_text(json.dumps(summary, indent=2, sort_keys=True) + '\n')
+    (args.output / 'summary.json').write_text(json.dumps(summary, indent=2, sort_keys=True) + '\n', encoding='utf-8')
     print(f'test262: {totals["passed"]} passed / {totals["failed"]} failed; '
           f'{len(records)} scenarios, {summary["source_file_count"]} files')
     print(f'Summary: {args.output / "summary.json"}')

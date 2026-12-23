@@ -243,7 +243,7 @@ namespace Js
         {
             if (value != nullptr)
             {
-                WindowsDeleteString(value);
+                Js::WindowsDeleteString(value);
                 value = nullptr;
             }
         }
@@ -2520,7 +2520,6 @@ DEFINE_ISXLOCALEAVAILABLE(PR, uloc)
             return ret;
         }
     };
-#endif
 
     struct BigIntNumberFormatField
     {
@@ -2842,6 +2841,7 @@ DEFINE_ISXLOCALEAVAILABLE(PR, uloc)
         }
         return nfpb.ToPartsArray();
     }
+#endif
 
     Var IntlEngineInterfaceExtensionObject::EntryIntl_FormatNumber(RecyclableObject* function, CallInfo callInfo, ...)
     {
@@ -3050,7 +3050,7 @@ DEFINE_ISXLOCALEAVAILABLE(PR, uloc)
 
             // IsValidTimeZone() has already verified that this is JavascriptString.
             JavascriptString* userDefinedTimeZoneId = VarTo<JavascriptString>(propertyValue);
-            IfFailThrowHr(WindowsCreateStringReference(userDefinedTimeZoneId->GetSz(), userDefinedTimeZoneId->GetLength(), &timeZoneHeader, &timeZone));
+            IfFailThrowHr(Js::WindowsCreateStringReference(userDefinedTimeZoneId->GetSz(), userDefinedTimeZoneId->GetLength(), &timeZoneHeader, &timeZone));
             Assert(timeZone);
 
             IfFailThrowHr(formatter->FormatUsingTimeZone(winDate, timeZone, &result));

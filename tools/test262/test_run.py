@@ -142,6 +142,70 @@ class TestRunPatterns(unittest.TestCase):
             proc = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
             self.assertIn("HARNESS_TIMER_SHIM_OK", proc.stdout)
 
+    def test_crlf_negative_phase_markers_and_harness_normalize(self):
+        rec = {
+            "attrs": {"negative": {"phase": "runtime"}},
+            "rawResult": {
+                "stdout": "ok\r\n",
+                "stderr": "CH_NEGATIVE_PHASE: runtime\r\nTypeError: boom\r\n",
+                "error": {"stack": [{"source": "\tat Global code (a.js:1:1)"}]},
+            },
+        }
+        marker, state = run.marker_evidence(rec)
+        self.assertEqual((marker, state), ("runtime", "line1"))
+        ok, ev = run.negative_phase_judgement(rec)
+        self.assertTrue(ok)
+        self.assertEqual(ev["judged_by"], "marker")
+
+        rec_loader = {
+            "attrs": {"negative": {"phase": "resolution"}},
+            "rawResult": {
+                "stdout": "",
+                "stderr": "CH_NEGATIVE_PHASE: resolution\r\nthrown at mod.js:\r\n",
+                "error": {"stack": []},
+            },
+        }
+        self.assertEqual(run.phase_evidence(rec_loader), "loader-prefix")
+
+        import shutil
+        import subprocess
+        harness_path = Path(__file__).with_name("harness.js")
+        src = harness_path.read_text(encoding="utf-8")
+        start = src.index("const origNormalizeResult =")
+        end = src.index("const validatorPath =")
+        snippet = src[start:end]
+        node = shutil.which("node")
+        if node is not None:
+            script = (
+                "function ChakraAgent() {}\n"
+                "let origCalled = false;\n"
+                "ChakraAgent.prototype.normalizeResult = function(res) { origCalled = true; return { ...res, extra: 42 }; };\n"
+                + snippet + "\n"
+                "const r = new ChakraAgent().normalizeResult({stdout: 'a\\r\\nb\\n', stderr: 'x\\r\\ny'});\n"
+                "if (!origCalled || r.extra !== 42) throw new Error('original normalizeResult not wrapped');\n"
+                "if (r.stdout !== 'a\\nb\\n' || r.stderr !== 'x\\ny') throw new Error('CRLF normalize failed');\n"
+                "console.log('NORMALIZE_CRLF_OK');\n"
+            )
+            proc = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+            self.assertIn("NORMALIZE_CRLF_OK", proc.stdout)
+
+    def test_shared_library_paths_includes_windows_dll(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            exe = d / "ch.exe"
+            exe.write_bytes(b"")
+            dll = d / "ChakraCore.dll"
+            dll.write_bytes(b"")
+            dylib = d / "libChakraCore.dylib"
+            dylib.write_bytes(b"")
+            so = d / "libChakraCore.so"
+            so.write_bytes(b"")
+            other = d / "unrelated.dll"
+            other.write_bytes(b"")
+            found = {p.name for p in run.shared_library_paths(exe)}
+            self.assertEqual(found, {"ChakraCore.dll", "libChakraCore.dylib", "libChakraCore.so"})
+
 
 if __name__ == "__main__":
     unittest.main()

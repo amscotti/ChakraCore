@@ -6,8 +6,9 @@
 # Static-review OOM regression probe runner (Defects 3, 4, and TSFN release OOM).
 #
 # Builds static_review_oom_probe.cpp + the provider TUs against the test-profile
-# engine shared library using the system C++ compiler (so Linux exercises libstdc++
-# where default-constructed std::deque allocates) and runs it.
+# engine shared library (using the system C++ compiler on Linux so libstdc++
+# exercises allocating std::deque, and `zig c++` on macOS to avoid host ld64
+# `___dso_handle` fixup errors) and runs it.
 #
 # Env overrides:
 #   CC_GATE_LOCK=path  Optional gate-lock wrapper script (disabled by default)
@@ -47,13 +48,46 @@ if [ "$(uname -s)" = "Linux" ]; then
     exit 1
   fi
   CXXFLAGS="-std=gnu++17 -O2 -g -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi"
-else
+  run_probe_cxx() { "$CXX_BIN" "$@"; }
+elif [ "$(uname -s)" = "Darwin" ]; then
+  ARCH=$(uname -m)
+  case "$ARCH" in
+    arm64|aarch64)
+      ZIG_ARCH="aarch64"
+      MCPU_FLAG="-mcpu=apple_m1"
+      ;;
+    x86_64)
+      ZIG_ARCH="x86_64"
+      MCPU_FLAG=""
+      ;;
+    *)
+      echo "run_static_review_oom_probe: unsupported macOS architecture: $ARCH" >&2
+      exit 1
+      ;;
+  esac
+  MACOS_MAJOR=$(sw_vers -productVersion 2>/dev/null | cut -d. -f1 || true)
+  if [ -z "$MACOS_MAJOR" ]; then
+    MACOS_MAJOR=$(xcrun --show-sdk-version 2>/dev/null | cut -d. -f1 || true)
+  fi
+  if [ -z "$MACOS_MAJOR" ]; then
+    MACOS_MAJOR="14"
+  fi
+  TARGET="${ZIG_ARCH}-macos.${MACOS_MAJOR}.0"
+  SDK=$(xcrun --show-sdk-path 2>/dev/null || true)
+  if [ -z "$SDK" ]; then
+    echo "run_static_review_oom_probe: cannot locate macOS SDK (xcrun failed)" >&2
+    exit 1
+  fi
   ENGINE_NAME="libChakraCore.dylib"
   ENGINE_TEST="zig-out/bin/libChakraCore.dylib"
   LINK_SYSTEM="-framework CoreFoundation -framework Security"
   RPATH_FLAG="-Wl,-rpath,@executable_path"
-  CXX_BIN="clang++"
-  CXXFLAGS="-std=gnu++17 -O2 -g -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi"
+  CXX_BIN="zig c++"
+  CXXFLAGS="-target $TARGET -std=gnu++17 -O2 -g ${MCPU_FLAG:+$MCPU_FLAG }-Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -F/System/Library/Frameworks"
+  run_probe_cxx() { run_zig c++ --sysroot "$SDK" -isystem "$SDK/usr/include" "$@"; }
+else
+  echo "run_static_review_oom_probe: unsupported OS: $(uname -s)" >&2
+  exit 1
 fi
 
 run_profile() {
@@ -68,7 +102,7 @@ run_profile() {
     return 1
   fi
   # shellcheck disable=SC2086
-  "$CXX_BIN" $CXXFLAGS \
+  run_probe_cxx $CXXFLAGS \
     lib/NodeApi/NodeApiEnv.cpp \
     lib/NodeApi/NodeApiLifetime.cpp \
     lib/NodeApi/NodeApiRefs.cpp \

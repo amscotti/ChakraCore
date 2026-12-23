@@ -1346,13 +1346,6 @@ namespace Js
         }
 
 #ifdef _WIN32
-        DWORD winTimeout = INFINITE;
-        if (!infiniteTimeout)
-        {
-            double ceilMs = JavascriptMath::Ceil(timeoutMs);
-            winTimeout = ceilMs >= (double)INFINITE ? (INFINITE - 1) : (DWORD)ceilMs;
-        }
-
         // Ensure capacity before creating the kernel event handle so Add()
         // cannot throw OOM and leak the handle.
         m_waiters->EnsureArray(m_waiters->Count() + 1);
@@ -1373,7 +1366,57 @@ namespace Js
         m_waiters->Add(agent);
 
         csForAccess.Leave();
-        (void)WaitForSingleObject(event, winTimeout);
+        if (infiniteTimeout)
+        {
+            (void)WaitForSingleObject(event, INFINITE);
+        }
+        else
+        {
+            // Mirror the POSIX monotonic deadline loop using QPC (the same
+            // clock backing std::chrono::steady_clock / WScript.monotonicNow)
+            // so Windows' 15.625 ms timer tick cannot return WAIT_TIMEOUT
+            // early relative to Atomics.wait deadlines.
+            const double kOneDayMs = 86400000.0;
+            LARGE_INTEGER freq = {};
+            const bool hasQpc = (QueryPerformanceFrequency(&freq) != 0 && freq.QuadPart > 0);
+            double remainingTotalMs = timeoutMs;
+            bool woke = false;
+            while (!woke && remainingTotalMs > 0.0)
+            {
+                const double sliceMs = remainingTotalMs > kOneDayMs ? kOneDayMs : remainingTotalMs;
+                remainingTotalMs -= sliceMs;
+                if (!hasQpc)
+                {
+                    const double ceilMs = JavascriptMath::Ceil(sliceMs);
+                    const DWORD waitMs = ceilMs >= (double)INFINITE ? (INFINITE - 1) : (DWORD)ceilMs;
+                    if (WaitForSingleObject(event, waitMs) != WAIT_TIMEOUT)
+                    {
+                        woke = true;
+                    }
+                    continue;
+                }
+                LARGE_INTEGER now = {};
+                QueryPerformanceCounter(&now);
+                const LONGLONG sliceTicks = static_cast<LONGLONG>(
+                    JavascriptMath::Ceil(sliceMs * (static_cast<double>(freq.QuadPart) / 1000.0)));
+                const LONGLONG deadline = now.QuadPart + sliceTicks;
+                while (now.QuadPart < deadline)
+                {
+                    const double remMs = static_cast<double>(deadline - now.QuadPart) * 1000.0 /
+                        static_cast<double>(freq.QuadPart);
+                    DWORD waitMs = remMs <= 1.0 ? 1u :
+                        (remMs >= static_cast<double>(INFINITE - 1) ? (INFINITE - 1) :
+                         static_cast<DWORD>(JavascriptMath::Ceil(remMs)));
+                    DWORD waitRet = WaitForSingleObject(event, waitMs);
+                    if (waitRet != WAIT_TIMEOUT)
+                    {
+                        woke = true;
+                        break;
+                    }
+                    QueryPerformanceCounter(&now);
+                }
+            }
+        }
         // Unregister BEFORE closing `event` or reacquiring csForAccess: holding
         // csActiveSyncWait inside DisableExecution guarantees no concurrent
         // SetEvent(event) can race CloseHandle(event).

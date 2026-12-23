@@ -72,7 +72,7 @@ namespace Js
             {
                 if (hasMore)
                 {
-                    return WindowsDuplicateString(items[currentPosition], current);
+                    return Js::WindowsDuplicateString(items[currentPosition], current);
                 }
                 else
                 {
@@ -135,7 +135,7 @@ namespace Js
             HRESULT hr = S_OK;
             const char16 *name = _u("Js.HSTRINGIterator");
 
-            hr = WindowsCreateString(name, static_cast<UINT32>(wcslen(name)), runtimeName);
+            hr = Js::WindowsCreateString(name, static_cast<UINT32>(wcslen(name)), runtimeName);
             return hr;
         }
         IFACEMETHOD(GetTrustLevel)(_Out_ TrustLevel* trustLvl)
@@ -194,7 +194,7 @@ namespace Js
             HRESULT hr = S_OK;
             // Return type that does not exist in metadata
             const char16 *name = _u("Js.HSTRINGIterable");
-            hr = WindowsCreateString(name, static_cast<UINT32>(wcslen(name)), runtimeName);
+            hr = Js::WindowsCreateString(name, static_cast<UINT32>(wcslen(name)), runtimeName);
             return hr;
         }
         IFACEMETHOD(GetTrustLevel)(_Out_ TrustLevel* trustLvl)
@@ -419,9 +419,9 @@ namespace Js
         return hr;
     }
 
-    HRESULT WindowsGlobalizationAdapter::CreateTimeZoneOnCalendar(_In_ DelayLoadWindowsGlobalization *library, _Out_::ITimeZoneOnCalendar**  result)
+    HRESULT WindowsGlobalizationAdapter::CreateTimeZoneOnCalendar(_In_ DelayLoadWindowsGlobalization *library, _Out_ ITimeZoneOnCalendar**  result)
     {
-        AutoCOMPtr<::ICalendar> calendar;
+        AutoCOMPtr<ICalendar> calendar;
 
         HRESULT hr = S_OK;
 
@@ -437,7 +437,7 @@ namespace Js
         IfFailedReturn(this->calendarFactory->CreateCalendarDefaultCalendarAndClock(defaultLanguages.Get(), &calendar));
 
         // Get ITimeZoneOnCalendar part of calendar object
-        IfFailedReturn(calendar->QueryInterface(__uuidof(::ITimeZoneOnCalendar), reinterpret_cast<void**>(result)));
+        IfFailedReturn(calendar->QueryInterface(__uuidof(ITimeZoneOnCalendar), reinterpret_cast<void**>(result)));
 
         return hr;
     }

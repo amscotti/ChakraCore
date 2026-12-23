@@ -184,6 +184,21 @@ eshost.createAgent = function(type, options) {
     return createAgent(type, options);
 };
 
+const origNormalizeResult = ChakraAgent.prototype.normalizeResult;
+ChakraAgent.prototype.normalizeResult = function(result) {
+    if (typeof origNormalizeResult === 'function') {
+        result = origNormalizeResult.call(this, result);
+    }
+    if (!result || typeof result !== 'object') {
+        return result;
+    }
+    return {
+        ...result,
+        stdout: typeof result.stdout === 'string' ? result.stdout.replace(/\r\n/g, '\n') : result.stdout,
+        stderr: typeof result.stderr === 'string' ? result.stderr.replace(/\r\n/g, '\n') : result.stderr,
+    };
+};
+
 const validatorPath = require.resolve('test262-harness/lib/validator');
 const validate = require(validatorPath);
 require.cache[validatorPath].exports = function(test) {

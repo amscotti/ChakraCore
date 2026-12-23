@@ -2882,7 +2882,7 @@ JsResetTimeZoneCache(void)
         }
     }
 
-#ifdef HAS_ICU
+#ifdef INTL_ICU
     {
         UChar tzU16[128];
         bool updatedIcuTz = false;

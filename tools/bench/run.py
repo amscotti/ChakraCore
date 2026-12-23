@@ -233,7 +233,7 @@ def main(argv=None):
             "iterations": args.iterations, "timeoutSec": args.timeout,
             "results": results,
         }
-        Path(args.output).write_text(json.dumps(payload, indent=1) + "\n")
+        Path(args.output).write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
         print(f"wrote {args.output}")
     return 1 if unexpected else 0
 

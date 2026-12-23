@@ -111,6 +111,7 @@ namespace PlatformAgnostic
             }
         };
 
+#ifdef INTL_ICU
         typedef ScopedICUObject<UEnumeration *, uenum_close> ScopedUEnumeration;
         typedef ScopedICUObject<UCollator *, ucol_close> ScopedUCollator;
         typedef ScopedICUObject<UDateFormat *, udat_close> ScopedUDateFormat;
@@ -134,6 +135,7 @@ namespace PlatformAgnostic
         typedef ScopedICUObject<UCalendar *, ucal_close> ScopedUCalendar;
         typedef ScopedICUObject<UDateIntervalFormat *, udtitvfmt_close> ScopedUDateIntervalFormat;
         typedef ScopedICUObject<UFormattedDateInterval *, udtitvfmt_closeResult> ScopedUFormattedDateInterval;
+#endif
 
         inline int GetICUMajorVersion()
         {

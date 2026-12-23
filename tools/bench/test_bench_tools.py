@@ -31,7 +31,13 @@ import run as bench_run
 
 
 def write_stub_ch(path, body):
-    """Create an executable Python stub ch script."""
+    """Create an executable stub ch wrapper (.cmd on Windows, #! script on POSIX)."""
+    if sys.platform == "win32":
+        py_path = path.with_suffix(".py")
+        py_path.write_text(f"{body}\n", encoding="utf-8")
+        cmd_path = path.with_suffix(".cmd")
+        cmd_path.write_text(f'@echo off\r\n"{sys.executable}" "{py_path}" %*\r\n', encoding="utf-8", newline="")
+        return cmd_path
     path.write_text(f"#!{sys.executable}\n{body}\n", encoding="utf-8")
     os.chmod(path, 0o755)
     return path
@@ -112,6 +118,22 @@ print("### SCORE: 12345")
             payload = json.loads(out_json.read_text(encoding="utf-8"))
             self.assertEqual(payload["flags"], [])
             self.assertEqual(payload["results"][0]["median"], 12345.0)
+
+    def test_write_stub_ch_win32_uses_cmd_wrapper(self):
+        with tempfile.TemporaryDirectory(prefix="stub-win32-") as tmp:
+            root = Path(tmp)
+            with mock.patch.object(sys, "platform", "win32"):
+                stub = write_stub_ch(root / "stub_ch.py", "print('ok')")
+            self.assertEqual(stub.suffix, ".cmd")
+            self.assertTrue(stub.is_file())
+            self.assertTrue((root / "stub_ch.py").is_file())
+            cmd_raw = stub.read_bytes()
+            self.assertIn(b"\r\n", cmd_raw)
+            self.assertNotIn(b"\r\r\n", cmd_raw)
+            cmd_txt = cmd_raw.decode("utf-8")
+            self.assertIn("@echo off", cmd_txt)
+            self.assertIn(sys.executable, cmd_txt)
+            self.assertIn(str(root / "stub_ch.py"), cmd_txt)
 
 
 class SelectionAndMathTests(unittest.TestCase):
@@ -397,11 +419,26 @@ time.sleep(30)
             # 9. Non-executable binary fails hard (rc=2).
             nonexec = root / "nonexec_ch"
             nonexec.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-            os.chmod(nonexec, 0o644)
-            rc, _, err = run_cli(check_perf_smoke.main, [
-                "--binary-a", str(stub_ok), "--binary-b", str(nonexec),
-                "--tests", "Kraken/audio-fft.js",
-            ])
+            if sys.platform == "win32":
+                # Windows chmod cannot clear os.X_OK; simulate a non-executable result.
+                orig_access = os.access
+                with mock.patch.object(
+                    check_perf_smoke.os,
+                    "access",
+                    side_effect=lambda p, m: (
+                        False if m == os.X_OK and Path(p) == nonexec.resolve() else orig_access(p, m)
+                    ),
+                ):
+                    rc, _, err = run_cli(check_perf_smoke.main, [
+                        "--binary-a", str(stub_ok), "--binary-b", str(nonexec),
+                        "--tests", "Kraken/audio-fft.js",
+                    ])
+            else:
+                os.chmod(nonexec, 0o644)
+                rc, _, err = run_cli(check_perf_smoke.main, [
+                    "--binary-a", str(stub_ok), "--binary-b", str(nonexec),
+                    "--tests", "Kraken/audio-fft.js",
+                ])
             self.assertEqual(rc, 2)
             self.assertIn("not executable", err)
 

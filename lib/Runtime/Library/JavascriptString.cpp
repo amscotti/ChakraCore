@@ -3909,7 +3909,7 @@ case_2:
             // For Win32 (LCMapStringEx), you must provide nullptr/0, as providing a buffer that is too small will cause an error and will *not*
             // report the number of characters required. For ICU, however, you can provide a buffer that is too short, and it will still return
             // the length it actually needs.
-#ifdef INTL_ICU
+#ifdef HAS_ICU
             charcount_t guessBufferLength = UInt32Math::Add(pThisLength, 1);
             char16 *guessBuffer = RecyclerNewArrayLeaf(scriptContext->GetRecycler(), char16, guessBufferLength);
 #else
@@ -3927,7 +3927,7 @@ case_2:
             // never result in a zero-length string.
             AssertOrFailFast(requiredStringLength > 0 && IsValidCharCount(requiredStringLength));
 
-#ifdef INTL_ICU
+#ifdef HAS_ICU
             if (error == ApiError::NoError)
             {
                 if (requiredStringLength == 1)
