@@ -26,6 +26,12 @@
 #include <unicode/uset.h>
 #endif
 
+#if !defined(INTL_ICU) && defined(WINDOWS10_ICU)
+// Inbox Windows ICU is reached only through ChakraICU.h so NTDDI_VERSION
+// matches the rest of the WINDOWS10_ICU build. Do not include unicode/*.h.
+#include "PlatformAgnostic/ChakraICU.h"
+#endif
+
 namespace UnifiedRegex
 {
     namespace UnicodeProperty
@@ -1087,9 +1093,411 @@ namespace UnifiedRegex
             return ok;
         }
 #else // !INTL_ICU
-        inline bool Resolve(const char16*, CharCount, const char16*, CharCount, bool, Resolved*)
+        // Non-INTL_ICU builds have no ICU 79 property tables. Any and ASCII
+        // are exact without a Unicode database. WINDOWS10_ICU may also
+        // resolve basic UCD properties through inbox uset_* APIs. ES2024
+        // properties of strings stay unresolved here.
+
+        static bool EqualsAsciiLiteral(const char16* text, CharCount len, const char* spelling)
         {
+            if (text == nullptr || spelling == nullptr)
+            {
+                return false;
+            }
+            for (CharCount i = 0; ; i++)
+            {
+                const char s = spelling[i];
+                if (i == len)
+                {
+                    return s == 0;
+                }
+                if (s == 0 || text[i] != static_cast<char16>(static_cast<unsigned char>(s)))
+                {
+                    return false;
+                }
+            }
+        }
+
+#ifdef WINDOWS10_ICU
+        // Inbox icu.h on this Windows SDK exposes uset_open, uset_close,
+        // uset_applyPropertyAlias, uset_applyIntPropertyValue,
+        // uset_getItemCount, uset_getItem, UCHAR_ALPHABETIC, and UScriptCode
+        // at NTDDI_WIN10_RS5 (the ChakraICU.h floor). Binary names below are
+        // limited to UProperty enumerators present at that floor.
+        // UCHAR_EXTENDED_PICTOGRAPHIC is omitted: inbox icu.h hides it
+        // unless NTDDI_VERSION >= NTDDI_WIN10_19H1.
+
+        struct BinaryName { const char* name; int32 prop; };
+        static const BinaryName binaryNames[] =
+        {
+            { "Alphabetic",                       UCHAR_ALPHABETIC },
+            { "Alpha",                            UCHAR_ALPHABETIC },
+            { "ASCII_Hex_Digit",                  UCHAR_ASCII_HEX_DIGIT },
+            { "AHex",                             UCHAR_ASCII_HEX_DIGIT },
+            { "Bidi_Control",                     UCHAR_BIDI_CONTROL },
+            { "Bidi_C",                           UCHAR_BIDI_CONTROL },
+            { "Bidi_Mirrored",                    UCHAR_BIDI_MIRRORED },
+            { "Bidi_M",                           UCHAR_BIDI_MIRRORED },
+            { "Case_Ignorable",                   UCHAR_CASE_IGNORABLE },
+            { "CI",                               UCHAR_CASE_IGNORABLE },
+            { "Cased",                            UCHAR_CASED },
+            { "Changes_When_Casefolded",          UCHAR_CHANGES_WHEN_CASEFOLDED },
+            { "CWCF",                             UCHAR_CHANGES_WHEN_CASEFOLDED },
+            { "Changes_When_Casemapped",          UCHAR_CHANGES_WHEN_CASEMAPPED },
+            { "CWCM",                             UCHAR_CHANGES_WHEN_CASEMAPPED },
+            { "Changes_When_Lowercased",          UCHAR_CHANGES_WHEN_LOWERCASED },
+            { "CWL",                              UCHAR_CHANGES_WHEN_LOWERCASED },
+            { "Changes_When_NFKC_Casefolded",     UCHAR_CHANGES_WHEN_NFKC_CASEFOLDED },
+            { "CWKCF",                            UCHAR_CHANGES_WHEN_NFKC_CASEFOLDED },
+            { "Changes_When_Titlecased",          UCHAR_CHANGES_WHEN_TITLECASED },
+            { "CWT",                              UCHAR_CHANGES_WHEN_TITLECASED },
+            { "Changes_When_Uppercased",          UCHAR_CHANGES_WHEN_UPPERCASED },
+            { "CWU",                              UCHAR_CHANGES_WHEN_UPPERCASED },
+            { "Dash",                             UCHAR_DASH },
+            { "Default_Ignorable_Code_Point",     UCHAR_DEFAULT_IGNORABLE_CODE_POINT },
+            { "DI",                               UCHAR_DEFAULT_IGNORABLE_CODE_POINT },
+            { "Deprecated",                       UCHAR_DEPRECATED },
+            { "Dep",                              UCHAR_DEPRECATED },
+            { "Diacritic",                        UCHAR_DIACRITIC },
+            { "Dia",                              UCHAR_DIACRITIC },
+            { "Emoji",                            UCHAR_EMOJI },
+            { "Emoji_Component",                  UCHAR_EMOJI_COMPONENT },
+            { "EComp",                            UCHAR_EMOJI_COMPONENT },
+            { "Emoji_Modifier",                   UCHAR_EMOJI_MODIFIER },
+            { "EMod",                             UCHAR_EMOJI_MODIFIER },
+            { "Emoji_Modifier_Base",              UCHAR_EMOJI_MODIFIER_BASE },
+            { "EBase",                            UCHAR_EMOJI_MODIFIER_BASE },
+            { "Emoji_Presentation",               UCHAR_EMOJI_PRESENTATION },
+            { "EPres",                            UCHAR_EMOJI_PRESENTATION },
+            { "Extender",                         UCHAR_EXTENDER },
+            { "Ext",                              UCHAR_EXTENDER },
+            { "Grapheme_Base",                    UCHAR_GRAPHEME_BASE },
+            { "Gr_Base",                          UCHAR_GRAPHEME_BASE },
+            { "Grapheme_Extend",                  UCHAR_GRAPHEME_EXTEND },
+            { "Gr_Ext",                           UCHAR_GRAPHEME_EXTEND },
+            { "Hex_Digit",                        UCHAR_HEX_DIGIT },
+            { "Hex",                              UCHAR_HEX_DIGIT },
+            { "IDS_Binary_Operator",              UCHAR_IDS_BINARY_OPERATOR },
+            { "IDSB",                             UCHAR_IDS_BINARY_OPERATOR },
+            { "IDS_Trinary_Operator",             UCHAR_IDS_TRINARY_OPERATOR },
+            { "IDST",                             UCHAR_IDS_TRINARY_OPERATOR },
+            { "ID_Continue",                      UCHAR_ID_CONTINUE },
+            { "IDC",                              UCHAR_ID_CONTINUE },
+            { "ID_Start",                         UCHAR_ID_START },
+            { "IDS",                              UCHAR_ID_START },
+            { "Ideographic",                      UCHAR_IDEOGRAPHIC },
+            { "Ideo",                             UCHAR_IDEOGRAPHIC },
+            { "Join_Control",                     UCHAR_JOIN_CONTROL },
+            { "Join_C",                           UCHAR_JOIN_CONTROL },
+            { "Logical_Order_Exception",          UCHAR_LOGICAL_ORDER_EXCEPTION },
+            { "LOE",                              UCHAR_LOGICAL_ORDER_EXCEPTION },
+            { "Lowercase",                        UCHAR_LOWERCASE },
+            { "Lower",                            UCHAR_LOWERCASE },
+            { "Math",                             UCHAR_MATH },
+            { "Noncharacter_Code_Point",          UCHAR_NONCHARACTER_CODE_POINT },
+            { "NChar",                            UCHAR_NONCHARACTER_CODE_POINT },
+            { "Pattern_Syntax",                   UCHAR_PATTERN_SYNTAX },
+            { "Pat_Syn",                          UCHAR_PATTERN_SYNTAX },
+            { "Pattern_White_Space",              UCHAR_PATTERN_WHITE_SPACE },
+            { "Pat_WS",                           UCHAR_PATTERN_WHITE_SPACE },
+            { "Quotation_Mark",                   UCHAR_QUOTATION_MARK },
+            { "QMark",                            UCHAR_QUOTATION_MARK },
+            { "Radical",                          UCHAR_RADICAL },
+            { "Regional_Indicator",               UCHAR_REGIONAL_INDICATOR },
+            { "RI",                               UCHAR_REGIONAL_INDICATOR },
+            { "Sentence_Terminal",                UCHAR_S_TERM },
+            { "STerm",                            UCHAR_S_TERM },
+            { "Soft_Dotted",                      UCHAR_SOFT_DOTTED },
+            { "SD",                               UCHAR_SOFT_DOTTED },
+            { "Terminal_Punctuation",             UCHAR_TERMINAL_PUNCTUATION },
+            { "Term",                             UCHAR_TERMINAL_PUNCTUATION },
+            { "Unified_Ideograph",                UCHAR_UNIFIED_IDEOGRAPH },
+            { "UIdeo",                            UCHAR_UNIFIED_IDEOGRAPH },
+            { "Uppercase",                        UCHAR_UPPERCASE },
+            { "Upper",                            UCHAR_UPPERCASE },
+            { "Variation_Selector",               UCHAR_VARIATION_SELECTOR },
+            { "VS",                               UCHAR_VARIATION_SELECTOR },
+            { "White_Space",                      UCHAR_WHITE_SPACE },
+            { "WSpace",                           UCHAR_WHITE_SPACE },
+            { "space",                            UCHAR_WHITE_SPACE },
+            { "XID_Continue",                     UCHAR_XID_CONTINUE },
+            { "XIDC",                             UCHAR_XID_CONTINUE },
+            { "XID_Start",                        UCHAR_XID_START },
+            { "XIDS",                             UCHAR_XID_START },
+        };
+
+        struct GcAliasName { const char* name; int32 value; bool isGroup; };
+        static const GcAliasName gcAliases[] =
+        {
+            { "C",                static_cast<int32>(U_GC_C_MASK),  true },
+            { "Other",            static_cast<int32>(U_GC_C_MASK),  true },
+            { "L",                static_cast<int32>(U_GC_L_MASK),  true },
+            { "Letter",           static_cast<int32>(U_GC_L_MASK),  true },
+            { "LC",               static_cast<int32>(U_GC_LC_MASK), true },
+            { "Cased_Letter",     static_cast<int32>(U_GC_LC_MASK), true },
+            { "M",                static_cast<int32>(U_GC_M_MASK),  true },
+            { "Mark",             static_cast<int32>(U_GC_M_MASK),  true },
+            { "Combining_Mark",   static_cast<int32>(U_GC_M_MASK),  true },
+            { "N",                static_cast<int32>(U_GC_N_MASK),  true },
+            { "Number",           static_cast<int32>(U_GC_N_MASK),  true },
+            { "P",                static_cast<int32>(U_GC_P_MASK),  true },
+            { "Punctuation",      static_cast<int32>(U_GC_P_MASK),  true },
+            { "punct",            static_cast<int32>(U_GC_P_MASK),  true },
+            { "S",                static_cast<int32>(U_GC_S_MASK),  true },
+            { "Symbol",           static_cast<int32>(U_GC_S_MASK),  true },
+            { "Z",                static_cast<int32>(U_GC_Z_MASK),  true },
+            { "Separator",        static_cast<int32>(U_GC_Z_MASK),  true },
+            { "cntrl",            U_CONTROL_CHAR, false },
+            { "digit",            U_DECIMAL_DIGIT_NUMBER, false },
+        };
+
+        struct ScriptAliasName { const char* name; int32 script; };
+        static const ScriptAliasName scriptAliases[] =
+        {
+            { "Qaai", USCRIPT_INHERITED },
+            { "Qaac", USCRIPT_COPTIC },
+        };
+
+        struct AutoUSet
+        {
+            USet* set;
+            explicit AutoUSet(USet* s) : set(s) {}
+            AutoUSet(const AutoUSet&) = delete;
+            void operator=(const AutoUSet&) = delete;
+            ~AutoUSet()
+            {
+                Close();
+            }
+            void Close()
+            {
+                if (set != nullptr)
+                {
+                    uset_close(set);
+                    set = nullptr;
+                }
+            }
+        };
+
+        static bool EqualsIcuName(const char16* value, CharCount valueLen, const char* spelling)
+        {
+            if (spelling == nullptr)
+            {
+                return false;
+            }
+            for (CharCount i = 0; ; i++)
+            {
+                char16 c = i < valueLen ? value[i] : 0;
+                char s = spelling[i];
+                if (c >= 0x80 || s < 0 || static_cast<char>(c) != s)
+                {
+                    return false;
+                }
+                if (c == 0)
+                {
+                    return true;
+                }
+            }
+        }
+
+        static bool ScriptHasAssignedCodePoints(int32 script)
+        {
+            AutoUSet setGuard(uset_open(1, 0));
+            if (setGuard.set == nullptr)
+            {
+                return false;
+            }
+            UErrorCode ec = U_ZERO_ERROR;
+            uset_applyIntPropertyValue(setGuard.set, UCHAR_SCRIPT, script, &ec);
+            bool hasCodePoints = U_SUCCESS(ec) && uset_getItemCount(setGuard.set) > 0;
+            setGuard.Close();
+            return hasCodePoints;
+        }
+
+        static bool ResolveGcValue(const char16* value, CharCount valueLen, Resolved* out)
+        {
+            for (int32 v = u_getIntPropertyMinValue(UCHAR_GENERAL_CATEGORY);
+                 v <= u_getIntPropertyMaxValue(UCHAR_GENERAL_CATEGORY);
+                 v++)
+            {
+                if (EqualsIcuName(value, valueLen, u_getPropertyValueName(UCHAR_GENERAL_CATEGORY, v, U_LONG_PROPERTY_NAME)) ||
+                    EqualsIcuName(value, valueLen, u_getPropertyValueName(UCHAR_GENERAL_CATEGORY, v, U_SHORT_PROPERTY_NAME)))
+                {
+                    out->kind = GeneralCategory;
+                    out->value = v;
+                    out->isGroupValue = false;
+                    return true;
+                }
+            }
+            for (const GcAliasName& a : gcAliases)
+            {
+                if (EqualsAsciiLiteral(value, valueLen, a.name))
+                {
+                    out->kind = GeneralCategory;
+                    out->value = a.value;
+                    out->isGroupValue = a.isGroup;
+                    return true;
+                }
+            }
             return false;
+        }
+
+        static bool ResolveScriptValue(const char16* value, CharCount valueLen, Resolved* out)
+        {
+            for (int32 v = u_getIntPropertyMinValue(UCHAR_SCRIPT);
+                 v <= u_getIntPropertyMaxValue(UCHAR_SCRIPT);
+                 v++)
+            {
+                if (EqualsIcuName(value, valueLen, u_getPropertyValueName(UCHAR_SCRIPT, v, U_LONG_PROPERTY_NAME)) ||
+                    EqualsIcuName(value, valueLen, u_getPropertyValueName(UCHAR_SCRIPT, v, U_SHORT_PROPERTY_NAME)))
+                {
+                    if (!ScriptHasAssignedCodePoints(v))
+                    {
+                        return false;
+                    }
+                    out->value = v;
+                    out->isGroupValue = false;
+                    return true;
+                }
+            }
+            for (const ScriptAliasName& a : scriptAliases)
+            {
+                if (EqualsAsciiLiteral(value, valueLen, a.name))
+                {
+                    if (!ScriptHasAssignedCodePoints(a.script))
+                    {
+                        return false;
+                    }
+                    out->value = a.script;
+                    out->isGroupValue = false;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        static bool FillCodePointSetFromUSet(USet* set, ArenaAllocator* allocator, CharSet<codepoint_t>& result)
+        {
+            UErrorCode ec = U_ZERO_ERROR;
+            const int32 itemCount = uset_getItemCount(set);
+            if (itemCount <= 0)
+            {
+                return true;
+            }
+
+            const int32 pairCap = itemCount * 2;
+            codepoint_t* pairs = NoCheckHeapNewArray(codepoint_t, pairCap);
+            int32 numPairs = 0;
+            bool ok = true;
+            for (int32 i = 0; i < itemCount; i++)
+            {
+                UChar32 start, end;
+                UChar str[8];
+                int32 strLen = uset_getItem(set, i, &start, &end, str, 8, &ec);
+                if (U_FAILURE(ec))
+                {
+                    ok = false;
+                    break;
+                }
+                if (strLen != 0 || start > end)
+                {
+                    continue;
+                }
+                const codepoint_t lo = static_cast<codepoint_t>(start);
+                const codepoint_t hi = static_cast<codepoint_t>(end);
+                if (numPairs > 0 && pairs[numPairs * 2 - 1] + 1 == lo)
+                {
+                    pairs[numPairs * 2 - 1] = hi;
+                }
+                else
+                {
+                    pairs[numPairs * 2] = lo;
+                    pairs[numPairs * 2 + 1] = hi;
+                    numPairs++;
+                }
+            }
+
+            if (ok && numPairs > 0)
+            {
+                result.SetRanges(allocator, numPairs, pairs);
+            }
+            NoCheckHeapDeleteArray(pairCap, pairs);
+            return ok;
+        }
+#endif // WINDOWS10_ICU
+
+        bool Resolve(const char16* name, CharCount nameLen, const char16* value, CharCount valueLen, bool hasValue, Resolved* out)
+        {
+            if (out == nullptr || name == nullptr || nameLen == 0)
+            {
+                return false;
+            }
+
+            if (!hasValue)
+            {
+                if (EqualsAsciiLiteral(name, nameLen, "Any"))
+                {
+                    out->kind = Any;
+                    out->value = 0;
+                    out->isGroupValue = false;
+                    return true;
+                }
+                if (EqualsAsciiLiteral(name, nameLen, "ASCII"))
+                {
+                    out->kind = ASCII;
+                    out->value = 0;
+                    out->isGroupValue = false;
+                    return true;
+                }
+            }
+
+#ifdef WINDOWS10_ICU
+            if (hasValue)
+            {
+                if (value == nullptr || valueLen == 0)
+                {
+                    return false;
+                }
+                if (EqualsAsciiLiteral(name, nameLen, "General_Category") || EqualsAsciiLiteral(name, nameLen, "gc"))
+                {
+                    return ResolveGcValue(value, valueLen, out);
+                }
+                if (EqualsAsciiLiteral(name, nameLen, "Script") || EqualsAsciiLiteral(name, nameLen, "sc"))
+                {
+                    out->kind = Script;
+                    return ResolveScriptValue(value, valueLen, out);
+                }
+                if (EqualsAsciiLiteral(name, nameLen, "Script_Extensions") || EqualsAsciiLiteral(name, nameLen, "scx"))
+                {
+                    out->kind = ScriptExtensions;
+                    return ResolveScriptValue(value, valueLen, out);
+                }
+                return false;
+            }
+
+            for (const BinaryName& b : binaryNames)
+            {
+                if (EqualsAsciiLiteral(name, nameLen, b.name))
+                {
+                    out->kind = BinaryProperty;
+                    out->value = b.prop;
+                    out->isGroupValue = false;
+                    return true;
+                }
+            }
+            if (EqualsAsciiLiteral(name, nameLen, "Assigned"))
+            {
+                out->kind = Assigned;
+                out->value = 0;
+                out->isGroupValue = false;
+                return true;
+            }
+            return ResolveGcValue(name, nameLen, out);
+#else
+            (void)value;
+            (void)valueLen;
+            (void)hasValue;
+            return false;
+#endif
         }
 
         inline bool BuildStringPropertySet(const Resolved&, ArenaAllocator*, CharSet<codepoint_t>&, StringCollector*)
@@ -1097,9 +1505,82 @@ namespace UnifiedRegex
             return false;
         }
 
-        inline bool BuildCodePointSet(const Resolved&, ArenaAllocator*, CharSet<codepoint_t>&)
+        bool BuildCodePointSet(const Resolved& resolved, ArenaAllocator* allocator, CharSet<codepoint_t>& result)
         {
+            switch (resolved.kind)
+            {
+                case Any:
+                    result.SetRange(allocator, 0, 0x10FFFF);
+                    return true;
+                case ASCII:
+                    result.SetRange(allocator, 0, 0x7F);
+                    return true;
+                case Invalid:
+                case StringProperty:
+                    return false;
+                default:
+                    break;
+            }
+
+#ifdef WINDOWS10_ICU
+            UErrorCode ec = U_ZERO_ERROR;
+            AutoUSet setGuard(uset_open(1, 0));
+            if (setGuard.set == nullptr)
+            {
+                return false;
+            }
+            switch (resolved.kind)
+            {
+                case BinaryProperty:
+                    uset_applyIntPropertyValue(setGuard.set, static_cast<UProperty>(resolved.value), 1, &ec);
+                    break;
+                case GeneralCategory:
+                    uset_applyIntPropertyValue(setGuard.set,
+                        resolved.isGroupValue ? UCHAR_GENERAL_CATEGORY_MASK : UCHAR_GENERAL_CATEGORY,
+                        resolved.value, &ec);
+                    break;
+                case Script:
+                    uset_applyIntPropertyValue(setGuard.set, UCHAR_SCRIPT, resolved.value, &ec);
+                    break;
+                case ScriptExtensions:
+                {
+                    const char* longName = u_getPropertyValueName(UCHAR_SCRIPT, resolved.value, U_LONG_PROPERTY_NAME);
+                    if (longName == nullptr)
+                    {
+                        ec = U_ILLEGAL_ARGUMENT_ERROR;
+                        break;
+                    }
+                    UChar nameBuffer[32];
+                    int32 n = 0;
+                    for (; longName[n] != 0; n++)
+                    {
+                        if (n >= 32)
+                        {
+                            ec = U_BUFFER_OVERFLOW_ERROR;
+                            break;
+                        }
+                        nameBuffer[n] = static_cast<UChar>(static_cast<unsigned char>(longName[n]));
+                    }
+                    if (U_FAILURE(ec))
+                    {
+                        break;
+                    }
+                    uset_applyPropertyAlias(setGuard.set, reinterpret_cast<const UChar*>(_u("Script_Extensions")), -1, nameBuffer, n, &ec);
+                    break;
+                }
+                case Assigned:
+                    uset_applyPropertyAlias(setGuard.set, reinterpret_cast<const UChar*>(_u("Assigned")), -1, reinterpret_cast<const UChar*>(_u("")), 0, &ec);
+                    break;
+                default:
+                    ec = U_ILLEGAL_ARGUMENT_ERROR;
+                    break;
+            }
+            bool ok = U_SUCCESS(ec) && FillCodePointSetFromUSet(setGuard.set, allocator, result);
+            setGuard.Close();
+            return ok;
+#else
             return false;
+#endif
         }
 
         struct PropertyCompiledCache
