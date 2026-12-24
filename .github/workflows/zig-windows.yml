@@ -496,7 +496,7 @@ jobs:
           if (-not (Select-String -Path "ci-evidence/check-metadata-icu-$mode.log" -Pattern 'check_metadata_windows: PASS' -SimpleMatch -Quiet)) {
             throw "Missing 'check_metadata_windows: PASS' in check-metadata-icu-$mode.log"
           }
-          $line = "windows-icu-$mode: build=PASS smoke=PASS metadata=PASS"
+          $line = "windows-icu-${mode}: build=PASS smoke=PASS metadata=PASS"
           $line | Out-File -FilePath ci-evidence/tally.txt -Encoding utf8
           "tally=$line" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "- $line" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
