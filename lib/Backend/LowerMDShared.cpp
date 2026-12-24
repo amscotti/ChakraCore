@@ -4114,7 +4114,7 @@ LowererMD::ChangeToWriteBarrierAssign(IR::Instr * assignInstr, const Func* func)
 void
 LowererMD::GenerateWriteBarrierAssign(IR::MemRefOpnd * opndDst, IR::Opnd * opndSrc, IR::Instr * insertBeforeInstr)
 {
-    Lowerer::InsertMove(opndDst, opndSrc, insertBeforeInstr);
+    Lowerer::InsertMove(opndDst, opndSrc, insertBeforeInstr, false);
 #ifdef RECYCLER_WRITE_BARRIER_JIT
     if (opndSrc->IsWriteBarrierTriggerableValue())
     {
@@ -4155,16 +4155,15 @@ LowererMD::GenerateWriteBarrierAssign(IR::IndirOpnd * opndDst, IR::Opnd * opndSr
         IR::RegOpnd * writeBarrierAddrRegOpnd = IR::RegOpnd::New(TyMachPtr, insertBeforeInstr->m_func);
         insertBeforeInstr->InsertBefore(IR::Instr::New(Js::OpCode::LEA, writeBarrierAddrRegOpnd, opndDst, insertBeforeInstr->m_func));
 
-        IR::Instr* movInstr = IR::Instr::New(Js::OpCode::MOV,
-            IR::IndirOpnd::New(writeBarrierAddrRegOpnd, 0, TyMachReg, insertBeforeInstr->m_func), opndSrc, insertBeforeInstr->m_func);
-        insertBeforeInstr->InsertBefore(movInstr);
+        IR::IndirOpnd * dstIndir = IR::IndirOpnd::New(writeBarrierAddrRegOpnd, 0, opndDst->GetType(), insertBeforeInstr->m_func);
+        IR::Instr * movInstr = Lowerer::InsertMove(dstIndir, opndSrc, insertBeforeInstr, false);
         GenerateWriteBarrier(movInstr);
 
         // The mov happens above, and it's slightly faster doing it that way since we've already calculated the address we're writing to
         return;
     }
 #endif
-    Lowerer::InsertMove(opndDst, opndSrc, insertBeforeInstr);
+    Lowerer::InsertMove(opndDst, opndSrc, insertBeforeInstr, false);
     return;
 }
 

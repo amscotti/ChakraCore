@@ -5434,19 +5434,25 @@ static void EmitWriteBarrierAfterStore(IR::RegOpnd * addrRegOpnd, IR::Instr * st
     shiftBitInstr->InsertAfter(cardTableAddrInstr);
     LegalizeMD::LegalizeInstr(cardTableAddrInstr);
 
-    IR::IndirOpnd * cardTableEntryOpnd = IR::IndirOpnd::New(cardTableRegOpnd, addrRegOpnd,
+    // Store the card byte with STLRB (store-release) so the prior reference
+    // store is ordered before the dirty-card byte on all AArch64 cores against
+    // concurrent BackgroundFinishMark. STLR only encodes [Xn] with zero offset,
+    // so materialize cardTable + cardIndex into cardTableRegOpnd first.
+    IR::Instr * cardAddrAddInstr = IR::Instr::New(Js::OpCode::ADD, cardTableRegOpnd,
+        cardTableRegOpnd, addrRegOpnd, func);
+    cardTableAddrInstr->InsertAfter(cardAddrAddInstr);
+    LegalizeMD::LegalizeInstr(cardAddrAddInstr);
+
+    IR::IndirOpnd * cardTableEntryOpnd = IR::IndirOpnd::New(cardTableRegOpnd, 0,
         TyInt8, func);
-    // Store the card byte with an explicit STR from a full-width temp
-    // holding 1. A MOV with a TyInt8 immediate instead legalizes through
-    // a TyInt8 sink temp whose live range the register allocator aliased
-    // onto the card-table base register under pressure (strb w15,[x15,x30]
-    // with x15==1), corrupting the card address.
+    // Use a full-width temp holding 1; see comment history regarding TyInt8
+    // immediate legalization aliasing under register pressure.
     IR::RegOpnd * oneRegOpnd = IR::RegOpnd::New(TyMachReg, func);
     IR::Instr * oneInstr = IR::Instr::New(Js::OpCode::LDIMM, oneRegOpnd,
         IR::IntConstOpnd::New(1, TyMachReg, func), func);
-    cardTableAddrInstr->InsertAfter(oneInstr);
+    cardAddrAddInstr->InsertAfter(oneInstr);
     LegalizeMD::LegalizeInstr(oneInstr);
-    IR::Instr * movInstr = IR::Instr::New(Js::OpCode::STR, cardTableEntryOpnd, oneRegOpnd, func);
+    IR::Instr * movInstr = IR::Instr::New(Js::OpCode::STLR, cardTableEntryOpnd, oneRegOpnd, func);
     oneInstr->InsertAfter(movInstr);
     LegalizeMD::LegalizeInstr(movInstr);
 }
@@ -5462,18 +5468,26 @@ LowererMD::GenerateWriteBarrierAssign(IR::MemRefOpnd * opndDst, IR::Opnd * opndS
     {
         void * address = (void *)opndDst->AsMemRefOpnd()->GetMemLoc();
 #ifdef RECYCLER_WRITE_BARRIER_BYTE
-        PHASE_PRINT_TRACE(Js::JitWriteBarrierPhase, insertBeforeInstr->m_func, _u("Generating write barrier\n"));
-        IR::MemRefOpnd * cardTableEntry = IR::MemRefOpnd::New(
-            &RecyclerWriteBarrierManager::GetAddressOfCardTable()[RecyclerWriteBarrierManager::GetCardTableIndex(address)], TyInt8, insertBeforeInstr->m_func);
+        Func * func = insertBeforeInstr->m_func;
+        PHASE_PRINT_TRACE(Js::JitWriteBarrierPhase, func, _u("Generating write barrier\n"));
+        void * cardAddr = &RecyclerWriteBarrierManager::GetAddressOfCardTable()[RecyclerWriteBarrierManager::GetCardTableIndex(address)];
 
-        // Explicit STR from a full-width temp; see EmitWriteBarrierAfterStore
-        // for why a TyInt8-immediate MOV is unsafe on ARM64.
-        IR::RegOpnd * oneRegOpnd = IR::RegOpnd::New(TyMachReg, insertBeforeInstr->m_func);
+        // Materialize &cardTable[idx] into a base register and emit STLRB so
+        // the prior object-slot store is ordered before the dirty card byte on
+        // weakly-ordered AArch64 cores as well as Apple Silicon.
+        IR::RegOpnd * cardAddrRegOpnd = IR::RegOpnd::New(TyMachReg, func);
+        IR::Instr * cardAddrInstr = IR::Instr::New(Js::OpCode::LDIMM, cardAddrRegOpnd,
+            IR::AddrOpnd::New(cardAddr, IR::AddrOpndKindWriteBarrierCardTable, func), func);
+        insertBeforeInstr->InsertBefore(cardAddrInstr);
+        LegalizeMD::LegalizeInstr(cardAddrInstr);
+
+        IR::IndirOpnd * cardTableEntry = IR::IndirOpnd::New(cardAddrRegOpnd, 0, TyInt8, func);
+        IR::RegOpnd * oneRegOpnd = IR::RegOpnd::New(TyMachReg, func);
         IR::Instr * oneInstr = IR::Instr::New(Js::OpCode::LDIMM, oneRegOpnd,
-            IR::IntConstOpnd::New(1, TyMachReg, insertBeforeInstr->m_func), insertBeforeInstr->m_func);
+            IR::IntConstOpnd::New(1, TyMachReg, func), func);
         insertBeforeInstr->InsertBefore(oneInstr);
         LegalizeMD::LegalizeInstr(oneInstr);
-        IR::Instr * movInstr = IR::Instr::New(Js::OpCode::STR, cardTableEntry, oneRegOpnd, insertBeforeInstr->m_func);
+        IR::Instr * movInstr = IR::Instr::New(Js::OpCode::STLR, cardTableEntry, oneRegOpnd, func);
         insertBeforeInstr->InsertBefore(movInstr);
         LegalizeMD::LegalizeInstr(movInstr);
 #else

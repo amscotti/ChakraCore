@@ -10249,10 +10249,11 @@ Lowerer::LowerStArrViewElem(IR::Instr * instr)
 
 #if defined(ENABLE_WASM) && defined(_M_ARM64)
     // IRBuilderAsmJs emits StArrViewElem with hasSideEffects = true, indexOpnd == nullptr,
-    // and src2 == nullptr for multi-value return buffer writes (no linear-memory bounds check).
+    // and src2 == nullptr for multi-value return buffer writes (stack-allocated retBuf,
+    // no linear-memory bounds check and no GC heap write barrier needed).
     if (m_func->GetJITFunctionBody()->IsWasmFunction() && instr->hasSideEffects && src2 == nullptr && indexOpnd == nullptr)
     {
-        m_lowererMD.ChangeToAssign(instr);
+        m_lowererMD.ChangeToAssignNoBarrierCheck(instr);
         return instrPrev;
     }
 #endif
