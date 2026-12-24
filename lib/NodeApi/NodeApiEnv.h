@@ -468,7 +468,8 @@ void ClearLastError(napi_env env);
 class EntryGuard {
  public:
   EntryGuard(napi_env env, bool allowClosing = false,
-             bool allowPending = true, bool needContext = false);
+             bool allowPending = true, bool needContext = false,
+             bool skipDrain = false);
   ~EntryGuard();
   EntryGuard(const EntryGuard&) = delete;
   EntryGuard& operator=(const EntryGuard&) = delete;
@@ -482,6 +483,7 @@ class EntryGuard {
   ContextGuard guard_;
   bool allowClosing_ = false;
   bool allowPending_ = true;
+  bool skipDrain_ = false;
 };
 
 /* Teardown entry points (plan section 3.6 steps 2-6). Destroy calls
