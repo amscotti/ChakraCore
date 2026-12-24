@@ -61,12 +61,12 @@ var tests = [{
                     new Uint32Array(makeSharedArrayBuffer(8))];
 
             for (var {op, fullname} of allAtomicsFunctionsList) {
-                if (op === Atomics.notify) {
-                    assert.throws(() => op(), TypeError, "a missing view is validated as undefined");
-                    assert.throws(() => op(undefined), TypeError, "explicit undefined is not a view");
+                if (op === Atomics.isLockFree) {
+                    assert.areEqual(false, op(), "Atomics.isLockFree() defaults size to undefined -> 0");
                     continue;
                 }
-                assert.throws(() => op(), RangeError, op.name +" requires parameter", fullname+": function called with too few arguments");
+                assert.throws(() => op(), TypeError, "a missing view is validated as undefined");
+                assert.throws(() => op(undefined), TypeError, "explicit undefined is not a view");
             }
             for (var {op, fullname, onlyInt32} of [...atomicsFunctionsList, ...atomicsFunctionsList2]) {
                 [undefined, null, 1, {}, [], new Array()].forEach(function(o) {
@@ -110,8 +110,8 @@ var tests = [{
                         var sab = makeSharedArrayBuffer(item.ctor.BYTES_PER_ELEMENT * elements);
                         var view = new item.ctor(sab, offset * item.ctor.BYTES_PER_ELEMENT, length);
 
-                        assert.throws(() => atomicFunction.op(view), RangeError, "Calling "+atomicFunction.fullname+" with 1 param only is not valid", atomicFunction.fullname+": function called with too few arguments");
-                        assert.throws(() => atomicFunction.op(view, 0), RangeError, "Calling "+atomicFunction.fullname+" with 2 params only is not valid", atomicFunction.fullname+": function called with too few arguments");
+                        assert.doesNotThrow(() => atomicFunction.op(view), "Calling "+atomicFunction.fullname+" with 1 param defaults index/value to 0");
+                        assert.doesNotThrow(() => atomicFunction.op(view, 0), "Calling "+atomicFunction.fullname+" with 2 params defaults value to 0");
                         [undefined, 1.1, "hi", NaN, {}].forEach(function (index) {
                             atomicFunction.op(view, index, 1);
                         });
@@ -143,9 +143,9 @@ var tests = [{
                     var sab = makeSharedArrayBuffer(item.ctor.BYTES_PER_ELEMENT * elements);
                     var view = new item.ctor(sab, offset * item.ctor.BYTES_PER_ELEMENT, length);
 
-                    assert.throws(() => Atomics.compareExchange(view), RangeError, "Calling Atomics.compareExchange with 1 param only is not valid", "Atomics.compareExchange: function called with too few arguments");
-                    assert.throws(() => Atomics.compareExchange(view, 0), RangeError, "Calling Atomics.compareExchange with 2 params only is not valid", "Atomics.compareExchange: function called with too few arguments");
-                    assert.throws(() => Atomics.compareExchange(view, 0, 0), RangeError, "Calling Atomics.compareExchange with 3 params only is not valid", "Atomics.compareExchange: function called with too few arguments");
+                    assert.doesNotThrow(() => Atomics.compareExchange(view), "Calling Atomics.compareExchange with 1 param defaults omitted args to 0");
+                    assert.doesNotThrow(() => Atomics.compareExchange(view, 0), "Calling Atomics.compareExchange with 2 params defaults omitted args to 0");
+                    assert.doesNotThrow(() => Atomics.compareExchange(view, 0, 0), "Calling Atomics.compareExchange with 3 params defaults replacement to 0");
                     [undefined, 1.1, "hi", NaN, {}].forEach(function (index) {
                         Atomics.compareExchange(view, index, 0, 0);
                     });
@@ -168,7 +168,7 @@ var tests = [{
                     var sab = makeSharedArrayBuffer(item.ctor.BYTES_PER_ELEMENT * elements);
                     var view = new item.ctor(sab, offset * item.ctor.BYTES_PER_ELEMENT, length);
 
-                    assert.throws(() => Atomics.load(view), RangeError, "Calling Atomics.load with 1 param only is not valid", "Atomics.load: function called with too few arguments");
+                    assert.areEqual(0, Atomics.load(view), "Atomics.load(view) defaults index to 0");
                     [undefined, 1.1, "hi", NaN, {}].forEach(function (index) {
                         Atomics.load(view, index);
                     });
@@ -190,8 +190,10 @@ var tests = [{
                 var sab = makeSharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * elements);
                 var view = new Int32Array(sab, offset * Int32Array.BYTES_PER_ELEMENT, length);
 
-                assert.throws(() => Atomics.wait(view), RangeError, "Calling Atomics.wait with 1 param only is not valid", "Atomics.wait: function called with too few arguments");
-                assert.throws(() => Atomics.wait(view, 0), RangeError, "Calling Atomics.wait with 1 param only is not valid", "Atomics.wait: function called with too few arguments");
+                view[0] = 1;
+                assert.areEqual("not-equal", Atomics.wait(view), "Atomics.wait(view) defaults index/value/timeout");
+                assert.areEqual("not-equal", Atomics.wait(view, 0), "Atomics.wait(view, 0) defaults value/timeout");
+                view[0] = 0;
                 [undefined, 1.1, "hi", NaN, {}].forEach(function (index) {
                     Atomics.wait(view, index, 1);
                 });

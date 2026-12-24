@@ -556,6 +556,48 @@ check(smallLike[0] === 1 && smallLike[1] === 2 && smallLike[2] === 3, "GR-RT8: n
     }
 })();
 
+// --- Audit 2026-12-24: Atomics omitted args, Intl SystemV/*, ShadowRealm wrap order ---
+(function testAudit20261224() {
+    if (typeof Atomics === "object") {
+        checkThrows(TypeError, function () { Atomics.wait(); },
+            "Atomics.wait() throws TypeError (not RangeError)");
+        checkThrows(TypeError, function () { Atomics.load(); },
+            "Atomics.load() throws TypeError (not RangeError)");
+        checkThrows(TypeError, function () { Atomics.add(); },
+            "Atomics.add() throws TypeError (not RangeError)");
+        var ia = new Int32Array(new ArrayBuffer(4));
+        check(Atomics.load(ia) === 0, "Atomics.load(ia) defaults index to 0");
+        check(Atomics.isLockFree() === false, "Atomics.isLockFree() defaults size to 0");
+        check(Atomics.add(ia, 0) === 0 && ia[0] === 0, "Atomics.add(ia, 0) defaults value to 0");
+    }
+
+    if (typeof Intl === "object" && typeof Intl.DateTimeFormat === "function") {
+        checkThrows(RangeError, function () {
+            new Intl.DateTimeFormat("en", { timeZone: "SystemV/EST5EDT" });
+        }, "Intl.DateTimeFormat rejects SystemV/EST5EDT");
+        checkThrows(RangeError, function () {
+            new Intl.DateTimeFormat("en", { timeZone: "SystemV/PST8PDT" });
+        }, "Intl.DateTimeFormat rejects SystemV/PST8PDT");
+    }
+
+    if (typeof ShadowRealm === "function") {
+        var sr = new ShadowRealm();
+        var wrapped = sr.evaluate("function f(a) { return a; } f;");
+        var trapped = [];
+        var proxyArg = new Proxy(function () {}, {
+            get: function (t, k) {
+                trapped.push(String(k));
+                return Reflect.get(t, k);
+            }
+        });
+        checkThrows(TypeError, function () {
+            wrapped.call({}, proxyArg);
+        }, "ShadowRealm wrapped call rejects non-callable thisArg");
+        check(trapped.length === 0,
+            "ShadowRealm wrapped call wraps thisArg before argumentsList (trapped=" + trapped.join(",") + ")");
+    }
+})();
+
 if (typeof CollectGarbage === "function") {
     CollectGarbage();
 }

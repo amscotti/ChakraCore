@@ -58,6 +58,34 @@ namespace Js
             JavascriptExceptionOperators::Throw(err, scriptContext);
         }
 
+        void RethrowIfFatalException(ScriptContext* scriptContext, JavascriptExceptionObject* excObj)
+        {
+            if (scriptContext == nullptr)
+            {
+                return;
+            }
+            ThreadContext* tc = scriptContext->GetThreadContext();
+            if (tc == nullptr)
+            {
+                return;
+            }
+            if (excObj != nullptr &&
+                (excObj == tc->GetPendingOOMErrorObject() ||
+                 excObj == tc->GetPendingSOErrorObject()))
+            {
+                excObj = excObj->CloneIfStaticExceptionObject(scriptContext);
+                JavascriptExceptionOperators::DoThrow(excObj, scriptContext);
+            }
+            if (tc->IsExecutionDisabled())
+            {
+                if (excObj != nullptr)
+                {
+                    JavascriptExceptionOperators::DoThrow(excObj, scriptContext);
+                }
+                tc->CheckScriptInterrupt();
+            }
+        }
+
         void CopyNameAndLength(
             JavascriptWrappedFunction* wrappedFn,
             RecyclableObject* targetObj,
@@ -526,7 +554,7 @@ namespace Js
         }
         catch (const JavascriptException& err)
         {
-            err.GetAndClear();
+            RethrowIfFatalException(destContext, err.GetAndClear());
             ThrowFreshTypeError(errorContext, _u("Failed to wrap callable across ShadowRealm boundary"));
         }
 
@@ -601,7 +629,7 @@ namespace Js
             }
             catch (const JavascriptException& err)
             {
-                err.GetAndClear();
+                RethrowIfFatalException(evalContext, err.GetAndClear());
                 ThrowFreshSyntaxError(callerContext, _u("SyntaxError in ShadowRealm.prototype.evaluate"));
             }
         }
@@ -629,7 +657,7 @@ namespace Js
             }
             catch (const JavascriptException& err)
             {
-                err.GetAndClear();
+                RethrowIfFatalException(evalContext, err.GetAndClear());
                 ThrowFreshTypeError(callerContext, _u("Abrupt completion in ShadowRealm.prototype.evaluate"));
             }
         }
@@ -783,7 +811,7 @@ namespace Js
         }
         catch (const JavascriptException& err)
         {
-            err.GetAndClear();
+            RethrowIfFatalException(callerContext, err.GetAndClear());
             ThrowFreshTypeError(callerContext, _u("Target function of WrappedFunction is inaccessible"));
         }
 
@@ -804,11 +832,11 @@ namespace Js
             }
             else
             {
+                heapWrappedValues[0] = JavascriptShadowRealm::GetWrappedValue(targetContext, callerContext, args.Values[0]);
                 for (uint32 i = 1; i < argCount; ++i)
                 {
                     heapWrappedValues[i] = JavascriptShadowRealm::GetWrappedValue(targetContext, callerContext, args.Values[i]);
                 }
-                heapWrappedValues[0] = JavascriptShadowRealm::GetWrappedValue(targetContext, callerContext, args.Values[0]);
             }
             wrappedValues = unsafe_write_barrier_cast<Var*>(heapWrappedValues);
         }
@@ -818,11 +846,11 @@ namespace Js
         }
         else
         {
+            wrappedValues[0] = JavascriptShadowRealm::GetWrappedValue(targetContext, callerContext, args.Values[0]);
             for (uint32 i = 1; i < argCount; ++i)
             {
                 wrappedValues[i] = JavascriptShadowRealm::GetWrappedValue(targetContext, callerContext, args.Values[i]);
             }
-            wrappedValues[0] = JavascriptShadowRealm::GetWrappedValue(targetContext, callerContext, args.Values[0]);
         }
 
         const uint32 callCount = (argCount > 0) ? argCount : 1;
@@ -842,7 +870,7 @@ namespace Js
             }
             catch (const JavascriptException& err)
             {
-                err.GetAndClear();
+                RethrowIfFatalException(targetContext, err.GetAndClear());
                 ThrowFreshTypeError(callerContext, _u("Abrupt completion in WrappedFunction call"));
             }
         }
@@ -917,7 +945,7 @@ namespace Js
         }
         catch (const JavascriptException& err)
         {
-            err.GetAndClear();
+            RethrowIfFatalException(callerContext, err.GetAndClear());
             AutoShadowRealmHostScriptContext hostGuard(callerContext);
             targetPromise->Reject(CreateFreshTypeError(callerContext, _u("Failed to access or wrap export in ShadowRealm.prototype.importValue")), callerContext);
             return callerContext->GetLibrary()->GetUndefined();

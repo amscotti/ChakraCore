@@ -82,13 +82,23 @@ ChakraAgent.prototype.createChildProcess = async function(...args) {
 const fs = require('fs');
 const path = require('path');
 
-// Parse --includes-dir=<dir> from argv so -module runs can execute sta.js and
-// assert.js in global scope before any imported sibling modules evaluate
-// (matching Test262 INTERPRETING.md).
+// Parse --includes-dir=<dir> or --includes-dir <dir> from argv so -module runs
+// can execute sta.js and assert.js in global scope before any imported sibling
+// modules evaluate (matching Test262 INTERPRETING.md).
 let globalPreludeSource = '';
-const includesArg = process.argv.find(arg => arg.startsWith('--includes-dir='));
-if (includesArg) {
-    const includesDir = includesArg.slice('--includes-dir='.length);
+let includesDir = '';
+for (let i = 0; i < process.argv.length; i++) {
+    const arg = process.argv[i];
+    if (arg.startsWith('--includes-dir=')) {
+        includesDir = arg.slice('--includes-dir='.length);
+        break;
+    }
+    if (arg === '--includes-dir' && i + 1 < process.argv.length) {
+        includesDir = process.argv[i + 1];
+        break;
+    }
+}
+if (includesDir) {
     const parts = [];
     for (const name of ['sta.js', 'assert.js']) {
         const p = path.join(includesDir, name);
@@ -190,7 +200,7 @@ ChakraAgent.prototype.evalScript = async function(code, ...rest) {
             code.attrs && code.attrs.flags && code.attrs.flags.module &&
             !code.attrs.flags.raw &&
             !(code.attrs.negative && (code.attrs.negative.phase === 'parse' || code.attrs.negative.phase === 'resolution')) &&
-            /\b(?:import|export)\b[^;\r\n]*\bfrom\s*['"]\.\/|\bimport\s*['"]\.\//.test(code.contents)) {
+            /\b(?:import|export)\b[^;]*\bfrom\s*['"]\.\.?\/|\bimport\s*(?:\(\s*)?['"]\.\.?\//.test(code.contents)) {
             // In -module runs, eshost prepends sta.js/assert.js to the entry module
             // body, which evaluates AFTER imported modules in post-order DFS.
             // Prepend a helper import so sta.js/assert.js run in global scope first.

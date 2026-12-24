@@ -961,6 +961,10 @@ namespace Js
 
         bool IsExcludedNonIanaZone(const char* s, size_t len)
         {
+            if (len >= 8 && AsciiEqualsIgnoreCase(s, 8, "SystemV/", 8))
+            {
+                return true;
+            }
             for (size_t i = 0; i < _countof(gExcludedNonIanaZones); ++i)
             {
                 const char* ex = gExcludedNonIanaZones[i];

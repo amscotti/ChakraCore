@@ -12,10 +12,12 @@
         ARGUMENTS(args, callInfo); \
         ScriptContext* scriptContext = function->GetScriptContext(); \
         Assert(!(callInfo.Flags & CallFlags_New)); \
-        if (args.Info.Count <= length) \
-        { \
-            JavascriptError::ThrowRangeError(scriptContext, JSERR_WinRTFunction_TooFewArguments, _u(methodName)); \
-        } \
+        Var undefinedVar = scriptContext->GetLibrary()->GetUndefined(); \
+        (void)(length); \
+        (void)(methodName); \
+        (void)undefinedVar;
+
+#define ATOMICS_OPT_ARG(idx) ((args.Info.Count > (idx)) ? args[(idx)] : undefinedVar)
 
 
 namespace Js
@@ -152,8 +154,8 @@ namespace Js
         ATOMICS_FUNCTION_ENTRY_CHECKS(3, "Atomics.add");
 
         uint32 accessIndex = 0;
-        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(args[1], args[2], &accessIndex, scriptContext, false, false, true /*writeAccess*/);
-        return typedArrayBase->TypedAdd(accessIndex, args[3]);
+        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(ATOMICS_OPT_ARG(1), ATOMICS_OPT_ARG(2), &accessIndex, scriptContext, false, false, true /*writeAccess*/);
+        return typedArrayBase->TypedAdd(accessIndex, ATOMICS_OPT_ARG(3));
     }
 
     Var AtomicsObject::EntryAnd(RecyclableObject* function, CallInfo callInfo, ...)
@@ -161,8 +163,8 @@ namespace Js
         ATOMICS_FUNCTION_ENTRY_CHECKS(3, "Atomics.and");
 
         uint32 accessIndex = 0;
-        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(args[1], args[2], &accessIndex, scriptContext, false, false, true /*writeAccess*/);
-        return typedArrayBase->TypedAnd(accessIndex, args[3]);
+        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(ATOMICS_OPT_ARG(1), ATOMICS_OPT_ARG(2), &accessIndex, scriptContext, false, false, true /*writeAccess*/);
+        return typedArrayBase->TypedAnd(accessIndex, ATOMICS_OPT_ARG(3));
     }
 
     Var AtomicsObject::EntryCompareExchange(RecyclableObject* function, CallInfo callInfo, ...)
@@ -170,8 +172,8 @@ namespace Js
         ATOMICS_FUNCTION_ENTRY_CHECKS(4, "Atomics.compareExchange");
 
         uint32 accessIndex = 0;
-        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(args[1], args[2], &accessIndex, scriptContext, false, false, true /*writeAccess*/);
-        return typedArrayBase->TypedCompareExchange(accessIndex, args[3], args[4]);
+        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(ATOMICS_OPT_ARG(1), ATOMICS_OPT_ARG(2), &accessIndex, scriptContext, false, false, true /*writeAccess*/);
+        return typedArrayBase->TypedCompareExchange(accessIndex, ATOMICS_OPT_ARG(3), ATOMICS_OPT_ARG(4));
     }
 
     Var AtomicsObject::EntryExchange(RecyclableObject* function, CallInfo callInfo, ...)
@@ -179,14 +181,14 @@ namespace Js
         ATOMICS_FUNCTION_ENTRY_CHECKS(3, "Atomics.exchange");
 
         uint32 accessIndex = 0;
-        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(args[1], args[2], &accessIndex, scriptContext, false, false, true /*writeAccess*/);
-        return typedArrayBase->TypedExchange(accessIndex, args[3]);
+        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(ATOMICS_OPT_ARG(1), ATOMICS_OPT_ARG(2), &accessIndex, scriptContext, false, false, true /*writeAccess*/);
+        return typedArrayBase->TypedExchange(accessIndex, ATOMICS_OPT_ARG(3));
     }
 
     Var AtomicsObject::EntryIsLockFree(RecyclableObject* function, CallInfo callInfo, ...)
     {
         ATOMICS_FUNCTION_ENTRY_CHECKS(1, "Atomics.isLockFree");
-        double size = JavascriptConversion::ToInteger(args[1], scriptContext);
+        double size = JavascriptConversion::ToInteger(ATOMICS_OPT_ARG(1), scriptContext);
         // TODO : Currently for the size 1, 2 and 4 we are treating them lock free, we will take a look at this later.
         // Size 8 (BigInt64Array/BigUint64Array elements) is lock free exactly
         // on 64-bit targets, where the 64-bit Interlocked* RMW primitives used
@@ -228,7 +230,7 @@ namespace Js
         ATOMICS_FUNCTION_ENTRY_CHECKS(2, "Atomics.load");
 
         uint32 accessIndex = 0;
-        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(args[1], args[2], &accessIndex, scriptContext);
+        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(ATOMICS_OPT_ARG(1), ATOMICS_OPT_ARG(2), &accessIndex, scriptContext);
         CheckAtomicAccessStillValid(typedArrayBase, accessIndex, scriptContext, _u("Atomics.load"));
         return typedArrayBase->TypedLoad(accessIndex);
     }
@@ -238,8 +240,8 @@ namespace Js
         ATOMICS_FUNCTION_ENTRY_CHECKS(3, "Atomics.or");
 
         uint32 accessIndex = 0;
-        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(args[1], args[2], &accessIndex, scriptContext, false, false, true /*writeAccess*/);
-        return typedArrayBase->TypedOr(accessIndex, args[3]);
+        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(ATOMICS_OPT_ARG(1), ATOMICS_OPT_ARG(2), &accessIndex, scriptContext, false, false, true /*writeAccess*/);
+        return typedArrayBase->TypedOr(accessIndex, ATOMICS_OPT_ARG(3));
     }
 
     Var AtomicsObject::EntryStore(RecyclableObject* function, CallInfo callInfo, ...)
@@ -247,8 +249,8 @@ namespace Js
         ATOMICS_FUNCTION_ENTRY_CHECKS(3, "Atomics.store");
 
         uint32 accessIndex = 0;
-        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(args[1], args[2], &accessIndex, scriptContext, false, false, true /*writeAccess*/);
-        return typedArrayBase->TypedStore(accessIndex, args[3]);
+        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(ATOMICS_OPT_ARG(1), ATOMICS_OPT_ARG(2), &accessIndex, scriptContext, false, false, true /*writeAccess*/);
+        return typedArrayBase->TypedStore(accessIndex, ATOMICS_OPT_ARG(3));
     }
 
     Var AtomicsObject::EntrySub(RecyclableObject* function, CallInfo callInfo, ...)
@@ -256,8 +258,8 @@ namespace Js
         ATOMICS_FUNCTION_ENTRY_CHECKS(3, "Atomics.sub");
 
         uint32 accessIndex = 0;
-        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(args[1], args[2], &accessIndex, scriptContext, false, false, true /*writeAccess*/);
-        return typedArrayBase->TypedSub(accessIndex, args[3]);
+        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(ATOMICS_OPT_ARG(1), ATOMICS_OPT_ARG(2), &accessIndex, scriptContext, false, false, true /*writeAccess*/);
+        return typedArrayBase->TypedSub(accessIndex, ATOMICS_OPT_ARG(3));
     }
 
     Var AtomicsObject::EntryWait(RecyclableObject* function, CallInfo callInfo, ...)
@@ -265,7 +267,7 @@ namespace Js
         ATOMICS_FUNCTION_ENTRY_CHECKS(3, "Atomics.wait");
 
         uint32 accessIndex = 0;
-        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(args[1], args[2], &accessIndex, scriptContext, true /*waitable*/, true /*requireShared*/);
+        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(ATOMICS_OPT_ARG(1), ATOMICS_OPT_ARG(2), &accessIndex, scriptContext, true /*waitable*/, true /*requireShared*/);
 
         // Waitable views are Int32Array (ToInt32 value) or BigInt64Array
         // (ToBigInt64 value); the raw int64 witness is read under the waiter
@@ -275,11 +277,11 @@ namespace Js
         int64 bigValue = 0;
         if (isBigInt64)
         {
-            bigValue = ToBigInt64Value(args[3], scriptContext);
+            bigValue = ToBigInt64Value(ATOMICS_OPT_ARG(3), scriptContext);
         }
         else
         {
-            value = JavascriptConversion::ToInt32(args[3], scriptContext);
+            value = JavascriptConversion::ToInt32(ATOMICS_OPT_ARG(3), scriptContext);
         }
         double timeoutMs = 0.0;
         bool infiniteTimeout = true;
@@ -723,7 +725,7 @@ namespace Js
         ATOMICS_FUNCTION_ENTRY_CHECKS(3, "Atomics.xor");
 
         uint32 accessIndex = 0;
-        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(args[1], args[2], &accessIndex, scriptContext, false, false, true /*writeAccess*/);
-        return typedArrayBase->TypedXor(accessIndex, args[3]);
+        TypedArrayBase *typedArrayBase = ValidateAndGetTypedArray(ATOMICS_OPT_ARG(1), ATOMICS_OPT_ARG(2), &accessIndex, scriptContext, false, false, true /*writeAccess*/);
+        return typedArrayBase->TypedXor(accessIndex, ATOMICS_OPT_ARG(3));
     }
 }

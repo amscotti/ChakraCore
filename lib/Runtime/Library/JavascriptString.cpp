@@ -3601,6 +3601,10 @@ case_2:
                 ENTER_PINNED_SCOPE(char16, pinnedBuffer);
                 pinnedBuffer = buffer;
                 charcount_t actualStringLength = ChangeStringLinguisticCaseForLocale<toUpper>(pinnedThis->GetSz(), pThisLength, pinnedBuffer, bufferLength, locale, &error);
+                if (error == ApiError::OutOfMemory)
+                {
+                    Throw::OutOfMemory();
+                }
                 AssertOrFailFast(actualStringLength == requiredStringLength && error == ApiError::NoError);
                 if (actualStringLength == 1)
                 {

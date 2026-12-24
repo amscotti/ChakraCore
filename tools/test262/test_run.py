@@ -216,6 +216,10 @@ class TestRunPatterns(unittest.TestCase):
         snippet = src[start:end]
         self.assertIn("__t262_harness_globals.js", src)
         self.assertIn("--includes-dir=", src)
+        self.assertIn("arg === '--includes-dir'", src)
+        import re
+        regex_match = re.search(r"/((?:\\/|[^/\n])*\\bfrom\\s\*(?:\\/|[^/\n])*)/\.test\(code\.contents\)", src)
+        self.assertIsNotNone(regex_match, "relative import detection regex missing from harness.js")
         node = shutil.which("node")
         if node is not None:
             script = (
@@ -230,6 +234,10 @@ class TestRunPatterns(unittest.TestCase):
                 "globalThis.assert = () => {};\n"
                 "new Function('globalThis', 'WScript', code)(globalThis, WScript);\n"
                 "if (loaded !== null) throw new Error('should not reload when assert already defined');\n"
+                "const reMatch = /" + regex_match.group(1) + "/;\n"
+                "if (!reMatch.test('import {\\n  a\\n} from \"./fixture.js\";')) throw new Error('missed multiline import');\n"
+                "if (!reMatch.test('import { a } from \"../parent.js\";')) throw new Error('missed parent-relative import');\n"
+                "if (!reMatch.test('import(\"./dyn.js\");')) throw new Error('missed dynamic import');\n"
                 "console.log('MODULE_GLOBALS_LOADER_OK');\n"
             )
             proc = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
