@@ -162,6 +162,37 @@ class SelectionAndMathTests(unittest.TestCase):
         runnable, _ = check_perf_smoke.select_tests(cat, tests_arg=["crypto.js"])
         self.assertEqual([e.label for e in runnable], ["Octane/crypto.js"])
 
+    def test_run_py_validation_and_bad_output(self):
+        with tempfile.TemporaryDirectory(prefix="run-py-val-") as tmp:
+            root = Path(tmp)
+            stub_bad = write_stub_ch(root / "ch_bad.py", """
+print("### TIME: 12 ms")
+print("*** FAIL ***")
+""")
+            rc_iter, out_iter, _ = run_cli(bench_run.main, [
+                "--binary", str(stub_bad), "--iterations", "0",
+                "--suite", "Octane", "--test", "crypto.js",
+            ])
+            self.assertEqual(rc_iter, 2)
+            self.assertIn("--iterations", out_iter)
+
+            rc_empty, out_empty, _ = run_cli(bench_run.main, [
+                "--binary", str(stub_bad), "--iterations", "1",
+                "--suite", "Octane", "--test", "definitely-no-match.js",
+            ])
+            self.assertEqual(rc_empty, 2)
+            self.assertIn("no tests matched", out_empty)
+
+            out_json = root / "bad.json"
+            rc_bad, _, _ = run_cli(bench_run.main, [
+                "--binary", str(stub_bad), "--iterations", "1",
+                "--suite", "Octane", "--test", "crypto.js",
+                "-o", str(out_json),
+            ])
+            self.assertEqual(rc_bad, 1)
+            row = json.loads(out_json.read_text(encoding="utf-8"))["results"][0]
+            self.assertEqual(row["status"], "bad-output")
+
     def test_default_timeout_and_release_flaglist_guard(self):
         with tempfile.TemporaryDirectory(prefix="run-py-guard-") as tmp:
             root = Path(tmp)

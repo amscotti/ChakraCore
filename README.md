@@ -33,7 +33,7 @@ Natively certified across macOS ARM64, Ubuntu 24.04 x86_64, and Windows Server 2
 
 | Host | Test262 Broad | ES2025 | `intl402` | Regression / FullJit / WASM | Node-API & Extras |
 |---|---|---|---|---|---|
-| **macOS ARM64** (ICU 79.1) | **92,975 / 93,141 (99.82%)** | **80,386 / 80,544 (99.80%)** | **6,742 / 6,764 (99.67%)** | B1 14/14, FullJit `1,024/0`, WASM `407/407`, ASan/UBSan `37/37` | `168` exports, `22/22` probes, matrix `43/27/0`, `Atomics` `--jobs 1` `352/352`, JIT bench `64/64` |
+| **macOS ARM64** (ICU 79.1) | **92,975 / 93,141 (99.82%)** | **80,386 / 80,544 (99.80%)** | **6,742 / 6,764 (99.67%)** | B1 14/14, FullJit `1,024/0`, WASM `407/407`, ASan/UBSan `37/37` | `168` exports, `22/22` probes, matrix `43/27/0`, `Atomics` `--jobs 1` `352/352`, JIT bench `65/65` |
 | **Linux x86_64** (glibc 2.39, ICU 74.2) | **92,741 / 93,141 (99.57%)** | **80,152 / 80,544 (99.51%)** | 6,534 / 6,764 (96.60%) | `3,082/0` interp, `2,531/0` dynapogo, FullJit `707/0`, WASM `407/407`, ASan/UBSan `37/37` | `168/168` exports, `22/22` probes, pkg `6/6`, JIT bench `65/65`, interp `62/65` |
 | **Windows Server 2022 x64** (ICU 79.1) | **92,936 / 93,141 (99.78%)** | **80,349 / 80,544 (99.76%)** | **6,742 / 6,764 (99.67%)** | `3,080/0` interp, `2,526/0` dynapogo, FullJit `706/706`, WASM `407/407` | `168/168` exports, perf smoke `8/8`, JIT bench `65/65`, interp `62/65` |
 
@@ -247,7 +247,7 @@ mise exec -- zig build libChakraNodeApi ch-nodeapi check-nodeapi
 # and lib/pkgconfig/{chakracore,chakracore-nodeapi}.pc + lib/cmake/ChakraCore/ChakraCoreConfig.cmake
 ```
 
-The exports gate (`check-nodeapi`) stays separate from `zig build check` so engine regression pins in `tools/build/gate_counts.json` remain decoupled. A from-scratch consumer (`zig cc -DNAPI_VERSION=10 -I<installed>/include/nodeapi`, linking the built provider, run through `ch-nodeapi` (`tools/nodeapi/ch-nodeapi.cpp`) -- no Node executable; note upstream `include/nodeapi/js_native_api_types.h` defaults `NAPI_VERSION` to `8` when `-DNAPI_VERSION=...` is omitted) is the packaging proof. macOS ARM64 v10 verification (`20/20` probes, stress, `43/27/0` C matrix parity with Node `26.5.0` [historically `52/17/0` on Node `22.22.3`], `52/61/6` `node-addon-api` matrix) is recorded in [doc/node-api-receipt.md](doc/node-api-receipt.md) §14 and [doc/open-cards.md](doc/open-cards.md) §27; Linux x64 (`G0-phase4`) and Windows x64 (`B6`) validation queues live in [doc/linux-handoff.md](doc/linux-handoff.md) §0A and [doc/windows-handoff.md](doc/windows-handoff.md).
+The exports gate (`check-nodeapi`) stays separate from `zig build check` so engine regression pins in `tools/build/gate_counts.json` remain decoupled. A from-scratch consumer (`zig cc -DNAPI_VERSION=10 -I<installed>/include/nodeapi`, linking the built provider, run through `ch-nodeapi` (`tools/nodeapi/ch-nodeapi.cpp`) -- no Node executable; note upstream `include/nodeapi/js_native_api_types.h` defaults `NAPI_VERSION` to `8` when `-DNAPI_VERSION=...` is omitted) is the packaging proof. macOS ARM64 v10 verification (`22/22` probes, stress, `43/27/0` C matrix parity with Node `26.5.0` [historically `52/17/0` on Node `22.22.3`], `52/61/6` `node-addon-api` matrix) is recorded in [doc/node-api-receipt.md](doc/node-api-receipt.md) §14 and [doc/open-cards.md](doc/open-cards.md) §27 & §39; Linux x64 and Windows x64 receipts live in [doc/b4-linux-run.md](doc/b4-linux-run.md) §14 and [doc/b6-windows-run.md](doc/b6-windows-run.md).
 
 ## Contribute
 

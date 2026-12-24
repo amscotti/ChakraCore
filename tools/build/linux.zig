@@ -132,13 +132,19 @@ pub fn sanitizeCompileFlag(s: Sanitize) ?[]const u8 {
 }
 
 pub fn sideNameForConfig(arena: std.mem.Allocator, profile: Profile, sanitize: Sanitize) ?[]const u8 {
-    if (sanitize != .none) return std.fmt.allocPrint(arena, "sanitize-{s}", .{sanitize.name()}) catch @panic("OOM");
+    if (sanitize != .none) {
+        if (profile == .@"test") return std.fmt.allocPrint(arena, "sanitize-{s}", .{sanitize.name()}) catch @panic("OOM");
+        return std.fmt.allocPrint(arena, "{s}-sanitize-{s}", .{ profile.name(), sanitize.name() }) catch @panic("OOM");
+    }
     if (profile != .@"test") return profile.name();
     return null;
 }
 
 pub fn installPrefixForConfig(arena: std.mem.Allocator, profile: Profile, sanitize: Sanitize) []const u8 {
-    if (sanitize != .none) return std.fmt.allocPrint(arena, "out/sanitize-{s}", .{sanitize.name()}) catch @panic("OOM");
+    if (sanitize != .none) {
+        if (profile == .@"test") return std.fmt.allocPrint(arena, "out/sanitize-{s}", .{sanitize.name()}) catch @panic("OOM");
+        return std.fmt.allocPrint(arena, "out/{s}-sanitize-{s}", .{ profile.name(), sanitize.name() }) catch @panic("OOM");
+    }
     if (profile == .@"test") return "zig-out";
     return std.fmt.allocPrint(arena, "out/{s}", .{profile.name()}) catch @panic("OOM");
 }
@@ -1705,7 +1711,11 @@ pub fn build(b: *std.Build) void {
         const pkg_cmd = b.addSystemCommand(&.{python});
         pkg_cmd.addFileArg(b.path("tools/package/build_package.py"));
         pkg_cmd.addArg("--prefix");
-        pkg_cmd.addArg(prefix_dir);
+        if (side_name == null) {
+            pkg_cmd.addDirectoryArg(.{ .relative = .{ .base = .install_prefix } });
+        } else {
+            pkg_cmd.addArg(prefix_dir);
+        }
         pkg_cmd.addArg("--profile");
         pkg_cmd.addArg(pkg_profile);
         pkg_cmd.addArg("--out-dir");

@@ -123,10 +123,14 @@ def run_once(binary, flags, path, timeout):
             "wallSec": round(wall, 3),
             "marker": m.group(1) if m else None,
             "value": float(m.group(2)) if m else None,
+            "failedMarker": "*** FAIL ***" in out,
         }
     except subprocess.TimeoutExpired:
         return {"rc": None, "wallSec": round(time.monotonic() - start, 3),
                 "marker": None, "value": None, "timeout": True}
+    except OSError as exc:
+        return {"rc": None, "wallSec": round(time.monotonic() - start, 3),
+                "marker": None, "value": None, "error": str(exc)}
 
 
 def median_mad(values):
@@ -189,8 +193,14 @@ def main(argv=None):
         print(f"error: --tier {args.tier} / --flags require a non-Release ch build "
               f"with flaglist support (e.g. out/jit/bin/ch): {binary}")
         return 2
+    if args.iterations < 1:
+        print(f"error: --iterations must be >= 1, got {args.iterations}")
+        return 2
     timeout = args.timeout if args.timeout is not None else (
         300.0 if args.tier == "interp" else 60.0)
+    if timeout <= 0.0:
+        print(f"error: --timeout must be > 0, got {timeout}")
+        return 2
     suites = [s.strip() for s in args.suite.split(",") if s.strip()]
     unknown = [s for s in suites if s not in SUITES]
     if unknown:
@@ -219,9 +229,12 @@ def main(argv=None):
                 results.append({"test": label, "status": "excluded", "reason": why})
                 continue
             issue = known_issue(suite, fname, args.tier)
+            expected_marker = "TIME" if kind == "time" else "SCORE"
             runs = [run_once(binary, flags, path, timeout)
                     for _ in range(args.iterations)]
-            ok = [r for r in runs if r["rc"] == 0 and r["value"] is not None]
+            ok = [r for r in runs
+                  if r["rc"] == 0 and not r.get("failedMarker")
+                  and r["marker"] == expected_marker and r["value"] is not None]
             if ok:
                 med, mad = median_mad([r["value"] for r in ok])
                 status = "PASS" if len(ok) == len(runs) else "FLAKY"
@@ -232,15 +245,28 @@ def main(argv=None):
                                 "kind": kind, "median": med, "mad": mad, "runs": runs,
                                 **({"knownIssue": issue} if issue else {})})
             else:
-                crashed = any(r["rc"] not in (0, None) for r in runs)
-                status = "KNOWN-CRASH" if (crashed and issue) else ("TIMEOUT" if runs[0].get("timeout") else "CRASH")
+                crashed = any(r["rc"] not in (0, None) or r.get("error") for r in runs)
+                all_timeout = all(r.get("timeout") for r in runs)
+                if crashed and issue:
+                    status = "KNOWN-CRASH"
+                elif crashed:
+                    status = "CRASH"
+                elif all_timeout:
+                    status = "TIMEOUT"
+                else:
+                    status = "BAD-OUTPUT"
                 if not issue:
                     unexpected += 1
-                print(f"{label:44} {status:12} {'':>12}  rc={runs[0]['rc']} "
-                      f"wall={runs[0]['wallSec']}s" + (f"  [{issue[:40]}]" if issue else ""))
+                rep = next((r for r in runs if r["rc"] not in (0, None)), runs[0])
+                print(f"{label:44} {status:12} {'':>12}  rc={rep['rc']} "
+                      f"wall={rep['wallSec']}s" + (f"  [{issue[:40]}]" if issue else ""))
                 results.append({"test": label, "status": status.lower(),
                                 "kind": kind, "runs": runs,
                                 **({"knownIssue": issue} if issue else {})})
+
+    if not results:
+        print(f"error: no tests matched filter {args.test!r}")
+        return 2
 
     passed = sum(1 for r in results if r["status"] in ("pass", "flaky"))
     total = sum(1 for r in results if r["status"] != "excluded")

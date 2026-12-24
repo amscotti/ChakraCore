@@ -61,7 +61,7 @@ def is_executable_package_path(rel_path):
     if norm.startswith("lib/"):
         if norm.startswith(("lib/pkgconfig/", "lib/cmake/")):
             return False
-        if norm.endswith((".pc", ".cmake", ".a")):
+        if norm.endswith((".pc", ".cmake", ".a", ".lib")):
             return False
         return True
     return False

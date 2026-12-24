@@ -1117,3 +1117,35 @@ Following the 20-commit performance pass (`48cbf62ca..5a2199293`) and the 5-trac
   - `zig build -Dprofile=release-shared check-package`: `chakracore-0d9aa7154-release-shared-darwin-arm64.tar.gz` (`18561520` bytes, `sha256: eb0ebf83d2d10a70378a0cfaa766e3fe6a83b79fcb8817e45ab29a994b37ddcb`), `VERIFY PASS`, Test 6 C11 consumer smoke PASS, `ALL PACKAGE TESTS PASSED SUCCESSFULLY!`.
   - `zig build -Dprofile=release-jit -Dwasm=true check-package`: `chakracore-0d9aa7154-release-jit-darwin-arm64.tar.gz` (`19997516` bytes, `sha256: 613f4ca29854340f64680c9caf8c7f66062052479e9c5573164b2a7502a47af9`), `VERIFY PASS`, Test 6 C11 consumer smoke PASS, `ALL PACKAGE TESTS PASSED SUCCESSFULLY!`.
   - `tools/package/test_package_tools.py`: **`22/22 OK`**.
+
+---
+
+## 41. 5-Track Code Review Remediation & `1.13.0` Release Flag Flip (2026-12-24, `modernize/baseline`)
+
+Four local commits on `modernize/baseline` addressing verified findings from the 5-track architecture, memory/GC, spec, JIT/WASM, CI/packaging, and docs audit:
+
+1. **Memory, GC, JsRT, Node-API & agent host safety (`97405463b`):**
+   - `bin/ch/WScriptSerializer.h`: RAII `AutoJsRootVector` GC rooting across `SerializeObject`/`Deserialize` and `reserve()` before `JsDetachArrayBuffer`.
+   - `lib/Jsrt/Core/JsrtCore.cpp` & `lib/Jsrt/JsrtDiag.cpp`: added `IsInObjectBeforeCollectCallback()` / `CollectionInProgress()` guards in `JsAdjustExternalMemory` and 4 `JsDiag*` APIs (verified in `TestBeforeCollectGuards`).
+   - `lib/NodeApi/NodeApiBuffers.cpp`: restricted `IsBufferMarker` strictly to `Uint8Array` before `JsGetProperty`, eliminating Proxy `get` traps, marker Symbol leak, and prototype forgery (`BUFFERS_PROBE: 148/148`).
+   - `lib/NodeApi/NodeApiBinary.cpp`: bounded `g_destroyed_generations` tombstones (`kDeadGenCap = 4096`) under `g_ext_mutex` closing `EnqueueRecord` TOCTOU race (`BINARY_PROBE: 357/357`).
+   - `lib/NodeApi/NodeApiEnv.cpp` & `lib/NodeApi/NodeApiWrap.cpp`: capped `chakra_nodeapi_drain_finalizers` at 64 passes (`EXPERIMENTAL_V10_PROBE: 296/296` `test + jit`); skipped `nodeapi_wrap_drain` in `EntryGuard` when `allowPending == true` (`GATE_PROBE: 51/0`); converted `WrapState`/`ContextTagTable` GC queues to allocation-free intrusive FIFO lists (`WRAP_PROBE: 261/261`).
+   - `bin/ch/WScriptTest262Agents.h`, `RuntimeThreadData.cpp`, `WScriptJsrt.cpp`, `JavascriptLibrary.h`: checked JsRT returns, moved `JsCreateString` outside `csReportQ`, initialized `args[3]`, per-child `hevntInitialScriptCompleted`, and `FieldNoBarrier(void *) nativeHostPromiseHookState`.
+2. **ES spec, Intl, ShadowRealm & Test262 harness (`24762ea0c`):**
+   - `lib/Runtime/Library/IntlDateTimeFormat.cpp`: excluded `SystemV/*` non-IANA zones to match `TemporalShared.cpp`.
+   - `lib/Runtime/Library/AtomicsObject.cpp` & `test/es7/atomics_test.js`: removed legacy WinRT `RangeError` too-few-arguments check and defaulted omitted args to `undefined` per ECMA-262 25.4 (`atomics_test.js` `pass`).
+   - `lib/Runtime/Library/JavascriptShadowRealm.cpp`: wrapped `thisArgument` before `argumentsList` and propagated OOM/SO/interrupt via `RethrowIfFatalException` across all 6 `catch` blocks.
+   - `lib/Runtime/Library/JavascriptString.cpp`: handled `ApiError::OutOfMemory` on pass 2 of `ToCaseCoreForLocale`.
+   - `tools/test262/harness.js` & `test_run.py`: two-token `--includes-dir <dir>` parsing and broadened relative-import regex (`8/8 OK`, `test_edition_policy.py 7/7 OK`).
+3. **JIT & write-barrier correctness (`e54fbb6d4`):**
+   - `lib/Backend/LowerMDShared.cpp`: removed x64 double write barrier in `GenerateWriteBarrierAssign(MemRefOpnd*)` and legalized `IndirOpnd*` store via `InsertMove`.
+   - `lib/Backend/arm64/LowerMD.cpp`: emitted `STLRB` (`ADD` + `STLR [cardReg + 0] (TyInt8)`) for store-release ordering against concurrent `BackgroundFinishMark` on all AArch64 cores.
+   - `lib/Backend/Lower.cpp`: switched stack-allocated ARM64 WASM multi-value `retBuf` writes to `ChangeToAssignNoBarrierCheck`.
+   - Verified: `check-jit` PASS, `check-gcstress` PASS, `check-fulljit` **`1024/0`**, `check-wasm-jit` **`361/0`** (`280/280` JIT-eligible), `-ForceSoftwareWriteBarrier -CollectGarbage` PASS, `EXPERIMENTAL_V10_PROBE` **`296/296` (`test + jit`)**.
+4. **CI hardening, packaging/SDK ICU fixes, bench validation, `1.13.0` release flag & docs:**
+   - Split `.github/workflows/zig-windows.yml` `zig-icu-modes` into a 2-leg matrix (`timeout-minutes: 75`); added `${{ github.event_name }}` to `.github/workflows/zig-macos.yml` concurrency group and synced `package-tools.log` tallies.
+   - Propagated `ICU_BIN_DIR` and explicit `--icu-mode` on Windows `package`/`check-package` (preserving `RV-17` isolation with no vcpkg `PATH` on `test_cmd`); parameterized Windows ICU link libs in `tools/build/sdk_metadata.zig` and formatted version from `pub const version`.
+   - Disambiguated non-`test` sanitizer side prefixes in `tools/build/linux.zig`; honored `--prefix` on `package` in `build.zig` and `tools/build/linux.zig`; excluded `.lib` from executable mode in `tools/package/{build,verify}_package.py`.
+   - Validated `--iterations`/`--timeout`/empty `--test`, `*** FAIL ***`, marker kind, and failure classification in `tools/bench/run.py`; wired `-nonative` -> `tier="interp"` in `tools/bench/check_perf_smoke.py`.
+   - Flipped `CHAKRA_CORE_VERSION_RELEASE` and `CHAKRA_VERSION_RELEASE` to `1` (`CHAKRA_CORE_VERSION_PRERELEASE 0`) in `lib/Common/ChakraCoreVersion.h` and minted fresh GUID `{0bd07c8c-51b1-4d4e-a174-6f9f8ab63120}` in `lib/Runtime/ByteCode/ByteCodeCacheReleaseFileVersion.h`.
+   - Restored stable `#active-next-up-execution-queue-modernizebaseline` anchor in `doc/modernization-plan.md` and synced `README.md`.

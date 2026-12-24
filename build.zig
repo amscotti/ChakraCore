@@ -520,6 +520,7 @@ fn registerPackageSteps(
     python: []const u8,
     is_supported: bool,
     prefix_dir: []const u8,
+    use_install_prefix: bool,
     profile_or_side: []const u8,
     artifacts_ready: *std.Build.Step,
     prov_step_opt: ?*std.Build.Step,
@@ -536,7 +537,11 @@ fn registerPackageSteps(
     const pkg_cmd = b.addSystemCommand(&.{python});
     pkg_cmd.addFileArg(b.path("tools/package/build_package.py"));
     pkg_cmd.addArg("--prefix");
-    pkg_cmd.addArg(prefix_dir);
+    if (use_install_prefix) {
+        pkg_cmd.addDirectoryArg(.{ .relative = .{ .base = .install_prefix } });
+    } else {
+        pkg_cmd.addArg(prefix_dir);
+    }
     pkg_cmd.addArg("--profile");
     pkg_cmd.addArg(profile_or_side);
     pkg_cmd.addArg("--out-dir");
@@ -2160,7 +2165,7 @@ pub fn build(b: *std.Build) void {
             b.fmt("Not applicable for {s}: check_regression.py targets disable_jit test/debug pins", .{sname}),
             b.fmt("-Dprofile={s}: no regression leg (Release builds omit debug config flaglist)", .{sname}),
         );
-        registerPackageSteps(b, python, true, rel_prefix_str, sname, cp_step, prov_step_opt, nodeapi_step_opt);
+        registerPackageSteps(b, python, true, rel_prefix_str, false, sname, cp_step, prov_step_opt, nodeapi_step_opt);
         return;
     }
 
@@ -2270,7 +2275,7 @@ pub fn build(b: *std.Build) void {
         dbg_check_top.dependOn(&dbg_feature_suites.step);
         dbg_check_top.dependOn(&dbg_metadata.step);
         dbg_check_top.dependOn(selftest_top);
-        registerPackageSteps(b, python, false, "", sname, cp_step, null, null);
+        registerPackageSteps(b, python, false, "", false, sname, cp_step, null, null);
         return;
     }
 
@@ -2409,7 +2414,7 @@ pub fn build(b: *std.Build) void {
             if (jit_wasm_jit_step) |wjs| jit_check_top.dependOn(wjs);
         }
         jit_check_top.dependOn(selftest_top);
-        registerPackageSteps(b, python, !is_static, if (is_static) "" else jit_prefix_str, sname, cp_step, prov_step_opt, nodeapi_step_opt);
+        registerPackageSteps(b, python, !is_static, if (is_static) "" else jit_prefix_str, false, sname, cp_step, prov_step_opt, nodeapi_step_opt);
         return;
     }
 
@@ -2562,5 +2567,5 @@ pub fn build(b: *std.Build) void {
 
     const test_prefix_str = if (side_name) |sname| b.fmt("out/{s}", .{sname}) else "zig-out";
     const test_pkg_profile = side_name orelse "test";
-    registerPackageSteps(b, python, true, test_prefix_str, test_pkg_profile, default_install_step, prov_step_opt, nodeapi_step_opt);
+    registerPackageSteps(b, python, true, test_prefix_str, side_name == null, test_pkg_profile, default_install_step, prov_step_opt, nodeapi_step_opt);
 }

@@ -444,9 +444,13 @@ jobs:
           path: ci-evidence/
 
   zig-icu-modes:
-    name: zig windows icu modes (-Dicu=windows, -Dicu=none)
+    name: zig windows icu (${{ matrix.mode }})
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [windows, none]
     outputs:
       tally: ${{ steps.tally.outputs.tally }}
     steps:
@@ -463,44 +467,44 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "zig version failed ($LASTEXITCODE)" }
           zig env | Out-File -FilePath ci-evidence/zig-env.txt -Encoding utf8
           if ($LASTEXITCODE -ne 0) { throw "zig env failed ($LASTEXITCODE)" }
-      - name: Verify -Dicu=windows and -Dicu=none (build + check-smoke + check-metadata)
+      - name: Verify -Dicu=${{ matrix.mode }} (build + check-smoke + check-metadata)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
           if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
             $PSNativeCommandUseErrorActionPreference = $false
           }
-          foreach ($mode in @("windows", "none")) {
-            Write-Host "=== zig build -Dicu=$mode ==="
-            zig build "-Dicu=$mode" 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath "ci-evidence/build-icu-$mode.log"
-            if ($LASTEXITCODE -ne 0) { throw "zig build -Dicu=$mode failed ($LASTEXITCODE)" }
-            Write-Host "=== zig build -Dicu=$mode check-smoke check-metadata ==="
-            zig build "-Dicu=$mode" check-smoke check-metadata 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath "ci-evidence/check-icu-$mode.log"
-            if ($LASTEXITCODE -ne 0) { throw "zig build -Dicu=$mode check-smoke check-metadata failed ($LASTEXITCODE)" }
-          }
+          $mode = '${{ matrix.mode }}'
+          Write-Host "=== zig build -Dicu=$mode ==="
+          zig build "-Dicu=$mode" 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath "ci-evidence/build-icu-$mode.log"
+          if ($LASTEXITCODE -ne 0) { throw "zig build -Dicu=$mode failed ($LASTEXITCODE)" }
+          Write-Host "=== zig build -Dicu=$mode check-smoke ==="
+          zig build "-Dicu=$mode" check-smoke 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath "ci-evidence/check-smoke-icu-$mode.log"
+          if ($LASTEXITCODE -ne 0) { throw "zig build -Dicu=$mode check-smoke failed ($LASTEXITCODE)" }
+          Write-Host "=== zig build -Dicu=$mode check-metadata ==="
+          zig build "-Dicu=$mode" check-metadata 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath "ci-evidence/check-metadata-icu-$mode.log"
+          if ($LASTEXITCODE -ne 0) { throw "zig build -Dicu=$mode check-metadata failed ($LASTEXITCODE)" }
       - name: Tally gate outputs
         id: tally
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($mode in @("windows", "none")) {
-            $log = "ci-evidence/check-icu-$mode.log"
-            if (-not (Select-String -Path $log -Pattern 'check_smoke_windows: PASS' -SimpleMatch -Quiet)) {
-              throw "Missing 'check_smoke_windows: PASS' in $log"
-            }
-            if (-not (Select-String -Path $log -Pattern 'check_metadata_windows: PASS' -SimpleMatch -Quiet)) {
-              throw "Missing 'check_metadata_windows: PASS' in $log"
-            }
+          $mode = '${{ matrix.mode }}'
+          if (-not (Select-String -Path "ci-evidence/check-smoke-icu-$mode.log" -Pattern 'check_smoke_windows: PASS' -SimpleMatch -Quiet)) {
+            throw "Missing 'check_smoke_windows: PASS' in check-smoke-icu-$mode.log"
           }
-          $line = "windows-icu-modes: windows=PASS none=PASS"
+          if (-not (Select-String -Path "ci-evidence/check-metadata-icu-$mode.log" -Pattern 'check_metadata_windows: PASS' -SimpleMatch -Quiet)) {
+            throw "Missing 'check_metadata_windows: PASS' in check-metadata-icu-$mode.log"
+          }
+          $line = "windows-icu-$mode: build=PASS smoke=PASS metadata=PASS"
           $line | Out-File -FilePath ci-evidence/tally.txt -Encoding utf8
           "tally=$line" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "- $line" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-      - name: Upload zig-windows-icu-modes evidence
+      - name: Upload zig-windows-icu-${{ matrix.mode }} evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: zig-windows-icu-modes
+          name: zig-windows-icu-${{ matrix.mode }}
           path: ci-evidence/
 
   record:

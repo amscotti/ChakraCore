@@ -1319,11 +1319,18 @@ def main(argv=None, bench_dir=None, runner=None):
         if not math.isfinite(args.max_mad_pct) or args.max_mad_pct < 0.0:
             raise UsageError(f"--max-mad-pct must be >= 0, got {args.max_mad_pct}")
 
+        flags_a = bench_run.parse_flag_values(args.flags_a)
+        flags_b = bench_run.parse_flag_values(args.flags_b)
+        single_flags = bench_run.parse_flag_values(args.flags)
+        all_flags = flags_a + flags_b + single_flags
+        effective_tier = "interp" if "-nonative" in all_flags else "jit"
+
         tol_map = parse_tolerances(args.tolerance)
         baseline_map = load_baseline_json(args.baseline_json) if args.baseline_json else None
         catalog = build_catalog(bench_dir=bench_dir)
         runnable, excluded = select_tests(
-            catalog, suites_arg=args.suite, tests_arg=args.tests, micro_probe=args.micro_probe
+            catalog, suites_arg=args.suite, tests_arg=args.tests,
+            micro_probe=args.micro_probe, tier=effective_tier,
         )
 
         has_single = bool(args.binary)
@@ -1334,10 +1341,6 @@ def main(argv=None, bench_dir=None, runner=None):
             raise UsageError("specify --binary-a and --binary-b, or --binary, or --self-test")
         if has_pair and (not args.binary_a or not args.binary_b):
             raise UsageError("both --binary-a and --binary-b are required for A/B mode")
-
-        flags_a = bench_run.parse_flag_values(args.flags_a)
-        flags_b = bench_run.parse_flag_values(args.flags_b)
-        single_flags = bench_run.parse_flag_values(args.flags)
 
         if has_pair:
             bin_a, dig_a = validate_binary(args.binary_a, "--binary-a")

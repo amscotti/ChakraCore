@@ -99,7 +99,7 @@ test "linux sanitizer options, install prefixes, and gate applicability" {
     try std.testing.expectEqualStrings("out/sanitize-address", p_asan);
     const p_tsan = linux.installPrefixForConfig(arena, .debug_static, .thread);
     defer arena.free(p_tsan);
-    try std.testing.expectEqualStrings("out/sanitize-thread", p_tsan);
+    try std.testing.expectEqualStrings("out/debug-static-sanitize-thread", p_tsan);
 
     var args_arena_impl: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer args_arena_impl.deinit();

@@ -1283,7 +1283,12 @@ pub fn build(b: *std.Build) void {
         install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCoreWindows.h"), "include/ChakraCoreWindows.h").step);
         install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraDebug.h"), "include/ChakraDebug.h").step);
         install.dependOn(&b.addInstallFile(b.path("lib/Common/ChakraCoreVersion.h"), "include/ChakraCoreVersion.h").step);
-        const sdk_files = sdk_metadata.addToWriteFiles(wf, .windows);
+        const sdk_win_icu: sdk_metadata.WindowsIcuMode = switch (icu) {
+            .icu4c => .icu4c,
+            .windows => .windows,
+            .none => .none,
+        };
+        const sdk_files = sdk_metadata.addToWriteFilesWithIcu(wf, .windows, sdk_win_icu);
         install.dependOn(&b.addInstallFile(sdk_files.chakracore_pc, "lib/pkgconfig/chakracore.pc").step);
         install.dependOn(&b.addInstallFile(sdk_files.nodeapi_pc, "lib/pkgconfig/chakracore-nodeapi.pc").step);
         install.dependOn(&b.addInstallFile(sdk_files.cmake_config, "lib/cmake/ChakraCore/ChakraCoreConfig.cmake").step);
@@ -1309,7 +1314,12 @@ pub fn build(b: *std.Build) void {
         cp.addPrefixedFileArg("--map=include/ChakraCoreWindows.h=", b.path("lib/Jsrt/ChakraCoreWindows.h"));
         cp.addPrefixedFileArg("--map=include/ChakraDebug.h=", b.path("lib/Jsrt/ChakraDebug.h"));
         cp.addPrefixedFileArg("--map=include/ChakraCoreVersion.h=", b.path("lib/Common/ChakraCoreVersion.h"));
-        const sdk_files = sdk_metadata.addToWriteFiles(wf, .windows);
+        const sdk_win_icu: sdk_metadata.WindowsIcuMode = switch (icu) {
+            .icu4c => .icu4c,
+            .windows => .windows,
+            .none => .none,
+        };
+        const sdk_files = sdk_metadata.addToWriteFilesWithIcu(wf, .windows, sdk_win_icu);
         cp.addPrefixedFileArg("--map=lib/pkgconfig/chakracore.pc=", sdk_files.chakracore_pc);
         cp.addPrefixedFileArg("--map=lib/pkgconfig/chakracore-nodeapi.pc=", sdk_files.nodeapi_pc);
         cp.addPrefixedFileArg("--map=lib/cmake/ChakraCore/ChakraCoreConfig.cmake=", sdk_files.cmake_config);
@@ -1795,8 +1805,17 @@ pub fn build(b: *std.Build) void {
         pkg_cmd.addArg(profile.name());
         pkg_cmd.addArg("--target");
         pkg_cmd.addArg("windows-x64");
+        const pkg_icu_mode: []const u8 = switch (icu) {
+            .icu4c => "bundled",
+            .windows, .none => "external",
+        };
         pkg_cmd.addArg("--icu-mode");
-        pkg_cmd.addArg("auto");
+        pkg_cmd.addArg(pkg_icu_mode);
+        if (icu == .icu4c) {
+            if (ctx.icu_paths.bin_dir) |bd| {
+                pkg_cmd.setEnvironmentVariable("ICU_BIN_DIR", bd);
+            }
+        }
         pkg_cmd.step.dependOn(artifacts_ready);
         if (nodeapi_step_opt) |ns| pkg_cmd.step.dependOn(ns);
         pkg_cmd.stdio = .inherit;
