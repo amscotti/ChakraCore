@@ -49,13 +49,14 @@ TIER_FLAGS = {
     "interp": ["-nonative"],
 }
 
-# Tests that cannot run meaningfully on a platform. Keys are
-# (suite, filename, sys.platform-prefix, machine) tuples; machine ""
-# matches any. Excluded tests are reported, never silently dropped.
+# Tests that cannot run meaningfully on a platform or tier. Keys are
+# (suite, filename, sys.platform-prefix, machine, tier, reason) tuples;
+# machine "" matches any, tier "" matches any. Excluded tests are
+# reported, never silently dropped.
 EXCLUDED = [
-    ("Octane", "zlib.js", "darwin", "arm64",
-     "asm.js/WASM backend is x86/x64-only (ENABLE_WASM); falls back to "
-     "plain JS and times out. Run on Linux x64."),
+    ("Octane", "zlib.js", "darwin", "arm64", "interp",
+     "Emscripten zlib in interpreter tier exceeds standard benchmark timeout "
+     "on arm64; runs on jit/simplejit."),
 ]
 
 # Tests with a tracked defect. They still run; a crash is reported as
@@ -78,12 +79,27 @@ def suite_files(suite):
     return sorted(p.name for p in (BENCH_DIR / subdir).glob("*.js"))
 
 
-def exclusion_reason(suite, fname):
+def exclusion_reason(suite, fname, tier="jit"):
     plat, mach = sys.platform, platform.machine()
-    for s, f, p, m, why in EXCLUDED:
-        if s == suite and f == fname and plat.startswith(p) and (m == "" or m == mach):
+    for s, f, p, m, t, why in EXCLUDED:
+        if (s == suite and f == fname and plat.startswith(p)
+                and (m == "" or m == mach) and (t == "" or t == tier)):
             return why
     return None
+
+
+def flaglist_supported(binary, timeout=10.0):
+    """Return False for Release builds where ch -? disables [flaglist]."""
+    try:
+        proc = subprocess.run(
+            [str(binary), "-?"],
+            capture_output=True, text=True, timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError):
+        return True
+    if proc.returncode != 0:
+        return True
+    return "not supported in Release builds" not in (
+        (proc.stdout or "") + (proc.stderr or ""))
 
 
 def known_issue(suite, fname, tier):
@@ -154,8 +170,8 @@ def main(argv=None):
     ap.add_argument("--suite", default=",".join(SUITES),
                     help="comma-separated suites (default: all)")
     ap.add_argument("--iterations", type=int, default=3)
-    ap.add_argument("--timeout", type=float, default=60.0,
-                    help="per-run timeout in seconds")
+    ap.add_argument("--timeout", type=float, default=None,
+                    help="per-run timeout in seconds (default: 300 for interp, 60 otherwise)")
     ap.add_argument("--test", default="",
                     help="substring filter on suite/file (e.g. splay)")
     ap.add_argument("-o", "--output", default="",
@@ -169,6 +185,12 @@ def main(argv=None):
         return 2
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     flags = list(TIER_FLAGS[args.tier]) + parse_flag_values(args.flags)
+    if flags and not flaglist_supported(binary):
+        print(f"error: --tier {args.tier} / --flags require a non-Release ch build "
+              f"with flaglist support (e.g. out/jit/bin/ch): {binary}")
+        return 2
+    timeout = args.timeout if args.timeout is not None else (
+        300.0 if args.tier == "interp" else 60.0)
     suites = [s.strip() for s in args.suite.split(",") if s.strip()]
     unknown = [s for s in suites if s not in SUITES]
     if unknown:
@@ -178,7 +200,7 @@ def main(argv=None):
     print(f"binary: {binary} sha256:{digest}")
     print(f"host: {sys.platform} {platform.machine()} tier: {args.tier} "
           f"flags: {' '.join(flags) or '(none)'} iterations: {args.iterations} "
-          f"timeout: {args.timeout:g}s")
+          f"timeout: {timeout:g}s")
     print(f"{'test':44} {'status':12} {'median':>12} {'mad':>10}")
     print("-" * 82)
 
@@ -191,13 +213,13 @@ def main(argv=None):
             if args.test and args.test not in label:
                 continue
             path = BENCH_DIR / subdir / fname
-            why = exclusion_reason(suite, fname)
+            why = exclusion_reason(suite, fname, tier=args.tier)
             if why:
                 print(f"{label:44} {'EXCLUDED':12} {'':>12}  {why[:60]}")
                 results.append({"test": label, "status": "excluded", "reason": why})
                 continue
             issue = known_issue(suite, fname, args.tier)
-            runs = [run_once(binary, flags, path, args.timeout)
+            runs = [run_once(binary, flags, path, timeout)
                     for _ in range(args.iterations)]
             ok = [r for r in runs if r["rc"] == 0 and r["value"] is not None]
             if ok:
@@ -230,7 +252,7 @@ def main(argv=None):
             "binary": str(binary), "binarySha256": digest,
             "platform": sys.platform, "machine": platform.machine(),
             "tier": args.tier, "flags": flags,
-            "iterations": args.iterations, "timeoutSec": args.timeout,
+            "iterations": args.iterations, "timeoutSec": timeout,
             "results": results,
         }
         Path(args.output).write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")

@@ -451,8 +451,13 @@ def print_report(detail, total_parsed, total_err):
           % (n, total, len(detail["failed"]), len(detail["missing"]),
              len(detail["unmatched"]), len(detail["duplicates"])))
     if modelbl == "jit":
+        jit_eligible = total - len(detail["pinned_passed"]) - len(detail["excluded"])
         print("check_wasm_p1: interp-pinned pass %d, excluded-absent %d"
               % (len(detail["pinned_passed"]), len(detail["excluded"])))
+        print("check_wasm_p1: JIT-eligible pass %d/%d (interp-pinned %d, "
+              "excluded-absent %d)"
+              % (n, jit_eligible, len(detail["pinned_passed"]),
+                 len(detail["excluded"])))
         accounted = (len(detail["passed"]) + len(detail["pinned_passed"])
                      + len(detail["excluded"]) + len(detail["failed"])
                      + len(detail["missing"]))

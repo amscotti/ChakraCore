@@ -193,7 +193,7 @@ def _split_csv_list(items):
     return tokens
 
 
-def select_tests(catalog, suites_arg=None, tests_arg=None, micro_probe=None):
+def select_tests(catalog, suites_arg=None, tests_arg=None, micro_probe=None, tier="jit"):
     """Select runnable and excluded benchmark entries from catalog.
 
     micro_probe: None (auto: enabled for default subset, disabled when
@@ -258,7 +258,7 @@ def select_tests(catalog, suites_arg=None, tests_arg=None, micro_probe=None):
     runnable = []
     excluded = []
     for e in selected:
-        why = None if e.suite == MICRO_SUITE else bench_run.exclusion_reason(e.suite, e.fname)
+        why = None if e.suite == MICRO_SUITE else bench_run.exclusion_reason(e.suite, e.fname, tier=tier)
         if why:
             excluded.append((e, why))
         else:

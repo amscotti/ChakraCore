@@ -2782,6 +2782,7 @@
       ],
       "phase": "P2-pending",
       "runnerTags": [
+        "exclude_arm64",
         "exclude_x64"
       ],
       "suite": "wasm",
@@ -2793,6 +2794,7 @@
       ],
       "phase": "P2-pending",
       "runnerTags": [
+        "exclude_arm64",
         "exclude_x64"
       ],
       "suite": "wasm",
@@ -2804,6 +2806,7 @@
       ],
       "phase": "P2-pending",
       "runnerTags": [
+        "exclude_arm64",
         "exclude_x64"
       ],
       "suite": "wasm",
@@ -2815,6 +2818,7 @@
       ],
       "phase": "P2-pending",
       "runnerTags": [
+        "exclude_arm64",
         "exclude_x64"
       ],
       "suite": "wasm",

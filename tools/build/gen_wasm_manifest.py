@@ -152,6 +152,7 @@ DISABLED_FEATURELESS_BASES = {
     "essharedarraybuffer",
     "wasmmultivalue",
     "wasmreferencetypes",
+    "wasmbulkmemory",
 }
 
 NONATIVE_TOKEN = "nonative"

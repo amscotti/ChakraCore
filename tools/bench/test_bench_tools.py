@@ -97,8 +97,9 @@ print("### TIME: 42 ms")
             self.assertEqual(row["median"], 42.0)
             self.assertEqual(row["mad"], 0.0)
             lines = trace.read_text(encoding="utf-8").splitlines()
-            self.assertEqual(len(lines), 2)
-            self.assertEqual(lines[0], "-ESBigInt-|-mic:1|-bgjit-|stanford-crypto-ccm.js")
+            run_lines = [line for line in lines if line != "-?"]
+            self.assertEqual(len(run_lines), 2)
+            self.assertEqual(run_lines[0], "-ESBigInt-|-mic:1|-bgjit-|stanford-crypto-ccm.js")
 
     def test_run_py_default_no_flags_backward_compatible(self):
         with tempfile.TemporaryDirectory(prefix="run-py-compat-") as tmp:
@@ -161,21 +162,103 @@ class SelectionAndMathTests(unittest.TestCase):
         runnable, _ = check_perf_smoke.select_tests(cat, tests_arg=["crypto.js"])
         self.assertEqual([e.label for e in runnable], ["Octane/crypto.js"])
 
+    def test_default_timeout_and_release_flaglist_guard(self):
+        with tempfile.TemporaryDirectory(prefix="run-py-guard-") as tmp:
+            root = Path(tmp)
+            stub_rel = write_stub_ch(root / "ch_rel.py", """
+import sys
+if "-?" in sys.argv[1:]:
+    print("Command line flags are not supported in Release builds")
+    sys.exit(0)
+print("### SCORE: 12345")
+""")
+            out_jit = root / "jit.json"
+            rc, out, _ = run_cli(bench_run.main, [
+                "--binary", str(stub_rel),
+                "--suite", "Octane",
+                "--test", "crypto.js",
+                "--iterations", "1",
+                "-o", str(out_jit),
+            ])
+            self.assertEqual(rc, 0, out)
+            payload = json.loads(out_jit.read_text(encoding="utf-8"))
+            self.assertEqual(payload["timeoutSec"], 60.0)
+
+            rc_interp, out_interp, _ = run_cli(bench_run.main, [
+                "--binary", str(stub_rel),
+                "--tier", "interp",
+                "--suite", "Octane",
+                "--test", "crypto.js",
+                "--iterations", "1",
+            ])
+            self.assertEqual(rc_interp, 2)
+            self.assertIn("non-Release", out_interp)
+
+            rc_flags, out_flags, _ = run_cli(bench_run.main, [
+                "--binary", str(stub_rel),
+                "--flags", "-nonative",
+                "--suite", "Octane",
+                "--test", "crypto.js",
+                "--iterations", "1",
+            ])
+            self.assertEqual(rc_flags, 2)
+            self.assertIn("non-Release", out_flags)
+
+            stub_dbg = write_stub_ch(root / "ch_dbg.py", """
+import sys
+if "-?" in sys.argv[1:]:
+    print("Usage: ch [options] script.js")
+    sys.exit(0)
+print("### SCORE: 12345")
+""")
+            out_dbg = root / "dbg.json"
+            rc_dbg, out_d, _ = run_cli(bench_run.main, [
+                "--binary", str(stub_dbg),
+                "--tier", "interp",
+                "--suite", "Octane",
+                "--test", "crypto.js",
+                "--iterations", "1",
+                "-o", str(out_dbg),
+            ])
+            self.assertEqual(rc_dbg, 0, out_d)
+            self.assertEqual(json.loads(out_dbg.read_text(encoding="utf-8"))["timeoutSec"], 300.0)
+
+            out_exp = root / "exp.json"
+            rc_exp, out_e, _ = run_cli(bench_run.main, [
+                "--binary", str(stub_dbg),
+                "--tier", "interp",
+                "--timeout", "42",
+                "--suite", "Octane",
+                "--test", "crypto.js",
+                "--iterations", "1",
+                "-o", str(out_exp),
+            ])
+            self.assertEqual(rc_exp, 0, out_e)
+            self.assertEqual(json.loads(out_exp.read_text(encoding="utf-8"))["timeoutSec"], 42.0)
+
     def test_platform_exclusion_behavior(self):
         cat = check_perf_smoke.build_catalog()
         with mock.patch.object(sys, "platform", "darwin"), \
                 mock.patch.object(platform, "machine", return_value="arm64"):
             runnable, excluded = check_perf_smoke.select_tests(cat, suites_arg=["Octane"])
-            self.assertEqual([e.label for e, _ in excluded], ["Octane/zlib.js"])
-            self.assertNotIn("Octane/zlib.js", [e.label for e in runnable])
+            self.assertEqual(excluded, [])
+            self.assertIn("Octane/zlib.js", [e.label for e in runnable])
+
+            runnable_i, excluded_i = check_perf_smoke.select_tests(
+                cat, suites_arg=["Octane"], tier="interp")
+            self.assertEqual([e.label for e, _ in excluded_i], ["Octane/zlib.js"])
+            self.assertNotIn("Octane/zlib.js", [e.label for e in runnable_i])
             with self.assertRaises(check_perf_smoke.UsageError):
-                check_perf_smoke.select_tests(cat, tests_arg=["Octane/zlib.js"])
+                check_perf_smoke.select_tests(
+                    cat, tests_arg=["Octane/zlib.js"], tier="interp")
 
         with mock.patch.object(sys, "platform", "linux"), \
                 mock.patch.object(platform, "machine", return_value="x86_64"):
-            runnable_lx, excluded_lx = check_perf_smoke.select_tests(cat, suites_arg=["Octane"])
-            self.assertEqual(excluded_lx, [])
-            self.assertIn("Octane/zlib.js", [e.label for e in runnable_lx])
+            for tier in ("jit", "interp"):
+                runnable_lx, excluded_lx = check_perf_smoke.select_tests(
+                    cat, suites_arg=["Octane"], tier=tier)
+                self.assertEqual(excluded_lx, [])
+                self.assertIn("Octane/zlib.js", [e.label for e in runnable_lx])
 
     def test_compare_math_time_and_score(self):
         # Time: +15.0% passes, +15.1% fails, speedup passes.
