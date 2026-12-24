@@ -624,10 +624,14 @@ napi_status IsBufferMarker(napi_env env, BufferState* st, JsValueRef value,
   JsValueType t = JsUndefined;
   JsErrorCode ec = JsGetValueType(value, &t);
   if (ec != JsNoError) return MapJsError(env, ec, "is_buffer: type");
-  bool object_like = (t == JsObject || t == JsFunction || t == JsArray ||
-                     t == JsArrayBuffer || t == JsTypedArray ||
-                     t == JsDataView || t == JsError);
-  if (!object_like) return napi_ok;  // primitives: never Buffers
+  // Only genuine Uint8Array instances can carry the private provider Buffer
+  // marker. Rejecting non-Uint8Array objects (including Proxies and
+  // Object.create(realBuffer)) before JsGetProperty prevents executing Proxy
+  // get traps, leaking the private marker Symbol, and prototype forgery.
+  if (t != JsTypedArray) return napi_ok;
+  JsTypedArrayType ta_type = JsArrayTypeInt8;
+  ec = JsGetTypedArrayInfo(value, &ta_type, nullptr, nullptr, nullptr);
+  if (ec != JsNoError || ta_type != JsArrayTypeUint8) return napi_ok;
   JsValueRef val = JS_INVALID_REFERENCE;
   ec = JsGetProperty(value, st->ctx_sym->symPid, &val);
   if (ec != JsNoError) return MapJsError(env, ec, "is_buffer: get");

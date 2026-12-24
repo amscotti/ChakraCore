@@ -154,7 +154,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <deque>
 #include <mutex>
 #include <new>
 #include <unordered_map>
@@ -209,6 +208,7 @@ struct WrapRecord {
   JsValueRef external_obj = JS_INVALID_REFERENCE; /* JS value if external */
   bool detach_ab_on_teardown = false; /* external buffer AB: detach before finalize_cb */
   napi_ref bound_ref = nullptr; /* optional weak ref in WrapState::by_ref */
+  WrapRecord* next_queued = nullptr; /* intrusive GC-to-env FIFO link */
   // N5.1 multi-finalizer chain (Node allows multiple add_finalizer /
   // wrap+add on one object; JsRT allows ONE before-collect callback per
   // object via JsSetObjectBeforeCollectCallback, so the head record owns
@@ -226,12 +226,13 @@ struct WrapState {
   nodeapi::NodeEnv* env = nullptr;
   napi_env env_handle = nullptr;
   std::uint64_t env_generation = 0;
-  /* MPSC queue: producers are GC trampolines (any GC thread),
-   * consumer is the env thread drain. std::mutex + std::deque: the
-   * brief's C++ choice (std::mutex; Zig 0.17 has no std.Thread.Mutex).
+  /* Allocation-free intrusive MPSC queue: producers are GC trampolines
+   * (any GC thread), consumer is the env thread drain. Using an intrusive
+   * list ensures GcEnqueue never allocates or leaks on OOM during GC.
    * The lock is held only to push/pop, never across user finalizers. */
   std::mutex queue_mutex;
-  std::deque<WrapRecord*> queue;
+  WrapRecord* queue_head = nullptr;
+  WrapRecord* queue_tail = nullptr;
   std::atomic<size_t> queued_count{0}; /* cheap-empty check (R-WRAP-8) */
   /* Side table: object pointer bits -> record. Keyed by object, ABA-
    * guarded by weak deref validation (R-WRAP-11), mutated only on the
@@ -284,13 +285,15 @@ struct TagRecord {
   JsRef weak_handle = JS_INVALID_REFERENCE;
   JsValueRef strong_fallback = JS_INVALID_REFERENCE;
   bool before_collect = false;
+  TagRecord* next_queued = nullptr; /* intrusive GC-to-env FIFO link */
 };
 
 struct ContextTagTable {
   JsContextRef context = JS_INVALID_REFERENCE;
   size_t ref_count = 0;
   std::mutex queue_mutex;
-  std::deque<TagRecord*> queue;
+  TagRecord* queue_head = nullptr;
+  TagRecord* queue_tail = nullptr;
   std::atomic<size_t> queued_count{0};
   std::unordered_map<JsValueRef, TagRecord*> tags;
 };
@@ -414,43 +417,44 @@ bool TryClaimGcEnqueue(Rec* rec) {
   return false;
 }
 
-void GcEnqueue(WrapRecord* rec) {
+void GcEnqueue(WrapRecord* rec) noexcept {
   if (!TryClaimGcEnqueue(rec)) return;
   WrapState* st = rec->st;
   if (!st) return; /* should not happen; record stays queued-without-home */
   napi_env env_handle = nullptr;
   std::uint64_t env_gen = 0;
-  bool pushed = false;
-  try {
+  {
     std::lock_guard<std::mutex> lk(st->queue_mutex);
-    st->queue.push_back(rec);
+    rec->next_queued = nullptr;
+    if (st->queue_tail != nullptr) {
+      st->queue_tail->next_queued = rec;
+    } else {
+      st->queue_head = rec;
+    }
+    st->queue_tail = rec;
     st->queued_count.fetch_add(1, std::memory_order_relaxed);
     env_handle = st->env_handle;
     env_gen = st->env_generation;
-    pushed = true;
-  } catch (...) {
-    /* Provider-heap OOM on GC: log and leak (never crash GC). The
-     * record stays kQueued but is never drained; live-count will show
-     * the leak, which is the correct OOM signal. */
-    std::fprintf(stderr, "nodeapi: finalizer queue OOM; record leaked\n");
   }
   /* Notify host event loop outside queue_mutex (deduped + lease-safe). */
-  if (pushed && env_handle != nullptr && env_gen != 0) {
+  if (env_handle != nullptr && env_gen != 0) {
     nodeapi::NotifyFinalizerEnqueued(env_handle, env_gen);
   }
 }
 
-void GcEnqueueTag(TagRecord* rec) {
+void GcEnqueueTag(TagRecord* rec) noexcept {
   if (!TryClaimGcEnqueue(rec)) return;
   ContextTagTable* table = rec->table;
   if (!table) return;
-  try {
-    std::lock_guard<std::mutex> lk(table->queue_mutex);
-    table->queue.push_back(rec);
-    table->queued_count.fetch_add(1, std::memory_order_relaxed);
-  } catch (...) {
-    std::fprintf(stderr, "nodeapi: tag queue OOM; tag record leaked\n");
+  std::lock_guard<std::mutex> lk(table->queue_mutex);
+  rec->next_queued = nullptr;
+  if (table->queue_tail != nullptr) {
+    table->queue_tail->next_queued = rec;
+  } else {
+    table->queue_head = rec;
   }
+  table->queue_tail = rec;
+  table->queued_count.fetch_add(1, std::memory_order_relaxed);
 }
 
 /* External finalizer trampoline: data is the WrapRecord*. Mirrors
@@ -664,9 +668,13 @@ void DrainTagQueue(ContextTagTable* table) {
     TagRecord* rec = nullptr;
     {
       std::lock_guard<std::mutex> lk(table->queue_mutex);
-      if (!table->queue.empty()) {
-        rec = table->queue.front();
-        table->queue.pop_front();
+      if (table->queue_head != nullptr) {
+        rec = table->queue_head;
+        table->queue_head = rec->next_queued;
+        if (table->queue_head == nullptr) {
+          table->queue_tail = nullptr;
+        }
+        rec->next_queued = nullptr;
         table->queued_count.fetch_sub(1, std::memory_order_relaxed);
       }
     }
@@ -810,9 +818,13 @@ void RunFinalizer(napi_env env, WrapRecord* rec) {
 /* Pop one record from the queue (env thread). nullptr when empty. */
 WrapRecord* PopQueue(WrapState* st) {
   std::lock_guard<std::mutex> lk(st->queue_mutex);
-  if (st->queue.empty()) return nullptr;
-  WrapRecord* rec = st->queue.front();
-  st->queue.pop_front();
+  if (st->queue_head == nullptr) return nullptr;
+  WrapRecord* rec = st->queue_head;
+  st->queue_head = rec->next_queued;
+  if (st->queue_head == nullptr) {
+    st->queue_tail = nullptr;
+  }
+  rec->next_queued = nullptr;
   st->queued_count.fetch_sub(1, std::memory_order_relaxed);
   return rec;
 }

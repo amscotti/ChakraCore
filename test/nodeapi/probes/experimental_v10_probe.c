@@ -771,6 +771,20 @@ PROBE_OPTNONE static void test_post_finalizer(JsRuntimeHandle rt, JsContextRef c
     check(repost_count == 64,
           "post_fin: self-reposting teardown drain bounded at 64 passes");
     drain_loop_all(&loop2);
+
+    napi_env env3 = chakra_nodeapi_create_env(rt, ctx, "repost_drain.js", &svcs2, &loop2);
+    check(env3 != NULL, "post_fin: create_env for drain_finalizers repost bound");
+    check_status(chakra_nodeapi_set_module_api_version(env3, 10), napi_ok,
+                 "post_fin: set version 10 for drain_finalizers repost bound");
+    int drain_repost_count = 0;
+    check_status(node_api_post_finalizer(env3, self_reposting_cb, &drain_repost_count, NULL),
+                 napi_ok, "post_fin: enqueue self-reposting finalizer for drain");
+    check_status(chakra_nodeapi_drain_finalizers(env3), napi_ok,
+                 "post_fin: drain_finalizers bounded return ok");
+    check(drain_repost_count == 64,
+          "post_fin: self-reposting drain_finalizers bounded at 64 passes");
+    chakra_nodeapi_destroy_env(env3);
+    drain_loop_all(&loop2);
   }
 }
 

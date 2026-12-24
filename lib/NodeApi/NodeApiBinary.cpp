@@ -146,11 +146,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <limits>
 #include <mutex>
 #include <new>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -285,6 +287,30 @@ std::unordered_map<uint64_t, std::unordered_map<JsValueRef, uint64_t>> g_ext_by_
 // record has been claimed from g_ext_records.
 ExternalRecord* g_ext_queue_head = nullptr;
 ExternalRecord* g_ext_queue_tail = nullptr;
+// Destroyed generation tombstones (guarded solely by g_ext_mutex) closing the
+// TOCTOU window between EnqueueRecord's registry check and DestroyForEnv.
+// Bounded FIFO cap mirrors kDeadEnvCap in NodeApiEnv.cpp.
+constexpr size_t kDeadGenCap = 4096;
+std::unordered_set<uint64_t> g_destroyed_generations;
+std::deque<uint64_t> g_destroyed_gen_order;
+
+void RecordDestroyedGenLocked(uint64_t generation) noexcept {
+  if (generation == 0) return;
+  try {
+    if (g_destroyed_generations.find(generation) != g_destroyed_generations.end()) {
+      return;
+    }
+    if (g_destroyed_generations.size() >= kDeadGenCap && !g_destroyed_gen_order.empty()) {
+      uint64_t oldest = g_destroyed_gen_order.front();
+      g_destroyed_gen_order.pop_front();
+      g_destroyed_generations.erase(oldest);
+    }
+    g_destroyed_generations.insert(generation);
+    g_destroyed_gen_order.push_back(generation);
+  } catch (...) {
+    // OOM on tombstone tracking: best-effort only; registry check already ran.
+  }
+}
 
 // Live-record accounting for tests/probes (A8-1 proof): incremented when a
 // record is allocated, decremented when it is deleted on any path.
@@ -397,9 +423,20 @@ void EnqueueRecord(ExternalRecord* rec) {
     DeleteExtRecord(rec);
     return;
   }
+  bool dead = false;
   {
     std::lock_guard<std::mutex> lk(g_ext_mutex);
-    PushExtQueueLocked(rec);
+    if (g_destroyed_generations.find(gen) != g_destroyed_generations.end()) {
+      dead = true;
+    } else {
+      PushExtQueueLocked(rec);
+    }
+  }
+  if (dead) {
+    // Env already completed NodeApiBinary_DestroyForEnv; drop without queuing
+    // or calling JsRelease on a GC thread.
+    DeleteExtRecord(rec);
+    return;
   }
   // Wake the host event loop (outside g_ext_mutex, deduped + lease-safe).
   nodeapi::NotifyFinalizerEnqueued(env_handle, gen);
@@ -560,6 +597,10 @@ void NodeApiBinary_TeardownForEnv(napi_env env, uint64_t generation) {
 void NodeApiBinary_DestroyForEnv(napi_env env, uint64_t generation) {
   (void)env;  // Keyed by generation, never dereferenced (may be Dead/deleted).
   if (generation == 0) return;
+  {
+    std::lock_guard<std::mutex> lk(g_ext_mutex);
+    RecordDestroyedGenLocked(generation);
+  }
   for (;;) {
     ExternalRecord* rec = nullptr;
     {

@@ -729,6 +729,50 @@ int main() {
     isBuf = true;
     expect_status(napi_is_buffer(env, num, &isBuf), napi_ok, "is_buffer on number ok");
     expect(!isBuf, "number is NOT a Buffer");
+    // Proxy with get trap must NOT run traps or leak the private marker Symbol.
+    napi_value protoBuf = nullptr;
+    void* protoBufData = nullptr;
+    expect_status(napi_create_buffer(env, 4, &protoBufData, &protoBuf), napi_ok,
+                  "create_buffer for proto-child ok");
+    StoreGlobal("__bufForProto", protoBuf);
+    expect(RunJSBool("(function(){ globalThis.__proxyTrapped = false; "
+                     "globalThis.__proxyLeaked = null; "
+                     "globalThis.__bufProxy = new Proxy({}, { get: function(t, k) { "
+                     "globalThis.__proxyTrapped = true; globalThis.__proxyLeaked = k; return true; } }); "
+                     "globalThis.__bufProtoChild = Object.create(globalThis.__bufForProto); "
+                     "return true; })()"),
+           "setup proxy/proto probe globals");
+    JsValueRef gObj = JS_INVALID_REFERENCE;
+    JsGetGlobalObject(&gObj);
+    JsPropertyIdRef proxyPid = JS_INVALID_REFERENCE;
+    JsCreatePropertyId("__bufProxy", 10, &proxyPid);
+    JsValueRef proxyVal = JS_INVALID_REFERENCE;
+    JsGetProperty(gObj, proxyPid, &proxyVal);
+    isBuf = true;
+    expect_status(napi_is_buffer(env, reinterpret_cast<napi_value>(proxyVal), &isBuf),
+                  napi_ok, "is_buffer on Proxy ok");
+    expect(!isBuf, "Proxy is NOT a Buffer");
+    expect(!RunJSBool("globalThis.__proxyTrapped === true"), "is_buffer does not invoke Proxy get trap");
+    expect(RunJSBool("globalThis.__proxyLeaked === null"), "is_buffer does not leak marker Symbol");
+    void* pd = nullptr;
+    size_t pl = 0;
+    expect_status(napi_get_buffer_info(env, reinterpret_cast<napi_value>(proxyVal), &pd, &pl),
+                  napi_invalid_arg, "get_info on Proxy invalid_arg");
+    expect(!RunJSBool("globalThis.__proxyTrapped === true"), "get_info does not invoke Proxy get trap");
+    // Object.create(realBuffer) must NOT forge Buffer identity via prototype chain.
+    JsPropertyIdRef protoChildPid = JS_INVALID_REFERENCE;
+    JsCreatePropertyId("__bufProtoChild", 15, &protoChildPid);
+    JsValueRef protoChildVal = JS_INVALID_REFERENCE;
+    JsGetProperty(gObj, protoChildPid, &protoChildVal);
+    isBuf = true;
+    expect_status(napi_is_buffer(env, reinterpret_cast<napi_value>(protoChildVal), &isBuf),
+                  napi_ok, "is_buffer on proto child ok");
+    expect(!isBuf, "Object.create(realBuffer) is NOT a Buffer");
+    DeleteGlobal("__bufForProto");
+    DeleteGlobal("__bufProxy");
+    DeleteGlobal("__bufProtoChild");
+    DeleteGlobal("__proxyTrapped");
+    DeleteGlobal("__proxyLeaked");
     CloseScope(s);
     expect(RootCount() == Baseline(), "plain at baseline");
   }

@@ -100,6 +100,62 @@ struct VarDeserializerGuard
     }
 };
 
+// RAII wrapper for off-stack JsValueRef lists that must remain GC-rooted across
+// JsRT calls (such as JsVarSerializerWriteValue, JsCreateExternalArrayBuffer,
+// and JsVarDeserializerReadValue). Recycler's conservative scan inspects only
+// stack/registers, not C++ heap std::vector backing storage.
+struct AutoJsRootVector
+{
+    std::vector<JsValueRef> refs;
+
+    ~AutoJsRootVector()
+    {
+        for (size_t i = 0; i < refs.size(); ++i)
+        {
+            if (refs[i] != JS_INVALID_REFERENCE)
+            {
+                ChakraRTInterface::JsRelease(refs[i], nullptr);
+                refs[i] = JS_INVALID_REFERENCE;
+            }
+        }
+    }
+
+    JsErrorCode Push(JsValueRef ref)
+    {
+        if (ref != JS_INVALID_REFERENCE)
+        {
+            JsErrorCode err = ChakraRTInterface::JsAddRef(ref, nullptr);
+            if (err != JsNoError)
+            {
+                return err;
+            }
+        }
+        try
+        {
+            refs.push_back(ref);
+        }
+        catch (const std::bad_alloc&)
+        {
+            if (ref != JS_INVALID_REFERENCE)
+            {
+                ChakraRTInterface::JsRelease(ref, nullptr);
+            }
+            return JsErrorOutOfMemory;
+        }
+        return JsNoError;
+    }
+
+    void Reserve(size_t count)
+    {
+        refs.reserve(count);
+    }
+
+    bool Empty() const { return refs.empty(); }
+    size_t Size() const { return refs.size(); }
+    JsValueRef* Data() { return refs.data(); }
+    JsValueRef operator[](size_t idx) const { return refs[idx]; }
+};
+
 // Host-owned registry mapping external ArrayBuffer token storage pointers to
 // live, unconsumed SerializerBlob records. Intentionally leaked on process exit
 // like HostGlobalsCS() so teardown never depends on static destructor order;
@@ -172,7 +228,7 @@ JsValueRef __stdcall WScriptJsrt::SerializeObject(JsValueRef callee, bool isCons
     LPCWSTR errorMessage = _u("");
     JsValueRef returnValue = JS_INVALID_REFERENCE;
     HRESULT hr = S_OK;
-    std::vector<JsValueRef> transferVars;
+    AutoJsRootVector transferVars;
     SerializeBufferState bufferState;
     std::unique_ptr<SerializerBlob> blob;
     VarSerializerGuard serializerGuard;
@@ -219,7 +275,15 @@ JsValueRef __stdcall WScriptJsrt::SerializeObject(JsValueRef callee, bool isCons
                 size_t arrayLength = static_cast<size_t>(arrayLengthDouble);
                 if (arrayLength > 0)
                 {
-                    transferVars.reserve(arrayLength);
+                    try
+                    {
+                        transferVars.Reserve(arrayLength);
+                    }
+                    catch (const std::bad_alloc&)
+                    {
+                        errorCode = JsErrorOutOfMemory;
+                        goto Error;
+                    }
                     std::unordered_set<void*> seenTransferables;
 
                     for (size_t i = 0; i < arrayLength; i++)
@@ -239,7 +303,7 @@ JsValueRef __stdcall WScriptJsrt::SerializeObject(JsValueRef callee, bool isCons
                                 errorMessage = _u("Duplicate ArrayBuffer in transfer list for WScript.SerializeObject");
                                 goto Error;
                             }
-                            transferVars.push_back(value);
+                            IfJsrtErrorSetGo(transferVars.Push(value));
                         }
                     }
                 }
@@ -256,8 +320,8 @@ JsValueRef __stdcall WScriptJsrt::SerializeObject(JsValueRef callee, bool isCons
         IfJsrtErrorSetGo(ChakraRTInterface::JsVarSerializer(ReallocateBufferMemory, WriteHostObject, &bufferState, &serializerGuard.handle));
         IfJsrtErrorSetGo(ChakraRTInterface::JsVarSerializerSetTransferableVars(
             serializerGuard.handle,
-            transferVars.empty() ? nullptr : transferVars.data(),
-            transferVars.size()));
+            transferVars.Empty() ? nullptr : transferVars.Data(),
+            transferVars.Size()));
         IfJsrtErrorSetGo(ChakraRTInterface::JsVarSerializerWriteValue(serializerGuard.handle, rootObject));
         IfJsrtErrorSetGo(ChakraRTInterface::JsVarSerializerReleaseData(serializerGuard.handle, (byte**)&blob->data, &blob->dataLength));
         // Ownership of the realloc'd byte buffer has transferred to `blob`.
@@ -270,7 +334,23 @@ JsValueRef __stdcall WScriptJsrt::SerializeObject(JsValueRef callee, bool isCons
             IfJsrtErrorSetGo(ChakraRTInterface::JsVarSerializerFree(handleToFree));
         }
 
-        for (size_t i = 0; i < transferVars.size(); i++)
+        // Pre-allocate before detaching any ArrayBuffer so push_back below
+        // cannot throw std::bad_alloc across the C ABI boundary or leak a
+        // detached buffer.
+        if (!transferVars.Empty())
+        {
+            try
+            {
+                blob->transferableArrays.reserve(transferVars.Size());
+            }
+            catch (const std::bad_alloc&)
+            {
+                errorCode = JsErrorOutOfMemory;
+                goto Error;
+            }
+        }
+
+        for (size_t i = 0; i < transferVars.Size(); i++)
         {
             JsValueRef arrayBuffer = transferVars[i];
             ArrayBufferTransferInfo bufferInfo = {};
@@ -376,7 +456,7 @@ JsValueRef __stdcall WScriptJsrt::Deserialize(JsValueRef callee, bool isConstruc
     // JsVarDeserializerFree runs while blob->data is still valid.
     std::unique_ptr<SerializerBlob> blob;
     VarDeserializerGuard deserializerGuard;
-    std::vector<JsValueRef> transferables;
+    AutoJsRootVector transferables;
 
     if (argumentCount < 2)
     {
@@ -422,11 +502,19 @@ JsValueRef __stdcall WScriptJsrt::Deserialize(JsValueRef callee, bool isConstruc
         size_t arraySize = blob->transferableArrays.size();
         if (arraySize > 0)
         {
-            transferables.resize(arraySize, JS_INVALID_REFERENCE);
+            try
+            {
+                transferables.Reserve(arraySize);
+            }
+            catch (const std::bad_alloc&)
+            {
+                errorCode = JsErrorOutOfMemory;
+                goto Error;
+            }
 
             for (size_t i = 0; i < arraySize; ++i)
             {
-                JsValueRef result = nullptr;
+                JsValueRef result = JS_INVALID_REFERENCE;
                 std::unique_ptr<BufferFreeFunctionState> bufferFreeState(new (std::nothrow) BufferFreeFunctionState());
                 if (!bufferFreeState)
                 {
@@ -446,13 +534,13 @@ JsValueRef __stdcall WScriptJsrt::Deserialize(JsValueRef callee, bool isConstruc
                 bufferFreeState.release();
                 blob->transferableArrays[i].buffer = nullptr;
                 blob->transferableArrays[i].freeFn = nullptr;
-                transferables[i] = result;
+                IfJsrtErrorSetGo(transferables.Push(result));
             }
 
             IfJsrtErrorSetGo(ChakraRTInterface::JsVarDeserializerSetTransferableVars(
                 deserializerGuard.handle,
-                transferables.data(),
-                transferables.size()));
+                transferables.Data(),
+                transferables.Size()));
         }
 
         IfJsrtErrorSetGo(ChakraRTInterface::JsVarDeserializerReadValue(deserializerGuard.handle, &returnValue));

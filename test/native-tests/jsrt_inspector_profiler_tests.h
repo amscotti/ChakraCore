@@ -756,6 +756,85 @@ namespace JsrtInspectorProfilerTests
         return 0;
     }
 
+    static bool CHAKRA_CALLBACK NoopChunkCallback(
+        const char*, size_t, void*)
+    {
+        return true;
+    }
+
+    struct BeforeCollectGuardState
+    {
+        JsRuntimeHandle rt = JS_INVALID_RUNTIME_HANDLE;
+        bool fired = false;
+        JsErrorCode adjustErr = JsErrorInvalidArgument;
+        JsErrorCode snapErr = JsNoError;
+        JsErrorCode startCpuErr = JsNoError;
+        JsErrorCode stopCpuErr = JsNoError;
+        JsErrorCode setAsyncErr = JsNoError;
+    };
+
+    static void CHAKRA_CALLBACK BeforeCollectGuardCallback(JsRef, void* callbackState)
+    {
+        BeforeCollectGuardState* st = static_cast<BeforeCollectGuardState*>(callbackState);
+        if (st == nullptr || st->fired)
+        {
+            return;
+        }
+        st->fired = true;
+        int64_t adjusted = 0;
+        st->adjustErr = JsAdjustExternalMemory(st->rt, 4096, &adjusted);
+        st->snapErr = JsDiagTakeHeapSnapshot(st->rt, NoopChunkCallback, nullptr);
+        st->startCpuErr = JsDiagStartCpuProfiler(st->rt, 1000);
+        JsValueRef profileJson = JS_INVALID_REFERENCE;
+        st->stopCpuErr = JsDiagStopCpuProfiler(st->rt, &profileJson);
+        st->setAsyncErr = JsDiagSetAsyncStackTraceDepth(st->rt, 4);
+    }
+
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((noinline))
+#elif defined(_MSC_VER)
+    __declspec(noinline)
+#endif
+    static JsErrorCode CreateBeforeCollectTarget(BeforeCollectGuardState* st)
+    {
+        JsValueRef obj = JS_INVALID_REFERENCE;
+        JsErrorCode ec = JsCreateObject(&obj);
+        if (ec != JsNoError)
+        {
+            return ec;
+        }
+        return JsSetObjectBeforeCollectCallback(obj, st, BeforeCollectGuardCallback);
+    }
+
+    static int TestBeforeCollectGuards()
+    {
+        JsRuntimeHandle rt = JS_INVALID_RUNTIME_HANDLE;
+        JsContextRef ctx = JS_INVALID_REFERENCE;
+        JSRT_IP_CHECK_EC(JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &rt));
+        JSRT_IP_CHECK_EC(JsCreateContext(rt, &ctx));
+        JSRT_IP_CHECK_EC(JsSetCurrentContext(ctx));
+
+        BeforeCollectGuardState st;
+        st.rt = rt;
+        JSRT_IP_CHECK_EC(CreateBeforeCollectTarget(&st));
+        ScrubStack();
+        JSRT_IP_CHECK_EC(JsCollectGarbage(rt));
+        JSRT_IP_CHECK(st.fired, "ObjectBeforeCollectCallback did not fire");
+        JSRT_IP_CHECK(st.adjustErr == JsNoError, "JsAdjustExternalMemory inside before-collect must return JsNoError");
+        JSRT_IP_CHECK(st.snapErr == JsErrorInObjectBeforeCollectCallback,
+            "JsDiagTakeHeapSnapshot inside before-collect must return JsErrorInObjectBeforeCollectCallback");
+        JSRT_IP_CHECK(st.startCpuErr == JsErrorInObjectBeforeCollectCallback,
+            "JsDiagStartCpuProfiler inside before-collect must return JsErrorInObjectBeforeCollectCallback");
+        JSRT_IP_CHECK(st.stopCpuErr == JsErrorInObjectBeforeCollectCallback,
+            "JsDiagStopCpuProfiler inside before-collect must return JsErrorInObjectBeforeCollectCallback");
+        JSRT_IP_CHECK(st.setAsyncErr == JsErrorInObjectBeforeCollectCallback,
+            "JsDiagSetAsyncStackTraceDepth inside before-collect must return JsErrorInObjectBeforeCollectCallback");
+
+        JSRT_IP_CHECK_EC(JsSetCurrentContext(JS_INVALID_REFERENCE));
+        JSRT_IP_CHECK_EC(JsDisposeRuntime(rt));
+        return 0;
+    }
+
     static int RunAll()
     {
         if (TestHeapStatistics() != 0)
@@ -776,6 +855,11 @@ namespace JsrtInspectorProfilerTests
         if (TestAsyncStackTraces() != 0)
         {
             fprintf(stderr, "JsrtInspectorProfilerTests: TestAsyncStackTraces FAILED\n");
+            return 1;
+        }
+        if (TestBeforeCollectGuards() != 0)
+        {
+            fprintf(stderr, "JsrtInspectorProfilerTests: TestBeforeCollectGuards FAILED\n");
             return 1;
         }
         return 0;

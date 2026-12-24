@@ -510,7 +510,7 @@ JsValueRef WScriptJsrt::LoadScript(JsValueRef callee, LPCSTR fileName,
         threadData->children.push_back(child);
         child->parent = threadData;
 
-        ResetEvent(threadData->hevntInitialScriptCompleted);
+        ResetEvent(child->hevntInitialScriptCompleted);
 
         child->hThread = ::CreateThread(NULL, NULL, [](void* param) -> DWORD
         {
@@ -528,7 +528,7 @@ JsValueRef WScriptJsrt::LoadScript(JsValueRef callee, LPCSTR fileName,
         }
 
         {
-            HANDLE spawnWaitHandles[] = { threadData->hevntInitialScriptCompleted, child->hThread };
+            HANDLE spawnWaitHandles[] = { child->hevntInitialScriptCompleted, child->hThread };
             WaitForMultipleObjects(_countof(spawnWaitHandles), spawnWaitHandles, FALSE, INFINITE);
         }
     }

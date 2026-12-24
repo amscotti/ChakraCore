@@ -808,7 +808,7 @@ namespace Js
         Field(Var) promiseHookParentPromise = nullptr;
         Field(Var) promiseHookExpectedNewTarget = nullptr;
         FieldNoBarrier(PromiseHookCallback) nativeHostPromiseHook = nullptr;
-        Field(void *) nativeHostPromiseHookState = nullptr;
+        FieldNoBarrier(void *) nativeHostPromiseHookState = nullptr;
         Field(bool) inNativeHostPromiseHook = false;
         Field(JavascriptFunction*) captureStackTraceGetterFunction = nullptr;
         Field(JavascriptFunction*) captureStackTraceSetterFunction = nullptr;

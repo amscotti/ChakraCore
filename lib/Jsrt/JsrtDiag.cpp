@@ -2175,9 +2175,17 @@ CHAKRA_API JsDiagTakeHeapSnapshot(
         JsrtRuntime* runtime = JsrtRuntime::FromHandle(runtimeHandle);
         ThreadContext* threadContext = runtime->GetThreadContext();
 
-        if (threadContext->GetRecycler() != nullptr && threadContext->GetRecycler()->IsHeapEnumInProgress())
+        if (threadContext->GetRecycler() != nullptr)
         {
-            return JsErrorHeapEnumInProgress;
+            if (threadContext->GetRecycler()->IsInObjectBeforeCollectCallback())
+            {
+                return JsErrorInObjectBeforeCollectCallback;
+            }
+            if (threadContext->GetRecycler()->IsHeapEnumInProgress() ||
+                threadContext->GetRecycler()->CollectionInProgress())
+            {
+                return JsErrorHeapEnumInProgress;
+            }
         }
         if (threadContext->IsInThreadServiceCallback())
         {
@@ -2241,9 +2249,16 @@ CHAKRA_API JsDiagStartCpuProfiler(
         JsrtRuntime* runtime = JsrtRuntime::FromHandle(runtimeHandle);
         ThreadContext* threadContext = runtime->GetThreadContext();
 
-        if (threadContext->GetRecycler() != nullptr && threadContext->GetRecycler()->IsHeapEnumInProgress())
+        if (threadContext->GetRecycler() != nullptr)
         {
-            return JsErrorHeapEnumInProgress;
+            if (threadContext->GetRecycler()->IsInObjectBeforeCollectCallback())
+            {
+                return JsErrorInObjectBeforeCollectCallback;
+            }
+            if (threadContext->GetRecycler()->IsHeapEnumInProgress())
+            {
+                return JsErrorHeapEnumInProgress;
+            }
         }
         if (threadContext->IsInThreadServiceCallback())
         {
@@ -2295,9 +2310,17 @@ CHAKRA_API JsDiagStopCpuProfiler(
         JsrtRuntime* runtime = JsrtRuntime::FromHandle(runtimeHandle);
         ThreadContext* threadContext = runtime->GetThreadContext();
 
-        if (threadContext->GetRecycler() != nullptr && threadContext->GetRecycler()->IsHeapEnumInProgress())
+        if (threadContext->GetRecycler() != nullptr)
         {
-            return JsErrorHeapEnumInProgress;
+            if (threadContext->GetRecycler()->IsInObjectBeforeCollectCallback())
+            {
+                return JsErrorInObjectBeforeCollectCallback;
+            }
+            if (threadContext->GetRecycler()->IsHeapEnumInProgress() ||
+                threadContext->GetRecycler()->CollectionInProgress())
+            {
+                return JsErrorHeapEnumInProgress;
+            }
         }
         if (threadContext->IsInThreadServiceCallback())
         {
@@ -2349,9 +2372,16 @@ CHAKRA_API JsDiagSetAsyncStackTraceDepth(
         JsrtRuntime* runtime = JsrtRuntime::FromHandle(runtimeHandle);
         ThreadContext* threadContext = runtime->GetThreadContext();
 
-        if (threadContext->GetRecycler() != nullptr && threadContext->GetRecycler()->IsHeapEnumInProgress())
+        if (threadContext->GetRecycler() != nullptr)
         {
-            return JsErrorHeapEnumInProgress;
+            if (threadContext->GetRecycler()->IsInObjectBeforeCollectCallback())
+            {
+                return JsErrorInObjectBeforeCollectCallback;
+            }
+            if (threadContext->GetRecycler()->IsHeapEnumInProgress())
+            {
+                return JsErrorHeapEnumInProgress;
+            }
         }
         if (threadContext->IsInThreadServiceCallback())
         {

@@ -176,21 +176,23 @@ JsValueRef __stdcall WScriptJsrt::ReportCallback(JsValueRef callee, bool isConst
 
     if (argumentCount > 1)
     {
-        JsValueRef stringRef;
-        ChakraRTInterface::JsConvertValueToString(arguments[1], &stringRef);
-
-        AutoString autoStr(stringRef);
-
-        if (autoStr.GetError() == JsNoError)
+        JsValueRef stringRef = JS_INVALID_REFERENCE;
+        JsErrorCode convErr = ChakraRTInterface::JsConvertValueToString(arguments[1], &stringRef);
+        if (convErr == JsNoError && stringRef != JS_INVALID_REFERENCE)
         {
-            std::string str(autoStr.GetString());
-            auto& threadData = GetRuntimeThreadLocalData().threadData;
+            AutoString autoStr(stringRef);
 
-            if (threadData && threadData->parent)
+            if (autoStr.GetError() == JsNoError)
             {
-                EnterCriticalSection(&threadData->parent->csReportQ);
-                threadData->parent->reportQ.push_back(str);
-                LeaveCriticalSection(&threadData->parent->csReportQ);
+                std::string str(autoStr.GetString());
+                auto& threadData = GetRuntimeThreadLocalData().threadData;
+
+                if (threadData && threadData->parent)
+                {
+                    EnterCriticalSection(&threadData->parent->csReportQ);
+                    threadData->parent->reportQ.push_back(str);
+                    LeaveCriticalSection(&threadData->parent->csReportQ);
+                }
             }
         }
     }
@@ -212,15 +214,21 @@ JsValueRef __stdcall WScriptJsrt::GetReportCallback(JsValueRef callee, bool isCo
         auto& threadData = GetRuntimeThreadLocalData().threadData;
         if (threadData)
         {
+            bool hasReport = false;
+            std::string str;
             EnterCriticalSection(&threadData->csReportQ);
-
             if (threadData->reportQ.size() > 0)
             {
-                auto str = threadData->reportQ.front();
+                str = std::move(threadData->reportQ.front());
                 threadData->reportQ.pop_front();
-                ChakraRTInterface::JsCreateString(str.c_str(), str.size(), &returnValue);
+                hasReport = true;
             }
             LeaveCriticalSection(&threadData->csReportQ);
+
+            if (hasReport)
+            {
+                IfJsrtErrorSetGo(ChakraRTInterface::JsCreateString(str.c_str(), str.size(), &returnValue));
+            }
         }
     }
 

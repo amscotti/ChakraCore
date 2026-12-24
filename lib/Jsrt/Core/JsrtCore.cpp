@@ -2825,6 +2825,8 @@ JsAdjustExternalMemory(
             Recycler* recycler = threadContext->GetRecycler();
             if (recycler != nullptr &&
                 !recycler->IsHeapEnumInProgress() &&
+                !recycler->IsInObjectBeforeCollectCallback() &&
+                !recycler->CollectionInProgress() &&
                 !threadContext->IsInThreadServiceCallback() &&
                 !recycler->IsSweeping() &&
                 !recycler->IsExiting())

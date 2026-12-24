@@ -631,7 +631,11 @@ EntryGuard::EntryGuard(napi_env env_value, bool allowClosing,
     // Reentrancy-safe: DrainState pops one record before running
     // its finalizer, so a finalizer's own napi entry sees an
     // (empty or chained) queue, not the record being run.
-    ::nodeapi_wrap_drain(env_value);
+    // Skip draining on exception-query APIs (allowPending) so inspecting
+    // or clearing a pending exception never runs arbitrary finalizers.
+    if (!allowPending) {
+      ::nodeapi_wrap_drain(env_value);
+    }
   }
   if (!allowPending) {
     // Need the env context current for JsHasException (plan section 3.2).
@@ -1214,8 +1218,10 @@ napi_status chakra_nodeapi_drain_finalizers(napi_env env_value) {
   (void)guard.entered();
   // Drain both wrap/Buffer and external-ArrayBuffer finalizer queues until
   // both are empty (a wrap finalizer may trigger GC that enqueues an external
-  // ArrayBuffer finalizer, or vice versa).
-  for (;;) {
+  // ArrayBuffer finalizer, or vice versa). Cap passes identically to
+  // DrainPostedFinalizersUntilEmpty so self-reposting finalizers cannot hang.
+  static constexpr int kMaxTeardownDrainPasses = 64;
+  for (int pass = 0; pass < kMaxTeardownDrainPasses; ++pass) {
     bool did_work = false;
     if (::nodeapi_wrap_has_queued(env_value)) {
       ::nodeapi_wrap_drain(env_value);

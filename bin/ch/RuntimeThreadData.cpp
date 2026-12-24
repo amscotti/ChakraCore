@@ -142,7 +142,7 @@ DWORD RuntimeThreadData::ThreadProc()
 
     ChakraRTInterface::JsRun(scriptSource, WScriptJsrt::GetNextSourceContext(), fname, JsParseScriptAttributeNone, nullptr);
 
-    SetEvent(this->parent->hevntInitialScriptCompleted);
+    SetEvent(this->hevntInitialScriptCompleted);
 
     // loop waiting for work;
 
@@ -198,11 +198,11 @@ DWORD RuntimeThreadData::ThreadProc()
                 }
                 else
                 {
-                    JsValueRef args[3];
-                    ChakraRTInterface::JsGetGlobalObject(&args[0]);
-                    ChakraRTInterface::JsCreateSharedArrayBufferWithSharedContent(entry.content, &args[1]);
+                    JsValueRef args[3] = { JS_INVALID_REFERENCE, JS_INVALID_REFERENCE, JS_INVALID_REFERENCE };
+                    JsErrorCode e0 = ChakraRTInterface::JsGetGlobalObject(&args[0]);
+                    JsErrorCode e1 = ChakraRTInterface::JsCreateSharedArrayBufferWithSharedContent(entry.content, &args[1]);
                     ChakraRTInterface::JsReleaseSharedArrayBufferContentHandle(entry.content);
-                    ChakraRTInterface::JsDoubleToNumber(1, &args[2]);
+                    JsErrorCode e2 = ChakraRTInterface::JsDoubleToNumber(1, &args[2]);
 
                     // Notify the parent we consumed this broadcast (the wrapper
                     // above already AddRef'd SharedContents and we released our
@@ -210,7 +210,11 @@ DWORD RuntimeThreadData::ThreadProc()
                     this->consumedBroadcastSeq.store(entry.seq);
                     SetEvent(this->hevntBroadcastConsumed);
 
-                    if (this->receiveBroadcastCallbackFunc)
+                    if (this->receiveBroadcastCallbackFunc &&
+                        e0 == JsNoError && e1 == JsNoError && e2 == JsNoError &&
+                        args[0] != JS_INVALID_REFERENCE &&
+                        args[1] != JS_INVALID_REFERENCE &&
+                        args[2] != JS_INVALID_REFERENCE)
                     {
                         ChakraRTInterface::JsCallFunction(this->receiveBroadcastCallbackFunc, args, 3, nullptr);
                     }
@@ -299,10 +303,9 @@ Error:
     // joins children before deleting them). On the leaving-loop `break`
     // path that also reaches this label the event was already set during
     // spawn, so re-setting the manual-reset event is a no-op.
-    if (this->parent != nullptr)
-    {
-        SetEvent(this->parent->hevntInitialScriptCompleted);
-    }
+    // Signal this child's own manual-reset event so concurrent spawns never
+    // confuse one exiting child with another still running its initial script.
+    SetEvent(this->hevntInitialScriptCompleted);
 
     if (this->context != nullptr)
     {
