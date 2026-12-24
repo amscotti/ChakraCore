@@ -42,10 +42,10 @@ jobs:
     steps:
       - &checkout
         name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - &mise
         name: Setup mise (Zig 0.17.0 from mise.toml)
-        uses: jdx/mise-action@v4
+        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4
         with:
           install: true
           cache: true
@@ -108,7 +108,7 @@ jobs:
           "- $line" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
       - name: Upload windows-preflight evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: windows-preflight
           path: ci-evidence/
@@ -125,7 +125,7 @@ jobs:
       - *assert-zig
       - &msvc
         name: Setup MSVC x64 developer environment
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
         with:
           arch: x64
       - &vcpkg-probe
@@ -196,7 +196,7 @@ jobs:
           Write-Host "Resolved vcpkg root=$root icu=$icuVer rev=$vcpkgRev cache_key=$cacheKey"
       - &vcpkg-cache
         name: Cache vcpkg icu:x64-windows
-        uses: actions/cache@v4
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             ${{ steps.vcpkg.outputs.vcpkg_root }}\installed\x64-windows
@@ -350,7 +350,7 @@ jobs:
           "- $line" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
       - name: Upload zig-windows-test evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: zig-windows-test
           path: ci-evidence/
@@ -438,20 +438,80 @@ jobs:
           "- $line" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
       - name: Upload zig-windows-${{ matrix.name }} evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: zig-windows-${{ matrix.name }}
+          path: ci-evidence/
+
+  zig-icu-modes:
+    name: zig windows icu modes (-Dicu=windows, -Dicu=none)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      tally: ${{ steps.tally.outputs.tally }}
+    steps:
+      - *checkout
+      - *mise
+      - *assert-zig
+      - *msvc
+      - name: Record Windows inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path ci-evidence | Out-Null
+          zig version | Out-File -FilePath ci-evidence/zig-version.txt -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw "zig version failed ($LASTEXITCODE)" }
+          zig env | Out-File -FilePath ci-evidence/zig-env.txt -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw "zig env failed ($LASTEXITCODE)" }
+      - name: Verify -Dicu=windows and -Dicu=none (build + check-smoke + check-metadata)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) {
+            $PSNativeCommandUseErrorActionPreference = $false
+          }
+          foreach ($mode in @("windows", "none")) {
+            Write-Host "=== zig build -Dicu=$mode ==="
+            zig build "-Dicu=$mode" 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath "ci-evidence/build-icu-$mode.log"
+            if ($LASTEXITCODE -ne 0) { throw "zig build -Dicu=$mode failed ($LASTEXITCODE)" }
+            Write-Host "=== zig build -Dicu=$mode check-smoke check-metadata ==="
+            zig build "-Dicu=$mode" check-smoke check-metadata 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath "ci-evidence/check-icu-$mode.log"
+            if ($LASTEXITCODE -ne 0) { throw "zig build -Dicu=$mode check-smoke check-metadata failed ($LASTEXITCODE)" }
+          }
+      - name: Tally gate outputs
+        id: tally
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($mode in @("windows", "none")) {
+            $log = "ci-evidence/check-icu-$mode.log"
+            if (-not (Select-String -Path $log -Pattern 'check_smoke_windows: PASS' -SimpleMatch -Quiet)) {
+              throw "Missing 'check_smoke_windows: PASS' in $log"
+            }
+            if (-not (Select-String -Path $log -Pattern 'check_metadata_windows: PASS' -SimpleMatch -Quiet)) {
+              throw "Missing 'check_metadata_windows: PASS' in $log"
+            }
+          }
+          $line = "windows-icu-modes: windows=PASS none=PASS"
+          $line | Out-File -FilePath ci-evidence/tally.txt -Encoding utf8
+          "tally=$line" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "- $line" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+      - name: Upload zig-windows-icu-modes evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: zig-windows-icu-modes
           path: ci-evidence/
 
   record:
     name: record (assemble Windows evidence bundle)
     runs-on: windows-latest
     timeout-minutes: 15
-    needs: [preflight, zig, zig-variants]
+    needs: [preflight, zig, zig-variants, zig-icu-modes]
     if: ${{ !cancelled() }}
     steps:
       - name: Download all leg evidence
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           path: evidence-in
       - name: Assemble windows-evidence bundle
@@ -488,7 +548,7 @@ jobs:
           Get-Content windows-evidence/SUMMARY.md
       - name: Upload windows-evidence bundle
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: windows-evidence
           path: windows-evidence/

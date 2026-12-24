@@ -54,11 +54,13 @@
 #     `needs.*.outputs` (matrix-leg outputs are not reliably addressable per
 #     leg). Job outputs still carry each tally for the UI; artifacts carry
 #     the durable record.
-#   - Action pins (verified 2026-10-11): actions/checkout@v5 (node24),
-#     actions/upload-artifact@v6 + actions/download-artifact@v6 (same major:
-#     the v4+ artifact wire format must match on both halves), jdx/mise-
-#     action@v4. Tags float on their major; SHAs would be stronger and are
-#     explicitly deferred (dependabot territory, not B3).
+#   - Action pins (verified via gh api): actions/checkout, actions/upload-artifact,
+#     actions/download-artifact, and jdx/mise-action are pinned to commit SHAs
+#     with version comments.
+#   - Runner queue mitigation: push/pull_request run `style` (ubuntu-latest)
+#     plus 2 macOS jobs (`zig` test and `jit-wasm`). The remaining macOS legs
+#     (`zig-extra`, `jit-debug`, `sanitize`, `b1-contract`, `incremental`,
+#     `nodeapi`) run on nightly `schedule` or `workflow_dispatch` `scope: full`.
 #   - First-run honesty: no push is authorized in the B3.5 session, so this
 #     file is validated by YAML parse + schema eyeball + a LOCAL sequential
 #     simulation of every run step below (section 11.5). The first real Actions
@@ -73,8 +75,15 @@ on:
   push:
     branches: [master, 'modernize/**']
   pull_request:
+  schedule:
+    - cron: '0 6 * * *'
   workflow_dispatch:
     inputs:
+      scope:
+        description: 'Workflow scope (core = 2 macOS jobs for PR parity, full = all macOS legs)'
+        type: choice
+        options: [core, full]
+        default: full
       incremental:
         description: 'test_incremental.py scope (quick = every-run gate, full = maintainer depth)'
         type: choice
@@ -100,7 +109,7 @@ jobs:
       tally: ${{ steps.tally.outputs.tally }}
     steps:
       - name: Checkout (full history for merge-base)
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
       - name: Ensure origin/master ref exists
@@ -126,7 +135,7 @@ jobs:
           echo "- $line" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload style evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: style
           path: ci-evidence/
@@ -138,16 +147,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [test, debug-static, release-shared]
+        profile: [test]
     outputs:
       tally: ${{ steps.tally.outputs.tally }}
-    steps:
+    steps: &zig-profile-steps
       - &checkout
         name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - &mise
         name: Setup mise (Zig 0.17.0 from mise.toml)
-        uses: jdx/mise-action@v4
+        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4
         with:
           install: true
           cache: true
@@ -234,7 +243,7 @@ jobs:
           set -euo pipefail
           mise exec -- zig build -Dprofile=release-shared check-package 2>&1 | tee ci-evidence/package.log
       - name: package tooling unit tests
-        if: matrix.profile == 'release-shared'
+        if: matrix.profile == 'test' || matrix.profile == 'release-shared'
         run: |
           set -euo pipefail
           python3 tools/package/test_package_tools.py 2>&1 | tee ci-evidence/package-tools.log
@@ -289,10 +298,23 @@ jobs:
           echo "- $line" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload zig-${{ matrix.profile }} evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: zig-${{ matrix.profile }}
           path: ci-evidence/
+
+  zig-extra:
+    name: zig ${{ matrix.profile }} (build + check + selftest)
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.scope == 'full') }}
+    runs-on: macos-26
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [debug-static, release-shared]
+    outputs:
+      tally: ${{ steps.tally.outputs.tally }}
+    steps: *zig-profile-steps
 
   jit-wasm:
     name: zig jit + wasm (build + fulljit + wasm + wasm-jit + gcstress)
@@ -352,13 +374,14 @@ jobs:
           echo "- $line" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload jit-wasm evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: jit-wasm
           path: ci-evidence/
 
   jit-debug:
     name: zig jit-debug + wasm (static assert JIT + smoke/jit/bytecode/native/metadata)
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.scope == 'full') }}
     runs-on: macos-26
     timeout-minutes: 90
     outputs:
@@ -415,13 +438,14 @@ jobs:
           echo "- $line" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload jit-debug evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: jit-debug
           path: ci-evidence/
 
   sanitize:
     name: zig sanitize ${{ matrix.mode }} (jit + wasm + metadata)
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.scope == 'full') }}
     runs-on: macos-26
     timeout-minutes: 90
     strategy:
@@ -470,13 +494,14 @@ jobs:
           echo "- $line" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload sanitize-${{ matrix.mode }} evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: sanitize-${{ matrix.mode }}
           path: ci-evidence/
 
   b1-contract:
     name: B1 contract (verify_b1.py)
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.scope == 'full') }}
     runs-on: macos-26
     timeout-minutes: 60
     outputs:
@@ -510,13 +535,14 @@ jobs:
           echo "- $line" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload b1-contract evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: b1-contract
           path: ci-evidence/
 
   incremental:
     name: incremental proofs (test_incremental.py ${{ inputs.incremental || 'quick' }})
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.scope == 'full') }}
     runs-on: macos-26
     timeout-minutes: 150
     outputs:
@@ -558,13 +584,14 @@ jobs:
           echo "- $line" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload incremental evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: incremental
           path: ci-evidence/
 
   nodeapi:
     name: nodeapi (provider + host + exports gate)
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.scope == 'full') }}
     runs-on: macos-26
     timeout-minutes: 90
     outputs:
@@ -657,7 +684,7 @@ jobs:
           echo "- $line" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload nodeapi evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: nodeapi
           path: ci-evidence/
@@ -667,11 +694,11 @@ jobs:
     # ubuntu-latest avoids macos-26 runner queue contention -- this job is artifact download + bash aggregation only.
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [style, zig, jit-wasm, jit-debug, sanitize, b1-contract, incremental, nodeapi]
+    needs: [style, zig, zig-extra, jit-wasm, jit-debug, sanitize, b1-contract, incremental, nodeapi]
     if: ${{ !cancelled() }}
     steps:
       - name: Download all leg evidence
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           path: evidence-in
       - name: Assemble b3-evidence bundle
@@ -702,7 +729,7 @@ jobs:
           cat b3-evidence/SUMMARY.md
       - name: Upload b3-evidence bundle
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: b3-evidence
           path: b3-evidence/

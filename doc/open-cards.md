@@ -609,7 +609,7 @@ Tracks every finding, false positive / verified-OK item, and residual/deferred c
 |---|---|---|
 | `B-12` (Sanitizer vs shipped toolchain) | **open (low, build/hermeticity)** | Sanitizer lanes (`-Dsanitize=address|undefined`) compile and link with host Apple `clang` + dynamic SDK `libc++` (`build.zig:649-666`), whereas shipped Zig binaries use bundled clang 22 + static `libc++`. |
 | `B-13` (Dylib exports & embedder rpath) | **open (low, packaging/API hygiene)** | `nm -u` proved `ch`, `GCStress`, `libChakraNodeApi.dylib`, `ch-nodeapi`, and `native-tests` import zero internal `Js::` symbols (`discard_local_symbols`/`-Wl,-x` applied in `build.zig:1249,1284`), while Zig 0.17.0 `zig ld` Mach-O ignores `-Wl,-exported_symbols_list`; external embedders linking `libChakraCore.dylib` should add `-Wl,-rpath`. |
-| `B-18` (CI action-tag pinning posture) | **open (low, CI hardening)** | GitHub Actions workflows track `push.branches: [master, 'modernize/**']` (including `modernize/baseline`, `modernize/phase4`) with major-version action tags (`@v5`/`@v6`/`@v4`/`@v2`, plus `@v1` `msvc-dev-cmd`); immutable commit-SHA pinning remains an optional CI-hardening follow-up. |
+| `B-18` (CI action-tag pinning posture) | **closed (Phase D, §40)** | All `uses:` entries across `.github/workflows/zig-{macos,linux,windows}.yml` are pinned to immutable commit SHAs with version comments (`actions/checkout`, `actions/cache` upgraded `v4` -> `v5`, `actions/upload-artifact`, `actions/download-artifact`, `jdx/mise-action`, `ilammy/msvc-dev-cmd`). |
 | `tools/build/linux.zig:1587` (`--profile` mismatch) | **closed (`c28f5323f`, §32; pending native Linux CI run)** | Fixed via `metadataProfileForConfig` and `metadataArgsForConfig` passing `--profile sanitize-<mode> --sanitize <mode>` (matching `.profile`) / `debug-static --sanitize <mode>` plus sanitizer-aware `DT_NEEDED`, export-set, and ELF/archive symbol verification in `tools/build/check_metadata_linux.py` (`check_metadata_linux --self-test`, `linux-gate-tests.zig`, `test_build_tools.py` green on macOS; native Linux run queued). |
 | `#505` residual `jit-debug` failures & timeouts | **closed (`328986286` §32 + `de0fdb805`/`BailOutKind.h` Wave 4)** | All `#505` asserts (`PageAllocator.cpp`, `FlowGraph::Dominates`, `FunctionBody.cpp:3765`), pre-existing debug WASM-JIT backend asserts (§32 Item 2b), Wave 3b `Rem_I4` `IR.cpp:1472 IsValidBailOutKindAndBits` assert (`BailOutKind.h`), and `FuncBody.bug232281.js` `jit-debug` slowout (`~0.52-0.79s`) are resolved; `jit-debug` `check-wasm-jit` passes `280/407` P1 with `0` assertions. |
 | `R-4` pending-timer trade-off | **open (intentional host trade-off)** | Settled `Atomics.waitAsync` timers cancel immediately via `JsSetTimerContinuationCancelCallback` (`0a5c3ca78`); unsettled pending timers intentionally keep `ch` `MessageQueue` alive for 6 Test262 `waitAsync(..., 1)` single-agent timeout tests. |
@@ -1090,3 +1090,30 @@ Following the 20-commit performance pass (`48cbf62ca..5a2199293`) and the 5-trac
 - **`P-8` non-extensible private fields (`2` scenarios):** `nonextensible-applies-to-private` is Stage-1 `post-ES2025-proposal`; preserving ES2025 `OP_InitPrivateMethod` and existing `P-8` behavior.
 - **`ambiguous-export-bindings` (`1` scenario):** Verified NOT an engine `ResolveExport` bug; Test262 sibling import calls top-level `assert.sameValue` before the entry module's `sta.js`/`assert.js` prelude runs in `-module` mode. Addressed in Phase B via `tools/test262/harness.js` global prelude loader.
 - **Detailed platform receipts:** [b4-linux-run.md](b4-linux-run.md) §14 and [b6-windows-run.md](b6-windows-run.md).
+
+---
+
+## 40. Phase C & Phase D Closeout (2026-12-23, `modernize/baseline`)
+
+### 40.1 Phase C (`0d9aa7154`): WASM-JIT ARM64 OOM Tagging & Benchmark Harness
+
+- **WASM ARM64 (`test/wasm/rlexe.xml`, `tools/build/gen_wasm_manifest.py`, `test/wasm-arm64-manifest.json`, `tools/build/check_wasm_p1.py`):**
+  - Tagged the 4 32-bit OOM tests (`wasm[40..43]`: `oom_wasm.js` x2, `oom.js` x2) with `exclude_arm64` alongside `exclude_x64`; added `wasmbulkmemory` to `DISABLED_FEATURELESS_BASES` in `gen_wasm_manifest.py` so `--selftest --check` passes (`56` checks) with only those 4 `runnerTags` entries changed (`407` P1 of `496` unchanged).
+  - Logged `JIT-eligible pass 280/280 (interp-pinned 24, excluded-absent 103)` in `check_wasm_p1.py` alongside the unchanged CI-grepped `PASS` line.
+  - Verified on `out/jit/bin/ch`: `check-wasm` **`473/0`** / **`407/407`** P1; `check-wasm-jit` **`361/0`** (`wasm` dynapogo **`74/0`**, down from `74/4`) / **`280/407`** P1 (**`280/280`** JIT-eligible).
+- **Benchmark harness (`tools/bench/run.py`, `tools/bench/check_perf_smoke.py`, `tools/bench/test_bench_tools.py`):**
+  - Scoped `Octane/zlib.js` `darwin/arm64` exclusion to `tier="interp"`, unlocking `Octane/zlib.js` on macOS ARM64 JIT (**`74690.0` score, `1/1 PASS`** on `out/jit/bin/ch`).
+  - Defaulted `run.py` `--timeout` to `300.0s` for `--tier interp` (`60.0s` otherwise; honors explicit `--timeout`).
+  - Added Release-binary flaglist guard (`flaglist_supported`) failing loudly with exit `2` when `--tier interp`/`--flags` is passed to a Release `ch` build.
+  - Verified: `test_bench_tools.py` **`19/19 OK`**, `check_perf_smoke.py --self-test` PASS, `check_perf_smoke.py --binary out/jit/bin/ch --iterations 1` **`8/8 PASS`**.
+
+### 40.2 Phase D: CI Hardening, SHA Pinning (`B-18`) & macOS Release Packaging
+
+- **GitHub Actions SHA pinning (`B-18` closed):** Pinned every `uses:` across `.github/workflows/zig-{macos,linux,windows}.yml` to verified commit SHAs (upgrading `actions/cache@v4` to `v5` in `zig-windows.yml`).
+- **macOS runner queue mitigation (`.github/workflows/zig-macos.yml`):** Added nightly `schedule` (`0 6 * * *`) and `workflow_dispatch` `scope: [core, full]` (default `full`). Push/PR runs `style` (`ubuntu-latest`) plus 2 `macos-26` jobs (`zig` `test` + `jit-wasm`, running `test_package_tools.py` in `test` as well as `release-shared`), gating `zig-extra` (`debug-static`, `release-shared`), `jit-debug`, `sanitize`, `b1-contract`, `incremental`, and `nodeapi` to `schedule` / `workflow_dispatch` `full`.
+- **Windows `-Dicu={windows,none}` CI guard (`.github/workflows/zig-windows.yml`):** Added lightweight `zig-icu-modes` job (no vcpkg) verifying `zig build -Dicu=windows` and `-Dicu=none` (`check-smoke` + `check-metadata`), wired into `record`.
+- **Workflow validation:** All 3 workflows parse cleanly with `PyYAML`, zero unpinned `@v*` `uses:` entries remain, and `tools/build/test_build_tools.py` passes **`132/132 OK`**.
+- **macOS ARM64 release packaging receipts (`0d9aa7154`):**
+  - `zig build -Dprofile=release-shared check-package`: `chakracore-0d9aa7154-release-shared-darwin-arm64.tar.gz` (`18561520` bytes, `sha256: eb0ebf83d2d10a70378a0cfaa766e3fe6a83b79fcb8817e45ab29a994b37ddcb`), `VERIFY PASS`, Test 6 C11 consumer smoke PASS, `ALL PACKAGE TESTS PASSED SUCCESSFULLY!`.
+  - `zig build -Dprofile=release-jit -Dwasm=true check-package`: `chakracore-0d9aa7154-release-jit-darwin-arm64.tar.gz` (`19997516` bytes, `sha256: 613f4ca29854340f64680c9caf8c7f66062052479e9c5573164b2a7502a47af9`), `VERIFY PASS`, Test 6 C11 consumer smoke PASS, `ALL PACKAGE TESTS PASSED SUCCESSFULLY!`.
+  - `tools/package/test_package_tools.py`: **`22/22 OK`**.

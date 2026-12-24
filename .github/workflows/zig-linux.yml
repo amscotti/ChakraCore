@@ -39,7 +39,7 @@ jobs:
       tally: ${{ steps.tally.outputs.tally }}
     steps:
       - name: Checkout (full history for merge-base)
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
       - name: Ensure origin/master ref exists
@@ -65,7 +65,7 @@ jobs:
           echo "- $line" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload style-linux evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: style-linux
           path: ci-evidence/
@@ -79,10 +79,10 @@ jobs:
     steps:
       - &checkout
         name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - &mise
         name: Setup mise (Zig 0.17.0 from mise.toml)
-        uses: jdx/mise-action@v4
+        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4
         with:
           install: true
           cache: true
@@ -157,7 +157,7 @@ jobs:
           echo "- $line" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload zig-linux-test evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: zig-linux-test
           path: ci-evidence/
@@ -231,7 +231,7 @@ jobs:
           echo "- $line" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload zig-linux-${{ matrix.name }} evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: zig-linux-${{ matrix.name }}
           path: ci-evidence/
@@ -275,7 +275,7 @@ jobs:
           echo "- $line" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload zig-linux-sanitize-${{ matrix.mode }} evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: zig-linux-sanitize-${{ matrix.mode }}
           path: ci-evidence/
@@ -374,7 +374,7 @@ jobs:
           echo "- $line" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload nodeapi-linux evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: nodeapi-linux
           path: ci-evidence/
@@ -387,7 +387,7 @@ jobs:
     if: ${{ !cancelled() }}
     steps:
       - name: Download all leg evidence
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           path: evidence-in
       - name: Assemble linux-evidence bundle
@@ -424,7 +424,7 @@ jobs:
           cat linux-evidence/SUMMARY.md
       - name: Upload linux-evidence bundle
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: linux-evidence
           path: linux-evidence/
