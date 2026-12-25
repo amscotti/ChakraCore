@@ -2321,8 +2321,11 @@ CHAKRA_API JsDiagStopCpuProfiler(
             {
                 return JsErrorInObjectBeforeCollectCallback;
             }
-            if (threadContext->GetRecycler()->IsHeapEnumInProgress() ||
-                threadContext->GetRecycler()->CollectionInProgress())
+            // Concurrent collection leaves CollectionInProgress() true while the
+            // mutator is running. Only reject real heap enumeration here;
+            // JsDiagStopCpuProfiler allocates JSON through Recycler, which
+            // permits allocations during IsConcurrentState().
+            if (threadContext->GetRecycler()->IsHeapEnumInProgress())
             {
                 return JsErrorHeapEnumInProgress;
             }
