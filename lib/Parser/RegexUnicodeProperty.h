@@ -98,6 +98,29 @@ namespace UnifiedRegex
         // resolved escape.
         bool BuildCodePointSet(const Resolved& resolved, ArenaAllocator* allocator, CharSet<codepoint_t>& result);
 
+        template <typename T>
+        struct AutoNoCheckHeapArray
+        {
+            T* ptr;
+            int32 cap;
+            AutoNoCheckHeapArray(T* p, int32 c) : ptr(p), cap(c) {}
+            AutoNoCheckHeapArray(const AutoNoCheckHeapArray&) = delete;
+            void operator=(const AutoNoCheckHeapArray&) = delete;
+            ~AutoNoCheckHeapArray()
+            {
+                if (ptr != nullptr)
+                {
+                    NoCheckHeapDeleteArray(cap, ptr);
+                }
+            }
+            T* Detach()
+            {
+                T* p = ptr;
+                ptr = nullptr;
+                return p;
+            }
+        };
+
 #ifdef INTL_ICU
         // ---------------------------------------------------------------------------
         // Implementation (this header is consumed only by RegexParser.cpp; all
@@ -628,29 +651,6 @@ namespace UnifiedRegex
             static PropertyRangeCache s_cache;
             return s_cache;
         }
-
-        template <typename T>
-        struct AutoNoCheckHeapArray
-        {
-            T* ptr;
-            int32 cap;
-            AutoNoCheckHeapArray(T* p, int32 c) : ptr(p), cap(c) {}
-            AutoNoCheckHeapArray(const AutoNoCheckHeapArray&) = delete;
-            void operator=(const AutoNoCheckHeapArray&) = delete;
-            ~AutoNoCheckHeapArray()
-            {
-                if (ptr != nullptr)
-                {
-                    NoCheckHeapDeleteArray(cap, ptr);
-                }
-            }
-            T* Detach()
-            {
-                T* p = ptr;
-                ptr = nullptr;
-                return p;
-            }
-        };
 
         struct AutoUSet
         {
@@ -1385,7 +1385,8 @@ namespace UnifiedRegex
             }
 
             const int32 pairCap = itemCount * 2;
-            codepoint_t* pairs = NoCheckHeapNewArray(codepoint_t, pairCap);
+            AutoNoCheckHeapArray<codepoint_t> pairsGuard(NoCheckHeapNewArray(codepoint_t, pairCap), pairCap);
+            codepoint_t* pairs = pairsGuard.ptr;
             int32 numPairs = 0;
             bool ok = true;
             for (int32 i = 0; i < itemCount; i++)
@@ -1420,7 +1421,6 @@ namespace UnifiedRegex
             {
                 result.SetRanges(allocator, numPairs, pairs);
             }
-            NoCheckHeapDeleteArray(pairCap, pairs);
             return ok;
         }
 #endif // WINDOWS10_ICU

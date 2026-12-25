@@ -73,7 +73,7 @@ name: zig-macos (B3 profiles)
 
 on:
   push:
-    branches: [master, 'modernize/**']
+    branches: [master, 'modernize/baseline']
   pull_request:
   schedule:
     - cron: '0 6 * * *'
