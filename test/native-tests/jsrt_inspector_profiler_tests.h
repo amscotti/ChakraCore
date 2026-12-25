@@ -413,6 +413,18 @@ namespace JsrtInspectorProfilerTests
             return 1;
         }
 
+        // Leave a concurrent collection in progress, then abort on the first
+        // chunk. JsDiagTakeHeapSnapshot must finish that collection and still
+        // return JsErrorDiagUnableToPerformAction when the callback returns false.
+        const char* abortAllocScript =
+            "var abortKeep = [];\n"
+            "for (var i = 0; i < 20000; i++) {\n"
+            "  abortKeep.push({ i: i, s: 'abort_payload_' + i, a: [i, i + 1, i + 2] });\n"
+            "}\n"
+            "abortKeep.length;\n";
+        JSRT_IP_CHECK(RunScriptUtf8("snapshot_abort_alloc.js", abortAllocScript, 13, nullptr) == 0,
+            "snapshot abort allocation script failed");
+
         // Early callback-abort test (callback returns false on chunk 1)
         SnapshotCollectState abortState;
         abortState.chunkCount = 0;
