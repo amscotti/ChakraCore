@@ -24,6 +24,8 @@ asserting OUTPUT TEXT rather than exit code alone:
        - C3.1 Explicit Resource Management (`using` sync disposal)
        - I1/I2 Intl.Locale (when --icu != none)
        - ES2026 Promise.allKeyed
+       - Unicode property escapes: \\p{ASCII}, \\P{ASCII}, \\p{Any}
+         (and, under --icu none, \\p{Letter} still throws SyntaxError)
      exits 0 with stdout `windows-core-js-ok`.
   5. For release-shared: `ch.exe test/Basics/hello.js` exits 0 with
      lines `hello world` and `PASS`.
@@ -127,6 +129,30 @@ CORE_JS_TEMPLATE = """\
     }
   }
 
+  if (!/^\\p{ASCII}+$/u.test("abc123")) {
+    throw new Error("p{ASCII} ascii failed");
+  }
+  if (/^\\p{ASCII}+$/u.test("a\\u00e9")) {
+    throw new Error("p{ASCII} non-ascii failed");
+  }
+  if (!/^\\P{ASCII}$/u.test("\\u00e9")) {
+    throw new Error("P{ASCII} failed");
+  }
+  if (!/^\\p{Any}$/u.test("\\u{1F600}")) {
+    throw new Error("p{Any} failed");
+  }
+  if (__ICU_NONE__) {
+    var letterThrew = false;
+    try {
+      (0, eval)("/\\\\p{Letter}/u");
+    } catch (e) {
+      letterThrew = e instanceof SyntaxError;
+    }
+    if (!letterThrew) {
+      throw new Error("p{Letter} should SyntaxError without ICU");
+    }
+  }
+
   Promise.allKeyed({ a: Promise.resolve(10), b: Promise.resolve(32) }).then(function (r) {
     if (r.a + r.b !== 42) {
       print("CORE_JS_FAIL: Promise.allKeyed");
@@ -145,9 +171,11 @@ CORE_JS_TEMPLATE = """\
 def build_core_js(icu_mode="icu4c"):
     expect_intl = "true" if icu_mode == "icu4c" else "false"
     expect_legacy_intl = "true" if icu_mode == "windows" else "false"
+    expect_icu_none = "true" if icu_mode == "none" else "false"
     return (CORE_JS_TEMPLATE
             .replace("__EXPECT_INTL__", expect_intl)
-            .replace("__EXPECT_LEGACY_INTL__", expect_legacy_intl))
+            .replace("__EXPECT_LEGACY_INTL__", expect_legacy_intl)
+            .replace("__ICU_NONE__", expect_icu_none))
 
 
 def check_version(ch):
@@ -480,6 +508,30 @@ def self_test():
                       "legacy Intl backend missing" in build_core_js("windows"))
         bad += report("icu=windows does not expect modern Intl.Locale",
                       build_core_js("windows").count("else if (true)") == 1)
+        core_icu4c = build_core_js("icu4c")
+        core_windows = build_core_js("windows")
+        core_none = build_core_js("none")
+        ascii_assert = '/^\\p{ASCII}+$/u.test("abc123")'
+        ascii_neg = '/^\\p{ASCII}+$/u.test("a\\u00e9")'
+        pascii_assert = '/^\\P{ASCII}$/u.test("\\u00e9")'
+        any_assert = '/^\\p{Any}$/u.test("\\u{1F600}")'
+        letter_eval = '(0, eval)("/\\\\p{Letter}/u")'
+        for mode, core in (("icu4c", core_icu4c), ("windows", core_windows),
+                           ("none", core_none)):
+            bad += report("%s core js has p{ASCII} true assert" % mode,
+                          ascii_assert in core)
+            bad += report("%s core js has p{ASCII} false assert" % mode,
+                          ascii_neg in core)
+            bad += report("%s core js has P{ASCII} assert" % mode,
+                          pascii_assert in core)
+            bad += report("%s core js has p{Any} assert" % mode,
+                          any_assert in core)
+        bad += report("icu=none core js keeps Letter SyntaxError control",
+                      "if (true)" in core_none and letter_eval in core_none)
+        bad += report("icu=icu4c core js skips Letter SyntaxError control",
+                      "if (false)" in core_icu4c and letter_eval in core_icu4c)
+        bad += report("icu=windows core js skips Letter SyntaxError control",
+                      "if (false)" in core_windows and letter_eval in core_windows)
 
         # 5. ch-nodeapi --help and --version controls.
         with mock.patch.object(

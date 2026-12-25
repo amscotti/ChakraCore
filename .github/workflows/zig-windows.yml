@@ -18,7 +18,7 @@ name: zig-windows (x86_64 Windows build + check + Node-API + package)
 
 on:
   push:
-    branches: [master, 'modernize/**']
+    branches: [master, 'modernize/baseline']
   pull_request:
   workflow_dispatch:
 
@@ -43,6 +43,32 @@ jobs:
       - &checkout
         name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - &ensure-unzip
+        name: Install unzip for mise-action
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Get-UnzipCommand {
+            return Get-Command unzip -ErrorAction SilentlyContinue
+          }
+          if (-not (Get-UnzipCommand)) {
+            $gitUsrBin = Join-Path ${env:ProgramFiles} 'Git\usr\bin'
+            $gitUnzip = Join-Path $gitUsrBin 'unzip.exe'
+            if (Test-Path $gitUnzip) {
+              $gitUsrBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+              $env:PATH = "$gitUsrBin;$env:PATH"
+            }
+          }
+          if (-not (Get-UnzipCommand)) {
+            choco install unzip -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install unzip failed ($LASTEXITCODE)" }
+            $machinePath = [System.Environment]::GetEnvironmentVariable('PATH', 'Machine')
+            $userPath = [System.Environment]::GetEnvironmentVariable('PATH', 'User')
+            $env:PATH = "$machinePath;$userPath;$env:PATH"
+          }
+          $unzip = Get-UnzipCommand
+          if (-not $unzip) { throw 'unzip is required by mise-action and was not found after install' }
+          Write-Host "Using unzip at $($unzip.Source)"
       - &mise
         name: Setup mise (Zig 0.17.0 from mise.toml)
         uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4
@@ -121,6 +147,7 @@ jobs:
       tally: ${{ steps.tally.outputs.tally }}
     steps:
       - *checkout
+      - *ensure-unzip
       - *mise
       - *assert-zig
       - &msvc
@@ -376,6 +403,7 @@ jobs:
       tally: ${{ steps.tally.outputs.tally }}
     steps:
       - *checkout
+      - *ensure-unzip
       - *mise
       - *assert-zig
       - *msvc
@@ -455,6 +483,7 @@ jobs:
       tally: ${{ steps.tally.outputs.tally }}
     steps:
       - *checkout
+      - *ensure-unzip
       - *mise
       - *assert-zig
       - *msvc
@@ -496,7 +525,7 @@ jobs:
           if (-not (Select-String -Path "ci-evidence/check-metadata-icu-$mode.log" -Pattern 'check_metadata_windows: PASS' -SimpleMatch -Quiet)) {
             throw "Missing 'check_metadata_windows: PASS' in check-metadata-icu-$mode.log"
           }
-          $line = "windows-icu-$mode: build=PASS smoke=PASS metadata=PASS"
+          $line = "windows-icu-${mode}: build=PASS smoke=PASS metadata=PASS"
           $line | Out-File -FilePath ci-evidence/tally.txt -Encoding utf8
           "tally=$line" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "- $line" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

@@ -58,7 +58,8 @@
 #     actions/download-artifact, and jdx/mise-action are pinned to commit SHAs
 #     with version comments.
 #   - Runner queue mitigation: push/pull_request run `style` (ubuntu-latest)
-#     plus 2 macOS jobs (`zig` test and `jit-wasm`). The remaining macOS legs
+#     plus 2 serialized macOS jobs (`zig` test, then `jit-wasm` via needs)
+#     to keep PR runs at 1 macos-26 runner at a time. The remaining macOS legs
 #     (`zig-extra`, `jit-debug`, `sanitize`, `b1-contract`, `incremental`,
 #     `nodeapi`) run on nightly `schedule` or `workflow_dispatch` `scope: full`.
 #   - First-run honesty: no push is authorized in the B3.5 session, so this
@@ -73,7 +74,7 @@ name: zig-macos (B3 profiles)
 
 on:
   push:
-    branches: [master, 'modernize/**']
+    branches: [master, 'modernize/baseline']
   pull_request:
   schedule:
     - cron: '0 6 * * *'
@@ -319,6 +320,7 @@ jobs:
 
   jit-wasm:
     name: zig jit + wasm (build + fulljit + wasm + wasm-jit + gcstress)
+    needs: [zig]
     runs-on: macos-26
     timeout-minutes: 90
     outputs:

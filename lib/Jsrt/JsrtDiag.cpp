@@ -2181,8 +2181,13 @@ CHAKRA_API JsDiagTakeHeapSnapshot(
             {
                 return JsErrorInObjectBeforeCollectCallback;
             }
-            if (threadContext->GetRecycler()->IsHeapEnumInProgress() ||
-                threadContext->GetRecycler()->CollectionInProgress())
+            // Concurrent collection leaves CollectionInProgress() true while the
+            // mutator is running. That is not heap enumeration. Rejecting it here
+            // returns JsErrorHeapEnumInProgress and skips the callback, so an
+            // aborting chunkCallback never produces
+            // JsErrorDiagUnableToPerformAction. SetupForHeapEnumeration finishes
+            // the concurrent collection before the snapshot walk.
+            if (threadContext->GetRecycler()->IsHeapEnumInProgress())
             {
                 return JsErrorHeapEnumInProgress;
             }
@@ -2316,8 +2321,11 @@ CHAKRA_API JsDiagStopCpuProfiler(
             {
                 return JsErrorInObjectBeforeCollectCallback;
             }
-            if (threadContext->GetRecycler()->IsHeapEnumInProgress() ||
-                threadContext->GetRecycler()->CollectionInProgress())
+            // Concurrent collection leaves CollectionInProgress() true while the
+            // mutator is running. Only reject real heap enumeration here;
+            // JsDiagStopCpuProfiler allocates JSON through Recycler, which
+            // permits allocations during IsConcurrentState().
+            if (threadContext->GetRecycler()->IsHeapEnumInProgress())
             {
                 return JsErrorHeapEnumInProgress;
             }

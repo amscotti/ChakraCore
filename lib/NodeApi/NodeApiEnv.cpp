@@ -574,9 +574,9 @@ void ClearLastError(napi_env env_value) {
 }
 
 EntryGuard::EntryGuard(napi_env env_value, bool allowClosing,
-                       bool allowPending, bool needContext)
+                       bool allowPending, bool needContext, bool skipDrain)
     : env_(env_value), allowClosing_(allowClosing),
-      allowPending_(allowPending) {
+      allowPending_(allowPending), skipDrain_(skipDrain) {
   if (!env_value) {
     status_ = napi_invalid_arg;
     return;
@@ -631,9 +631,12 @@ EntryGuard::EntryGuard(napi_env env_value, bool allowClosing,
     // Reentrancy-safe: DrainState pops one record before running
     // its finalizer, so a finalizer's own napi entry sees an
     // (empty or chained) queue, not the record being run.
-    // Skip draining on exception-query APIs (allowPending) so inspecting
-    // or clearing a pending exception never runs arbitrary finalizers.
-    if (!allowPending) {
+    // Skip draining only on exception-query APIs so inspecting or
+    // clearing a pending exception never runs arbitrary finalizers.
+    // allowPending is broader than that set: value APIs such as
+    // napi_create_int32 also execute with a pending exception, and
+    // vendored gcUntil tests read finalize counts through those APIs.
+    if (!skipDrain_) {
       ::nodeapi_wrap_drain(env_value);
     }
   }
@@ -1500,7 +1503,8 @@ napi_status NAPI_CDECL napi_is_exception_pending(napi_env env,
     return napi_invalid_arg;
   }
   nodeapi::EntryGuard guard(env, /*allowClosing=*/true,
-                            /*allowPending=*/true, /*needContext=*/true);
+                            /*allowPending=*/true, /*needContext=*/true,
+                            /*skipDrain=*/true);
   if (!guard.ok()) return guard.status();
   bool has = false;
   JsErrorCode ec = JsHasException(&has);
@@ -1537,7 +1541,8 @@ napi_status NAPI_CDECL napi_get_and_clear_last_exception(
     return napi_invalid_arg;
   }
   nodeapi::EntryGuard guard(env, /*allowClosing=*/true,
-                            /*allowPending=*/true, /*needContext=*/true);
+                            /*allowPending=*/true, /*needContext=*/true,
+                            /*skipDrain=*/true);
   if (!guard.ok()) return guard.status();
   // Fast path: no pending -> ok + NULL (C: null result when no
   // pending, not error; doc/node-api-status-mapping.md table).

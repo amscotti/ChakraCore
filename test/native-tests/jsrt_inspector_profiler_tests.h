@@ -413,6 +413,18 @@ namespace JsrtInspectorProfilerTests
             return 1;
         }
 
+        // Leave a concurrent collection in progress, then abort on the first
+        // chunk. JsDiagTakeHeapSnapshot must finish that collection and still
+        // return JsErrorDiagUnableToPerformAction when the callback returns false.
+        const char* abortAllocScript =
+            "var abortKeep = [];\n"
+            "for (var i = 0; i < 20000; i++) {\n"
+            "  abortKeep.push({ i: i, s: 'abort_payload_' + i, a: [i, i + 1, i + 2] });\n"
+            "}\n"
+            "abortKeep.length;\n";
+        JSRT_IP_CHECK(RunScriptUtf8("snapshot_abort_alloc.js", abortAllocScript, 13, nullptr) == 0,
+            "snapshot abort allocation script failed");
+
         // Early callback-abort test (callback returns false on chunk 1)
         SnapshotCollectState abortState;
         abortState.chunkCount = 0;
@@ -790,22 +802,6 @@ namespace JsrtInspectorProfilerTests
         st->setAsyncErr = JsDiagSetAsyncStackTraceDepth(st->rt, 4);
     }
 
-#if defined(__GNUC__) || defined(__clang__)
-    __attribute__((noinline))
-#elif defined(_MSC_VER)
-    __declspec(noinline)
-#endif
-    static JsErrorCode CreateBeforeCollectTarget(BeforeCollectGuardState* st)
-    {
-        JsValueRef obj = JS_INVALID_REFERENCE;
-        JsErrorCode ec = JsCreateObject(&obj);
-        if (ec != JsNoError)
-        {
-            return ec;
-        }
-        return JsSetObjectBeforeCollectCallback(obj, st, BeforeCollectGuardCallback);
-    }
-
     static int TestBeforeCollectGuards()
     {
         JsRuntimeHandle rt = JS_INVALID_RUNTIME_HANDLE;
@@ -816,9 +812,30 @@ namespace JsrtInspectorProfilerTests
 
         BeforeCollectGuardState st;
         st.rt = rt;
-        JSRT_IP_CHECK_EC(CreateBeforeCollectTarget(&st));
-        ScrubStack();
-        JSRT_IP_CHECK_EC(JsCollectGarbage(rt));
+        // Create the target from script so a host JsValueRef cannot remain in
+        // a callee-saved register across JsCollectGarbage. Conservative scans
+        // in debug-static otherwise keep the object alive and the callback
+        // never runs. The later guard assertions are unchanged.
+        JSRT_IP_CHECK(RunScriptUtf8("before_collect_create.js",
+            "var __beforeCollectTarget = { marker: 1 };\n",
+            3, nullptr) == 0, "before-collect create script failed");
+        JsValueRef global = JS_INVALID_REFERENCE;
+        JsPropertyIdRef targetId = JS_INVALID_REFERENCE;
+        JsValueRef target = JS_INVALID_REFERENCE;
+        JSRT_IP_CHECK_EC(JsGetGlobalObject(&global));
+        JSRT_IP_CHECK_EC(JsCreatePropertyId("__beforeCollectTarget",
+            strlen("__beforeCollectTarget"), &targetId));
+        JSRT_IP_CHECK_EC(JsGetProperty(global, targetId, &target));
+        JSRT_IP_CHECK_EC(JsSetObjectBeforeCollectCallback(target, &st, BeforeCollectGuardCallback));
+        target = JS_INVALID_REFERENCE;
+        JSRT_IP_CHECK(RunScriptUtf8("before_collect_drop.js",
+            "__beforeCollectTarget = null;\n",
+            4, nullptr) == 0, "before-collect drop script failed");
+        for (int attempt = 0; attempt < 8 && !st.fired; ++attempt)
+        {
+            ScrubStack();
+            JSRT_IP_CHECK_EC(JsCollectGarbage(rt));
+        }
         JSRT_IP_CHECK(st.fired, "ObjectBeforeCollectCallback did not fire");
         JSRT_IP_CHECK(st.adjustErr == JsNoError, "JsAdjustExternalMemory inside before-collect must return JsNoError");
         JSRT_IP_CHECK(st.snapErr == JsErrorInObjectBeforeCollectCallback,

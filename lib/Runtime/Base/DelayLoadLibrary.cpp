@@ -4,6 +4,9 @@
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #include "RuntimeBasePch.h"
+#ifdef INTL_WINGLOB
+#include <roapi.h>
+#endif
 
 #ifdef _CONTROL_FLOW_GUARD
 #if !defined(DELAYLOAD_SET_CFG_TARGET)
@@ -167,22 +170,41 @@ namespace Js
         _In_ HSTRING activatableClassId,
         _Out_ IActivationFactory** factory)
     {
+        HRESULT hr = E_NOTIMPL;
         if (m_hModule)
         {
             if (m_pfnFNCWDllGetActivationFactory == nullptr)
             {
                 m_pfnFNCWDllGetActivationFactory = (PFNCWDllGetActivationFactory)GetFunction("DllGetActivationFactory");
-                if (m_pfnFNCWDllGetActivationFactory == nullptr)
-                {
-                    return E_UNEXPECTED;
-                }
             }
 
-            Assert(m_pfnFNCWDllGetActivationFactory != nullptr);
-            return m_pfnFNCWDllGetActivationFactory(activatableClassId, factory);
+            if (m_pfnFNCWDllGetActivationFactory != nullptr)
+            {
+                hr = m_pfnFNCWDllGetActivationFactory(activatableClassId, factory);
+                if (SUCCEEDED(hr))
+                {
+                    return hr;
+                }
+            }
+            else
+            {
+                hr = E_UNEXPECTED;
+            }
         }
 
-        return E_NOTIMPL;
+        // Server images can load windows.globalization.dll and still fail the
+        // in-DLL activation export. Fall back to the system WinRT activator.
+        DelayLoadWinRtFoundation foundation;
+        foundation.EnsureFromSystemDirOnly();
+        HRESULT hrRo = foundation.RoGetActivationFactory(
+            activatableClassId, __uuidof(IActivationFactory), factory);
+        if (SUCCEEDED(hrRo))
+        {
+            this->hasGlobalizationDllLoaded = true;
+            return hrRo;
+        }
+
+        return FAILED(hr) ? hr : hrRo;
     }
 #endif
 
@@ -228,6 +250,14 @@ namespace Js
                 m_hModule = LoadLibraryEx(GetWin7LibraryName(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
             }
 
+            // WinRT activation requires an initialized apartment. Ignore
+            // RPC_E_CHANGED_MODE when the host already chose STA.
+            HRESULT hrRo = RoInitialize(RO_INIT_MULTITHREADED);
+            if (FAILED(hrRo) && hrRo != RPC_E_CHANGED_MODE)
+            {
+                Unused(hrRo);
+            }
+
             // Set the flag depending on Windows.globalization.dll or jsintl.dll was loaded successfully or not
             if (m_hModule != nullptr)
             {
@@ -241,7 +271,7 @@ namespace Js
     HRESULT DelayLoadWindowsGlobalization::WindowsCreateString(_In_reads_opt_(length) const WCHAR * sourceString, UINT32 length, _Outptr_result_maybenull_ _Result_nullonfailure_ HSTRING * string)
     {
         //If winRtStringLibrary isn't nullptr, that means it is available and we are on Win8+
-        if(!winRTStringsPresent && winRTStringLibrary->IsAvailable())
+        if (winRTStringLibrary != nullptr && winRTStringLibrary->IsAvailable())
         {
             return winRTStringLibrary->WindowsCreateString(sourceString, length, string);
         }
@@ -252,7 +282,7 @@ namespace Js
     {
         //First, we attempt to use the WinStringRT api encapsulated in the globalization dll; if it is available then it is a downlevel dll.
         //Otherwise; we might run into an error where we are using the Win8 (because testing is being done for instance) with the downlevel dll, and that would cause errors.
-        if(!winRTStringsPresent && winRTStringLibrary->IsAvailable())
+        if (winRTStringLibrary != nullptr && winRTStringLibrary->IsAvailable())
         {
             return winRTStringLibrary->WindowsCreateStringReference(sourceString, length, header, string);
         }
@@ -262,7 +292,7 @@ namespace Js
     {
         //First, we attempt to use the WinStringRT api encapsulated in the globalization dll; if it is available then it is a downlevel dll.
         //Otherwise; we might run into an error where we are using the Win8 (because testing is being done for instance) with the downlevel dll, and that would cause errors.
-        if(!winRTStringsPresent && winRTStringLibrary->IsAvailable())
+        if (winRTStringLibrary != nullptr && winRTStringLibrary->IsAvailable())
         {
             return winRTStringLibrary->WindowsDeleteString(string);
         }
@@ -272,7 +302,7 @@ namespace Js
     {
         //First, we attempt to use the WinStringRT api encapsulated in the globalization dll; if it is available then it is a downlevel dll.
         //Otherwise; we might run into an error where we are using the Win8 (because testing is being done for instance) with the downlevel dll, and that would cause errors.
-        if(!winRTStringsPresent && winRTStringLibrary->IsAvailable())
+        if (winRTStringLibrary != nullptr && winRTStringLibrary->IsAvailable())
         {
             return winRTStringLibrary->WindowsGetStringRawBuffer(string, length);
         }
@@ -282,7 +312,7 @@ namespace Js
     {
         //First, we attempt to use the WinStringRT api encapsulated in the globalization dll; if it is available then it is a downlevel dll.
         //Otherwise; we might run into an error where we are using the Win8 (because testing is being done for instance) with the downlevel dll, and that would cause errors.
-        if(!winRTStringsPresent && winRTStringLibrary->IsAvailable())
+        if (winRTStringLibrary != nullptr && winRTStringLibrary->IsAvailable())
         {
             return winRTStringLibrary->WindowsCompareStringOrdinal(string1, string2, result);
         }
@@ -293,7 +323,7 @@ namespace Js
     {
         //First, we attempt to use the WinStringRT api encapsulated in the globalization dll; if it is available then it is a downlevel dll.
         //Otherwise; we might run into an error where we are using the Win8 (because testing is being done for instance) with the downlevel dll, and that would cause errors.
-        if(!winRTStringsPresent && winRTStringLibrary->IsAvailable())
+        if (winRTStringLibrary != nullptr && winRTStringLibrary->IsAvailable())
         {
             return winRTStringLibrary->WindowsDuplicateString(original, newString);
         }
