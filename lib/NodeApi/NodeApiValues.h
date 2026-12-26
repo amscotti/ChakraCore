@@ -37,7 +37,7 @@
 // All napi_* / node_api_* symbols are declared in the vendored
 // include/nodeapi/js_native_api.h (NAPI_VERSION=10); this header only
 // records the lane's contract. The provider calls only the public JsRT
-// C API (ChakraCommon.h / ChakraCore.h).
+// C API (AgniCommon.h / AgniJS.h).
 //
 // Conversion semantics (Node v22.22.3 doc/api/n-api.md + src/js_native_api_v8.cc,
 // which doc/node-api-status-mapping.md columns B/C cite; vendored headers are
@@ -243,9 +243,9 @@
 // extern "C" napi_* surface (PR-4 decision record: C++ through provider
 // v1). The C surface is language-agnostic.
 
-#ifndef CHAKRA_NODEAPI_VALUES_H_
-#define CHAKRA_NODEAPI_VALUES_H_
+#ifndef AGNI_NODEAPI_VALUES_H_
+#define AGNI_NODEAPI_VALUES_H_
 
 #include "js_native_api.h" /* napi_status, napi_value, NAPI_VERSION=10 */
 
-#endif /* CHAKRA_NODEAPI_VALUES_H_ */
+#endif /* AGNI_NODEAPI_VALUES_H_ */

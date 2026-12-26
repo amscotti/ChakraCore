@@ -1,6 +1,8 @@
-# ChakraCore Documentation
+# AgniJS Documentation
 
-For `modernize/baseline` 3-OS native certification & PR #2/#3 closeout (`2026-12-23`, HEAD `c48b65c02`; certified on `041a161be` across macOS ARM64 `99.82%` broad / `99.80%` ES2025, Linux x86_64 `99.57%` / `99.51%` [ICU `74.2`], and Windows Server 2022 x64 `99.78%` / `99.76%`; negative-phase `8,752/8,752` on all 3 OSes; `22/22` Node-API probes; `168` Node-API exports; `288` libChakraCore exports [`273 _Js*`, `0` leaked]; macOS `Atomics` `--jobs 1` `352/352`; Linux TSan link fixed), start with the
+> **AgniJS `0.1.0` rebrand:** The project is now **AgniJS `0.1.0`** (an independent, modernized ES2025/ES2026 + WebAssembly 2.0 JavaScript JIT engine forked from the retired Microsoft ChakraCore project; not affiliated with or endorsed by Microsoft). Live build, CLI, SDK, and API docs use `AgniJS`, `agni`, `agni-nodeapi`, `AgniJS.h`, `agni_nodeapi_host.h`, `libagnijs`, and `libagni_nodeapi` -- see [REBRAND-AGNIJS.md](REBRAND-AGNIJS.md). Historical dated receipts linked below retain the pre-rebrand `ChakraCore` / `ch` names as recorded at the time.
+
+For `modernize/baseline` 3-OS native certification & PR #2/#3 closeout (`2026-12-23`, HEAD `c48b65c02`; followed by PR #4 `f17d2f690`; certified on `041a161be` across macOS ARM64 `99.82%` broad / `99.80%` ES2025, Linux x86_64 `99.57%` / `99.51%` [ICU `74.2`], and Windows Server 2022 x64 `99.78%` / `99.76%`; negative-phase `8,752/8,752` on all 3 OSes; `22/22` Node-API probes; `168` Node-API exports; `288` `libagnijs` exports [`273 _Js*`, `0` leaked]; macOS `Atomics` `--jobs 1` `352/352`; Linux TSan link fixed), start with the
 [3-OS certification & PR #2/#3 closeout](open-cards.md#39-3-os-native-certification-pr-2-review--pr-3-cert-gap-closeout-2026-12-20-to-2026-12-23),
 [Linux receipt](b4-linux-run.md),
 [Windows receipt](b6-windows-run.md),
@@ -20,6 +22,7 @@ primary receipts.
 
 | Document | Contents |
 |---|---|
+| [REBRAND-AGNIJS.md](REBRAND-AGNIJS.md) | **AgniJS `0.1.0` rebrand guide**: rationale, complete old-to-new mapping table, unchanged symbols/notices, validation checklist, and `v0.1.0` cutover steps |
 | [vision-and-roadmap.md](vision-and-roadmap.md) | **Embeddable JIT Sweet Spot** vision & Phase-4 expansion tracker (`G0`, `G0-phase4`, `Q1.1`-`Q1.5`, `I1`/`I2`, `Q2`, `Q3`, `P1`, `C3.1`, `ARM64 WB`, `Pre-Q1.5`, `H1`) |
 | [b5-package.md](b5-package.md) | Release packaging (`zig build package` / `check-package`), deterministic tarballs, and SHA-256 `MANIFEST.json` verification |
 | [zig-strategy.md](zig-strategy.md) | Incremental C-ABI Zig wedge strategy (`Z1` boundaries vs keeping C++ core intact) |

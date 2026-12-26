@@ -54,11 +54,11 @@
 //
 // Build (repo root, via gate lock — see run_asyncctx_probe.sh):
 //   zig c++ \
-//     -std=gnu++17 -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS \
+//     -std=gnu++17 -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS \
 //     -Iinclude/nodeapi -Ilib/Jsrt -Ilib/NodeApi \
 //     test/nodeapi/probes/asyncctx_probe.cpp \
 //     lib/NodeApi/* (all provider TUs incl. NodeApiAsyncContext.cpp) \
-//     -o /tmp/asyncctx_probe -Lzig-out/lib -lChakraCore ...
+//     -o /tmp/asyncctx_probe -Lzig-out/lib -lagnijs ...
 // Exit 0 = green; 1 = any mismatch.
 
 #include "NodeApiHostApi.h"
@@ -69,8 +69,8 @@
 #include "NodeApiScopes.h"
 #include "js_native_api.h"
 #include "node_api.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -136,7 +136,7 @@ bool HasPending(napi_env env) {
   return has;
 }
 
-/* --- Host pump queue (mirrors ch-nodeapi / promise probe) --- */
+/* --- Host pump queue (mirrors agni-nodeapi / promise probe) --- */
 struct HostPump {
   std::vector<JsValueRef> tasks;
 };
@@ -403,11 +403,11 @@ int main() {
   /* ========== A: async_init/destroy pairing ========== */
   {
     std::printf("phaseA pairing: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "a", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "a", nullptr, nullptr);
     Check(env != nullptr, "A create");
     napi_value res = NapiStr(env, "resource");
     napi_value name = NapiStr(env, "name");
-    size_t root_base = chakra_nodeapi_test_root_count(env);
+    size_t root_base = agni_nodeapi_test_root_count(env);
     napi_async_context c1 = nullptr, c2 = nullptr;
     CheckStatus(napi_async_init(env, res, name, &c1), napi_ok, "A init1 ok");
     Check(c1 != nullptr, "A c1 non-null");
@@ -418,7 +418,7 @@ int main() {
     {
       napi_handle_scope s = nullptr;
       CheckStatus(napi_open_handle_scope(env, &s), napi_ok, "A open hs");
-      Check(chakra_nodeapi_test_root_count(env) == root_base,
+      Check(agni_nodeapi_test_root_count(env) == root_base,
             "A root count unchanged by async_init");
       CheckStatus(napi_close_handle_scope(env, s), napi_ok, "A close hs");
     }
@@ -496,14 +496,14 @@ int main() {
     }
     // Cross-env.
     {
-      napi_env envB = chakra_nodeapi_create_env(g_runtime, g_context, "ab",
+      napi_env envB = agni_nodeapi_create_env(g_runtime, g_context, "ab",
                                                 nullptr, nullptr);
       Check(envB != nullptr, "A envB created");
       CheckStatus(napi_async_destroy(envB, c2), napi_invalid_arg,
                   "A cross-env destroy => invalid_arg");
       Check(NodeApiAsyncContext_ContextCount(env) == 1,
             "A count still 1 after cross-env attempt");
-      chakra_nodeapi_destroy_env(envB);
+      agni_nodeapi_destroy_env(envB);
     }
     CheckStatus(napi_async_destroy(env, c2), napi_ok, "A destroy c2");
     Check(NodeApiAsyncContext_ContextCount(env) == 0, "A count 0");
@@ -515,7 +515,7 @@ int main() {
       CheckStatus(napi_async_init(env, r2, n2, &saved), napi_ok, "A init saved");
       std::uintptr_t savedV = reinterpret_cast<std::uintptr_t>(saved);
       napi_env deadEnv = env;
-      chakra_nodeapi_destroy_env(env);
+      agni_nodeapi_destroy_env(env);
       env = nullptr;
       CheckStatus(napi_async_destroy(deadEnv,
                                      reinterpret_cast<napi_async_context>(savedV)),
@@ -532,9 +532,9 @@ int main() {
   /* ========== B: callback scopes ========== */
   {
     std::printf("phaseB scopes: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "b", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "b", nullptr, nullptr);
     Check(env != nullptr, "B create");
-    size_t root_base = chakra_nodeapi_test_root_baseline(env);
+    size_t root_base = agni_nodeapi_test_root_baseline(env);
     napi_value res = NapiStr(env, "res");
     napi_value name = NapiStr(env, "nm");
     napi_value resobj = EvalJS(env, "({})");
@@ -625,7 +625,7 @@ int main() {
     }
     // Cross-env close => invalid_arg.
     {
-      napi_env envB = chakra_nodeapi_create_env(g_runtime, g_context, "bb",
+      napi_env envB = agni_nodeapi_create_env(g_runtime, g_context, "bb",
                                                 nullptr, nullptr);
       Check(envB != nullptr, "B envB created");
       napi_callback_scope sb = nullptr;
@@ -636,13 +636,13 @@ int main() {
       Check(NodeApiAsyncContext_ScopeDepth(env) == 1,
             "B depth still 1 after cross-env attempt");
       CheckStatus(napi_close_callback_scope(env, sb), napi_ok, "B close sb");
-      chakra_nodeapi_destroy_env(envB);
+      agni_nodeapi_destroy_env(envB);
     }
     // No JS roots from open (bookkeeping only).
-    Check(chakra_nodeapi_test_root_count(env) >= root_base,
+    Check(agni_nodeapi_test_root_count(env) >= root_base,
           "B root count sane");
     CheckStatus(napi_async_destroy(env, ctx), napi_ok, "B destroy ctx");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     env = nullptr;
     Check(NodeApiAsyncContext_TotalStates() == states_baseline,
           "B states baseline");
@@ -652,14 +652,14 @@ int main() {
   /* ========== C: make_callback basics ========== */
   {
     std::printf("phaseC make_callback: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "c", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "c", nullptr, nullptr);
     Check(env != nullptr, "C create");
     napi_value asyncRes = NapiStr(env, "r");
     napi_value asyncName = NapiStr(env, "n");
     napi_async_context ctx = nullptr;
     CheckStatus(napi_async_init(env, asyncRes, asyncName, &ctx), napi_ok,
                 "C init ok");
-    size_t root_base = chakra_nodeapi_test_root_count(env);
+    size_t root_base = agni_nodeapi_test_root_count(env);
 
     // C1: JS callee correct this/args + result (inside handle scope).
     {
@@ -698,7 +698,7 @@ int main() {
       Check(NodeApiAsyncContext_ScopeDepth(env) == 0,
             "C1 callback depth 0 (make uses handle scope, not callback stack)");
       CheckStatus(napi_close_handle_scope(env, scope), napi_ok, "C1 close hs");
-      Check(chakra_nodeapi_test_root_count(env) == root_base,
+      Check(agni_nodeapi_test_root_count(env) == root_base,
             "C1 roots back to baseline after hs close");
     }
     // C2: NULL context (default) ok; native thunk callee.
@@ -729,7 +729,7 @@ int main() {
       JsNumberToDouble(reinterpret_cast<JsValueRef>(result), &d);
       Check(d == 2, "C2 result is argc (2)");
       (void)napi_close_handle_scope(env, scope);
-      Check(chakra_nodeapi_test_root_count(env) == root_base,
+      Check(agni_nodeapi_test_root_count(env) == root_base,
             "C2 roots baseline");
     }
     // C3: invalid args.
@@ -787,7 +787,7 @@ int main() {
     // C3 rooted temporaries into the default scope (they have no
     // explicit scope to close into); refresh the baseline so C4-C6
     // compare against current state, not the pre-C3 snapshot.
-    root_base = chakra_nodeapi_test_root_count(env);
+    root_base = agni_nodeapi_test_root_count(env);
     // C4: result NULL (discard) still runs callee.
     {
       napi_handle_scope scope = nullptr;
@@ -802,7 +802,7 @@ int main() {
       Check(GetGlobalNumber("__mc_discard", &g), "C4 global readable");
       Check(g == 5, "C4 callee ran with NULL result");
       (void)napi_close_handle_scope(env, scope);
-      Check(chakra_nodeapi_test_root_count(env) == root_base,
+      Check(agni_nodeapi_test_root_count(env) == root_base,
             "C4 roots baseline (discard)");
     }
     // C5: gated while pending (No, not called).
@@ -853,11 +853,11 @@ int main() {
       (void)napi_get_and_clear_last_exception(env, &cleared);
       Check(cleared != nullptr, "C6 cleared non-null");
       (void)napi_close_handle_scope(env, scope);
-      Check(chakra_nodeapi_test_root_count(env) == root_base,
+      Check(agni_nodeapi_test_root_count(env) == root_base,
             "C6 roots baseline after throw+clear");
     }
     CheckStatus(napi_async_destroy(env, ctx), napi_ok, "C destroy ctx");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     env = nullptr;
     Check(NodeApiAsyncContext_TotalStates() == states_baseline,
           "C states baseline");
@@ -869,7 +869,7 @@ int main() {
     std::printf("phaseD pump drain: ...\n");
     // Provider trampoline is effective here: no host install has run
     // yet on this shared context (Phase E installs later).
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "d", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "d", nullptr, nullptr);
     Check(env != nullptr, "D create");
     napi_deferred def = nullptr;
     napi_value prom = nullptr;
@@ -900,7 +900,7 @@ int main() {
     Check(seen == 99, "D handler ran before make_callback returned (pump)");
     Check(NodeApiPromise_QueueDepth(env) == 0, "D queue quiet after");
     CheckStatus(napi_async_destroy(env, ctx2), napi_ok, "D destroy ctx");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     env = nullptr;
     Check(NodeApiAsyncContext_TotalStates() == states_baseline,
           "D states baseline");
@@ -918,7 +918,7 @@ int main() {
       g_deferred[i].scheduled = false;
     }
     g_pump_calls = 0;
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "e", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "e", nullptr, nullptr);
     Check(env != nullptr, "E create");
     HostPump pump;
     JsSetPromiseContinuationCallback(HostContinuation, &pump);
@@ -946,9 +946,9 @@ int main() {
                 napi_ok, "E add A2");
     nodeapi::Lifetime_SetAsyncPump(reinterpret_cast<nodeapi::NodeEnv*>(env),
                                    PumpDrainThenRemove, &pump, 10);
-    chakra_nodeapi_test_set_teardown_log(env, Sink, nullptr);
+    agni_nodeapi_test_set_teardown_log(env, Sink, nullptr);
     std::uintptr_t saved = reinterpret_cast<std::uintptr_t>(env);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     env = nullptr;
     Check(g_async_fired[1] == 1 && g_async_fired[2] == 1, "E fired once each");
     Check(!nodeapi::Lifetime_AsyncViolation((void*)saved),
@@ -967,7 +967,7 @@ int main() {
     g_log.clear();
     for (int i = 0; i < 8; i++) g_async_fired[i] = 0;
     g_pump_calls = 0;
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "e2", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "e2", nullptr, nullptr);
     Check(env != nullptr, "E2 create");
     napi_async_cleanup_hook_handle h3 = nullptr;
     CheckStatus(napi_add_async_cleanup_hook(env, AsyncSelfRemove,
@@ -975,9 +975,9 @@ int main() {
                 napi_ok, "E2 add self-remove");
     nodeapi::Lifetime_SetAsyncPump(reinterpret_cast<nodeapi::NodeEnv*>(env),
                                    PumpDrainThenRemove, &pump, 5);
-    chakra_nodeapi_test_set_teardown_log(env, Sink, nullptr);
+    agni_nodeapi_test_set_teardown_log(env, Sink, nullptr);
     saved = reinterpret_cast<std::uintptr_t>(env);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     env = nullptr;
     Check(g_async_fired[1] == 1, "E2 fired once");
     Check(!nodeapi::Lifetime_AsyncViolation((void*)saved), "E2 no violation");
@@ -989,7 +989,7 @@ int main() {
   /* ========== F: Closing policy (inside sync hook) ========== */
   {
     std::printf("phaseF closing: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "f", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "f", nullptr, nullptr);
     Check(env != nullptr, "F create");
     napi_value res = NapiStr(env, "r");
     napi_value name = NapiStr(env, "n");
@@ -1006,7 +1006,7 @@ int main() {
     g_close_destroy_ok = g_close_scope_ok = false;
     CheckStatus(napi_add_env_cleanup_hook(env, ClosingProbeHook, nullptr),
                 napi_ok, "F add closing hook");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     env = nullptr;
     Check(g_close_init_generic, "F init generic_failure in Closing");
     Check(g_close_open_generic, "F open generic_failure in Closing");
@@ -1022,7 +1022,7 @@ int main() {
   /* ========== G: teardown release (leaked records) ========== */
   {
     std::printf("phaseG teardown release: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "g", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "g", nullptr, nullptr);
     Check(env != nullptr, "G create");
     size_t before = NodeApiAsyncContext_TotalStates();
     Check(before == states_baseline + 0 || before >= states_baseline,
@@ -1047,7 +1047,7 @@ int main() {
     Check(NodeApiAsyncContext_ContextCount(env) == 3, "G 3 live contexts");
     Check(NodeApiAsyncContext_ScopeDepth(env) == 2, "G 2 open scopes");
     // Destroy WITHOUT explicit async_destroy / close: teardown backstop.
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     env = nullptr;
     Check(NodeApiAsyncContext_TotalStates() == states_baseline,
           "G teardown freed leaked records (states baseline)");

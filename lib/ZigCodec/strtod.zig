@@ -5,7 +5,7 @@
 // Freestanding/leaf Zig 0.17 exact IEEE-754 binary64 decimal parser for JS StrToDbl.
 // Zero heap allocators, zero Recycler pointers, zero exceptions, zero syscalls/I/O,
 // zero u128 division (zero compiler-rt imports in ReleaseFast).
-// Exported symbols use hidden visibility so libChakraCore/ch never leak internal symbols.
+// Exported symbols use hidden visibility so libagnijs/agni never leak internal symbols.
 
 const std = @import("std");
 const math = std.math;

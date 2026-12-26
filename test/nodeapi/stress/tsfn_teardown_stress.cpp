@@ -34,8 +34,8 @@
 #include "NodeApiAsync.h"
 #include "NodeApiEnv.h"
 #include "NodeApiScopes.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <atomic>
 #include <chrono>
@@ -169,8 +169,8 @@ void HostUnrefLoop(void* ctx) {
   static_cast<FakeHost*>(ctx)->unref_calls.fetch_add(1, std::memory_order_relaxed);
 }
 
-chakra_nodeapi_host_services ServicesFor(FakeHost* h) {
-  chakra_nodeapi_host_services s{};
+agni_nodeapi_host_services ServicesFor(FakeHost* h) {
+  agni_nodeapi_host_services s{};
   s.post_task = &HostPostTask;
   s.post_work = &HostPostWork;
   s.cancel_work = &HostCancelWork;
@@ -339,12 +339,12 @@ int main() {
   for (int r = 0; r < kRepeats; r++) {
     FakeHost host;
     host.hold = true; /* work stays queued until destroy */
-    chakra_nodeapi_host_services svc = ServicesFor(&host);
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "race",
+    agni_nodeapi_host_services svc = ServicesFor(&host);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "race",
                                              &svc, &host);
     Check(env != nullptr, "RACE create env");
     if (!env) break;
-    size_t base = chakra_nodeapi_test_root_count(env);
+    size_t base = agni_nodeapi_test_root_count(env);
     Check(base == 0, "RACE baseline 0");
     napi_value res = NapiObj(env);
     napi_value name = NapiStr(env, "race-tsfn");
@@ -423,7 +423,7 @@ int main() {
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     long delivered_before_destroy = g_calljs_delivered.load();
     /* Destroy under producer load (the race). */
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     destroyed_flag.store(true, std::memory_order_release);
     stop.store(true, std::memory_order_release);
     for (auto& th : workers) th.join();
@@ -458,7 +458,7 @@ int main() {
     Check(NodeApiAsync_WorkCount(env) == 0, "RACE work count 0 (dead)");
     Check(NodeApiAsync_TsfnCount(env) == 0, "RACE tsfn count 0 (dead)");
     Check(NodeApiAsync_LoopRefCount(env) == 0, "RACE loop refs 0 (dead)");
-    Check(chakra_nodeapi_test_root_count(env) ==
+    Check(agni_nodeapi_test_root_count(env) ==
               static_cast<size_t>(-1),
           "RACE dead root count is -1 (no deref)");
     Check(host.ref_calls.load() >= 1, "RACE host ref seen");
@@ -477,8 +477,8 @@ int main() {
   constexpr int kRaceWorkers = 4;
   for (int it = 0; it < kConcurrentDestroyIters; ++it) {
     FakeHost host;
-    chakra_nodeapi_host_services svc = ServicesFor(&host);
-    napi_env race_env = chakra_nodeapi_create_env(
+    agni_nodeapi_host_services svc = ServicesFor(&host);
+    napi_env race_env = agni_nodeapi_create_env(
         g_runtime, g_context, "concurrent-undef", &svc, &host);
     Check(race_env != nullptr, "CONC create env");
     if (!race_env) break;
@@ -508,7 +508,7 @@ int main() {
     }
     start_workers.store(true, std::memory_order_release);
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    chakra_nodeapi_destroy_env(race_env);
+    agni_nodeapi_destroy_env(race_env);
     std::this_thread::sleep_for(std::chrono::microseconds(200));
     stop_workers.store(true, std::memory_order_release);
     for (auto& th : racers) th.join();
@@ -516,7 +516,7 @@ int main() {
           "CONC off-thread napi_get_undefined(env, nullptr) invalid_arg");
     Check(undef_calls.load(std::memory_order_acquire) > 0,
           "CONC off-thread workers executed calls");
-    Check(chakra_nodeapi_test_root_count(race_env) == static_cast<size_t>(-1),
+    Check(agni_nodeapi_test_root_count(race_env) == static_cast<size_t>(-1),
           "CONC dead env root count is -1");
   }
 

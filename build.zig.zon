@@ -3,9 +3,9 @@
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 .{
-    .name = .chakracore,
-    .version = "1.13.0",
-    .fingerprint = 0x360e4e759144c73,
+    .name = .agnijs,
+    .version = "0.1.0",
+    .fingerprint = 0x93990535f4fd67e8,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{},
     .paths = .{

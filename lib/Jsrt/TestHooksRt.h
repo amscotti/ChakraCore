@@ -1,11 +1,12 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) AgniJS Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #pragma once
 
 // This flag will be used in conjunction with JsRuntimeAttributes (defined in chakrart.h)
-// However this flag is separately defined in this file since it is only required for ch.exe and we
+// However this flag is separately defined in this file since it is only required for agni.exe and we
 // don't want to pollute the chakrart.h
 
 

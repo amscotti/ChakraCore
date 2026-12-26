@@ -8,12 +8,12 @@
 Sources (plan N1.6 / PR-3 / Q1.1 / N-P1-5):
   - doc/node-api-inventory.md: 161 napi_*/node_api_* at NAPI_VERSION=10 +
     NAPI_EXPERIMENTAL (155 v10 + 6 NAPI_EXPERIMENTAL).
-  - Public host API (include/nodeapi/chakra_nodeapi_host.h):
-    chakra_nodeapi_create_env, chakra_nodeapi_destroy_env,
-    chakra_nodeapi_drain_finalizers, chakra_nodeapi_set_module_api_version,
-    plus 3 pending-module helpers (chakra_nodeapi_get_pending_module /
-    chakra_nodeapi_pending_module_count /
-    chakra_nodeapi_run_pending_registrations), 7 host symbols total.
+  - Public host API (include/nodeapi/agni_nodeapi_host.h):
+    agni_nodeapi_create_env, agni_nodeapi_destroy_env,
+    agni_nodeapi_drain_finalizers, agni_nodeapi_set_module_api_version,
+    plus 3 pending-module helpers (agni_nodeapi_get_pending_module /
+    agni_nodeapi_pending_module_count /
+    agni_nodeapi_run_pending_registrations), 7 host symbols total.
 
 Full coverage (HIGH-5): the file lists the full provider surface.
 WAVE1_LANDED below now holds all 161 inventory symbols (landed
@@ -40,15 +40,15 @@ import sys
 from pathlib import Path
 
 HOST_API = [
-    "chakra_nodeapi_create_env",
-    "chakra_nodeapi_destroy_env",
-    "chakra_nodeapi_drain_finalizers",
-    # N4.1 deprecated-path host helpers (include/nodeapi/chakra_nodeapi_host.h).
-    "chakra_nodeapi_get_pending_module",
-    "chakra_nodeapi_pending_module_count",
-    "chakra_nodeapi_run_pending_registrations",
-    # Q1.1 per-addon module API version negotiation (chakra_nodeapi_host.h).
-    "chakra_nodeapi_set_module_api_version",
+    "agni_nodeapi_create_env",
+    "agni_nodeapi_destroy_env",
+    "agni_nodeapi_drain_finalizers",
+    # N4.1 deprecated-path host helpers (include/nodeapi/agni_nodeapi_host.h).
+    "agni_nodeapi_get_pending_module",
+    "agni_nodeapi_pending_module_count",
+    "agni_nodeapi_run_pending_registrations",
+    # Q1.1 per-addon module API version negotiation (agni_nodeapi_host.h).
+    "agni_nodeapi_set_module_api_version",
 ]
 
 # Wave-1/2 landed engine symbols (Wave 1: env + lifetime + scopes + refs
@@ -269,12 +269,12 @@ def parse_inventory(path: Path) -> list:
 def render(landed, host) -> str:
     exports = sorted(set(landed) | set(host))
     lines = [
-        "# libChakraNodeApi exports (generated) -- do not edit by hand.",
+        "# libagni_nodeapi exports (generated) -- do not edit by hand.",
         "# Regenerate: python3 tools/build/gen_nodeapi_exports.py",
         "# Sources: doc/node-api-inventory.md (161 at NAPI_VERSION=10 + NAPI_EXPERIMENTAL)",
-        "#   + public host API (include/nodeapi/chakra_nodeapi_host.h):",
-        "#     chakra_nodeapi_create_env, chakra_nodeapi_destroy_env,",
-        "#     chakra_nodeapi_drain_finalizers, chakra_nodeapi_set_module_api_version,",
+        "#   + public host API (include/nodeapi/agni_nodeapi_host.h):",
+        "#     agni_nodeapi_create_env, agni_nodeapi_destroy_env,",
+        "#     agni_nodeapi_drain_finalizers, agni_nodeapi_set_module_api_version,",
         "#     plus 3 pending-module helpers (7 host symbols).",
         f"# Full coverage: {len(landed)} napi_*/node_api_* + {len(host)} host = {len(exports)} symbols.",
         "# Format: one symbol per line, plain C name (no Mach-O leading",
@@ -299,18 +299,18 @@ def parse_exports_file(path: Path) -> list:
 
 
 def render_def(exports) -> str:
-    """Render a Windows module-definition (.def) file for libChakraNodeApi."""
-    lines = ["LIBRARY libChakraNodeApi", "EXPORTS"]
+    """Render a Windows module-definition (.def) file for libagni_nodeapi."""
+    lines = ["LIBRARY libagni_nodeapi", "EXPORTS"]
     lines.extend(exports)
     lines.append("")
     return "\n".join(lines)
 
 
-def render_host_forward_def(exports, target_dll: str = "libChakraNodeApi") -> str:
+def render_host_forward_def(exports, target_dll: str = "libagni_nodeapi") -> str:
     """Render a Windows host-executable forwarding .def for all standard Node-API exports.
 
     Emits `napi_foo = <target_dll>.napi_foo` entries for the 155 standard
-    `napi_*` / `node_api_*` symbols (excluding `chakra_nodeapi_*` host helpers),
+    `napi_*` / `node_api_*` symbols (excluding `agni_nodeapi_*` host helpers),
     so a Windows embedder executable (e.g. H1.exe) can export the full Node-API
     surface for `/DELAYLOAD:node.exe` native addons.
     """
@@ -364,7 +364,7 @@ def self_test() -> int:
     def_lines = def_text.splitlines()
     bad += report("def renders LIBRARY + EXPORTS + 168 symbols",
                   len(ordered) == 168
-                  and def_lines[0] == "LIBRARY libChakraNodeApi"
+                  and def_lines[0] == "LIBRARY libagni_nodeapi"
                   and def_lines[1] == "EXPORTS"
                   and def_lines[2:] == ordered)
     # Host forwarding .def emits EXPORTS + 161 standard forwarding lines (no host helpers).
@@ -373,8 +373,8 @@ def self_test() -> int:
     bad += report("host-forward-def renders EXPORTS + 161 forwards",
                   len(napi_only) == EXPECTED_INVENTORY
                   and fwd_lines[0] == "EXPORTS"
-                  and fwd_lines[1:] == [f"{s} = libChakraNodeApi.{s}" for s in napi_only]
-                  and not any("chakra_nodeapi_" in ln for ln in fwd_lines))
+                  and fwd_lines[1:] == [f"{s} = libagni_nodeapi.{s}" for s in napi_only]
+                  and not any("agni_nodeapi_" in ln for ln in fwd_lines))
 
     print("gen_nodeapi_exports self-test: %s"
           % ("ALL NEGATIVE CONTROLS BEHAVE" if bad == 0
@@ -387,14 +387,14 @@ def main() -> int:
     ap.add_argument("--check", action="store_true",
                     help="exit 1 if nodeapi_exports.txt is stale")
     ap.add_argument("--def", dest="def_path", type=Path, default=None,
-                    help="write Windows .def file (LIBRARY libChakraNodeApi) to PATH")
+                    help="write Windows .def file (LIBRARY libagni_nodeapi) to PATH")
     ap.add_argument("--host-forward-def", dest="host_forward_def_path",
                     type=Path, default=None,
                     help="write Windows host-forwarding .def (155 napi_*/node_api_* "
-                         "forwarding to libChakraNodeApi) to PATH")
-    ap.add_argument("--forward-dll", default="libChakraNodeApi",
+                         "forwarding to libagni_nodeapi) to PATH")
+    ap.add_argument("--forward-dll", default="libagni_nodeapi",
                     help="target DLL module name for --host-forward-def "
-                         "(default: libChakraNodeApi)")
+                         "(default: libagni_nodeapi)")
     ap.add_argument("--self-test", action="store_true",
                     help="negative controls for the generator gates")
     ap.add_argument("--root", type=Path, default=None)

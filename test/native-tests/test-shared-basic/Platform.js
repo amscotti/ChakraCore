@@ -24,7 +24,7 @@ if (isStaticBuild) {
 LIBRARY_PATH=" + binaryPath + "/\n\
 PLATFORM=" + platform + "\n\
 ARCH=" + arch + "\n\
-LDIR=$(LIBRARY_PATH)/libChakraCore" + sharedExtension + " \n\
+LDIR=$(LIBRARY_PATH)/libagnijs" + sharedExtension + " \n\
 \n\
 ifeq (darwin, ${PLATFORM})\n\
 \tifeq (ARM64, ${ARCH})\n\

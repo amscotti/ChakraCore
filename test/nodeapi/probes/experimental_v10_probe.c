@@ -6,7 +6,7 @@
  * Pure-C native probe for N-P1-5: the 6 NAPI_EXPERIMENTAL Node-API v10 APIs.
  *
  * Compiled as C11 with -DNAPI_EXPERIMENTAL -DNAPI_VERSION=10 and linked
- * directly against libChakraNodeApi + libChakraCore, verifying both the public
+ * directly against libagni_nodeapi + libagnijs, verifying both the public
  * exported ABI (168/168) and edge-case / GC / teardown / ASan behavior:
  *   1. node_api_set_prototype
  *   2. node_api_post_finalizer
@@ -20,9 +20,9 @@
 #define NODE_API_EXPERIMENTAL_NO_WARNING
 
 #include "js_native_api.h"
-#include "chakra_nodeapi_host.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "agni_nodeapi_host.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -654,15 +654,15 @@ PROBE_OPTNONE static void create_collectible_finalizer_target(
 PROBE_OPTNONE static void test_post_finalizer(JsRuntimeHandle rt, JsContextRef ctx) {
   TestLoop loop;
   memset(&loop, 0, sizeof(loop));
-  chakra_nodeapi_host_services svcs;
+  agni_nodeapi_host_services svcs;
   memset(&svcs, 0, sizeof(svcs));
   svcs.struct_size = sizeof(svcs);
-  svcs.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+  svcs.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
   svcs.post_task = test_post_task;
 
-  napi_env env = chakra_nodeapi_create_env(rt, ctx, "post_fin.js", &svcs, &loop);
+  napi_env env = agni_nodeapi_create_env(rt, ctx, "post_fin.js", &svcs, &loop);
   check(env != NULL, "post_fin: create_env");
-  check_status(chakra_nodeapi_set_module_api_version(env, 10), napi_ok,
+  check_status(agni_nodeapi_set_module_api_version(env, 10), napi_ok,
                "post_fin: set version 10");
 
   PostFinState st;
@@ -704,7 +704,7 @@ PROBE_OPTNONE static void test_post_finalizer(JsRuntimeHandle rt, JsContextRef c
                "post_fin: create js_fn_ref");
   create_collectible_finalizer_target(env, &st, basic_fin_schedules_post);
   force_gc(rt);
-  check_status(chakra_nodeapi_drain_finalizers(env), napi_ok,
+  check_status(agni_nodeapi_drain_finalizers(env), napi_ok,
                "post_fin: drain_finalizers");
   drain_loop_all(&loop);
   check(st.gc_basic_calls == 1, "post_fin: basic finalizer ran once");
@@ -732,7 +732,7 @@ PROBE_OPTNONE static void test_post_finalizer(JsRuntimeHandle rt, JsContextRef c
   check_status(napi_close_handle_scope(env, scope), napi_ok,
                "post_fin: close scope");
 
-  chakra_nodeapi_destroy_env(env);
+  agni_nodeapi_destroy_env(env);
   check(st.teardown_calls == 1, "post_fin: Alive-queued finalizer ran on destroy");
   check(st.teardown_ref == NULL,
         "post_fin: teardown posted finalizer deleted ref before TeardownRefs");
@@ -754,36 +754,36 @@ PROBE_OPTNONE static void test_post_finalizer(JsRuntimeHandle rt, JsContextRef c
   {
     TestLoop loop2;
     memset(&loop2, 0, sizeof(loop2));
-    chakra_nodeapi_host_services svcs2;
+    agni_nodeapi_host_services svcs2;
     memset(&svcs2, 0, sizeof(svcs2));
     svcs2.struct_size = sizeof(svcs2);
-    svcs2.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    svcs2.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
     svcs2.post_task = test_post_task;
 
-    napi_env env2 = chakra_nodeapi_create_env(rt, ctx, "repost.js", &svcs2, &loop2);
+    napi_env env2 = agni_nodeapi_create_env(rt, ctx, "repost.js", &svcs2, &loop2);
     check(env2 != NULL, "post_fin: create_env for repost bound");
-    check_status(chakra_nodeapi_set_module_api_version(env2, 10), napi_ok,
+    check_status(agni_nodeapi_set_module_api_version(env2, 10), napi_ok,
                  "post_fin: set version 10 for repost bound");
     int repost_count = 0;
     check_status(node_api_post_finalizer(env2, self_reposting_cb, &repost_count, NULL),
                  napi_ok, "post_fin: enqueue self-reposting finalizer");
-    chakra_nodeapi_destroy_env(env2);
+    agni_nodeapi_destroy_env(env2);
     check(repost_count == 64,
           "post_fin: self-reposting teardown drain bounded at 64 passes");
     drain_loop_all(&loop2);
 
-    napi_env env3 = chakra_nodeapi_create_env(rt, ctx, "repost_drain.js", &svcs2, &loop2);
+    napi_env env3 = agni_nodeapi_create_env(rt, ctx, "repost_drain.js", &svcs2, &loop2);
     check(env3 != NULL, "post_fin: create_env for drain_finalizers repost bound");
-    check_status(chakra_nodeapi_set_module_api_version(env3, 10), napi_ok,
+    check_status(agni_nodeapi_set_module_api_version(env3, 10), napi_ok,
                  "post_fin: set version 10 for drain_finalizers repost bound");
     int drain_repost_count = 0;
     check_status(node_api_post_finalizer(env3, self_reposting_cb, &drain_repost_count, NULL),
                  napi_ok, "post_fin: enqueue self-reposting finalizer for drain");
-    check_status(chakra_nodeapi_drain_finalizers(env3), napi_ok,
+    check_status(agni_nodeapi_drain_finalizers(env3), napi_ok,
                  "post_fin: drain_finalizers bounded return ok");
     check(drain_repost_count == 64,
           "post_fin: self-reposting drain_finalizers bounded at 64 passes");
-    chakra_nodeapi_destroy_env(env3);
+    agni_nodeapi_destroy_env(env3);
     drain_loop_all(&loop2);
   }
 }
@@ -791,9 +791,9 @@ PROBE_OPTNONE static void test_post_finalizer(JsRuntimeHandle rt, JsContextRef c
 /* ---- Test 4 & 5: node_api_is_sharedarraybuffer & node_api_create_sharedarraybuffer ---- */
 
 PROBE_OPTNONE static void test_sharedarraybuffer(JsRuntimeHandle rt, JsContextRef ctx) {
-  napi_env env = chakra_nodeapi_create_env(rt, ctx, "sab.js", NULL, NULL);
+  napi_env env = agni_nodeapi_create_env(rt, ctx, "sab.js", NULL, NULL);
   check(env != NULL, "sab: create_env");
-  check_status(chakra_nodeapi_set_module_api_version(env, 10), napi_ok,
+  check_status(agni_nodeapi_set_module_api_version(env, 10), napi_ok,
                "sab: set version 10");
 
   napi_handle_scope scope = NULL;
@@ -935,7 +935,7 @@ PROBE_OPTNONE static void test_sharedarraybuffer(JsRuntimeHandle rt, JsContextRe
 
   check_status(napi_close_handle_scope(env, scope), napi_ok,
                "sab: close scope");
-  chakra_nodeapi_destroy_env(env);
+  agni_nodeapi_destroy_env(env);
 }
 
 /* ---- Test 6: node_api_create_external_sharedarraybuffer ---- */
@@ -1093,7 +1093,7 @@ PROBE_OPTNONE static void test_external_sharedarraybuffer(void) {
         "ext_sab: create rt2");
 
   check(JsSetCurrentContext(ctx1) == JsNoError, "ext_sab: enter ctx1");
-  napi_env env1 = chakra_nodeapi_create_env(rt1, ctx1, "rt1.js", NULL, NULL);
+  napi_env env1 = agni_nodeapi_create_env(rt1, ctx1, "rt1.js", NULL, NULL);
   check(env1 != NULL, "ext_sab: create env1");
 
   /* Validation & failure paths */
@@ -1138,7 +1138,7 @@ PROBE_OPTNONE static void test_external_sharedarraybuffer(void) {
 
   /* Destroy env1 and dispose rt1 completely while sab2 in rt2 still uses shared_buf! */
   check(JsSetCurrentContext(ctx1) == JsNoError, "ext_sab: reenter ctx1");
-  chakra_nodeapi_destroy_env(env1);
+  agni_nodeapi_destroy_env(env1);
   check(JsSetCurrentContext(JS_INVALID_REFERENCE) == JsNoError,
         "ext_sab: exit ctx1");
   check(JsDisposeRuntime(rt1) == JsNoError, "ext_sab: dispose rt1");
@@ -1155,7 +1155,7 @@ PROBE_OPTNONE static void test_external_sharedarraybuffer(void) {
         "ext_sab: finalizer fires exactly once when last runtime releases");
 
   /* 2. TypedArray view keeps external SAB alive; finalize=NULL works too */
-  napi_env env2 = chakra_nodeapi_create_env(rt2, ctx2, "rt2.js", NULL, NULL);
+  napi_env env2 = agni_nodeapi_create_env(rt2, ctx2, "rt2.js", NULL, NULL);
   check(env2 != NULL, "ext_sab_view: create env2");
   uint8_t* view_buf = (uint8_t*)calloc(1, 32);
   ExtSabTracker tr_view;
@@ -1190,7 +1190,7 @@ PROBE_OPTNONE static void test_external_sharedarraybuffer(void) {
   JsSharedArrayBufferContentHandle post_handle = NULL;
   create_ext_sab_and_share(env2, post_buf, 64, &tr_post, &post_handle);
 
-  chakra_nodeapi_destroy_env(env2);
+  agni_nodeapi_destroy_env(env2);
   check(JsSetCurrentContext(JS_INVALID_REFERENCE) == JsNoError,
         "ext_sab: exit ctx2");
   check(JsDisposeRuntime(rt2) == JsNoError, "ext_sab: dispose rt2");
@@ -1208,20 +1208,20 @@ int main(void) {
   if (JsCreateRuntime(JsRuntimeAttributeNone, NULL, &rt) != JsNoError ||
       JsCreateContext(rt, &ctx) != JsNoError ||
       JsSetCurrentContext(ctx) != JsNoError) {
-    fprintf(stderr, "FATAL: failed to initialize Chakra runtime/context\n");
+    fprintf(stderr, "FATAL: failed to initialize AgniJS runtime/context\n");
     return 2;
   }
 
-  napi_env env = chakra_nodeapi_create_env(rt, ctx, "experimental.js", NULL, NULL);
+  napi_env env = agni_nodeapi_create_env(rt, ctx, "experimental.js", NULL, NULL);
   if (!env) {
-    fprintf(stderr, "FATAL: chakra_nodeapi_create_env failed\n");
+    fprintf(stderr, "FATAL: agni_nodeapi_create_env failed\n");
     return 2;
   }
-  (void)chakra_nodeapi_set_module_api_version(env, 10);
+  (void)agni_nodeapi_set_module_api_version(env, 10);
 
   test_set_prototype(env);
   test_create_object_with_properties(env);
-  chakra_nodeapi_destroy_env(env);
+  agni_nodeapi_destroy_env(env);
 
   test_post_finalizer(rt, ctx);
   test_sharedarraybuffer(rt, ctx);

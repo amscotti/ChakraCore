@@ -36,7 +36,7 @@
 //     for the teardown window (scopes teardown releases roots via
 //     JsRelease and needs the env context current), and N1.5's shared
 //     entry guard reuses it for every JS-calling entry. The host keeps
-//     the context current for the env's life (as ch-nodeapi.cpp does),
+//     the context current for the env's life (as agni-nodeapi.cpp does),
 //     so the guard is normally a no-op save/restore.
 //   - A4 Pending gate: omitted (N1.5 owns it). N0.6 classifies all six
 //     N1.4 functions as "executes with pending", so omitting the gate
@@ -63,14 +63,14 @@
 //       succeeds on the NEW env by construction (required so 1000x
 //       sequential create/destroy churn stays usable). It is made
 //       DETECTABLE via LookupLiveEnvWithGeneration and the
-//       chakra_nodeapi_test_env_generation hook: a caller that
+//       agni_nodeapi_test_env_generation hook: a caller that
 //       remembers the old generation sees a mismatch, and the
 //       generation-aware lookup fails WITHOUT dereferencing the new
 //       env. Pointer-only callers remain aliased; that residual is
 //       the plan-A5 limit, not a silent success.
 
-#ifndef CHAKRA_NODEAPI_ENV_H_
-#define CHAKRA_NODEAPI_ENV_H_
+#ifndef AGNI_NODEAPI_ENV_H_
+#define AGNI_NODEAPI_ENV_H_
 
 #include "NodeApiHostApi.h" /* napi_env, hook/finalize types, host services */
 #include "js_native_api.h" /* napi_status, napi_finalize (NAPI_VERSION=10) */
@@ -85,23 +85,23 @@
 #include <thread>
 #include <vector>
 
-#ifndef CHAKRA_NODEAPI_EXPORT
+#ifndef AGNI_NODEAPI_EXPORT
 #if defined(_WIN32)
-#define CHAKRA_NODEAPI_EXPORT __declspec(dllexport)
+#define AGNI_NODEAPI_EXPORT __declspec(dllexport)
 #elif defined(__GNUC__)
-#define CHAKRA_NODEAPI_EXPORT __attribute__((visibility("default")))
+#define AGNI_NODEAPI_EXPORT __attribute__((visibility("default")))
 #else
-#define CHAKRA_NODEAPI_EXPORT
+#define AGNI_NODEAPI_EXPORT
 #endif
 #endif
 
-#ifndef CHAKRA_NODEAPI_HIDDEN
+#ifndef AGNI_NODEAPI_HIDDEN
 #if defined(_WIN32)
-#define CHAKRA_NODEAPI_HIDDEN
+#define AGNI_NODEAPI_HIDDEN
 #elif defined(__GNUC__)
-#define CHAKRA_NODEAPI_HIDDEN __attribute__((visibility("hidden")))
+#define AGNI_NODEAPI_HIDDEN __attribute__((visibility("hidden")))
 #else
-#define CHAKRA_NODEAPI_HIDDEN
+#define AGNI_NODEAPI_HIDDEN
 #endif
 #endif
 
@@ -141,8 +141,8 @@ enum class EnvState : std::uint8_t { Alive = 0, Closing = 1, Dead = 2 };
 // Ownership record (memory-management.md section 3):
 //   Resource: NodeEnv (this struct as one allocation).
 //   Domain/allocator: provider native heap, allocated by
-//     chakra_nodeapi_create_env (new), freed only by
-//     chakra_nodeapi_destroy_env step 7 (delete). Never in Recycler
+//     agni_nodeapi_create_env (new), freed only by
+//     agni_nodeapi_destroy_env step 7 (delete). Never in Recycler
 //     memory and never a JsValueRef root.
 //   Owner/transfer: provider owns the env; host owns the
 //     JsRuntimeHandle/JsContextRef (borrowed here, never disposed by
@@ -169,18 +169,18 @@ struct NodeEnv {
   std::string module_filename; /* provider-owned copy */
   // Ownership record (memory-management.md section 3) for module_file_url:
   //   Resource: NodeEnv::module_file_url (std::string, normalized file:// URL
-  //     formatted once at chakra_nodeapi_create_env from module_filename).
+  //     formatted once at agni_nodeapi_create_env from module_filename).
   //   Domain/allocator: provider native heap via std::string inside NodeEnv;
   //     backing lifetime == NodeEnv lifetime (never Recycler memory).
   //   Owner/transfer: owned by NodeEnv; borrowed read-only pointer returned via
   //     node_api_get_module_file_name(env, &result) (never mutated after create).
-  //   Borrow invalidation: invalidated only at chakra_nodeapi_destroy_env step 7
+  //   Borrow invalidation: invalidated only at agni_nodeapi_destroy_env step 7
   //     (delete env). Valid throughout Alive and Closing.
   //   Thread/context: owner thread only; no context needed (native-only).
   //   Release: freed automatically when ~NodeEnv runs at destroy step 7 (or on
   //     create OOM rollback).
   std::string module_file_url;
-  chakra_nodeapi_host_services services{};
+  agni_nodeapi_host_services services{};
   void* host_ctx = nullptr;
   // Owned copy of services.node_version (if provided at create time) so
   // stack-allocated caller structs/strings never dangle (memory-management.md).
@@ -207,7 +207,7 @@ struct NodeEnv {
 
   // Deferred finalizers posted via node_api_post_finalizer (NAPI_EXPERIMENTAL).
   // Owner-thread only. Drained asynchronously via host services.post_task,
-  // explicitly via chakra_nodeapi_drain_finalizers, and at destroy_env.
+  // explicitly via agni_nodeapi_drain_finalizers, and at destroy_env.
   struct PostedFinalizer {
     napi_finalize cb = nullptr;
     void* data = nullptr;
@@ -217,7 +217,7 @@ struct NodeEnv {
   bool posted_finalizer_scheduled = false;
 
   // Debug/test teardown log sink. nullptr in any non-probe build use.
-  // Set only via chakra_nodeapi_test_set_teardown_log (below). The
+  // Set only via agni_nodeapi_test_set_teardown_log (below). The
   // destroy sequence emits "closing"/"wrap_drain"/
   // "refs_scopes_release"/"dead" markers through it; hooks/finalizers
   // log their own events through the same probe log (see probe source).
@@ -258,7 +258,7 @@ struct NodeEnv {
 
   // --- N4.1 deprecated-path registration consumption (NodeApiHost) ---
   // False at create; set true on the first successful entry into
-  // chakra_nodeapi_run_pending_registrations for this env (before any
+  // agni_nodeapi_run_pending_registrations for this env (before any
   // nm_register_func invocation, so reentrant calls see the flag).
   // Second call on the same env returns napi_invalid_arg
   // (double-registration rejected, NodeApiHost.h design). Owner-thread
@@ -268,7 +268,7 @@ struct NodeEnv {
   // Off-thread host dispatch lease counter (guarded by g_registry_mutex).
   // Incremented by DispatchHostPostTask under g_registry_mutex before
   // calling services.post_task(host_ctx, ...) unlocked, and decremented after
-  // post_task returns. chakra_nodeapi_destroy_env erases this env from the
+  // post_task returns. agni_nodeapi_destroy_env erases this env from the
   // live registry under g_registry_mutex and waits until
   // active_host_dispatches == 0 before deleting NodeEnv and returning (so the
   // host cannot delete host_ctx/host_loop while a worker post_task is in
@@ -321,7 +321,7 @@ bool LookupLiveEnvGeneration(void* env_value, std::uint64_t* out_generation);
 // Owner-thread snapshot of services/host_ctx under g_registry_mutex.
 // Returns false if not live, wrong thread, or state == Dead.
 bool FetchLiveEnvServices(napi_env env_value,
-                          chakra_nodeapi_host_services* out_services,
+                          agni_nodeapi_host_services* out_services,
                           void** out_host_ctx);
 
 // Thread-safe host post_task dispatch synchronized against destroy_env:
@@ -349,7 +349,7 @@ void NotifyFinalizerEnqueued(napi_env env_value, std::uint64_t generation);
 // DETECTABLE for callers/probes that remembered the generation.
 // Hidden visibility: not exported from the release dylib; probes
 // link NodeApiEnv.cpp directly.
-CHAKRA_NODEAPI_HIDDEN
+AGNI_NODEAPI_HIDDEN
 bool LookupLiveEnvWithGeneration(void* env_value,
                                  std::uint64_t expected_generation,
                                  NodeEnv** out);
@@ -491,7 +491,7 @@ class EntryGuard {
  * live so wrap finalizers can delete references and get singletons) ->
  * refs (6a) -> scopes (6b) -> promise/script (6c) -> instance finalizer.
  * Steps 3-5 are Lifetime (N1.4). Step 2 (finalizer drain, N3.2) is wired
- * in chakra_nodeapi_destroy_env. */
+ * in agni_nodeapi_destroy_env. */
 void TeardownScopes(NodeEnv* env); /* step 6b */
 void TeardownRefs(NodeEnv* env); /* step 6a (real, N1.3) */
 void TeardownPromiseScript(NodeEnv* env); /* step 6 (real, N3.4/N3.5) */
@@ -499,20 +499,20 @@ void TeardownWraps(NodeEnv* env); /* steps 6d backstop (real, N3.2/N3.3) */
 
 /* Provider allocator accounting (N1.1, semantics P1-6).
  * Hidden visibility: NOT exported from release
- * libChakraNodeApi (mirrors R-REF-14 for the debug hook).
+ * libagni_nodeapi (mirrors R-REF-14 for the debug hook).
  * Probes that need accounting link NodeApiEnv.cpp directly
  * (same binary) or query via the private test hook build. */
-CHAKRA_NODEAPI_HIDDEN
+AGNI_NODEAPI_HIDDEN
 size_t DebugLiveEnvCount() noexcept;
-CHAKRA_NODEAPI_HIDDEN
+AGNI_NODEAPI_HIDDEN
 size_t DebugTotalEnvCount() noexcept;
 // Dead-registry size (tombstones retained, <= kDeadEnvCap).
 // Hidden visibility: not exported from the release dylib.
-CHAKRA_NODEAPI_HIDDEN
+AGNI_NODEAPI_HIDDEN
 size_t DebugDeadEnvCount() noexcept;
 
 // Owner-thread module_api_version lookup (8 if not live on owner thread).
-CHAKRA_NODEAPI_HIDDEN
+AGNI_NODEAPI_HIDDEN
 std::uint32_t GetModuleApiVersion(napi_env env);
 
 } /* namespace nodeapi */
@@ -540,16 +540,16 @@ extern "C" {
 //     returns the tombstoned generation for a dead pointer value,
 //     0 if absent/evicted. dead_count is the current tombstone
 //     count (<= nodeapi::kDeadEnvCap).
-void chakra_nodeapi_test_set_teardown_log(
+void agni_nodeapi_test_set_teardown_log(
     napi_env env, void (*sink)(void* ctx, const char* event), void* ctx);
-bool chakra_nodeapi_test_is_live(napi_env env);
-const char* chakra_nodeapi_test_state_name(napi_env env);
-std::uint64_t chakra_nodeapi_test_env_generation(napi_env env);
-size_t chakra_nodeapi_test_dead_count(void);
-std::uint64_t chakra_nodeapi_test_dead_generation(napi_env env);
+bool agni_nodeapi_test_is_live(napi_env env);
+const char* agni_nodeapi_test_state_name(napi_env env);
+std::uint64_t agni_nodeapi_test_env_generation(napi_env env);
+size_t agni_nodeapi_test_dead_count(void);
+std::uint64_t agni_nodeapi_test_dead_generation(napi_env env);
 
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
 
-#endif /* CHAKRA_NODEAPI_ENV_H_ */
+#endif /* AGNI_NODEAPI_ENV_H_ */

@@ -59,11 +59,11 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)JsrtHelper.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="ChakraCommon.h" />
-    <ClInclude Include="ChakraCommonWindows.h" />
-    <ClInclude Include="ChakraCore.h" />
-    <ClInclude Include="ChakraCoreWindows.h" />
-    <ClInclude Include="ChakraDebug.h" />
+    <ClInclude Include="AgniCommon.h" />
+    <ClInclude Include="AgniCommonWindows.h" />
+    <ClInclude Include="AgniJS.h" />
+    <ClInclude Include="AgniJSWindows.h" />
+    <ClInclude Include="AgniDebug.h" />
     <ClInclude Include="JsrtContext.h" />
     <ClInclude Include="JsrtDebugManager.h" />
     <ClInclude Include="JsrtDebugEventObject.h" />

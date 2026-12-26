@@ -104,7 +104,7 @@ def wait_with_timeout(proc, timeout_sec, error, commands):
             sys.exit(1)
     proc.wait()
 
-# Compile ChakraCore both noJit and Jit variants (unless disabled by args)
+# Compile AgniJS both noJit and Jit variants (unless disabled by args)
 def run_sub(message, commands, error):
     print(message)
     sub = subprocess.Popen(commands, shell=windows)
@@ -118,21 +118,21 @@ if skip_build == False:
     # build for linux or macOS with build.sh script - could update to use cmake directly but this works for now
     if windows == False:
         if noJit == True:
-            run_sub('Compiling ChakraCore with no Jit',
-                [base_path + '/../build.sh', '--no-jit', '--debug', '--static', '--target-path=' + base_path + '/../out/noJit', '-j=8'], 
+            run_sub('Compiling AgniJS with no Jit',
+                [base_path + '/../build.sh', '--no-jit', '--debug', '--static', '--target-path=' + base_path + '/../out/noJit', '-j=8'],
                 'No Jit build failed - aborting bytecode generation')
         if jit == True:
-            run_sub('Compiling ChakraCore with Jit',
-                [base_path + '/../build.sh', '--debug', '--static', '--target-path=' + base_path + '/../out/Jit', '-j=8'], 
+            run_sub('Compiling AgniJS with Jit',
+                [base_path + '/../build.sh', '--debug', '--static', '--target-path=' + base_path + '/../out/Jit', '-j=8'],
                 'Jit build failed - aborting bytecode generation')
     # build for windows
     else:
         if noJit == True:
-            run_sub('Compiling ChakraCore with no Jit',
+            run_sub('Compiling AgniJS with no Jit',
                 ['msbuild', '/P:platform=x64', '/P:configuration=debug', '/M', '/p:BuildJIT=false', base_path+ '/../Build/Chakra.Core.sln'],
                 'No Jit build failed - aborting bytecode generation')
         if jit == True:
-            run_sub('Compiling ChakraCore with Jit',
+            run_sub('Compiling AgniJS with Jit',
                 ['msbuild', '/P:platform=x64', '/P:configuration=debug', '/M', base_path + '/../Build/Chakra.Core.sln'],
                 'No Jit build failed - aborting bytecode generation')
 
@@ -254,8 +254,8 @@ def bytecode_job(out_path, command, in_path, error):
 
 # set paths for binaries - default paths based on build seteps above (different for windows to macOS and linux)
 # OR overridden path provided on command line
-noJitpath = base_path + "/../out/noJit/debug/ch"
-jitPath = base_path + "/../out/jit/debug/ch"
+noJitpath = base_path + "/../out/noJit/debug/agni"
+jitPath = base_path + "/../out/jit/debug/agni"
 
 if overide_binary != "":
     noJitpath = overide_binary
@@ -264,8 +264,8 @@ if overide_binary != "":
         print("Cannot use override binary option without specifying either jit or noJit")
         sys.exit(1)
 elif windows == True:
-    noJitpath = base_path + '/../Build/VcBuild.NoJIT/bin/x64_debug/ch.exe'
-    jitPath = base_path + '/../Build/VcBuild/bin/x64_debug/ch.exe'
+    noJitpath = base_path + '/../Build/VcBuild.NoJIT/bin/x64_debug/agni.exe'
+    jitPath = base_path + '/../Build/VcBuild/bin/x64_debug/agni.exe'
 
 # Call the functions above to generate the bytecode
 if noJit == True:
@@ -352,7 +352,7 @@ const GUID byteCodeCacheReleaseFileVersion =
 
         guid_header.write(output_str)
 
-        print('Bytecode successfully regenerated. Please rebuild ChakraCore to incorporate it.')
+        print('Bytecode successfully regenerated. Please rebuild AgniJS to incorporate it.')
 else:
     if verification_mode == True:
         print('Bytecode is up to date\n')

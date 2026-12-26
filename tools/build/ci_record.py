@@ -323,17 +323,17 @@ def self_test():
 
     with tempfile.TemporaryDirectory(prefix="ci-record-selftest-") as tmp:
         os.makedirs(os.path.join(tmp, "bin"))
-        with open(os.path.join(tmp, "bin", "ch"), "wb") as f:
-            f.write(b"fake-ch-bytes")
-        os.symlink("ch", os.path.join(tmp, "bin", "ch-link"))
+        with open(os.path.join(tmp, "bin", "agni"), "wb") as f:
+            f.write(b"fake-agni-bytes")
+        os.symlink("agni", os.path.join(tmp, "bin", "agni-link"))
         tree = walk_prefix(tmp)
         bad += report("manifest finds the file",
-                      tree.get("bin/ch", (None,))[0] == "f")
+                      tree.get("bin/agni", (None,))[0] == "f")
         bad += report("manifest records its size",
-                      tree.get("bin/ch") == (
-                          "f", 13, hashlib.sha256(b"fake-ch-bytes").hexdigest()))
+                      tree.get("bin/agni") == (
+                          "f", 15, hashlib.sha256(b"fake-agni-bytes").hexdigest()))
         bad += report("manifest records the symlink",
-                      tree.get("bin/ch-link") == ("l", "ch"))
+                      tree.get("bin/agni-link") == ("l", "agni"))
     with open(TABLES) as f:
         tables_text = f.read()
     try:

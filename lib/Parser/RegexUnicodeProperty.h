@@ -27,9 +27,9 @@
 #endif
 
 #if !defined(INTL_ICU) && defined(WINDOWS10_ICU)
-// Inbox Windows ICU is reached only through ChakraICU.h so NTDDI_VERSION
+// Inbox Windows ICU is reached only through AgniICU.h so NTDDI_VERSION
 // matches the rest of the WINDOWS10_ICU build. Do not include unicode/*.h.
-#include "PlatformAgnostic/ChakraICU.h"
+#include "PlatformAgnostic/AgniICU.h"
 #endif
 
 namespace UnifiedRegex
@@ -1122,7 +1122,7 @@ namespace UnifiedRegex
         // Inbox icu.h on this Windows SDK exposes uset_open, uset_close,
         // uset_applyPropertyAlias, uset_applyIntPropertyValue,
         // uset_getItemCount, uset_getItem, UCHAR_ALPHABETIC, and UScriptCode
-        // at NTDDI_WIN10_RS5 (the ChakraICU.h floor). Binary names below are
+        // at NTDDI_WIN10_RS5 (the AgniICU.h floor). Binary names below are
         // limited to UProperty enumerators present at that floor.
         // UCHAR_EXTENDED_PICTOGRAPHIC is omitted: inbox icu.h hides it
         // unless NTDDI_VERSION >= NTDDI_WIN10_19H1.

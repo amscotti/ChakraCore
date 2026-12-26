@@ -3,12 +3,12 @@
 # Copyright (c) ChakraCore Project Contributors. All rights reserved.
 # Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 #-------------------------------------------------------------------------------------------------------
-"""Release packaging tool for ChakraCore.
+"""Release packaging tool for AgniJS.
 
 Assembles binaries, shared libraries, headers, notices, and MANIFEST.json into a
 standard staging layout and generates a deterministic release tarball:
-chakracore-<version>-<target>.tar.gz (or
-chakracore-<version>-<profile>-<target>.tar.gz when --profile is set).
+agnijs-<version>-<target>.tar.gz (or
+agnijs-<version>-<profile>-<target>.tar.gz when --profile is set).
 """
 
 from __future__ import print_function
@@ -32,24 +32,24 @@ import tarfile
 DEFAULT_SOURCE_DATE_EPOCH = 1767225600
 
 REQUIRED_CHAKRA_HEADERS = (
-    "ChakraCore.h",
-    "ChakraCommon.h",
-    "ChakraCommonWindows.h",
-    "ChakraCoreWindows.h",
-    "ChakraDebug.h",
-    "ChakraCoreVersion.h",
+    "AgniJS.h",
+    "AgniCommon.h",
+    "AgniCommonWindows.h",
+    "AgniJSWindows.h",
+    "AgniDebug.h",
+    "AgniJSVersion.h",
 )
 REQUIRED_NODEAPI_HEADERS = (
     "js_native_api.h",
     "js_native_api_types.h",
     "node_api.h",
     "node_api_types.h",
-    "chakra_nodeapi_host.h",
+    "agni_nodeapi_host.h",
 )
 REQUIRED_SDK_METADATA = (
-    "lib/pkgconfig/chakracore.pc",
-    "lib/pkgconfig/chakracore-nodeapi.pc",
-    "lib/cmake/ChakraCore/ChakraCoreConfig.cmake",
+    "lib/pkgconfig/agnijs.pc",
+    "lib/pkgconfig/agnijs-nodeapi.pc",
+    "lib/cmake/AgniJS/AgniJSConfig.cmake",
 )
 
 
@@ -111,8 +111,8 @@ def get_default_target():
 
 
 def get_default_version(repo_root):
-    if os.environ.get("CHAKRA_CORE_VERSION"):
-        return os.environ["CHAKRA_CORE_VERSION"].strip()
+    if os.environ.get("AGNI_VERSION"):
+        return os.environ["AGNI_VERSION"].strip()
     try:
         res = subprocess.run(
             ["git", "describe", "--tags", "--always"],
@@ -126,16 +126,16 @@ def get_default_version(repo_root):
             return v
     except Exception:
         pass
-    ver_h = os.path.join(repo_root, "lib", "Common", "ChakraCoreVersion.h")
+    ver_h = os.path.join(repo_root, "lib", "Common", "AgniJSVersion.h")
     if os.path.isfile(ver_h):
         with open(ver_h, "r", encoding="utf-8") as f:
             content = f.read()
-        maj = re.search(r"#define\s+CHAKRA_CORE_MAJOR_VERSION\s+(\d+)", content)
-        mino = re.search(r"#define\s+CHAKRA_CORE_MINOR_VERSION\s+(\d+)", content)
-        pat = re.search(r"#define\s+CHAKRA_CORE_PATCH_VERSION\s+(\d+)", content)
+        maj = re.search(r"#define\s+AGNI_MAJOR_VERSION\s+(\d+)", content)
+        mino = re.search(r"#define\s+AGNI_MINOR_VERSION\s+(\d+)", content)
+        pat = re.search(r"#define\s+AGNI_PATCH_VERSION\s+(\d+)", content)
         if maj and mino and pat:
             return "{}.{}.{}".format(maj.group(1), mino.group(1), pat.group(1))
-    return "1.13.0"
+    return "0.1.0"
 
 
 def get_git_commit(repo_root):
@@ -409,34 +409,34 @@ def stage_package(prefix, staging_dir, repo_root, version, target, profile=None,
     staged_libs = []
 
     if is_windows:
-        ch_src = find_file(bin_search_paths, "ch.exe")
+        ch_src = find_file(bin_search_paths, "agni.exe")
         if not ch_src:
-            missing.append("bin/ch.exe (not found in prefix '{}')".format(prefix))
-        ch_nodeapi_src = find_file(bin_search_paths, "ch-nodeapi.exe")
+            missing.append("bin/agni.exe (not found in prefix '{}')".format(prefix))
+        ch_nodeapi_src = find_file(bin_search_paths, "agni-nodeapi.exe")
         if not ch_nodeapi_src:
-            missing.append("bin/ch-nodeapi.exe (not found in prefix '{}')".format(prefix))
-        core_dll_src = find_file(dll_search_paths, "ChakraCore.dll")
+            missing.append("bin/agni-nodeapi.exe (not found in prefix '{}')".format(prefix))
+        core_dll_src = find_file(dll_search_paths, "agnijs.dll")
         if not core_dll_src:
-            missing.append("bin/ChakraCore.dll (not found in prefix '{}')".format(prefix))
-        nodeapi_dll_src = find_file(dll_search_paths, "libChakraNodeApi.dll")
+            missing.append("bin/agnijs.dll (not found in prefix '{}')".format(prefix))
+        nodeapi_dll_src = find_file(dll_search_paths, "libagni_nodeapi.dll")
         if not nodeapi_dll_src:
-            missing.append("bin/libChakraNodeApi.dll (not found in prefix '{}')".format(prefix))
-        core_imp_src = find_file(lib_search_paths, "ChakraCore.lib")
+            missing.append("bin/libagni_nodeapi.dll (not found in prefix '{}')".format(prefix))
+        core_imp_src = find_file(lib_search_paths, "agnijs.lib")
         if not core_imp_src:
-            missing.append("lib/ChakraCore.lib (not found in prefix '{}')".format(prefix))
-        nodeapi_imp_src = find_file(lib_search_paths, "libChakraNodeApi.lib")
+            missing.append("lib/agnijs.lib (not found in prefix '{}')".format(prefix))
+        nodeapi_imp_src = find_file(lib_search_paths, "libagni_nodeapi.lib")
         if not nodeapi_imp_src:
-            missing.append("lib/libChakraNodeApi.lib (not found in prefix '{}')".format(prefix))
+            missing.append("lib/libagni_nodeapi.lib (not found in prefix '{}')".format(prefix))
     else:
-        core_dylib_name = "libChakraCore.dylib" if is_darwin else "libChakraCore.so"
-        nodeapi_dylib_name = "libChakraNodeApi.dylib" if is_darwin else "libChakraNodeApi.so"
+        core_dylib_name = "libagnijs.dylib" if is_darwin else "libagnijs.so"
+        nodeapi_dylib_name = "libagni_nodeapi.dylib" if is_darwin else "libagni_nodeapi.so"
 
-        ch_src = find_file(bin_search_paths, "ch")
+        ch_src = find_file(bin_search_paths, "agni")
         if not ch_src:
-            missing.append("bin/ch (not found in prefix '{}')".format(prefix))
-        ch_nodeapi_src = find_file(bin_search_paths, "ch-nodeapi")
+            missing.append("bin/agni (not found in prefix '{}')".format(prefix))
+        ch_nodeapi_src = find_file(bin_search_paths, "agni-nodeapi")
         if not ch_nodeapi_src:
-            missing.append("bin/ch-nodeapi (not found in prefix '{}')".format(prefix))
+            missing.append("bin/agni-nodeapi (not found in prefix '{}')".format(prefix))
         core_lib_src = find_file(lib_search_paths, core_dylib_name)
         if not core_lib_src:
             missing.append("lib/{} (not found in prefix '{}')".format(core_dylib_name, prefix))
@@ -490,16 +490,16 @@ def stage_package(prefix, staging_dir, repo_root, version, target, profile=None,
             os.makedirs(d)
 
     if is_windows:
-        copy_with_mode(ch_src, os.path.join(bin_dir, "ch.exe"), 0o755)
-        copy_with_mode(ch_nodeapi_src, os.path.join(bin_dir, "ch-nodeapi.exe"), 0o755)
+        copy_with_mode(ch_src, os.path.join(bin_dir, "agni.exe"), 0o755)
+        copy_with_mode(ch_nodeapi_src, os.path.join(bin_dir, "agni-nodeapi.exe"), 0o755)
         # Copy DLLs directly beside bin/ on Windows (no symlinks).
-        copy_with_mode(core_dll_src, os.path.join(bin_dir, "ChakraCore.dll"), 0o755)
-        copy_with_mode(nodeapi_dll_src, os.path.join(bin_dir, "libChakraNodeApi.dll"), 0o755)
-        copy_with_mode(core_imp_src, os.path.join(lib_dir, "ChakraCore.lib"), 0o755)
-        copy_with_mode(nodeapi_imp_src, os.path.join(lib_dir, "libChakraNodeApi.lib"), 0o755)
+        copy_with_mode(core_dll_src, os.path.join(bin_dir, "agnijs.dll"), 0o755)
+        copy_with_mode(nodeapi_dll_src, os.path.join(bin_dir, "libagni_nodeapi.dll"), 0o755)
+        copy_with_mode(core_imp_src, os.path.join(lib_dir, "agnijs.lib"), 0o755)
+        copy_with_mode(nodeapi_imp_src, os.path.join(lib_dir, "libagni_nodeapi.lib"), 0o755)
     else:
-        ch_dst = os.path.join(bin_dir, "ch")
-        ch_nodeapi_dst = os.path.join(bin_dir, "ch-nodeapi")
+        ch_dst = os.path.join(bin_dir, "agni")
+        ch_nodeapi_dst = os.path.join(bin_dir, "agni-nodeapi")
         core_lib_dst = os.path.join(lib_dir, core_dylib_name)
         nodeapi_lib_dst = os.path.join(lib_dir, nodeapi_dylib_name)
         copy_with_mode(ch_src, ch_dst, 0o755)
@@ -509,9 +509,9 @@ def stage_package(prefix, staging_dir, repo_root, version, target, profile=None,
         staged_bins.extend([ch_dst, ch_nodeapi_dst])
         staged_libs.extend([core_lib_dst, nodeapi_lib_dst])
 
-        # Co-location link: ch dynamically dlopens libChakraCore from its own executable dir
-        # via GetBinaryPathWithFileNameA. Stage relative symlink bin/libChakraCore.* -> ../lib/libChakraCore.*
-        # so that bin/ch runs out-of-the-box while canonical shared libraries reside in lib/.
+        # Co-location link: agni dynamically dlopens libagnijs from its own executable dir
+        # via GetBinaryPathWithFileNameA. Stage relative symlink bin/libagnijs.* -> ../lib/libagnijs.*
+        # so that bin/agni runs out-of-the-box while canonical shared libraries reside in lib/.
         bin_core_link = os.path.join(bin_dir, core_dylib_name)
         if os.path.islink(bin_core_link) or os.path.isfile(bin_core_link):
             os.remove(bin_core_link)
@@ -557,10 +557,10 @@ def stage_package(prefix, staging_dir, repo_root, version, target, profile=None,
 
             _add_win_dir(os.path.join(prefix, "bin"))
             _add_win_dir(prefix)
-            chakra_icu_dir = os.environ.get("CHAKRA_ICU_DIR", "").strip()
-            if chakra_icu_dir:
-                _add_win_dir(os.path.join(chakra_icu_dir, "bin"))
-                _add_win_dir(chakra_icu_dir)
+            agni_icu_dir = os.environ.get("AGNI_ICU_DIR", "").strip()
+            if agni_icu_dir:
+                _add_win_dir(os.path.join(agni_icu_dir, "bin"))
+                _add_win_dir(agni_icu_dir)
             icu_lib_dir = os.environ.get("ICU_LIB_DIR", "").strip()
             if icu_lib_dir:
                 _add_win_dir(os.path.join(os.path.dirname(icu_lib_dir), "bin"))
@@ -586,7 +586,7 @@ def stage_package(prefix, staging_dir, repo_root, version, target, profile=None,
                 bundled_icu_names = sorted(win_icu)
             elif icu_mode == "bundled":
                 raise RuntimeError(
-                    "Requested --icu-mode=bundled on Windows, but no icu*.dll files were found in prefix '{}', CHAKRA_ICU_DIR, or ICU_LIB_DIR".format(
+                    "Requested --icu-mode=bundled on Windows, but no icu*.dll files were found in prefix '{}', AGNI_ICU_DIR, or ICU_LIB_DIR".format(
                         prefix)
                 )
             else:
@@ -703,7 +703,7 @@ def create_deterministic_tarball(staging_dir, tarball_path, mtime=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="ChakraCore Release Packaging Tool")
+    parser = argparse.ArgumentParser(description="AgniJS Release Packaging Tool")
     parser.add_argument("--prefix", default=None,
                         help="Input install prefix (e.g. out/release-shared or zig-out)")
     parser.add_argument("--profile", default=None,
@@ -711,13 +711,13 @@ def main(argv=None):
     parser.add_argument("--out-dir", default=None,
                         help="Output directory (default: out/package[/<profile>])")
     parser.add_argument("--version", default=None,
-                        help="Package version string (default: CHAKRA_CORE_VERSION or git describe)")
+                        help="Package version string (default: AGNI_VERSION or git describe)")
     parser.add_argument("--target", default=None,
                         help="Package target platform (default: auto-detected, e.g. darwin-arm64)")
     parser.add_argument("--icu-mode", default="auto", choices=("auto", "bundled", "external"),
                         help="ICU packaging mode (default: auto - bundles Homebrew/local ICU on macOS)")
     parser.add_argument("--repo-root", default=None,
-                        help="ChakraCore repository root")
+                        help="AgniJS repository root")
     parser.add_argument("--stage-only", action="store_true",
                         help="Only create the staging directory, skip tarball generation")
     parser.add_argument("--keep-staging", action="store_true", default=True,
@@ -753,15 +753,15 @@ def main(argv=None):
         out_dir = os.path.join(repo_root, "out", "package")
 
     pkg_name = (
-        "chakracore-{}-{}-{}".format(version, profile, target)
+        "agnijs-{}-{}-{}".format(version, profile, target)
         if profile
-        else "chakracore-{}-{}".format(version, target)
+        else "agnijs-{}-{}".format(version, target)
     )
     staging_dir = os.path.join(out_dir, pkg_name)
     if os.path.isdir(staging_dir):
         shutil.rmtree(staging_dir)
 
-    print("Staging ChakraCore package '{}' from prefix '{}'...".format(pkg_name, prefix))
+    print("Staging AgniJS package '{}' from prefix '{}'...".format(pkg_name, prefix))
     try:
         manifest = stage_package(
             prefix,

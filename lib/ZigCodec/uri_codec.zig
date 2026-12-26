@@ -5,7 +5,7 @@
 // Freestanding/leaf Zig 0.17 SIMD URI codec for ES encodeURI / encodeURIComponent /
 // decodeURI / decodeURIComponent (lib/Runtime/Library/UriHelper.cpp).
 // Zero heap allocators, zero Recycler pointers, zero exceptions, zero syscalls/I/O.
-// Exported symbols use hidden visibility so libChakraCore/ch never leak internal symbols.
+// Exported symbols use hidden visibility so libagnijs/agni never leak internal symbols.
 
 const std = @import("std");
 

@@ -223,7 +223,7 @@
 //
 // Visibility: napi_* declarations carry NAPI_EXTERN default
 // visibility from the vendored headers; helpers below are C-linkage
-// but NOT exported from release libChakraNodeApi (provider builds
+// but NOT exported from release libagni_nodeapi (provider builds
 // with -fvisibility=hidden; these helpers carry no default
 // attribute, so they stay hidden; the N1.6 check-nodeapi forbids
 // extras). Probes link this TU directly and call them.
@@ -232,8 +232,8 @@
 // the extern "C" napi_* surface (PR-4: C++ through provider v1).
 // No C++ exception crosses the extern "C" surface.
 
-#ifndef CHAKRA_NODEAPI_ASYNCCONTEXT_H_
-#define CHAKRA_NODEAPI_ASYNCCONTEXT_H_
+#ifndef AGNI_NODEAPI_ASYNCCONTEXT_H_
+#define AGNI_NODEAPI_ASYNCCONTEXT_H_
 
 #include "js_native_api.h" /* napi_env, napi_value, napi_status */
 #include "node_api_types.h" /* napi_async_context, napi_callback_scope */
@@ -277,4 +277,4 @@ size_t NodeApiAsyncContext_TotalStates(void);
 } /* extern "C" */
 #endif
 
-#endif /* CHAKRA_NODEAPI_ASYNCCONTEXT_H_ */
+#endif /* AGNI_NODEAPI_ASYNCCONTEXT_H_ */

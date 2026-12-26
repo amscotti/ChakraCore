@@ -39,8 +39,8 @@
 // across user code (hook/finalizer invocation) and never while emitting
 // log markers. Env-owned vectors are touched only on the owner thread.
 
-#ifndef CHAKRA_NODEAPI_BUILDING_PROVIDER
-#define CHAKRA_NODEAPI_BUILDING_PROVIDER 1
+#ifndef AGNI_NODEAPI_BUILDING_PROVIDER
+#define AGNI_NODEAPI_BUILDING_PROVIDER 1
 #endif
 
 #include "NodeApiEnv.h"
@@ -54,8 +54,8 @@
 #include "NodeApiWrap.h"
 #include "NodeApiHostApi.h"
 #include "node_api.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <atomic>
 #include <cassert>
@@ -143,10 +143,10 @@ static std::atomic<size_t> g_live_count{0};
 static std::atomic<size_t> g_total_created{0};
 
 // Provider version struct (plan section 4 B7): provider truth, not a Node
-// runtime claim. Fields: major=1, minor=0, patch=0; release
-// identifies the Chakra provider. See the N1.1 report.
+// runtime claim. Fields: major=0, minor=1, patch=0; release
+// identifies the AgniJS provider. See the N1.1 report.
 static const napi_node_version g_provider_version = {
-    1, 0, 0, "libChakraNodeApi/1.0.0"};
+    0, 1, 0, "libagni_nodeapi/0.1.0"};
 
 namespace nodeapi {
 
@@ -199,7 +199,7 @@ bool LookupLiveEnvForOwner(void* env_value, NodeEnv** out,
   if (it == g_live_envs.end()) return false;
   // Generation mirror check + owner-thread validation all happen under
   // g_registry_mutex so an unlocked NodeEnv* is never exposed off-thread
-  // where chakra_nodeapi_destroy_env could concurrently delete it.
+  // where agni_nodeapi_destroy_env could concurrently delete it.
   NodeEnv* env = it->second.env;
   if (env == nullptr || env->generation != it->second.generation) {
     return false;
@@ -227,7 +227,7 @@ bool LookupLiveEnvGeneration(void* env_value, std::uint64_t* out_generation) {
 }
 
 bool FetchLiveEnvServices(napi_env env_value,
-                          chakra_nodeapi_host_services* out_services,
+                          agni_nodeapi_host_services* out_services,
                           void** out_host_ctx) {
   if (env_value == nullptr) return false;
   std::lock_guard<std::mutex> lk(g_registry_mutex);
@@ -310,7 +310,7 @@ void FinalizerDrainTaskTramp(void* raw_arg) {
     }
   }
   if (should_drain) {
-    (void)chakra_nodeapi_drain_finalizers(env_value);
+    (void)agni_nodeapi_drain_finalizers(env_value);
   }
 }
 
@@ -520,7 +520,7 @@ void SetLastError(napi_env env_value, napi_status status,
   if (!stored) stored = "";
   // Acquire g_registry_mutex, validate live env + generation + owner_thread
   // under lock, and mutate last_error under lock so off-thread null-arg
-  // callers cannot touch NodeEnv or race chakra_nodeapi_destroy_env.
+  // callers cannot touch NodeEnv or race agni_nodeapi_destroy_env.
   std::lock_guard<std::mutex> lk(g_registry_mutex);
   auto it = g_live_envs.find(static_cast<void*>(env_value));
   if (it == g_live_envs.end()) return;
@@ -909,11 +909,11 @@ extern "C" {
 // on their vendored declarations, while these two host entries need
 // an explicit default on the definition because NodeApiHostApi.h
 // carries no visibility macro.
-CHAKRA_NODEAPI_EXPORT
-napi_env chakra_nodeapi_create_env(
+AGNI_NODEAPI_EXPORT
+napi_env agni_nodeapi_create_env(
     JsRuntimeHandle runtime, JsContextRef context,
     const char* module_filename,
-    const chakra_nodeapi_host_services* services, void* host_ctx) {
+    const agni_nodeapi_host_services* services, void* host_ctx) {
   if (runtime == nullptr || context == nullptr) return nullptr;
 
   nodeapi::NodeEnv* env = nullptr;
@@ -946,14 +946,14 @@ napi_env chakra_nodeapi_create_env(
         delete env;
         return nullptr;
       }
-      const size_t full_size = sizeof(chakra_nodeapi_host_services);
+      const size_t full_size = sizeof(agni_nodeapi_host_services);
       const size_t copy_len =
           (raw_size == 0 || static_cast<size_t>(raw_size) > full_size)
               ? full_size
               : static_cast<size_t>(raw_size);
-      chakra_nodeapi_host_services copied{};
+      agni_nodeapi_host_services copied{};
       std::memcpy(&copied, services, copy_len);
-      if (copied.abi_version > CHAKRA_NODEAPI_HOST_ABI_VERSION) {
+      if (copied.abi_version > AGNI_NODEAPI_HOST_ABI_VERSION) {
         delete env;
         return nullptr;
       }
@@ -972,7 +972,7 @@ napi_env chakra_nodeapi_create_env(
         env->services.node_version = &env->custom_node_version;
       }
     } else {
-      env->services = chakra_nodeapi_host_services{};
+      env->services = agni_nodeapi_host_services{};
     }
     env->host_ctx = host_ctx;
     // Scope state (N1.2): default scope pushed (R-SC-7). Created
@@ -1036,8 +1036,8 @@ napi_env chakra_nodeapi_create_env(
   return published;
 }
 
-CHAKRA_NODEAPI_EXPORT
-napi_status chakra_nodeapi_set_module_api_version(napi_env env_value,
+AGNI_NODEAPI_EXPORT
+napi_status agni_nodeapi_set_module_api_version(napi_env env_value,
                                                    int32_t version) {
   if (!env_value) return napi_invalid_arg;
   nodeapi::NodeEnv* env = nullptr;
@@ -1059,7 +1059,7 @@ napi_status chakra_nodeapi_set_module_api_version(napi_env env_value,
         env->state == nodeapi::EnvState::Closing) {
       nodeapi::SetLastError(
           env_value, napi_invalid_arg,
-          "chakra_nodeapi_set_module_api_version: invalid state or version");
+          "agni_nodeapi_set_module_api_version: invalid state or version");
     }
     return napi_invalid_arg;
   }
@@ -1068,11 +1068,11 @@ napi_status chakra_nodeapi_set_module_api_version(napi_env env_value,
   return napi_ok;
 }
 
-CHAKRA_NODEAPI_EXPORT
-void chakra_nodeapi_destroy_env(napi_env env_value) {
+AGNI_NODEAPI_EXPORT
+void agni_nodeapi_destroy_env(napi_env env_value) {
   if (env_value == nullptr) {
-    assert(false && "chakra_nodeapi_destroy_env(null)");
-    std::fprintf(stderr, "chakra_nodeapi_destroy_env(null): ignored\n");
+    assert(false && "agni_nodeapi_destroy_env(null)");
+    std::fprintf(stderr, "agni_nodeapi_destroy_env(null): ignored\n");
     return;
   }
   void* key = static_cast<void*>(env_value);
@@ -1088,9 +1088,9 @@ void chakra_nodeapi_destroy_env(napi_env env_value) {
     std::lock_guard<std::mutex> lk(g_registry_mutex);
     auto it = g_live_envs.find(key);
     if (it == g_live_envs.end()) {
-      assert(false && "chakra_nodeapi_destroy_env on dead/unknown env (double destroy)");
+      assert(false && "agni_nodeapi_destroy_env on dead/unknown env (double destroy)");
       std::fprintf(stderr,
-                   "chakra_nodeapi_destroy_env: unknown or already-destroyed "
+                   "agni_nodeapi_destroy_env: unknown or already-destroyed "
                    "env %p: ignored (no partial teardown)\n",
                    key);
       return;
@@ -1100,7 +1100,7 @@ void chakra_nodeapi_destroy_env(napi_env env_value) {
     // is not a valid env (corruption) -- treat as dead/unknown.
     if (it->second.env == nullptr ||
         it->second.env->generation != it->second.generation) {
-      assert(false && "chakra_nodeapi_destroy_env on corrupt live entry");
+      assert(false && "agni_nodeapi_destroy_env on corrupt live entry");
       return;
     }
     env = it->second.env;
@@ -1113,18 +1113,18 @@ void chakra_nodeapi_destroy_env(napi_env env_value) {
     }
   }
   if (wrong_thread) {
-    assert(false && "chakra_nodeapi_destroy_env from wrong thread (R-ENV-6)");
+    assert(false && "agni_nodeapi_destroy_env from wrong thread (R-ENV-6)");
     std::fprintf(stderr,
-                 "chakra_nodeapi_destroy_env: wrong thread for env %p: "
+                 "agni_nodeapi_destroy_env: wrong thread for env %p: "
                  "ignored (no partial teardown)\n",
                  key);
     return;
   }
   if (cur_state != nodeapi::EnvState::Alive) {
     // Reentrant destroy from a hook/finalizer during Closing.
-    assert(false && "chakra_nodeapi_destroy_env reentrant during Closing");
+    assert(false && "agni_nodeapi_destroy_env reentrant during Closing");
     std::fprintf(stderr,
-                 "chakra_nodeapi_destroy_env: env %p already %s: ignored\n",
+                 "agni_nodeapi_destroy_env: env %p already %s: ignored\n",
                  key, nodeapi::DescribeState(cur_state));
     return;
   }
@@ -1212,8 +1212,8 @@ void chakra_nodeapi_destroy_env(napi_env env_value) {
   delete env;
 }
 
-CHAKRA_NODEAPI_EXPORT
-napi_status chakra_nodeapi_drain_finalizers(napi_env env_value) {
+AGNI_NODEAPI_EXPORT
+napi_status agni_nodeapi_drain_finalizers(napi_env env_value) {
   if (env_value == nullptr) return napi_invalid_arg;
   napi_status v = nodeapi::CheckAliveAllowClosing(env_value);
   if (v != napi_ok) return v;
@@ -1246,7 +1246,7 @@ napi_status chakra_nodeapi_drain_finalizers(napi_env env_value) {
 
 // --- Debug/test-only introspection ---
 
-void chakra_nodeapi_test_set_teardown_log(
+void agni_nodeapi_test_set_teardown_log(
     napi_env env_value, void (*sink)(void* ctx, const char* event),
     void* ctx) {
   std::lock_guard<std::mutex> lk(g_registry_mutex);
@@ -1259,12 +1259,12 @@ void chakra_nodeapi_test_set_teardown_log(
   env->teardown_ctx = ctx;
 }
 
-bool chakra_nodeapi_test_is_live(napi_env env_value) {
+bool agni_nodeapi_test_is_live(napi_env env_value) {
   std::uint64_t gen = 0;
   return nodeapi::LookupLiveEnvGeneration(static_cast<void*>(env_value), &gen);
 }
 
-const char* chakra_nodeapi_test_state_name(napi_env env_value) {
+const char* agni_nodeapi_test_state_name(napi_env env_value) {
   if (env_value == nullptr) return "dead";
   nodeapi::EnvState st = nodeapi::EnvState::Dead;
   {
@@ -1285,7 +1285,7 @@ const char* chakra_nodeapi_test_state_name(napi_env env_value) {
   return "unknown";
 }
 
-std::uint64_t chakra_nodeapi_test_env_generation(napi_env env_value) {
+std::uint64_t agni_nodeapi_test_env_generation(napi_env env_value) {
   std::uint64_t gen = 0;
   if (!nodeapi::LookupLiveEnvGeneration(static_cast<void*>(env_value), &gen)) {
     return 0;
@@ -1293,11 +1293,11 @@ std::uint64_t chakra_nodeapi_test_env_generation(napi_env env_value) {
   return gen;
 }
 
-size_t chakra_nodeapi_test_dead_count(void) {
+size_t agni_nodeapi_test_dead_count(void) {
   return nodeapi::DebugDeadEnvCount();
 }
 
-std::uint64_t chakra_nodeapi_test_dead_generation(napi_env env_value) {
+std::uint64_t agni_nodeapi_test_dead_generation(napi_env env_value) {
   if (env_value == nullptr) return 0;
   std::lock_guard<std::mutex> lk(g_registry_mutex);
   auto it = g_dead_envs.find(static_cast<void*>(env_value));

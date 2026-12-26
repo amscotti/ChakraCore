@@ -58,7 +58,7 @@
     <ClInclude Include="PerfTrace.h" />
     <ClInclude Include="RuntimePlatformAgnosticPch.h" />
     <ClInclude Include="UnicodeText.h" />
-    <ClInclude Include="ChakraICU.h" />
+    <ClInclude Include="AgniICU.h" />
     <ClInclude Include="UnicodeTextInternal.h" />
   </ItemGroup>
   <ItemGroup>

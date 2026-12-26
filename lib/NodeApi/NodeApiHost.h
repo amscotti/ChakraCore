@@ -16,10 +16,10 @@
 //     constructors at dlopen, before any env exists).
 //   - Private host helpers (section 3.2 extension, CHOSEN DESIGN: accessor +
 //     direct-invoke hybrid, see "Host invocation design" below):
-//       chakra_nodeapi_pending_module_count()
-//       chakra_nodeapi_get_pending_module(index, out)
-//       chakra_nodeapi_run_pending_registrations(env, exports, result)
-//     The test host (tools/nodeapi/ch-nodeapi) is NOT yet wired to the
+//       agni_nodeapi_pending_module_count()
+//       agni_nodeapi_get_pending_module(index, out)
+//       agni_nodeapi_run_pending_registrations(env, exports, result)
+//     The test host (tools/nodeapi/agni-nodeapi) is NOT yet wired to the
 //     deprecated fallback (it still requires napi_register_module_v1 and
 //     errors otherwise); this TU exposes the provider side so a future
 //     host update can call run_pending_* without further provider changes.
@@ -72,7 +72,7 @@
 //     limit; a malicious loop registering millions of records grows the
 //     list until OOM. Bounding / dedup is future work (documented limit).
 //   Tests: test/nodeapi/probes/host_probe.cpp (direct-register phases),
-//     plus dlopen static-constructor timing note in the report (ch-nodeapi
+//     plus dlopen static-constructor timing note in the report (agni-nodeapi
 //     host fallback intentionally deferred; probe drives register +
 //     run_pending directly as the task's allowed fallback).
 //   Remaining uncertainty: whether nm_priv should be passed to the
@@ -102,7 +102,7 @@
 //     unload-never or add an explicit unregister path (future lane).
 //
 // Host invocation design (CHOSEN: accessor + direct-invoke hybrid):
-//   Rationale: the host glue for the symbol path (ch-nodeapi.cpp) already
+//   Rationale: the host glue for the symbol path (agni-nodeapi.cpp) already
 //   owns scope + fresh exports + return-replaces-exports + global binding.
 //   A pure accessor (host loops and calls each func itself) duplicates the
 //   pending-gate / exception / rooting policy in every host. A pure
@@ -112,11 +112,11 @@
 //   exports creation in the host (fresh object per env, inside the host's
 //   registration scope) and moves the policy (gating, per-env consumption,
 //   chaining, rooting) into the provider:
-//     1. Host creates env via chakra_nodeapi_create_env.
-//     2. If chakra_nodeapi_pending_module_count() == 0 (or host prefers to
+//     1. Host creates env via agni_nodeapi_create_env.
+//     2. If agni_nodeapi_pending_module_count() == 0 (or host prefers to
 //        check), host uses the symbol path as today. Otherwise host opens
 //        a registration handle scope, creates a fresh exports object, and
-//        calls chakra_nodeapi_run_pending_registrations(env, exports,
+//        calls agni_nodeapi_run_pending_registrations(env, exports,
 //        &result) once.
 //     3. Provider snapshots the registry, marks the env consumed BEFORE
 //        invoking (reentrancy-safe), then invokes each snapshotted
@@ -136,7 +136,7 @@
 //   may be called repeatedly. Only run_pending consumes (per-env).
 //
 // Double-registration rejection (documented choice):
-//   chakra_nodeapi_run_pending_registrations on the SAME env twice
+//   agni_nodeapi_run_pending_registrations on the SAME env twice
 //   returns napi_invalid_arg (not napi_generic_failure) with last_error
 //   recorded. Reason: the misuse is a host caller error (same remedy as
 //   double-delete / double-wrap in N1.3/N3.3 which use invalid_arg), not
@@ -182,10 +182,10 @@
 //     thread rejection per R-ENV-11). The registry mutex is not held
 //     across user code.
 
-#ifndef CHAKRA_NODEAPI_HOST_COMPAT_H_
-#define CHAKRA_NODEAPI_HOST_COMPAT_H_
+#ifndef AGNI_NODEAPI_HOST_COMPAT_H_
+#define AGNI_NODEAPI_HOST_COMPAT_H_
 
-/* Delegate public declarations to include/nodeapi/chakra_nodeapi_host.h. */
-#include "chakra_nodeapi_host.h"
+/* Delegate public declarations to include/nodeapi/agni_nodeapi_host.h. */
+#include "agni_nodeapi_host.h"
 
-#endif /* CHAKRA_NODEAPI_HOST_COMPAT_H_ */
+#endif /* AGNI_NODEAPI_HOST_COMPAT_H_ */

@@ -8,12 +8,12 @@
 // Direct C++ probe: creates a Chakra runtime + context, a refs-only env
 // (nodeapi_refs_test_create_env), and exercises the five napi_*
 // reference functions in lib/NodeApi/NodeApiRefs.cpp in-process (no
-// addon, no ch-nodeapi host). Run via run_refs_probe.sh, which builds
+// addon, no agni-nodeapi host). Run via run_refs_probe.sh, which builds
 // with `zig c++` through the runner script and links the
-// engine libChakraCore.dylib produced by `mise exec -- zig build`.
+// engine libagnijs.dylib produced by `mise exec -- zig build`.
 //
 // GC methodology (R-REF-12 / AMB-REF-2): JsCollectGarbage is a
-// synchronous full GC (ChakraCommon.h:822-831). Probe objects are
+// synchronous full GC (AgniCommon.h:822-831). Probe objects are
 // created via JsCreate* with no explicit JsAddRef except through the
 // napi_ref under test, so after the local is dropped + GC, survival
 // can only come from the strong root. Saved pointers are kept as
@@ -29,7 +29,7 @@
 #include "NodeApiRefs.h"
 #include "NodeApiScopes.h" /* unified total + open/close handle scope (HIGH-4) */
 
-#include "ChakraCore.h" /* JsCreateString, JsCreateFunction, JsRun (BigInt probe uses JsRun) */
+#include "AgniJS.h" /* JsCreateString, JsCreateFunction, JsRun (BigInt probe uses JsRun) */
 
 #include <cstdint>
 #include <cstdio>
@@ -158,7 +158,7 @@ PROBE_NOINLINE_OPTNONE napi_ref CreateWeakInScopeAndClose(
   napi_ref ref = nullptr;
   expect_status(napi_create_reference(env, reinterpret_cast<napi_value>(obj), 0, &ref),
                 napi_ok, "scopcol: create weak");
-  expect(chakra_nodeapi_test_root_count(env) == baseline + 1,
+  expect(agni_nodeapi_test_root_count(env) == baseline + 1,
          "scopcol: weak handle counted");
   napi_handle_scope inner = nullptr;
   expect_status(napi_open_handle_scope(env, &inner), napi_ok,
@@ -167,11 +167,11 @@ PROBE_NOINLINE_OPTNONE napi_ref CreateWeakInScopeAndClose(
   expect_status(napi_get_reference_value(env, ref, &got), napi_ok,
                 "scopcol: get in inner scope");
   expect(got != nullptr, "scopcol: live get non-null");
-  expect(chakra_nodeapi_test_root_count(env) == baseline + 2,
+  expect(agni_nodeapi_test_root_count(env) == baseline + 2,
          "scopcol: inside inner (handle + scope root)");
   expect_status(napi_close_handle_scope(env, inner), napi_ok,
                 "scopcol: close inner releases root");
-  expect(chakra_nodeapi_test_root_count(env) == baseline + 1,
+  expect(agni_nodeapi_test_root_count(env) == baseline + 1,
          "scopcol: after close (handle only)");
   ClearDeadRef(got, static_cast<napi_value>(nullptr));
   ClearDeadRef(obj, JS_INVALID_REFERENCE);
@@ -201,13 +201,13 @@ PROBE_NOINLINE_OPTNONE void Probe_ScopeCloseCollect(
                 "scopcol: get after close+GC");
   expect(got2 == nullptr,
          "scopcol: collected while weak ref still alive");
-  expect(chakra_nodeapi_test_root_count(env) == baseline + 1,
+  expect(agni_nodeapi_test_root_count(env) == baseline + 1,
          "scopcol: null get adds no scope root");
   expect_status(napi_close_handle_scope(env, check), napi_ok,
                 "scopcol: close check scope");
   expect_status(napi_delete_reference(env, ref), napi_ok,
                 "scopcol: delete still works (ref was alive)");
-  expect(chakra_nodeapi_test_root_count(env) == baseline,
+  expect(agni_nodeapi_test_root_count(env) == baseline,
          "scopcol: counter at baseline");
 }
 
@@ -228,7 +228,7 @@ PROBE_NOINLINE_OPTNONE void Probe_NestedScopeGets(
                   napi_ok, "nested: create strong r1");
     expect_status(napi_create_reference(env, reinterpret_cast<napi_value>(o2), 1, &r2),
                   napi_ok, "nested: create strong r2");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 2,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 2,
            "nested: 2 strong roots");
     napi_handle_scope outer = nullptr;
     expect_status(napi_open_handle_scope(env, &outer), napi_ok,
@@ -237,7 +237,7 @@ PROBE_NOINLINE_OPTNONE void Probe_NestedScopeGets(
     expect_status(napi_get_reference_value(env, r1, &g1), napi_ok,
                   "nested: get r1 in outer");
     expect(g1 != nullptr, "nested: outer get non-null");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 3,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 3,
            "nested: outer holds one root (2 refs + 1 outer)");
     napi_handle_scope inner = nullptr;
     expect_status(napi_open_handle_scope(env, &inner), napi_ok,
@@ -246,21 +246,21 @@ PROBE_NOINLINE_OPTNONE void Probe_NestedScopeGets(
     expect_status(napi_get_reference_value(env, r2, &g2), napi_ok,
                   "nested: get r2 in inner");
     expect(g2 != nullptr, "nested: inner get non-null");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 4,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 4,
            "nested: inner holds one root (2 refs + outer + inner)");
     expect_status(napi_close_handle_scope(env, inner), napi_ok,
                   "nested: close inner");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 3,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 3,
            "nested: inner released, outer intact");
     expect_status(napi_close_handle_scope(env, outer), napi_ok,
                   "nested: close outer");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 2,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 2,
            "nested: outer released, refs only");
     o1 = JS_INVALID_REFERENCE;
     o2 = JS_INVALID_REFERENCE;
     expect_status(napi_delete_reference(env, r1), napi_ok, "nested: delete r1");
     expect_status(napi_delete_reference(env, r2), napi_ok, "nested: delete r2");
-    expect(chakra_nodeapi_test_root_count(env) == baseline,
+    expect(agni_nodeapi_test_root_count(env) == baseline,
            "nested: strong part at baseline");
   }
   /* ---- Weak nesting: collection per level ---- */
@@ -275,7 +275,7 @@ PROBE_NOINLINE_OPTNONE void Probe_NestedScopeGets(
                   napi_ok, "nested-weak: create wa");
     expect_status(napi_create_reference(env, reinterpret_cast<napi_value>(b), 0, &wb),
                   napi_ok, "nested-weak: create wb");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 2,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 2,
            "nested-weak: 2 weak handles");
     napi_handle_scope outer = nullptr;
     expect_status(napi_open_handle_scope(env, &outer), napi_ok,
@@ -286,7 +286,7 @@ PROBE_NOINLINE_OPTNONE void Probe_NestedScopeGets(
     expect(gotA != nullptr &&
                reinterpret_cast<std::uintptr_t>(gotA) == savedA,
            "nested-weak: outer get is a");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 3,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 3,
            "nested-weak: outer holds a's root");
     napi_handle_scope inner = nullptr;
     expect_status(napi_open_handle_scope(env, &inner), napi_ok,
@@ -297,11 +297,11 @@ PROBE_NOINLINE_OPTNONE void Probe_NestedScopeGets(
     expect(gotB != nullptr &&
                reinterpret_cast<std::uintptr_t>(gotB) == savedB,
            "nested-weak: inner get is b");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 4,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 4,
            "nested-weak: inner holds b's root");
     expect_status(napi_close_handle_scope(env, inner), napi_ok,
                   "nested-weak: close inner");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 3,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 3,
            "nested-weak: inner released, outer holds a");
     /* b's only root was inner's (released); a survives via outer's root.
      * Drop EVERY native slot holding either referent before GC (JsValueRef
@@ -325,7 +325,7 @@ PROBE_NOINLINE_OPTNONE void Probe_NestedScopeGets(
     expect_status(napi_get_reference_value(env, wb, &wb_check), napi_ok,
                   "nested-weak: wb get after inner close+GC");
     expect(wb_check == nullptr, "nested-weak: b collected (inner root gone)");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 3,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 3,
            "nested-weak: null get adds no root (2 handles + outer)");
     expect_status(napi_close_handle_scope(env, t1), napi_ok,
                   "nested-weak: close t1");
@@ -337,15 +337,15 @@ PROBE_NOINLINE_OPTNONE void Probe_NestedScopeGets(
     expect_status(napi_get_reference_value(env, wa, &wa_check), napi_ok,
                   "nested-weak: wa get while outer open");
     expect(wa_check != nullptr, "nested-weak: a still alive via outer root");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 4,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 4,
            "nested-weak: temp root on top of outer (2 handles + outer + t2)");
     expect_status(napi_close_handle_scope(env, t2), napi_ok,
                   "nested-weak: close t2");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 3,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 3,
            "nested-weak: t2 released, outer holds a");
     expect_status(napi_close_handle_scope(env, outer), napi_ok,
                   "nested-weak: close outer");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 2,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 2,
            "nested-weak: handles only after outer close");
     /* Drop every native slot for a (gotA/a/savedA already nulled before
      * the first GC; wa_check from the t2 check still holds it). */
@@ -366,7 +366,7 @@ PROBE_NOINLINE_OPTNONE void Probe_NestedScopeGets(
                   "nested-weak: close t3");
     expect_status(napi_delete_reference(env, wa), napi_ok, "nested-weak: delete wa");
     expect_status(napi_delete_reference(env, wb), napi_ok, "nested-weak: delete wb");
-    expect(chakra_nodeapi_test_root_count(env) == baseline,
+    expect(agni_nodeapi_test_root_count(env) == baseline,
            "nested-weak: counter at baseline");
   }
   (void)rt;
@@ -382,7 +382,7 @@ PROBE_NOINLINE_OPTNONE napi_ref CreateUnrefToZeroAndDrop(
   uint32_t rc = 12345;
   expect_status(napi_reference_unref(env, ref, &rc), napi_ok, "weak: unref to 0");
   expect(rc == 0, "weak: unref reports 0");
-  expect(chakra_nodeapi_test_root_count(env) == baseline + 1,
+  expect(agni_nodeapi_test_root_count(env) == baseline + 1,
          "weak: handle root still counted at 0");
   return ref;
 }
@@ -403,7 +403,7 @@ PROBE_NOINLINE_OPTNONE void Probe_WeakCollects(
   expect_status(napi_reference_ref(env, ref, &rc2), napi_invalid_arg,
                 "weak: ref on collected is invalid_arg");
   expect_status(napi_delete_reference(env, ref), napi_ok, "weak: delete");
-  expect(chakra_nodeapi_test_root_count(env) == baseline,
+  expect(agni_nodeapi_test_root_count(env) == baseline,
          "weak: counter back to baseline after delete");
 }
 
@@ -413,7 +413,7 @@ PROBE_NOINLINE_OPTNONE napi_ref CreateWeakFromBirthAndCheckLive(
   napi_ref ref = nullptr;
   expect_status(napi_create_reference(env, reinterpret_cast<napi_value>(obj), 0, &ref),
                 napi_ok, "weak0: create (weak)");
-  expect(chakra_nodeapi_test_root_count(env) == baseline + 1,
+  expect(agni_nodeapi_test_root_count(env) == baseline + 1,
          "weak0: handle root counted");
   /* Referent still live: get returns it (and scope-roots it). */
   napi_value got = nullptr;
@@ -445,7 +445,7 @@ PROBE_NOINLINE_OPTNONE void Probe_WeakFromBirth(
                 "weak0: get after collect");
   expect(got2 == nullptr, "weak0: collected get is ok+null");
   expect_status(napi_delete_reference(env, ref), napi_ok, "weak0: delete");
-  expect(chakra_nodeapi_test_root_count(env) == baseline,
+  expect(agni_nodeapi_test_root_count(env) == baseline,
          "weak0: counter back to baseline after delete");
 }
 
@@ -476,9 +476,9 @@ int main() {
     JsDisposeRuntime(rt);
     return 2;
   }
-  const size_t baseline = chakra_nodeapi_test_root_count(env);
+  const size_t baseline = agni_nodeapi_test_root_count(env);
   expect(baseline == 0, "baseline root count is zero");
-  expect(chakra_nodeapi_test_root_baseline(env) == 0,
+  expect(agni_nodeapi_test_root_baseline(env) == 0,
          "baseline helper is zero");
 
   /* ---- 1. Strong ref survives GC of local (task probe; P3-3) ---- */
@@ -490,7 +490,7 @@ int main() {
     expect_status(napi_create_reference(env, reinterpret_cast<napi_value>(obj), 1, &ref),
                   napi_ok, "strong: create");
     expect(ref != nullptr, "strong: handle non-null");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 1,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 1,
            "strong: root count +1");
     obj = JS_INVALID_REFERENCE; /* drop the only caller's reference */
     collect(rt);
@@ -507,15 +507,15 @@ int main() {
     expect(got != nullptr, "strong: get non-null after GC");
     expect(reinterpret_cast<std::uintptr_t>(got) == saved,
            "strong: get is the same object");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 2,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 2,
            "strong: get adds a scope root");
     expect_status(napi_close_handle_scope(env, get_scope), napi_ok,
                   "strong: close scope releases root");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 1,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 1,
            "strong: close keeps only the ref root");
     expect_status(napi_delete_reference(env, ref), napi_ok,
                   "strong: delete");
-    expect(chakra_nodeapi_test_root_count(env) == baseline,
+    expect(agni_nodeapi_test_root_count(env) == baseline,
            "strong: counter back to baseline after delete");
     /* Repeated GC churn (N5.4 >=10x): a fresh strong ref per round. */
     bool ok_churn = true;
@@ -535,7 +535,7 @@ int main() {
       if (napi_delete_reference(env, r) != napi_ok) ok_churn = false;
     }
     expect(ok_churn, "strong: 10x GC churn survives");
-    expect(chakra_nodeapi_test_root_count(env) == baseline,
+    expect(agni_nodeapi_test_root_count(env) == baseline,
            "strong: churn ends at baseline");
   }
 
@@ -557,7 +557,7 @@ int main() {
     expect_status(napi_delete_reference(env, ref), napi_ok, "dbl: first delete ok");
     expect_status(napi_delete_reference(env, ref), napi_invalid_arg,
                   "dbl: second delete invalid_arg");
-    expect(chakra_nodeapi_test_root_count(env) == baseline,
+    expect(agni_nodeapi_test_root_count(env) == baseline,
            "dbl: counter at baseline");
   }
 
@@ -583,7 +583,7 @@ int main() {
                   "uad: ref invalid_arg");
     expect_status(napi_reference_unref(env, ref, &rc), napi_invalid_arg,
                   "uad: unref invalid_arg");
-    expect(chakra_nodeapi_test_root_count(env) == baseline,
+    expect(agni_nodeapi_test_root_count(env) == baseline,
            "uad: counter at baseline");
   }
 
@@ -609,7 +609,7 @@ int main() {
                   "u0: close scope");
     obj = JS_INVALID_REFERENCE;
     expect_status(napi_delete_reference(env, ref), napi_ok, "u0: delete");
-    expect(chakra_nodeapi_test_root_count(env) == baseline,
+    expect(agni_nodeapi_test_root_count(env) == baseline,
            "u0: counter at baseline");
   }
 
@@ -639,7 +639,7 @@ int main() {
         std::snprintf(name2, sizeof(name2), "v8: reject %s leaves out-param untouched", kinds[i]);
         expect(r == reinterpret_cast<napi_ref>(static_cast<std::uintptr_t>(0xbeef)), name2);
       }
-      expect(chakra_nodeapi_test_root_count(env) == baseline,
+      expect(agni_nodeapi_test_root_count(env) == baseline,
              "v8: rejected creates leave counter at baseline");
       (void)marker;
       marker = JS_INVALID_REFERENCE;
@@ -752,7 +752,7 @@ int main() {
       }
       collect(rt);
     }
-    expect(chakra_nodeapi_test_root_count(env) == baseline,
+    expect(agni_nodeapi_test_root_count(env) == baseline,
            "v8: allowed arms end at baseline");
   }
 
@@ -772,7 +772,7 @@ int main() {
       if (napi_reference_unref(env, ref, &rc) != napi_ok || rc != 1) ok = false;
       if (napi_reference_unref(env, ref, &rc) != napi_ok || rc != 0) ok = false;
       if (napi_reference_ref(env, ref, &rc) != napi_ok || rc != 1) ok = false;
-      if (chakra_nodeapi_test_root_count(env) != baseline + 1) ok = false;
+      if (agni_nodeapi_test_root_count(env) != baseline + 1) ok = false;
     }
     expect(ok, "cyc: 100x ref/unref cycles keep root count +1");
     napi_value got = nullptr;
@@ -785,7 +785,7 @@ int main() {
                   "cyc: close scope");
     obj = JS_INVALID_REFERENCE;
     expect_status(napi_delete_reference(env, ref), napi_ok, "cyc: delete");
-    expect(chakra_nodeapi_test_root_count(env) == baseline,
+    expect(agni_nodeapi_test_root_count(env) == baseline,
            "cyc: counter at baseline");
   }
 
@@ -822,7 +822,7 @@ int main() {
     expect_status(napi_reference_ref(env, target, &rc), napi_pending_exception, "pend: ref gated");
     expect_status(napi_reference_unref(env, target, &rc), napi_pending_exception,
                   "pend: unref gated");
-    expect(chakra_nodeapi_test_root_count(env) == baseline + 1,
+    expect(agni_nodeapi_test_root_count(env) == baseline + 1,
            "pend: gated calls create no root");
     /* Delete is allowlisted: executes with the exception pending. */
     expect_status(napi_delete_reference(env, target), napi_ok,
@@ -835,7 +835,7 @@ int main() {
     cleared = JS_INVALID_REFERENCE;
     fresh = JS_INVALID_REFERENCE;
     collect(rt);
-    expect(chakra_nodeapi_test_root_count(env) == baseline,
+    expect(agni_nodeapi_test_root_count(env) == baseline,
            "pend: counter at baseline after delete+clear");
   }
 
@@ -873,7 +873,7 @@ int main() {
     expect_status(napi_delete_reference(env, live), napi_ok, "null: delete live");
     obj = JS_INVALID_REFERENCE;
     collect(rt);
-    expect(chakra_nodeapi_test_root_count(env) == baseline,
+    expect(agni_nodeapi_test_root_count(env) == baseline,
            "null: ends at baseline");
   }
 
@@ -883,7 +883,7 @@ int main() {
     napi_env env2 = nodeapi_refs_test_create_env(rt, ctx);
     expect(env2 != nullptr, "teardown: env2 created");
     if (env2 != nullptr) {
-      const size_t base2 = chakra_nodeapi_test_root_count(env2);
+      const size_t base2 = agni_nodeapi_test_root_count(env2);
       expect(base2 == 0, "teardown: env2 baseline zero");
       JsValueRef o1 = make_object_assert();
       JsValueRef o2 = make_object_assert();
@@ -905,17 +905,17 @@ int main() {
                     "teardown: open scope for get");
       expect_status(napi_get_reference_value(env2, strong, &got), napi_ok,
                     "teardown: get (scope root)");
-      expect(chakra_nodeapi_test_root_count(env2) == base2 + 3,
+      expect(agni_nodeapi_test_root_count(env2) == base2 + 3,
              "teardown: counter +3 inside scope (2 refs + 1 scope root)");
       expect_status(napi_close_handle_scope(env2, teardown_scope), napi_ok,
                     "teardown: close scope");
-      expect(chakra_nodeapi_test_root_count(env2) == base2 + 2,
+      expect(agni_nodeapi_test_root_count(env2) == base2 + 2,
              "teardown: counter +2 after close (2 refs only)");
       got = nullptr;
       o1 = JS_INVALID_REFERENCE;
       o2 = JS_INVALID_REFERENCE;
       nodeapi_refs_teardown_all(env2);
-      expect(chakra_nodeapi_test_root_count(env2) == base2,
+      expect(agni_nodeapi_test_root_count(env2) == base2,
              "teardown_all: counter back to baseline (weak handle released)");
       /* Handles from env2 are now invalid: use is clean invalid_arg,
        * not a crash (single map lookup, no dereference). */
@@ -961,9 +961,9 @@ int main() {
     napi_env env10 = nodeapi_refs_test_create_env(rt, ctx);
     expect(env10 != nullptr, "v10: env created");
     if (env10 != nullptr) {
-      expect_status(chakra_nodeapi_set_module_api_version(env10, 10), napi_ok,
+      expect_status(agni_nodeapi_set_module_api_version(env10, 10), napi_ok,
                     "v10: set module_api_version=10");
-      const size_t base10 = chakra_nodeapi_test_root_count(env10);
+      const size_t base10 = agni_nodeapi_test_root_count(env10);
       JsValueRef vals[5] = {JS_INVALID_REFERENCE};
       JsGetUndefinedValue(&vals[0]);
       JsGetNullValue(&vals[1]);
@@ -986,7 +986,7 @@ int main() {
         expect_status(napi_close_handle_scope(env10, sc), napi_ok, "v10: close scope");
         expect_status(napi_delete_reference(env10, r), napi_ok, "v10: delete primitive ref");
       }
-      expect(chakra_nodeapi_test_root_count(env10) == base10,
+      expect(agni_nodeapi_test_root_count(env10) == base10,
              "v10: ends at baseline");
       nodeapi_refs_test_destroy_env(env10);
     }

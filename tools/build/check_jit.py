@@ -148,13 +148,13 @@ def _is_native_binary(path):
 
 
 def is_pe_target(ch):
-    """Return True iff ch (or its sibling ChakraCore.dll) is a PE binary."""
+    """Return True iff agni (or its sibling agnijs.dll) is a PE binary."""
     if _is_elf_or_macho_magic(ch):
         return False
     if _has_pe_magic(ch) or _is_pe_binary(ch):
         return True
     ch_dir = os.path.dirname(os.path.abspath(ch))
-    win_dll = os.path.join(ch_dir, "ChakraCore.dll")
+    win_dll = os.path.join(ch_dir, "agnijs.dll")
     if os.path.isfile(win_dll) and (_has_pe_magic(win_dll) or _is_pe_binary(win_dll)):
         return True
     return False
@@ -162,7 +162,7 @@ def is_pe_target(ch):
 
 def check_symbols(ch):
     ch_dir = os.path.dirname(os.path.abspath(ch))
-    win_dll = os.path.join(ch_dir, "ChakraCore.dll")
+    win_dll = os.path.join(ch_dir, "agnijs.dll")
     if is_pe_target(ch) or os.path.isfile(win_dll):
         expect_dll = os.path.isfile(win_dll)
         target = win_dll if expect_dll else ch
@@ -186,8 +186,8 @@ def check_symbols(ch):
               % os.path.basename(target))
         return None
 
-    dylib_name = ("libChakraCore.dylib" if sys.platform == "darwin"
-                  else "libChakraCore.so")
+    dylib_name = ("libagnijs.dylib" if sys.platform == "darwin"
+                  else "libagnijs.so")
     dylib = os.path.join(ch_dir, dylib_name)
     # Static profiles link the backend into ch and have no sibling dylib.
     # Inspect the executable itself in that case; a stripped binary without
@@ -275,7 +275,7 @@ def self_test():
         return 0 if cond else 1
 
     with tempfile.TemporaryDirectory(prefix="check-jit-selftest-") as tmp:
-        pe_exe = os.path.join(tmp, "ch.exe")
+        pe_exe = os.path.join(tmp, "agni.exe")
         with open(pe_exe, "wb") as f:
             f.write(check_metadata_windows.build_synthetic_pe(is_dll=False))
         elf_bin = os.path.join(tmp, "ch.elf")
@@ -321,13 +321,13 @@ def self_test():
                 and not is_pe_target(script_stub),
             )
 
-        # Static PE validation vs sibling ChakraCore.dll PE validation.
+        # Static PE validation vs sibling agnijs.dll PE validation.
         static_dir = os.path.join(tmp, "static_win")
         os.makedirs(static_dir)
-        static_ch = os.path.join(static_dir, "ch.exe")
+        static_ch = os.path.join(static_dir, "agni.exe")
         with open(static_ch, "wb") as f:
             f.write(check_metadata_windows.build_synthetic_pe(is_dll=False))
-        bad += report("static PE ch.exe passes check_symbols",
+        bad += report("static PE agni.exe passes check_symbols",
                       check_symbols(static_ch) is None)
 
         bad_static_ch = os.path.join(static_dir, "bad_dll_bit.exe")
@@ -345,18 +345,18 @@ def self_test():
 
         shared_dir = os.path.join(tmp, "shared_win")
         os.makedirs(shared_dir)
-        shared_ch = os.path.join(shared_dir, "ch.exe")
-        shared_dll = os.path.join(shared_dir, "ChakraCore.dll")
+        shared_ch = os.path.join(shared_dir, "agni.exe")
+        shared_dll = os.path.join(shared_dir, "agnijs.dll")
         with open(shared_ch, "wb") as f:
             f.write(check_metadata_windows.build_synthetic_pe(is_dll=False))
         with open(shared_dll, "wb") as f:
             f.write(check_metadata_windows.build_synthetic_pe(is_dll=True))
-        bad += report("shared sibling ChakraCore.dll passes check_symbols",
+        bad += report("shared sibling agnijs.dll passes check_symbols",
                       check_symbols(shared_ch) is None)
 
         with open(shared_dll, "wb") as f:
             f.write(check_metadata_windows.build_synthetic_pe(is_dll=False))
-        bad += report("ChakraCore.dll without DLL bit fails check_symbols",
+        bad += report("agnijs.dll without DLL bit fails check_symbols",
                       check_symbols(shared_ch) is not None)
         with open(shared_dll, "wb") as f:
             f.write(check_metadata_windows.build_synthetic_pe(is_dll=True))

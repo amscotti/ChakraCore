@@ -3,7 +3,7 @@
 # Copyright (c) ChakraCore Project Contributors. All rights reserved.
 # Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 #-------------------------------------------------------------------------------------------------------
-"""Run a pinned, control-checked test262 diagnostic baseline with ChakraCore."""
+"""Run a pinned, control-checked test262 diagnostic baseline with AgniJS."""
 import argparse
 import atexit
 from collections import Counter
@@ -52,19 +52,19 @@ def artifact_identity(binary):
 
 
 def shared_library_paths(binary):
-    """Engine shared libraries sitting beside the binary (libChakraCore.* / ChakraCore.dll)."""
+    """Engine shared libraries sitting beside the binary (libagnijs.* / agnijs.dll)."""
     return sorted(
         path for path in binary.parent.glob('*')
-        if (path.name.startswith('libChakraCore.') and path.suffix in ('.dylib', '.so'))
-        or path.name == 'ChakraCore.dll'
+        if (path.name.startswith('libagnijs.') and path.suffix in ('.dylib', '.so'))
+        or path.name == 'agnijs.dll'
     )
 
 
 def resolve_engine_dylib(binary):
     """The engine dylib beside the binary, or None on a static build.
 
-    The launcher `ch` and the engine live in separate files on the shared
-    profiles (e.g. an ~0.8 MB ch plus a ~23 MB libChakraCore.dylib on Mac),
+    The launcher `agni` and the engine live in separate files on the shared
+    profiles (e.g. an ~0.8 MB agni plus a ~23 MB libagnijs.dylib on Mac),
     so binary_sha256 alone pins only the launcher: engine-side rebuilds
     would leave summary.json's primary identity unchanged. First match by
     name for determinism; every match is still itemized in
@@ -231,7 +231,7 @@ MARKER_PATTERN = re.compile(r'^CH_NEGATIVE_PHASE: (parse|resolution|runtime)\r?$
 def marker_evidence(record):
     """Host-reported negative phase from the CH_NEGATIVE_PHASE marker.
 
-    ``ch -NegativePhaseReport`` emits exactly one marker line on stderr, at
+    ``agni -NegativePhaseReport`` emits exactly one marker line on stderr, at
     the first unhandled-error report, classified from where the failure
     originated (parse/compile stage of the root entry point, a module-graph
     failure witnessed while loading/linking, or evaluation) — never from
@@ -476,7 +476,7 @@ def main():
         'controls': len(controls),
         'input_identity': identity,
         'negative_phase': {
-            'mechanism': ('host marker CH_NEGATIVE_PHASE (ch -NegativePhaseReport), one stderr '
+            'mechanism': ('host marker CH_NEGATIVE_PHASE (agni -NegativePhaseReport), one stderr '
                           'line per failing run classified from where the failure originated; '
                           'the C1 output-shape heuristic is the fallback only when the marker '
                           'is absent (crash/timeout/pre-flag host)'),

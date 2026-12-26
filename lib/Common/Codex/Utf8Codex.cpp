@@ -8,7 +8,7 @@
 // Ownership & lifetime record (doc/memory-management.md section 3):
 //   - Allocation domain: None in Zig (0 heap/arena/recycler allocations, 0 syscalls).
 //     All input/output buffers are owned by C++ callers (Recycler, Arena, HeapAllocator,
-//     malloc_allocator, or stack in bin/ch and Utf8Helper.h).
+//     malloc_allocator, or stack in bin/agni and Utf8Helper.h).
 //   - Owner / transfer point: Explicit `(ptr, len)` borrow for the call duration; no
 //     pointers are retained or freed across the C ABI boundary.
 //   - Exception & failure boundary: Zig never throws C++ exceptions or aborts. On

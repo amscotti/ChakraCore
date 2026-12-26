@@ -1,72 +1,50 @@
-# Contributing Code
+# Contributing to AgniJS
 
-ChakraCore accepts bug fix pull requests. For a bug fix PR to be accepted, it must first have a tracking issue that has been marked approved. Your PR should link to the bug you are fixing. If you've submitted a PR for a bug, please post a comment in the bug to avoid duplication of effort.
+AgniJS is an independent, MIT-licensed ES2025/ES2026 + WebAssembly 2.0 JavaScript JIT engine forked from the retired Microsoft ChakraCore project. It is not affiliated with or endorsed by Microsoft.
 
-ChakraCore also accepts new feature pull requests. For a feature-level PR to be accepted, it first needs to have design discussion. Design discussion can take one of two forms a) a feature request in the issue tracker that has been marked as approved or b) the PR must be accompanied by a full design spec and this spec is later approved in the open design discussion. Features are evaluated against their complexity, impact on other features, roadmap alignment, and maintainability.
+## Reporting Bugs & Proposing Features
 
-These two blogs posts on contributing code to open source projects are a good reference: [Open Source Contribution Etiquette](http://tirania.org/blog/archive/2010/Dec-31.html) by Miguel de Icaza and [Don't "Push" Your Pull Requests](https://www.igvita.com/2011/12/19/dont-push-your-pull-requests/) by Ilya Grigorik.
+- **Bug fixes:** Open or link a tracking issue describing the defect, reproducer, and expected behavior. Include a focused regression test that fails without your fix.
+- **Features:** Open a discussion or issue before implementing large features or public API changes. Changes are evaluated against spec conformance, memory/GC safety, performance, and maintenance scope.
+- **Security issues:** Please report suspected security vulnerabilities privately via GitHub Security Advisories rather than opening a public issue.
 
-## Security
+## Memory & Runtime Guidelines
 
-If you believe you have found a security issue in ChakraCore 1.11, please share it with Microsoft privately following the guidance at the Microsoft [Security TechCenter](https://technet.microsoft.com/en-us/security/ff852094). Reporting it via this channel helps minimize risk to projects built with ChakraCore.
+Before changing allocation, ownership, retained pointers, C++/Zig/JsRT/Node-API boundaries, callbacks, async jobs, GC tracing/barriers, or memory accounting, read [doc/memory-management.md](doc/memory-management.md) and establish the allocation domain, owner/transfer point, invalidation events, and permitted thread/context from actual source and callers.
 
-If you find a security issue in the Master branch of ChakraCore but not in 1.11 please join our discord server and private message one of the Core team members.
-
-## Legal
-
-You will need to complete a Contribution Agreement before your pull request can be accepted. This agreement testifies that you are granting us permission to use the source code you are submitting, and that this work is being submitted under appropriate license that we can use it.
-
-You can read the agreement here: [Contribution Agreement](ContributionAgreement.md)
-
-## Housekeeping
+## Pull Request Checklist
 
 Your pull request should:
 
-* Include a description of what your change intends to do
-* Be a child commit of a reasonably recent commit in the master branch
-* Pass all unit tests
-* Have a clear commit message
-* Include adequate tests
-  * At least one test should fail in the absence of your non-test code changes. If your PR does not match this criteria, please specify why
-  * Tests should include reasonable permutations of the target fix/change
-  * Include baseline changes with your change
+- Include a clear description of what changed and why.
+- Branch cleanly from the integration branch (`main` / `modernize/baseline`).
+- Follow surrounding code style (strict ASCII, LF line endings, no literal tabs in C++/Zig/Python/YAML, and MIT copyright headers — verified by `tools/StyleChecks/`).
+- Avoid unrelated reformatting.
+- Include focused tests and report the exact verification coverage actually run.
 
-Submissions that have met these requirements will be will reviewed by a core contributor. Submissions must meet functional and performance expectations, including meeting requirements in scenarios for which the team doesn’t yet have open source tests. This means you may be asked to fix and resubmit your pull request against a new open test case if it fails one of these tests.
+## Building & Running Tests
 
-ChakraCore is an organically grown codebase. The consistency of style reflects this. For the most part, the team follows these [coding conventions](https://github.com/chakra-core/ChakraCore/wiki/Coding-Convention). Contributors should also follow them when making submissions. Otherwise, follow the general coding conventions adhered to in the code surrounding your changes. Pull requests that reformat the code will not be accepted.
+AgniJS builds across macOS ARM64, Linux x86_64, and Windows x64 using the single Zig `0.17.0` front end pinned in [mise.toml](mise.toml) (see [README.md](README.md) for all profile quickstarts).
 
-## Running the tests
+### Linux or macOS
 
-The unit tests can be run offline with following these steps:
+- `mise exec -- zig build` (default `test` profile -> `zig-out/bin/agni`)
+- `mise exec -- zig build check` (regression suite, bytecode verification, native embedding tests, smoke checks, metadata, export hygiene, and selftests)
+- `mise exec -- zig build -Dprofile=debug-static check` (static Debug archive + native suites)
+- `mise exec -- zig build -Dprofile=jit -Dwasm=true check-wasm check-wasm-jit check-fulljit` (JIT + P1 WASM checks)
+- `mise exec -- zig build libagni_nodeapi agni-nodeapi check-nodeapi` (Node-API v10 provider + host + export gate)
 
-### a) Windows
+Alternatively, run `test/runtests.py` directly against a Zig-built binary, e.g. `python3 test/runtests.py -t --binary=zig-out/bin/agni` (or `out/debug-static/bin/agni` with `-d`).
 
-Active Windows x64 builds use the Zig `0.17.0` front end from an **x64 Native Tools Command Prompt for VS 2022** with `vcpkg` `icu:x64-windows` (see [README.md](README.md) and [doc/windows-handoff.md](doc/windows-handoff.md)):
+### Windows x64
 
-* `zig build`
-* `zig build check-smoke check-metadata verify-bytecode check-jit check-selftest`
+From an **x64 Native Tools Command Prompt for VS 2022** with `vcpkg` `icu:x64-windows` (see [README.md](README.md) and [doc/windows-handoff.md](doc/windows-handoff.md)):
 
-Legacy `Build\Chakra.Core.sln` and `test\runtests.cmd` remain in the tree solely as historical references and do not build `lib/ZigCodec` or `libChakraNodeApi`.
+- `zig build`
+- `zig build check-smoke check-metadata verify-bytecode check-jit check-selftest`
 
-### b) Linux or macOS
+Legacy `Build\Chakra.Core.sln`, `build.sh`, `CMakeLists.txt`, and `test\runtests.cmd` remain in the tree solely as historical references and do not build `lib/ZigCodec` or `libagni_nodeapi`.
 
-Build and test ChakraCore with the Zig `0.17.0` front end pinned in [mise.toml](mise.toml) (see [README.md](README.md) for all profile quickstarts):
+## License
 
-* `mise exec -- zig build` (default `test` profile -> `zig-out/bin/ch`)
-* `mise exec -- zig build check` (regression suite, bytecode verification, native embedding tests, smoke checks, metadata, and selftests)
-* `mise exec -- zig build -Dprofile=debug-static check` (static Debug archive + native suites)
-* `mise exec -- zig build -Dprofile=jit -Dwasm=true check-wasm check-wasm-jit check-fulljit` (JIT + P1 WASM checks)
-
-Alternatively, you can run `test/runtests.py` directly against a Zig-built binary, e.g. `python3 test/runtests.py -t --binary=zig-out/bin/ch` (or `out/debug-static/bin/ch` with `-d`). Read `test/runtests.py` for subset/tag switches.
-Legacy `build.sh` and `cmake` (`make check` / `ninja check`) are unmaintained historical references and no longer link `lib/ZigCodec` or build `libChakraNodeApi`.
-
-## Issue Labels
-
- - [`help wanted`](https://github.com/chakra-core/ChakraCore/labels/help%20wanted): these issues are specifically well suited for outside contributors.
- - [`good first issue`](https://github.com/chakra-core/ChakraCore/labels/good%20first%20issue): these issues are small and appropriate for people who wish to familiarize themselves with GitHub pull requests and/or ChakraCore's contributor guidelines, build process, and running tests.  We're here to help you get started in open source.
-
-You are welcome to work on issues that are not tagged with these labels. However, issues without these labels may be fairly complex, therefore please discuss with a core team member via comments on the issue before attempting to solve it.
-
-For all issues you choose to work on please communicate on the issue that you are claiming it to avoid duplicated work.
-
-To learn more about our GitHub labels see the [Label Glossary](https://github.com/Microsoft/ChakraCore/wiki/Label-Glossary) on our wiki page.
+Contributions are submitted under the repository's [MIT License](LICENSE.txt). Existing Microsoft and ChakraCore Project Contributors copyright notices must remain intact.

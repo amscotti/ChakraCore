@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) AgniJS Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #pragma once
@@ -13,7 +14,7 @@
 //The limit on event times used as the default value
 #define TTD_EVENT_MAXTIME INT64_MAX
 
-//Values copied from ChakraCommon.h
+//Values copied from AgniCommon.h
 #define TTD_REPLAY_JS_INVALID_REFERENCE nullptr
 #define TTD_REPLAY_JsErrorInvalidArgument 65537
 #define TTD_REPLAY_JsErrorArgumentNotObject 65548

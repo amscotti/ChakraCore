@@ -18,9 +18,9 @@ the JS driver executed, and the outcome is recorded as one JSON record
 
 Hosts (in preference order, ``--host auto``)
 ---------------------------------------------
-``ch-nodeapi`` (``zig-out/bin/ch-nodeapi`` for the test profile,
-``out/jit/bin/ch-nodeapi`` for jit -- task N0.3; CLI:
-``ch-nodeapi --addon <path.node> --driver <path.js>``) is used when
+``agni-nodeapi`` (``zig-out/bin/agni-nodeapi`` for the test profile,
+``out/jit/bin/agni-nodeapi`` for jit -- task N0.3; CLI:
+``agni-nodeapi --addon <path.node> --driver <path.js>``) is used when
 present. ``auto`` falls back to ``node-direct``: the same addon binary
 loaded by real Node, i.e. the plan's differential mode (N5.1). Records
 always carry a ``host`` field so a differential pass is never mistaken
@@ -98,28 +98,28 @@ SHIMS_DIR = NODEAPI_TEST_DIR / "shims"
 HEADERS_INC = REPO_ROOT / "include" / "nodeapi"
 HOST_EXT = ".exe" if sys.platform == "win32" else ""
 HOST_BIN_CANDIDATES = [
-    REPO_ROOT / "zig-out" / "bin" / f"ch-nodeapi{HOST_EXT}",     # test profile
-    REPO_ROOT / "out" / "jit" / "bin" / f"ch-nodeapi{HOST_EXT}", # jit profile
-    REPO_ROOT / "tools" / "nodeapi" / f"ch-nodeapi{HOST_EXT}",   # legacy path
+    REPO_ROOT / "zig-out" / "bin" / f"agni-nodeapi{HOST_EXT}",     # test profile
+    REPO_ROOT / "out" / "jit" / "bin" / f"agni-nodeapi{HOST_EXT}", # jit profile
+    REPO_ROOT / "tools" / "nodeapi" / f"agni-nodeapi{HOST_EXT}",   # legacy path
 ]
 
 
 PROVIDER_LIB_NAMES = (
-    ("libChakraNodeApi.dll", "ChakraNodeApi.dll")
+    ("libagni_nodeapi.dll",)
     if sys.platform == "win32"
-    else (("libChakraNodeApi.so",) if sys.platform.startswith("linux")
-          else ("libChakraNodeApi.dylib",))
+    else (("libagni_nodeapi.so",) if sys.platform.startswith("linux")
+          else ("libagni_nodeapi.dylib",))
 )
 
 
 def find_provider(host_bin: str) -> str:
-    """Resolve provider library matching ch-nodeapi.cpp precedence.
+    """Resolve provider library matching agni-nodeapi.cpp precedence.
 
-    Honors explicit CHAKRA_NODEAPI_PROVIDER when set; otherwise searches only
+    Honors explicit AGNI_NODEAPI_PROVIDER when set; otherwise searches only
     the selected host's installation (same dir, ../lib, and on Windows ../bin)
     so host, provider, and import library stay from the same build.
     """
-    env = os.environ.get("CHAKRA_NODEAPI_PROVIDER", "").strip()
+    env = os.environ.get("AGNI_NODEAPI_PROVIDER", "").strip()
     if env:
         p = Path(env)
         return str(p.resolve()) if p.is_file() else ""
@@ -140,13 +140,13 @@ def find_provider(host_bin: str) -> str:
 
 
 def find_windows_provider_lib(host_bin: str, provider_bin: str = "") -> Path | None:
-    """Locate libChakraNodeApi.lib from the selected provider/host installation."""
+    """Locate libagni_nodeapi.lib from the selected provider/host installation."""
     anchor = provider_bin or host_bin
     if not anchor:
         return None
     base = Path(anchor).resolve().parent
-    for cand in (base.parent / "lib" / "libChakraNodeApi.lib",
-                 base / "libChakraNodeApi.lib"):
+    for cand in (base.parent / "lib" / "libagni_nodeapi.lib",
+                 base / "libagni_nodeapi.lib"):
         if cand.is_file():
             return cand.resolve()
     return None
@@ -176,7 +176,7 @@ def find_windows_node_lib(node_bin: str) -> Path | None:
             return cand
     return None
 def find_host_bin() -> str:
-    env = os.environ.get("CHAKRA_NODEAPI_HOST", "").strip()
+    env = os.environ.get("AGNI_NODEAPI_HOST", "").strip()
     if env:
         p = Path(env)
         if p.is_file():
@@ -449,7 +449,7 @@ def classify(targets: list[Target], src_text: str, driver_text: str,
         return NEEDS_RUNTIME_GLOBAL, (
             "driver needs Node runtime builtins (child_process / "
             "worker_threads / process.* / Buffer) beyond fs-free assert+common")
-    # GC-driving drivers (global.gc()/gcUntil) are RUNNABLE: the ch-nodeapi
+    # GC-driving drivers (global.gc()/gcUntil) are RUNNABLE: the agni-nodeapi
     # host injects global.gc() -> JsCollectGarbage (test-host-only hook)
     # and the common/gc shim drives collection deterministically (N5.1).
     return None, None
@@ -600,7 +600,7 @@ def work_test_dir(work_root: Path, entry: Entry) -> Path:
 
 def build_target(work_root: Path, entry: Entry, zig: str,
                  headers_inc: Path,
-                 used_host: str = "ch-nodeapi",
+                 used_host: str = "agni-nodeapi",
                  link_lib: Path | None = None) -> tuple[bool, str, list[Path]]:
     """Build all required targets for an entry. Returns (ok, build_log, addon_paths)."""
     work_test = work_test_dir(work_root, entry)
@@ -617,11 +617,11 @@ def build_target(work_root: Path, entry: Entry, zig: str,
     logs: list[str] = []
 
     if sys.platform == "win32" and link_lib is None:
-        if used_host == "ch-nodeapi":
+        if used_host == "agni-nodeapi":
             host_b = find_host_bin()
             link_lib = find_windows_provider_lib(host_b, find_provider(host_b))
             if link_lib is None:
-                return False, "libChakraNodeApi.lib not found alongside selected provider/host", built_addons
+                return False, "libagni_nodeapi.lib not found alongside selected provider/host", built_addons
         else:
             return False, "node.lib not found for node-direct on win32 (set NODEAPI_NODE_LIB)", built_addons
 
@@ -685,7 +685,7 @@ def run_entry(entry: Entry, work_root: Path, addons: list[Path],
     env["NODE_PATH"] = str(SHIMS_DIR) + (
         os.pathsep + env["NODE_PATH"] if env.get("NODE_PATH") else "")
     env["NODEAPI_BUILD_DIR"] = str(work_test / "build" / "Release")
-    if host == "ch-nodeapi":
+    if host == "agni-nodeapi":
         host_abs = str(Path(host_bin).resolve())
         provider_abs = str(Path(provider_bin).resolve()) if provider_bin else ""
         if sys.platform == "win32":
@@ -779,11 +779,11 @@ def _run_entries(entries, work_root, args, plat, used_host,
                  zig, host_bin, node_bin):
     prepare_work_root(work_root)
     results: list[dict] = []
-    provider_bin = find_provider(host_bin) if used_host == "ch-nodeapi" else ""
+    provider_bin = find_provider(host_bin) if used_host == "agni-nodeapi" else ""
     win_link_lib: Path | None = None
     win_node_lib_missing = False
     if sys.platform == "win32":
-        if used_host == "ch-nodeapi":
+        if used_host == "agni-nodeapi":
             win_link_lib = find_windows_provider_lib(host_bin, provider_bin)
         elif used_host == "node-direct":
             win_link_lib = find_windows_node_lib(node_bin)
@@ -807,16 +807,16 @@ def _run_entries(entries, work_root, args, plat, used_host,
         if used_host == "none":
             results.append({**base, "status": "skip",
                             "reason": PROVIDER_GAP,
-                            "detail": "no host binary (ch-nodeapi missing, "
+                            "detail": "no host binary (agni-nodeapi missing, "
                             "node not found on PATH/mise pin)",
                             "host": "none", "build": "skipped"})
             continue
-        if used_host == "ch-nodeapi" and not provider_bin:
+        if used_host == "agni-nodeapi" and not provider_bin:
             results.append({**base, "status": "skip",
                             "reason": PROVIDER_GAP,
-                            "detail": "matching libChakraNodeApi provider "
+                            "detail": "matching libagni_nodeapi provider "
                             "(.so/.dylib/.dll) not found (set "
-                            "CHAKRA_NODEAPI_PROVIDER or build beside host)",
+                            "AGNI_NODEAPI_PROVIDER or build beside host)",
                             "host": used_host, "build": "skipped"})
             continue
         if sys.platform == "win32" and used_host == "node-direct" and win_node_lib_missing:
@@ -885,12 +885,12 @@ def run_matrix(args: argparse.Namespace) -> tuple[list[dict], str]:
     used_host = host
     if host == "auto":
         if host_bin:
-            used_host = "ch-nodeapi"
+            used_host = "agni-nodeapi"
         elif node_bin:
             used_host = "node-direct"
         else:
             used_host = "none"
-    elif host == "ch-nodeapi" and not host_bin:
+    elif host == "agni-nodeapi" and not host_bin:
         used_host = "none"
     elif host == "node-direct" and not node_bin:
         used_host = "none"
@@ -938,8 +938,8 @@ def run_matrix(args: argparse.Namespace) -> tuple[list[dict], str]:
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Vendored Node-API matrix runner (N0.5 skeleton)",
-        epilog="Assumed ch-nodeapi CLI (N0.3 contract): "
-               "ch-nodeapi --addon <path.node> --driver <path.js>")
+        epilog="Assumed agni-nodeapi CLI (N0.3 contract): "
+               "agni-nodeapi --addon <path.node> --driver <path.js>")
     parser.add_argument("--suite", default="all",
                         choices=["all", "js-native-api", "examples"],
                         help="test suite to run (default: all)")
@@ -948,8 +948,8 @@ def main() -> int:
                         help="only run entries whose id contains SUBSTR "
                              "(repeatable)")
     parser.add_argument("--host", default="auto",
-                        choices=["auto", "ch-nodeapi", "node-direct", "none"],
-                        help="load host: auto prefers tools/nodeapi/ch-nodeapi, "
+                        choices=["auto", "agni-nodeapi", "node-direct", "none"],
+                        help="load host: auto prefers tools/nodeapi/agni-nodeapi, "
                              "else node-direct (real Node differential)")
     parser.add_argument("--node", default=None,
                         help="Node binary for node-direct (default: mise Node "

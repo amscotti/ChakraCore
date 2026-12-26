@@ -4,7 +4,7 @@
 //-------------------------------------------------------------------------------------------------------
 //! Native Windows x86_64 (x86_64-windows-msvc) build graph.
 //!
-//! Compiles ChakraCore using Zig's bundled Clang-MSVC toolchain (`zig c++`,
+//! Compiles AgniJS using Zig's bundled Clang-MSVC toolchain (`zig c++`,
 //! `zig cc`, `zig rc`, `zig lib`, `zig_codec.zig`) plus MSVC `ml64.exe` for
 //! the 5 core and 2 backend MASM `.asm` files, with OOP-JIT opted out via
 //! `-DENABLE_OOP_NATIVE_CODEGEN=0` and ETW opted out via `-DDISABLE_JS_ETW`.
@@ -129,7 +129,7 @@ pub fn isDynamicThunkAsm(src: []const u8) bool {
 
 pub fn isDateTimeSuppressTu(src: []const u8) bool {
     return std.mem.eql(u8, src, "lib/Jsrt/JsrtHelper.cpp") or
-        std.mem.eql(u8, src, "bin/ChakraCore/ChakraCoreDllFunc.cpp");
+        std.mem.eql(u8, src, "bin/AgniJS/AgniJSDllFunc.cpp");
 }
 
 pub const IcuPaths = struct {
@@ -149,11 +149,11 @@ pub fn joinNativeOrSlash(arena: std.mem.Allocator, base: []const u8, sub: []cons
 
 pub fn icuAutoCandidates(
     arena: std.mem.Allocator,
-    chakra_icu_dir: ?[]const u8,
+    agni_icu_dir: ?[]const u8,
     vcpkg_root: ?[]const u8,
 ) []const IcuPaths {
     var list: std.ArrayList(IcuPaths) = .empty;
-    if (chakra_icu_dir) |dir| {
+    if (agni_icu_dir) |dir| {
         if (dir.len > 0) {
             list.append(arena, .{
                 .include = joinNativeOrSlash(arena, dir, "include"),
@@ -412,7 +412,7 @@ fn resolveIcu(b: *std.Build, mode: IcuMode) IcuPaths {
 
     const candidates = icuAutoCandidates(
         arena,
-        b.graph.environ_map.get("CHAKRA_ICU_DIR"),
+        b.graph.environ_map.get("AGNI_ICU_DIR"),
         b.graph.environ_map.get("VCPKG_ROOT"),
     );
     for (candidates) |cand| {
@@ -426,7 +426,7 @@ fn resolveIcu(b: *std.Build, mode: IcuMode) IcuPaths {
             return .{ .include = inc, .libdir = lib, .bin_dir = bin_dir };
         }
     }
-    fail("cannot find ICU4C headers/libs for -Dicu=icu4c: pass -Dicu-include=<dir> -Dicu-libdir=<dir>, set CHAKRA_ICU_DIR or VCPKG_ROOT (installed/x64-windows), or use -Dicu=none (legacy WinGlob Intl)", .{});
+    fail("cannot find ICU4C headers/libs for -Dicu=icu4c: pass -Dicu-include=<dir> -Dicu-libdir=<dir>, set AGNI_ICU_DIR or VCPKG_ROOT (installed/x64-windows), or use -Dicu=none (legacy WinGlob Intl)", .{});
 }
 
 fn validateIcu4cDir(arena: std.mem.Allocator, io: std.Io, inc: []const u8, lib: []const u8) void {
@@ -658,12 +658,12 @@ pub fn renderVersionRc(
     const file_type: []const u8 = if (is_dll) "0x2L" else "0x1L";
     const jserr_inc: []const u8 = if (include_jserr) "\n#include \"jserr.gen\"\n" else "";
     return std.fmt.allocPrint(arena,
-        \\#include "ChakraCoreVersion.h"
+        \\#include "AgniJSVersion.h"
         \\#define _CC_STR2(x) #x
         \\#define _CC_STR(x) _CC_STR2(x)
-        \\#define _CC_VER_STR _CC_STR(CHAKRA_CORE_MAJOR_VERSION) "." _CC_STR(CHAKRA_CORE_MINOR_VERSION) "." _CC_STR(CHAKRA_CORE_PATCH_VERSION) "." _CC_STR(CHAKRA_CORE_VERSION_RELEASE_QFE)
-        \\#if CHAKRA_CORE_VERSION_RELEASE
-        \\#if CHAKRA_CORE_VERSION_PRERELEASE
+        \\#define _CC_VER_STR _CC_STR(AGNI_MAJOR_VERSION) "." _CC_STR(AGNI_MINOR_VERSION) "." _CC_STR(AGNI_PATCH_VERSION) "." _CC_STR(AGNI_VERSION_RELEASE_QFE)
+        \\#if AGNI_VERSION_RELEASE
+        \\#if AGNI_VERSION_PRERELEASE
         \\#define _CC_REL_FLAGS 0x2L
         \\#else
         \\#define _CC_REL_FLAGS 0x0L
@@ -673,8 +673,8 @@ pub fn renderVersionRc(
         \\#endif
         \\
         \\1 VERSIONINFO
-        \\FILEVERSION CHAKRA_CORE_MAJOR_VERSION, CHAKRA_CORE_MINOR_VERSION, CHAKRA_CORE_PATCH_VERSION, CHAKRA_CORE_VERSION_RELEASE_QFE
-        \\PRODUCTVERSION CHAKRA_CORE_MAJOR_VERSION, CHAKRA_CORE_MINOR_VERSION, CHAKRA_CORE_PATCH_VERSION, CHAKRA_CORE_VERSION_RELEASE_QFE
+        \\FILEVERSION AGNI_MAJOR_VERSION, AGNI_MINOR_VERSION, AGNI_PATCH_VERSION, AGNI_VERSION_RELEASE_QFE
+        \\PRODUCTVERSION AGNI_MAJOR_VERSION, AGNI_MINOR_VERSION, AGNI_PATCH_VERSION, AGNI_VERSION_RELEASE_QFE
         \\FILEFLAGSMASK 0x3fL
         \\FILEFLAGS ({s} | _CC_REL_FLAGS)
         \\FILEOS 0x40004L
@@ -685,7 +685,7 @@ pub fn renderVersionRc(
         \\    BEGIN
         \\        BLOCK "040904B0"
         \\        BEGIN
-        \\            VALUE "CompanyName", "ChakraCore Project Contributors\0"
+        \\            VALUE "CompanyName", "AgniJS Contributors\0"
         \\            VALUE "FileDescription", "{s}\0"
         \\            VALUE "FileVersion", _CC_VER_STR "\0"
         \\            VALUE "InternalName", "{s}\0"
@@ -944,7 +944,7 @@ fn addBinArg(
 
 fn addSideCopy(b: *std.Build, python: []const u8, dest_rel: []const u8, src: std.Build.LazyPath, prereq: *std.Build.Step) *std.Build.Step.Run {
     // Copy into out/<profile>/ atomically without disturbing install_profile.py's
-    // .manifest (so base rebuilds do not purge ch-nodeapi outputs).
+    // .manifest (so base rebuilds do not purge agni-nodeapi outputs).
     const cp = b.addSystemCommand(&.{
         python,
         "-c",
@@ -1031,28 +1031,28 @@ pub fn build(b: *std.Build) void {
             "rows = [', '.join(f'0x{b:02x}' for b in data[i:i+16]) + ',' for i in range(0, len(data), 16)]; " ++
             "open(sys.argv[2], 'w', encoding='ascii', newline='\\n').write('\\n'.join(rows) + '\\n')",
     });
-    dbg_gen.addFileArg(b.path("bin/ch/DbgController.js"));
+    dbg_gen.addFileArg(b.path("bin/agni/DbgController.js"));
     const dbg_header = dbg_gen.addOutputFileArg("DbgController.js.encoded");
     const gen_dir = dbg_header.dirname();
 
     // Generate COFF resources with VS_VERSION_INFO (needed by
     // AutoSystemInfo::GetJscriptFileVersion / ByteCodeSerializer) plus jserr.gen
-    // RT_STRING table in ChakraCore.dll (shared) or ch.exe (debug-static).
-    const chakracore_res_obj = compileWindowsResource(b, "chakracore-res", renderVersionRc(
+    // RT_STRING table in agnijs.dll (shared) or agni.exe (debug-static).
+    const chakracore_res_obj = compileWindowsResource(b, "agnijs-res", renderVersionRc(
         arena,
         profile,
-        "chakracore.dll",
-        "ChakraCore.dll",
-        "ChakraCore",
+        "agnijs.dll",
+        "agnijs.dll",
+        "AgniJS",
         true,
         true,
     ));
-    const ch_res_obj = compileWindowsResource(b, "ch-res", renderVersionRc(
+    const ch_res_obj = compileWindowsResource(b, "agni-res", renderVersionRc(
         arena,
         profile,
-        "ch.exe",
-        "ch.exe",
-        "ChakraCore Host",
+        "agni.exe",
+        "agni.exe",
+        "AgniJS Host",
         false,
         is_static,
     ));
@@ -1061,17 +1061,17 @@ pub fn build(b: *std.Build) void {
         profile,
         "GCStress.exe",
         "GCStress.exe",
-        "ChakraCore GCStress",
+        "AgniJS GCStress",
         false,
         false,
     ));
 
-    // Preprocess bin/ChakraCore/ChakraCore.def with ENABLE_OOP_NATIVE_CODEGEN=0.
+    // Preprocess bin/AgniJS/AgniJS.def with ENABLE_OOP_NATIVE_CODEGEN=0.
     const def_pp = b.addSystemCommand(&.{ b.graph.zig_exe, "cc" });
     def_pp.addArgs(&.{ "-E", "-P", "-x", "c", "-Ilib/Jsrt", "-DENABLE_OOP_NATIVE_CODEGEN=0" });
-    def_pp.addFileArg(b.path("bin/ChakraCore/ChakraCore.def"));
+    def_pp.addFileArg(b.path("bin/AgniJS/AgniJS.def"));
     def_pp.addArg("-o");
-    const chakracore_def = def_pp.addOutputFileArg("ChakraCore.def");
+    const chakracore_def = def_pp.addOutputFileArg("AgniJS.def");
 
     const ctx = Ctx{
         .b = b,
@@ -1190,7 +1190,7 @@ pub fn build(b: *std.Build) void {
 
     if (is_static) {
         static_engine_items.append(arena, zig_codec_obj.getEmittedBin()) catch @panic("OOM");
-        static_chakracore_lib = archiveWithLib(b, b.graph.zig_exe, "ChakraCore.lib", static_engine_items.items);
+        static_chakracore_lib = archiveWithLib(b, b.graph.zig_exe, "agnijs_static.lib", static_engine_items.items);
     } else {
         var dll_objs: std.ArrayList(std.Build.LazyPath) = .empty;
         for (tables.dll_group.cxx) |src| {
@@ -1201,14 +1201,14 @@ pub fn build(b: *std.Build) void {
         const dll_link = b.addSystemCommand(&.{ b.graph.zig_exe, "c++", "-nostdlib++" });
         dll_link.addArgs(&.{ "-target", profile_target, "-shared", msRuntimeLibFlag(profile) });
         if (profile == .@"test") dll_link.addArg("-g");
-        // ChakraCore.vcxproj: HeapAllocatorOperators.obj must appear first on link line.
+        // AgniJS.vcxproj: HeapAllocatorOperators.obj must appear first on link line.
         dll_link.addFileArg(heap_op_obj);
         dll_link.addFileArg(chakracore_res_obj);
         for (dll_objs.items) |o| dll_link.addFileArg(o);
         dll_link.addFileArg(zig_codec_obj.getEmittedBin());
         dll_link.addFileArg(chakracore_def);
-        const dll_out = dll_link.addPrefixedOutputFileArg("-o", "ChakraCore.dll");
-        const implib_out = dll_link.addOutputFileArg2("ChakraCore.lib", .{ .prefix = "-Wl,--out-implib=" });
+        const dll_out = dll_link.addPrefixedOutputFileArg("-o", "agnijs.dll");
+        const implib_out = dll_link.addOutputFileArg2("agnijs.lib", .{ .prefix = "-Wl,--out-implib=" });
         dll_link.addArg("-Wl,--whole-archive");
         for (engine_group_libs.items) |gl| dll_link.addFileArg(gl);
         dll_link.addArg("-Wl,--no-whole-archive");
@@ -1220,7 +1220,7 @@ pub fn build(b: *std.Build) void {
         dll_res = .{ .dll = dll_out, .implib = implib_out, .link = dll_link };
     }
 
-    // Link ch.exe with an 8 MiB stack reserve (matching Linux/macOS): 1 MiB overflows
+    // Link agni.exe with an 8 MiB stack reserve (matching Linux/macOS): 1 MiB overflows
     // Clang-compiled recursive eval / regex-v-flag tests, while Zig's 16 MiB default
     // prevents Regex/regexCharTrieStack.js from hitting stack overflow.
     const ch_link = b.addSystemCommand(&.{ b.graph.zig_exe, "c++", "-nostdlib++" });
@@ -1237,14 +1237,14 @@ pub fn build(b: *std.Build) void {
             for (debugStaticLinkFlags(arena, dcp)) |f| ch_link.addArg(f);
         }
     } else {
-        ch_link.addFileArg(b.path("bin/ch/ch.def"));
+        ch_link.addFileArg(b.path("bin/agni/agni.def"));
         ch_link.addFileArg(dll_res.?.implib);
         ch_link.addFileArg(common_codex_lib);
         ch_link.addFileArg(zig_codec_obj.getEmittedBin());
         addWinLibs(ch_link, tables.ch_win_libs);
         addIcuLinkFlags(&ctx, ch_link);
     }
-    const ch_bin = ch_link.addPrefixedOutputFileArg("-o", "ch.exe");
+    const ch_bin = ch_link.addPrefixedOutputFileArg("-o", "agni.exe");
     if (dll_res) |dr| ch_link.step.dependOn(&dr.link.step);
 
     // Link GCStress.exe (mirrors bin/GCStress/GCStress.vcxproj; 8 MiB stack reserve).
@@ -1270,28 +1270,28 @@ pub fn build(b: *std.Build) void {
 
     var copy_out: ?*std.Build.Step.Run = null;
     if (side_name == null) {
-        install.dependOn(&b.addInstallFile(ch_bin, "bin/ch.exe").step);
+        install.dependOn(&b.addInstallFile(ch_bin, "bin/agni.exe").step);
         install.dependOn(&b.addInstallFile(gs_bin, "bin/GCStress.exe").step);
         if (dll_res) |dr| {
-            install.dependOn(&b.addInstallFile(dr.dll, "bin/ChakraCore.dll").step);
+            install.dependOn(&b.addInstallFile(dr.dll, "bin/agnijs.dll").step);
         }
-        install.dependOn(&b.addInstallFile(chakracore_lib_out, "lib/ChakraCore.lib").step);
+        install.dependOn(&b.addInstallFile(chakracore_lib_out, if (is_static) "lib/agnijs_static.lib" else "lib/agnijs.lib").step);
         if (wabt_res.file) |wh| install.dependOn(&b.addInstallFile(wh, "lib/wabt/config.h").step);
-        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCore.h"), "include/ChakraCore.h").step);
-        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCommon.h"), "include/ChakraCommon.h").step);
-        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCommonWindows.h"), "include/ChakraCommonWindows.h").step);
-        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCoreWindows.h"), "include/ChakraCoreWindows.h").step);
-        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraDebug.h"), "include/ChakraDebug.h").step);
-        install.dependOn(&b.addInstallFile(b.path("lib/Common/ChakraCoreVersion.h"), "include/ChakraCoreVersion.h").step);
+        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/AgniJS.h"), "include/AgniJS.h").step);
+        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/AgniCommon.h"), "include/AgniCommon.h").step);
+        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/AgniCommonWindows.h"), "include/AgniCommonWindows.h").step);
+        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/AgniJSWindows.h"), "include/AgniJSWindows.h").step);
+        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/AgniDebug.h"), "include/AgniDebug.h").step);
+        install.dependOn(&b.addInstallFile(b.path("lib/Common/AgniJSVersion.h"), "include/AgniJSVersion.h").step);
         const sdk_win_icu: sdk_metadata.WindowsIcuMode = switch (icu) {
             .icu4c => .icu4c,
             .windows => .windows,
             .none => .none,
         };
         const sdk_files = sdk_metadata.addToWriteFilesWithIcu(wf, .windows, sdk_win_icu);
-        install.dependOn(&b.addInstallFile(sdk_files.chakracore_pc, "lib/pkgconfig/chakracore.pc").step);
-        install.dependOn(&b.addInstallFile(sdk_files.nodeapi_pc, "lib/pkgconfig/chakracore-nodeapi.pc").step);
-        install.dependOn(&b.addInstallFile(sdk_files.cmake_config, "lib/cmake/ChakraCore/ChakraCoreConfig.cmake").step);
+        install.dependOn(&b.addInstallFile(sdk_files.agnijs_pc, "lib/pkgconfig/agnijs.pc").step);
+        install.dependOn(&b.addInstallFile(sdk_files.nodeapi_pc, "lib/pkgconfig/agnijs-nodeapi.pc").step);
+        install.dependOn(&b.addInstallFile(sdk_files.cmake_config, "lib/cmake/AgniJS/AgniJSConfig.cmake").step);
         install.dependOn(&b.addInstallFile(marker, ".profile").step);
     } else {
         const sname = side_name.?;
@@ -1301,28 +1301,28 @@ pub fn build(b: *std.Build) void {
         cp.addArg(sname);
         cp.addArg("--dest");
         cp.addArg(prefix_dir);
-        cp.addPrefixedFileArg("--map=bin/ch.exe=", ch_bin);
+        cp.addPrefixedFileArg("--map=bin/agni.exe=", ch_bin);
         cp.addPrefixedFileArg("--map=bin/GCStress.exe=", gs_bin);
         if (dll_res) |dr| {
-            cp.addPrefixedFileArg("--map=bin/ChakraCore.dll=", dr.dll);
+            cp.addPrefixedFileArg("--map=bin/agnijs.dll=", dr.dll);
         }
-        cp.addPrefixedFileArg("--map=lib/ChakraCore.lib=", chakracore_lib_out);
+        cp.addPrefixedFileArg(if (is_static) "--map=lib/agnijs_static.lib=" else "--map=lib/agnijs.lib=", chakracore_lib_out);
         if (wabt_res.file) |wh| cp.addPrefixedFileArg("--map=lib/wabt/config.h=", wh);
-        cp.addPrefixedFileArg("--map=include/ChakraCore.h=", b.path("lib/Jsrt/ChakraCore.h"));
-        cp.addPrefixedFileArg("--map=include/ChakraCommon.h=", b.path("lib/Jsrt/ChakraCommon.h"));
-        cp.addPrefixedFileArg("--map=include/ChakraCommonWindows.h=", b.path("lib/Jsrt/ChakraCommonWindows.h"));
-        cp.addPrefixedFileArg("--map=include/ChakraCoreWindows.h=", b.path("lib/Jsrt/ChakraCoreWindows.h"));
-        cp.addPrefixedFileArg("--map=include/ChakraDebug.h=", b.path("lib/Jsrt/ChakraDebug.h"));
-        cp.addPrefixedFileArg("--map=include/ChakraCoreVersion.h=", b.path("lib/Common/ChakraCoreVersion.h"));
+        cp.addPrefixedFileArg("--map=include/AgniJS.h=", b.path("lib/Jsrt/AgniJS.h"));
+        cp.addPrefixedFileArg("--map=include/AgniCommon.h=", b.path("lib/Jsrt/AgniCommon.h"));
+        cp.addPrefixedFileArg("--map=include/AgniCommonWindows.h=", b.path("lib/Jsrt/AgniCommonWindows.h"));
+        cp.addPrefixedFileArg("--map=include/AgniJSWindows.h=", b.path("lib/Jsrt/AgniJSWindows.h"));
+        cp.addPrefixedFileArg("--map=include/AgniDebug.h=", b.path("lib/Jsrt/AgniDebug.h"));
+        cp.addPrefixedFileArg("--map=include/AgniJSVersion.h=", b.path("lib/Common/AgniJSVersion.h"));
         const sdk_win_icu: sdk_metadata.WindowsIcuMode = switch (icu) {
             .icu4c => .icu4c,
             .windows => .windows,
             .none => .none,
         };
         const sdk_files = sdk_metadata.addToWriteFilesWithIcu(wf, .windows, sdk_win_icu);
-        cp.addPrefixedFileArg("--map=lib/pkgconfig/chakracore.pc=", sdk_files.chakracore_pc);
-        cp.addPrefixedFileArg("--map=lib/pkgconfig/chakracore-nodeapi.pc=", sdk_files.nodeapi_pc);
-        cp.addPrefixedFileArg("--map=lib/cmake/ChakraCore/ChakraCoreConfig.cmake=", sdk_files.cmake_config);
+        cp.addPrefixedFileArg("--map=lib/pkgconfig/agnijs.pc=", sdk_files.agnijs_pc);
+        cp.addPrefixedFileArg("--map=lib/pkgconfig/agnijs-nodeapi.pc=", sdk_files.nodeapi_pc);
+        cp.addPrefixedFileArg("--map=lib/cmake/AgniJS/AgniJSConfig.cmake=", sdk_files.cmake_config);
         cp.has_side_effects = true;
         cp.stdio = .inherit;
         install.dependOn(&cp.step);
@@ -1343,7 +1343,7 @@ pub fn build(b: *std.Build) void {
 
     const artifacts_ready: *std.Build.Step = if (copy_out) |cp| &cp.step else install;
 
-    // Node-API provider, check-nodeapi, and ch-nodeapi (shared profiles only).
+    // Node-API provider, check-nodeapi, and agni-nodeapi (shared profiles only).
     var nodeapi_step_opt: ?*std.Build.Step = null;
     var check_nodeapi_step_opt: ?*std.Build.Step = null;
     var nodeapi_host_bin_opt: ?std.Build.LazyPath = null;
@@ -1351,7 +1351,7 @@ pub fn build(b: *std.Build) void {
         const gen_def_cmd = b.addSystemCommand(&.{python});
         gen_def_cmd.addFileArg(b.path("tools/build/gen_nodeapi_exports.py"));
         gen_def_cmd.addArg("--def");
-        const nodeapi_def = gen_def_cmd.addOutputFileArg("libChakraNodeApi.def");
+        const nodeapi_def = gen_def_cmd.addOutputFileArg("libagni_nodeapi.def");
 
         const compileWinNodeapiObj = struct {
             fn call(
@@ -1413,7 +1413,7 @@ pub fn build(b: *std.Build) void {
                 b.fmt("nodeapi-{s}.d", .{base}),
                 if (profile == .debug_static) "-O0" else "-O2",
                 profile != .release_shared,
-                &.{"-DCHAKRA_NODEAPI_BUILDING_PROVIDER=1"},
+                &.{"-DAGNI_NODEAPI_BUILDING_PROVIDER=1"},
                 true,
             );
             prov_objs.append(arena, out) catch @panic("OOM");
@@ -1425,30 +1425,30 @@ pub fn build(b: *std.Build) void {
         for (prov_objs.items) |o| prov_link.addFileArg(o);
         prov_link.addFileArg(nodeapi_def);
         prov_link.addFileArg(dr.implib);
-        const prov_dll = prov_link.addPrefixedOutputFileArg("-o", "libChakraNodeApi.dll");
-        const prov_lib = prov_link.addOutputFileArg2("libChakraNodeApi.lib", .{ .prefix = "-Wl,--out-implib=" });
+        const prov_dll = prov_link.addPrefixedOutputFileArg("-o", "libagni_nodeapi.dll");
+        const prov_lib = prov_link.addOutputFileArg2("libagni_nodeapi.lib", .{ .prefix = "-Wl,--out-implib=" });
         addWinLibs(prov_link, tables.nodeapi_win_libs);
         prov_link.step.dependOn(&dr.link.step);
 
-        const prov_step = b.step("libChakraNodeApi", "Build libChakraNodeApi.dll/.lib linked against ChakraCore (shared profiles only)");
+        const prov_step = b.step("libagni_nodeapi", "Build libagni_nodeapi.dll/.lib linked against agnijs (shared profiles only)");
         if (side_name == null) {
-            const inst_dll = b.addInstallFile(prov_dll, "bin/libChakraNodeApi.dll");
-            const inst_lib = b.addInstallFile(prov_lib, "lib/libChakraNodeApi.lib");
+            const inst_dll = b.addInstallFile(prov_dll, "bin/libagni_nodeapi.dll");
+            const inst_lib = b.addInstallFile(prov_lib, "lib/libagni_nodeapi.lib");
             install.dependOn(&inst_dll.step);
             install.dependOn(&inst_lib.step);
             prov_step.dependOn(&inst_dll.step);
             prov_step.dependOn(&inst_lib.step);
-            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h" }) |hdr| {
+            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "agni_nodeapi_host.h" }) |hdr| {
                 const inst_h = b.addInstallFile(b.path(b.fmt("include/nodeapi/{s}", .{hdr})), b.fmt("include/nodeapi/{s}", .{hdr}));
                 install.dependOn(&inst_h.step);
                 prov_step.dependOn(&inst_h.step);
             }
         } else {
-            const cp_dll = addSideCopy(b, python, b.fmt("{s}/bin/libChakraNodeApi.dll", .{prefix_dir}), prov_dll, artifacts_ready);
-            const cp_lib = addSideCopy(b, python, b.fmt("{s}/lib/libChakraNodeApi.lib", .{prefix_dir}), prov_lib, artifacts_ready);
+            const cp_dll = addSideCopy(b, python, b.fmt("{s}/bin/libagni_nodeapi.dll", .{prefix_dir}), prov_dll, artifacts_ready);
+            const cp_lib = addSideCopy(b, python, b.fmt("{s}/lib/libagni_nodeapi.lib", .{prefix_dir}), prov_lib, artifacts_ready);
             prov_step.dependOn(&cp_dll.step);
             prov_step.dependOn(&cp_lib.step);
-            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h" }) |hdr| {
+            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "agni_nodeapi_host.h" }) |hdr| {
                 prov_step.dependOn(&addSideCopy(
                     b,
                     python,
@@ -1472,7 +1472,7 @@ pub fn build(b: *std.Build) void {
         exports_check.step.dependOn(&prov_link.step);
         exports_check.step.dependOn(&exports_gen_check.step);
         exports_check.stdio = .inherit;
-        const check_nodeapi_top = b.step("check-nodeapi", "Verify libChakraNodeApi.dll exports exactly tools/build/nodeapi_exports.txt (168 symbols)");
+        const check_nodeapi_top = b.step("check-nodeapi", "Verify libagni_nodeapi.dll exports exactly tools/build/nodeapi_exports.txt (168 symbols)");
         check_nodeapi_top.dependOn(&exports_gen_check.step);
         check_nodeapi_top.dependOn(&exports_check.step);
         check_nodeapi_step_opt = &exports_check.step;
@@ -1483,8 +1483,8 @@ pub fn build(b: *std.Build) void {
             profile,
             icu,
             icu_paths.include,
-            "tools/nodeapi/ch-nodeapi.cpp",
-            "nodeapi-ch-nodeapi.obj",
+            "tools/nodeapi/agni-nodeapi.cpp",
+            "nodeapi-agni-nodeapi.obj",
             "nodeapi-host.d",
             "-O2",
             true,
@@ -1496,7 +1496,7 @@ pub fn build(b: *std.Build) void {
         nodeapi_host.addFileArg(nodeapi_host_obj);
         nodeapi_host.addFileArg(dr.implib);
         addWinLibs(nodeapi_host, tables.nodeapi_win_libs);
-        const nodeapi_host_bin = nodeapi_host.addPrefixedOutputFileArg("-o", "ch-nodeapi.exe");
+        const nodeapi_host_bin = nodeapi_host.addPrefixedOutputFileArg("-o", "agni-nodeapi.exe");
         nodeapi_host.step.dependOn(&dr.link.step);
         nodeapi_host_bin_opt = nodeapi_host_bin;
 
@@ -1518,22 +1518,22 @@ pub fn build(b: *std.Build) void {
         nodeapi_stub.addArgs(&.{ "-target", profile_target, "-shared", msRuntimeLibFlag(profile), "-g" });
         nodeapi_stub.addFileArg(nodeapi_stub_obj);
         // Stub provider exports only its minimal subset (via NAPI_EXTERN and
-        // STUB_HOST_EXPORT) and resolves Js* symbols against ChakraCore.lib;
-        // never link the full 168-symbol libChakraNodeApi.def here.
+        // STUB_HOST_EXPORT) and resolves Js* symbols against agnijs.lib;
+        // never link the full 168-symbol libagni_nodeapi.def here.
         nodeapi_stub.addFileArg(dr.implib);
         addWinLibs(nodeapi_stub, tables.nodeapi_win_libs);
-        const nodeapi_stub_bin = nodeapi_stub.addPrefixedOutputFileArg("-o", "libChakraNodeApiStub.dll");
+        const nodeapi_stub_bin = nodeapi_stub.addPrefixedOutputFileArg("-o", "libagni_nodeapi_stub.dll");
         nodeapi_stub.step.dependOn(&dr.link.step);
 
-        const nodeapi_step = b.step("ch-nodeapi", "Build ch-nodeapi.exe + libChakraNodeApiStub.dll + Node-API .node addons");
+        const nodeapi_step = b.step("agni-nodeapi", "Build agni-nodeapi.exe + libagni_nodeapi_stub.dll + Node-API .node addons");
         nodeapi_step_opt = nodeapi_step;
         nodeapi_step.dependOn(prov_step);
         if (side_name == null) {
-            nodeapi_step.dependOn(&b.addInstallFile(nodeapi_host_bin, "bin/ch-nodeapi.exe").step);
-            nodeapi_step.dependOn(&b.addInstallFile(nodeapi_stub_bin, "lib/libChakraNodeApiStub.dll").step);
+            nodeapi_step.dependOn(&b.addInstallFile(nodeapi_host_bin, "bin/agni-nodeapi.exe").step);
+            nodeapi_step.dependOn(&b.addInstallFile(nodeapi_stub_bin, "lib/libagni_nodeapi_stub.dll").step);
         } else {
-            nodeapi_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/bin/ch-nodeapi.exe", .{prefix_dir}), nodeapi_host_bin, artifacts_ready).step);
-            nodeapi_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/lib/libChakraNodeApiStub.dll", .{prefix_dir}), nodeapi_stub_bin, artifacts_ready).step);
+            nodeapi_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/bin/agni-nodeapi.exe", .{prefix_dir}), nodeapi_host_bin, artifacts_ready).step);
+            nodeapi_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/lib/libagni_nodeapi_stub.dll", .{prefix_dir}), nodeapi_stub_bin, artifacts_ready).step);
         }
 
         for ([_][]const u8{ "hello_world", "missing_register", "promise_probe", "return_replaces", "version_reject" }) |name| {
@@ -1572,9 +1572,9 @@ pub fn build(b: *std.Build) void {
             }
         }
     } else {
-        registerFailStep(b, python, "libChakraNodeApi", "Not applicable on debug-static", "-Dprofile=debug-static has no shared ChakraCore.dll");
-        registerFailStep(b, python, "ch-nodeapi", "Not applicable on debug-static", "-Dprofile=debug-static has no shared ChakraCore.dll");
-        registerFailStep(b, python, "check-nodeapi", "Not applicable on debug-static", "-Dprofile=debug-static has no shared ChakraCore.dll");
+        registerFailStep(b, python, "libagni_nodeapi", "Not applicable on debug-static", "-Dprofile=debug-static has no shared agnijs.dll");
+        registerFailStep(b, python, "agni-nodeapi", "Not applicable on debug-static", "-Dprofile=debug-static has no shared agnijs.dll");
+        registerFailStep(b, python, "check-nodeapi", "Not applicable on debug-static", "-Dprofile=debug-static has no shared agnijs.dll");
     }
 
     // (0) Self-tests and build-tool verification.
@@ -1644,17 +1644,17 @@ pub fn build(b: *std.Build) void {
         verify_bc.addFileArg(b.path("tools/regenByteCode.py"));
         verify_bc.addArg(if (jit) "--jit" else "--noJit");
         verify_bc.addArg("--verify");
-        addBinArg(b, verify_bc, side_name, prefix_dir, "bin/ch.exe", ch_bin, artifacts_ready, "--binary=");
+        addBinArg(b, verify_bc, side_name, prefix_dir, "bin/agni.exe", ch_bin, artifacts_ready, "--binary=");
         addIcuRuntimePath(&ctx, verify_bc, icu_bin_prefix);
         verify_bc.stdio = .inherit;
-        const verify_bc_top = b.step("verify-bytecode", "Verify checked-in built-in bytecode with ch.exe");
+        const verify_bc_top = b.step("verify-bytecode", "Verify checked-in built-in bytecode with agni.exe");
         verify_bc_top.dependOn(&verify_bc.step);
         verify_bc_step = &verify_bc.step;
 
         const regression = b.addSystemCommand(&.{python});
         regression.addFileArg(b.path("tools/build/check_regression_windows.py"));
         regression.addFileArg(b.path("test/runtests.py"));
-        addBinArg(b, regression, side_name, prefix_dir, "bin/ch.exe", ch_bin, artifacts_ready, null);
+        addBinArg(b, regression, side_name, prefix_dir, "bin/agni.exe", ch_bin, artifacts_ready, null);
         regression.addArg("--select");
         regression.addArg(if (is_static) "debug" else "test");
         if (!jit) regression.addArg("--no-jit");
@@ -1662,7 +1662,7 @@ pub fn build(b: *std.Build) void {
         if (allow_unpinned_regression) regression.addArg("--allow-unpinned");
         addIcuRuntimePath(&ctx, regression, icu_bin_prefix);
         regression.stdio = .inherit;
-        const regression_top = b.step("check-regression", "Run Windows x64 regression suite against ch.exe");
+        const regression_top = b.step("check-regression", "Run Windows x64 regression suite against agni.exe");
         regression_top.dependOn(&regression.step);
         regression_step = &regression.step;
     }
@@ -1670,24 +1670,24 @@ pub fn build(b: *std.Build) void {
     // (3) Windows smoke gate.
     const smoke = b.addSystemCommand(&.{python});
     smoke.addFileArg(b.path("tools/build/check_smoke_windows.py"));
-    addBinArg(b, smoke, side_name, prefix_dir, "bin/ch.exe", ch_bin, artifacts_ready, null);
+    addBinArg(b, smoke, side_name, prefix_dir, "bin/agni.exe", ch_bin, artifacts_ready, null);
     smoke.addArg("--profile");
     smoke.addArg(profile.name());
     smoke.addArg("--icu");
     smoke.addArg(icu.name());
     if (nodeapi_host_bin_opt) |nh| {
         if (side_name == null) {
-            const installed_nh: std.Build.LazyPath = .{ .relative = .{ .base = .install_prefix, .sub_path = "bin/ch-nodeapi.exe" } };
-            smoke.addPrefixedFileArg("--ch-nodeapi=", installed_nh);
+            const installed_nh: std.Build.LazyPath = .{ .relative = .{ .base = .install_prefix, .sub_path = "bin/agni-nodeapi.exe" } };
+            smoke.addPrefixedFileArg("--agni-nodeapi=", installed_nh);
         } else {
-            smoke.addArg(b.fmt("--ch-nodeapi={s}/bin/ch-nodeapi.exe", .{prefix_dir}));
+            smoke.addArg(b.fmt("--agni-nodeapi={s}/bin/agni-nodeapi.exe", .{prefix_dir}));
             smoke.addFileInput(nh);
         }
         if (nodeapi_step_opt) |ns| smoke.step.dependOn(ns);
     }
     addIcuRuntimePath(&ctx, smoke, icu_bin_prefix);
     smoke.stdio = .inherit;
-    const smoke_top = b.step("check-smoke", "Run Windows ch.exe and ch-nodeapi.exe smoke assertions");
+    const smoke_top = b.step("check-smoke", "Run Windows agni.exe and agni-nodeapi.exe smoke assertions");
     smoke_top.dependOn(&smoke.step);
 
     // (4) JIT smoke gate.
@@ -1695,10 +1695,10 @@ pub fn build(b: *std.Build) void {
     if (jit) {
         const jit_smoke = b.addSystemCommand(&.{python});
         jit_smoke.addFileArg(b.path("tools/build/check_jit.py"));
-        addBinArg(b, jit_smoke, side_name, prefix_dir, "bin/ch.exe", ch_bin, artifacts_ready, null);
+        addBinArg(b, jit_smoke, side_name, prefix_dir, "bin/agni.exe", ch_bin, artifacts_ready, null);
         addIcuRuntimePath(&ctx, jit_smoke, icu_bin_prefix);
         jit_smoke.stdio = .inherit;
-        const jit_top = b.step("check-jit", "Verify JIT codegen works on Windows ch.exe");
+        const jit_top = b.step("check-jit", "Verify JIT codegen works on Windows agni.exe");
         jit_top.dependOn(&jit_smoke.step);
         jit_smoke_step = &jit_smoke.step;
     } else {
@@ -1710,7 +1710,7 @@ pub fn build(b: *std.Build) void {
         const wasm_gate = b.addSystemCommand(&.{python});
         wasm_gate.addFileArg(b.path("tools/build/check_wasm_p1.py"));
         wasm_gate.addFileArg(b.path("test/runtests.py"));
-        addBinArg(b, wasm_gate, side_name, prefix_dir, "bin/ch.exe", ch_bin, artifacts_ready, null);
+        addBinArg(b, wasm_gate, side_name, prefix_dir, "bin/agni.exe", ch_bin, artifacts_ready, null);
         addIcuRuntimePath(&ctx, wasm_gate, icu_bin_prefix);
         wasm_gate.stdio = .inherit;
         const wasm_top = b.step("check-wasm", "Run Wasm P1 test suite");
@@ -1733,7 +1733,7 @@ pub fn build(b: *std.Build) void {
         const fj_step = b.addSystemCommand(&.{python});
         fj_step.addFileArg(b.path("tools/build/check_fulljit.py"));
         fj_step.addFileArg(b.path("test/runtests.py"));
-        addBinArg(b, fj_step, side_name, prefix_dir, "bin/ch.exe", ch_bin, artifacts_ready, null);
+        addBinArg(b, fj_step, side_name, prefix_dir, "bin/agni.exe", ch_bin, artifacts_ready, null);
         fj_step.addArg("--select");
         fj_step.addArg(if (is_static) "debug" else "test");
         addIcuRuntimePath(&ctx, fj_step, icu_bin_prefix);
@@ -1747,14 +1747,14 @@ pub fn build(b: *std.Build) void {
     // (7b) Standalone feature suites (Temporal, ZigCodec, and WASM review when enabled).
     const feature_suites = b.addSystemCommand(&.{python});
     feature_suites.addFileArg(b.path("tools/build/check_feature_suites.py"));
-    addBinArg(b, feature_suites, side_name, prefix_dir, "bin/ch.exe", ch_bin, artifacts_ready, null);
+    addBinArg(b, feature_suites, side_name, prefix_dir, "bin/agni.exe", ch_bin, artifacts_ready, null);
     if (jit) feature_suites.addArg("--jit");
     if (supportsWasmGate(profile, jit)) feature_suites.addArg("--wasm");
     if (is_release) feature_suites.addArg("--release");
     if (icu == .none) feature_suites.addArg("--no-icu");
     addIcuRuntimePath(&ctx, feature_suites, icu_bin_prefix);
     feature_suites.stdio = .inherit;
-    const feature_suites_top = b.step("check-feature-suites", "Run standalone Temporal/ZigCodec/WASM feature suites against ch.exe");
+    const feature_suites_top = b.step("check-feature-suites", "Run standalone Temporal/ZigCodec/WASM feature suites against agni.exe");
     feature_suites_top.dependOn(&feature_suites.step);
 
     // (8) PE/COFF Metadata gate.
@@ -1820,7 +1820,7 @@ pub fn build(b: *std.Build) void {
         if (nodeapi_step_opt) |ns| pkg_cmd.step.dependOn(ns);
         pkg_cmd.stdio = .inherit;
         pkg_cmd.has_side_effects = true;
-        const pkg_top = b.step("package", b.fmt("Build chakracore-<version>-windows-x64.tar.gz in {s}", .{pkg_out}));
+        const pkg_top = b.step("package", b.fmt("Build agnijs-<version>-windows-x64.tar.gz in {s}", .{pkg_out}));
         pkg_top.dependOn(&pkg_cmd.step);
 
         const verify_cmd = b.addSystemCommand(&.{python});
@@ -1844,7 +1844,7 @@ pub fn build(b: *std.Build) void {
         const check_pkg_top = b.step("check-package", "Verify Windows package manifest and packaged binaries");
         check_pkg_top.dependOn(&test_cmd.step);
     } else {
-        registerFailStep(b, python, "package", "Not applicable on debug-static", "-Dprofile=debug-static has no shared ChakraCore.dll");
-        registerFailStep(b, python, "check-package", "Not applicable on debug-static", "-Dprofile=debug-static has no shared ChakraCore.dll");
+        registerFailStep(b, python, "package", "Not applicable on debug-static", "-Dprofile=debug-static has no shared agnijs.dll");
+        registerFailStep(b, python, "check-package", "Not applicable on debug-static", "-Dprofile=debug-static has no shared agnijs.dll");
     }
 }

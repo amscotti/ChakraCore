@@ -11,7 +11,7 @@
 //
 // Upstream `test/common/index.js` needs Node builtins (fs/child_process/
 // readline) and loads four binding variants async — unusable under
-// ch-nodeapi. This shim covers exactly the surface the runnable N5.3
+// agni-nodeapi. This shim covers exactly the surface the runnable N5.3
 // drivers use, verified by grep at the pin (v8.9.2):
 //
 //   - `runTest(test)` — calls `test(binding)` once. `binding` is

@@ -9,7 +9,7 @@
 // JsCollectGarbage (the -CollectGarbage equivalent; see receipt), each
 // for kRepeats=12 repeats (plan: >=10). Every repeat asserts:
 //   - finalizer counts exact (no drift, no double-fire, none during GC);
-//   - chakra_nodeapi_test_root_count returns to the env baseline;
+//   - agni_nodeapi_test_root_count returns to the env baseline;
 //   - wrap live/queue counts and deferred counts are exact.
 // Single shared env for externals/wraps/refs (a leak accumulates visibly
 // across repeats); fresh env per deferred repeat (settled deferreds are
@@ -31,8 +31,8 @@
 
 #include "js_native_api.h"
 #include "node_api.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -254,13 +254,13 @@ int RunGcChurnStress() {
   constexpr int kBatch = 50;
 
   /* ============ externals: shared env, per-repeat exactness ============ */
-  napi_env env = chakra_nodeapi_create_env(g_rt, g_ctx, "gc-ext", nullptr,
+  napi_env env = agni_nodeapi_create_env(g_rt, g_ctx, "gc-ext", nullptr,
                                            nullptr);
   if (!env) {
     std::fprintf(stderr, "FATAL: create env failed\n");
     return 2;
   }
-  size_t base = chakra_nodeapi_test_root_count(env);
+  size_t base = agni_nodeapi_test_root_count(env);
   expect(base == 0, "externals: baseline 0");
   Counter ext_c;
   int ext_total = 0;
@@ -271,26 +271,26 @@ int RunGcChurnStress() {
     Collect10x(g_rt);
     int pre_delta = ext_c.calls - calls_before;
     bool pre = ok && pre_delta == 0 && ext_c.during_gc == 0 &&
-               chakra_nodeapi_test_wrap_queue_count(env) ==
+               agni_nodeapi_test_wrap_queue_count(env) ==
                    static_cast<size_t>(kBatch) &&
-               chakra_nodeapi_test_wrap_live_count(env) ==
+               agni_nodeapi_test_wrap_live_count(env) ==
                    static_cast<size_t>(kBatch);
-    chakra_nodeapi_test_drain_finalizers(env);
+    agni_nodeapi_test_drain_finalizers(env);
     int delta = ext_c.calls - calls_before;
     ext_total += delta;
     bool post = delta == kBatch && ext_c.during_gc == 0 &&
-                chakra_nodeapi_test_wrap_queue_count(env) == 0 &&
-                chakra_nodeapi_test_wrap_live_count(env) == 0 &&
-                chakra_nodeapi_test_root_count(env) == base;
+                agni_nodeapi_test_wrap_queue_count(env) == 0 &&
+                agni_nodeapi_test_wrap_live_count(env) == 0 &&
+                agni_nodeapi_test_root_count(env) == base;
     expect_repeat(pre && post, "externals", r);
     if (!(pre && post))
       std::fprintf(stderr,
                    "  externals rep %d: pre ok=%d pre_delta=%d delta=%d "
                    "total=%d queue=%zu live=%zu roots=%zu base=%zu\n",
                    r, (int)ok, pre_delta, delta, ext_c.calls,
-                   chakra_nodeapi_test_wrap_queue_count(env),
-                   chakra_nodeapi_test_wrap_live_count(env),
-                   chakra_nodeapi_test_root_count(env), base);
+                   agni_nodeapi_test_wrap_queue_count(env),
+                   agni_nodeapi_test_wrap_live_count(env),
+                   agni_nodeapi_test_root_count(env), base);
   }
   std::fprintf(stdout, "externals total finalized: %d (want %d)\n", ext_total,
                kRepeats * kBatch);
@@ -306,31 +306,31 @@ int RunGcChurnStress() {
     Collect10x(g_rt);
     int pre_delta = wrap_c.calls - calls_before;
     bool pre = ok && pre_delta == 0 && wrap_c.during_gc == 0 &&
-               chakra_nodeapi_test_wrap_queue_count(env) ==
+               agni_nodeapi_test_wrap_queue_count(env) ==
                    static_cast<size_t>(kBatch) &&
-               chakra_nodeapi_test_wrap_live_count(env) ==
+               agni_nodeapi_test_wrap_live_count(env) ==
                    static_cast<size_t>(kBatch);
-    chakra_nodeapi_test_drain_finalizers(env);
+    agni_nodeapi_test_drain_finalizers(env);
     int delta = wrap_c.calls - calls_before;
     wrap_total += delta;
     bool post = delta == kBatch && wrap_c.during_gc == 0 &&
-                chakra_nodeapi_test_wrap_queue_count(env) == 0 &&
-                chakra_nodeapi_test_wrap_live_count(env) == 0 &&
-                chakra_nodeapi_test_root_count(env) == base;
+                agni_nodeapi_test_wrap_queue_count(env) == 0 &&
+                agni_nodeapi_test_wrap_live_count(env) == 0 &&
+                agni_nodeapi_test_root_count(env) == base;
     expect_repeat(pre && post, "wraps", r);
     if (!(pre && post))
       std::fprintf(stderr,
                    "  wraps rep %d: ok=%d pre_delta=%d delta=%d total=%d "
                    "queue=%zu live=%zu roots=%zu\n",
                    r, (int)ok, pre_delta, delta, wrap_c.calls,
-                   chakra_nodeapi_test_wrap_queue_count(env),
-                   chakra_nodeapi_test_wrap_live_count(env),
-                   chakra_nodeapi_test_root_count(env));
+                   agni_nodeapi_test_wrap_queue_count(env),
+                   agni_nodeapi_test_wrap_live_count(env),
+                   agni_nodeapi_test_root_count(env));
   }
   std::fprintf(stdout, "wraps total finalized: %d (want %d)\n", wrap_total,
                kRepeats * kBatch);
   expect(wrap_total == kRepeats * kBatch, "wraps: total exact");
-  expect(chakra_nodeapi_test_root_count(env) == base,
+  expect(agni_nodeapi_test_root_count(env) == base,
          "wraps: root baseline held after 12 repeats");
 
   /* ============ refs: shared env, strong survives / weak collects ============ */
@@ -342,7 +342,7 @@ int RunGcChurnStress() {
       bool ok = false;
       std::vector<napi_ref> refs = CreateRefBatch(env, strengths, &ok);
       bool mid = ok && refs.size() == static_cast<size_t>(kBatch) &&
-                 chakra_nodeapi_test_root_count(env) ==
+                 agni_nodeapi_test_root_count(env) ==
                      base + static_cast<size_t>(kBatch);
       ClearStack();
       Collect10x(g_rt);
@@ -380,17 +380,17 @@ int RunGcChurnStress() {
         if (napi_delete_reference(env, ref) != napi_ok) gets_ok = false;
       }
       bool post = gets_ok &&
-                  chakra_nodeapi_test_root_count(env) == base;
+                  agni_nodeapi_test_root_count(env) == base;
       expect_repeat(mid && post, "refs", r);
       if (!(mid && post))
         std::fprintf(stderr,
                      "  refs rep %d: ok=%d mid=%d roots=%zu base=%zu\n", r,
-                     (int)ok, (int)mid, chakra_nodeapi_test_root_count(env),
+                     (int)ok, (int)mid, agni_nodeapi_test_root_count(env),
                      base);
     }
   }
-  chakra_nodeapi_destroy_env(env);
-  expect(!chakra_nodeapi_test_is_live(env), "shared env destroyed");
+  agni_nodeapi_destroy_env(env);
+  expect(!agni_nodeapi_test_is_live(env), "shared env destroyed");
 
   /* ============ deferreds: fresh env per repeat ============ */
   constexpr int kDefPer = 20;
@@ -399,7 +399,7 @@ int RunGcChurnStress() {
     HostPump pump;
     JsSetPromiseContinuationCallback(HostContinuation, &pump);
     HostPump* pump_ptr = &pump;
-    napi_env denv = chakra_nodeapi_create_env(g_rt, g_ctx, "gc-def", nullptr,
+    napi_env denv = agni_nodeapi_create_env(g_rt, g_ctx, "gc-def", nullptr,
                                               nullptr);
     if (!denv) {
       expect(false, "deferreds: create env");
@@ -407,12 +407,12 @@ int RunGcChurnStress() {
     }
     /* Re-install after env create (host-clobber contract, PR-8). */
     JsSetPromiseContinuationCallback(HostContinuation, pump_ptr);
-    size_t dbase = chakra_nodeapi_test_root_count(denv);
+    size_t dbase = agni_nodeapi_test_root_count(denv);
     ChainCounter chain;
     JsValueRef handler = JS_INVALID_REFERENCE;
     if (JsCreateFunction(ChainHandler, &chain, &handler) != JsNoError) {
       expect(false, "deferreds: handler fn");
-      chakra_nodeapi_destroy_env(denv);
+      agni_nodeapi_destroy_env(denv);
       continue;
     }
     /* Host-root the handler across the settle+GC window (R1). */
@@ -465,15 +465,15 @@ int RunGcChurnStress() {
     bool mid = setup_ok && chain.n == 0 &&
                NodeApiPromise_DeferredCount(denv) ==
                    static_cast<size_t>(kDefPer) &&
-               chakra_nodeapi_test_root_count(denv) == dbase;
+               agni_nodeapi_test_root_count(denv) == dbase;
     ClearStack();
     Collect10x(g_rt);
-    bool pre_pump = chakra_nodeapi_test_root_count(denv) == dbase &&
+    bool pre_pump = agni_nodeapi_test_root_count(denv) == dbase &&
                     chain.n == 0;
     napi_status pst = PumpHost(&pump);
     bool post = pst == napi_ok && chain.n == kDefPer &&
                 NodeApiPromise_QueueDepth(denv) == 0 &&
-                chakra_nodeapi_test_root_count(denv) == dbase;
+                agni_nodeapi_test_root_count(denv) == dbase;
     def_total += kDefPer;
     expect_repeat(mid && pre_pump && post, "deferreds", r);
     if (!(mid && pre_pump && post))
@@ -482,10 +482,10 @@ int RunGcChurnStress() {
                    "chain=%d defcount=%zu roots=%zu dbase=%zu\n",
                    r, (int)setup_ok, (int)mid, (int)pre_pump, (int)post,
                    chain.n, NodeApiPromise_DeferredCount(denv),
-                   chakra_nodeapi_test_root_count(denv), dbase);
+                   agni_nodeapi_test_root_count(denv), dbase);
     JsRelease(handler, nullptr);
-    chakra_nodeapi_destroy_env(denv);
-    expect(!chakra_nodeapi_test_is_live(denv), "deferreds: env destroyed");
+    agni_nodeapi_destroy_env(denv);
+    expect(!agni_nodeapi_test_is_live(denv), "deferreds: env destroyed");
     expect(NodeApiPromise_DeferredCount(denv) == 0,
            "deferreds: dead count 0");
   }

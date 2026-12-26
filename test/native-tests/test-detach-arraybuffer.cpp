@@ -12,7 +12,7 @@
 // 4. JsDetachArrayBuffer(wasmMemory.buffer) returns JsErrorInvalidArgument and WASM memory
 //    remains callable and uncorrupted (including after Memory.prototype.grow).
 
-#include "ChakraCore.h"
+#include "AgniJS.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -215,7 +215,7 @@ struct ExtBufferState
     void* bytes;
 };
 
-static void CHAKRA_CALLBACK OnExternalBufferFinalize(void* data)
+static void AGNI_CALLBACK OnExternalBufferFinalize(void* data)
 {
     ExtBufferState* st = static_cast<ExtBufferState*>(data);
     if (st == nullptr || st->magic != 0xC0DEC0DEu)

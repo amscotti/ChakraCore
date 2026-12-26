@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) AgniJS Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #include "stdafx.h"
@@ -20,7 +21,7 @@ TestHooks g_testHooks = { 0 };
 bool g_testHooksLoaded = false;
 
 extern "C"
-HRESULT __stdcall OnChakraCoreLoadedEntry(TestHooks& testHooks)
+HRESULT __stdcall OnAgniJSLoadedEntry(TestHooks& testHooks)
 {
     g_testHooks = testHooks;
     g_testHooksLoaded = true;

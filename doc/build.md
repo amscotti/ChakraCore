@@ -1,12 +1,21 @@
-# ChakraCore Build
+# AgniJS Build (Legacy Reference)
 
-> This document is the **legacy** build reference. The active build front end
-> on this branch is Zig (`mise exec -- zig build`, `zig build check`,
-> `zig build check-selftest`, profiles via `-Dprofile=` — including the
-> ARM64 macOS `-Dprofile=jit` merged 2026-10-31, see
-> [arm64-macos-jit.md](arm64-macos-jit.md)), specified by
-> [modernization-plan.md](modernization-plan.md) §2 and the B1–B3 records
-> indexed in [README.md](README.md); §14 below records the original pilot.
+> **AgniJS `0.1.0` active build:** The active build front end is Zig `0.17.0`
+> (`mise exec -- zig build`, `zig build check`, `zig build check-selftest`,
+> `zig build check-agnijs-exports`, `zig build libagni_nodeapi agni-nodeapi
+> check-nodeapi`, profiles via `-Dprofile=`), producing `agni`, `agni-nodeapi`,
+> `libagnijs.{dylib,so}` / `agnijs.dll` + `agnijs.lib`, `libagnijs_static.a` /
+> `agnijs_static.lib`, `libagni_nodeapi.{dylib,so,dll}` + `libagni_nodeapi.lib`
+> + `libagni_nodeapi.a`, `libagni_nodeapi_stub.{dylib,so,dll}`, `agnijs.pc`,
+> `agnijs-nodeapi.pc`, `lib/cmake/AgniJS/AgniJSConfig.cmake`, and
+> `agnijs-0.1.0-<profile>-<os>-<arch>.tar.gz` (see [README.md](../README.md)
+> and [REBRAND-AGNIJS.md](REBRAND-AGNIJS.md)).
+>
+> This document is the **historical legacy** build reference pinned to
+> pre-rebrand baseline `97e68c917`; sections 1-14 below retain the pre-rebrand
+> `ChakraCore` / `ch` names and CMake/MSBuild paths that existed at that
+> baseline (specified alongside [modernization-plan.md](modernization-plan.md)
+> sec. 2 and the B1-B3 records indexed in [README.md](README.md)).
 
 Legacy build-source references are pinned to baseline `97e68c917`. This document
 describes the existing reference build:

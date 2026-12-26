@@ -34,8 +34,8 @@
 #include "NodeApiEnv.h"
 #include "NodeApiHostApi.h"
 #include "NodeApiScopes.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdint>
 #include <deque>
@@ -104,7 +104,7 @@ std::unordered_map<JsContextRef, PromiseQueue*> g_queues;
 
 /* Provider trampoline: queues the task for the host pump. Must not
  * throw, must not call JS. Mirrors the test host's
- * promise_continuation (ch-nodeapi.cpp). */
+ * promise_continuation (agni-nodeapi.cpp). */
 void ProviderContinuation(JsValueRef task, void* state) {
   auto* q = static_cast<PromiseQueue*>(state);
   if (q == nullptr || task == JS_INVALID_REFERENCE) return;
@@ -519,7 +519,7 @@ size_t NodeApiPromise_QueueDepth(napi_env env) {
   return q->count;
 }
 
-#ifdef CHAKRA_NODEAPI_TEST_HOOKS
+#ifdef AGNI_NODEAPI_TEST_HOOKS
 size_t NodeApiPromise_ActiveQueueCount(void) {
   std::lock_guard<std::mutex> lk(g_queue_mutex);
   return g_queues.size();

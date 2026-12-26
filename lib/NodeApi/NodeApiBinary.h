@@ -23,10 +23,10 @@
 //   section 3.10. Success clears last_error; failure sets it. Out-params are
 //   written only on success.
 
-#ifndef CHAKRA_NODEAPI_BINARY_H_
-#define CHAKRA_NODEAPI_BINARY_H_
+#ifndef AGNI_NODEAPI_BINARY_H_
+#define AGNI_NODEAPI_BINARY_H_
 
-#include "ChakraCommon.h" /* JsValueRef */
+#include "AgniCommon.h" /* JsValueRef */
 #include "js_native_api.h" /* napi_status, napi_value, NAPI_VERSION=8 */
 
 #include <cstddef> /* size_t */
@@ -66,4 +66,4 @@ size_t NodeApiBinary_ExternalLiveCount();
 size_t NodeApiBinary_ExternalQueuedCount();
 size_t NodeApiBinary_ExternalSabLiveCount();
 
-#endif /* CHAKRA_NODEAPI_BINARY_H_ */
+#endif /* AGNI_NODEAPI_BINARY_H_ */

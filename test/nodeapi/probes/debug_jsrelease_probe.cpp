@@ -5,14 +5,14 @@
 //
 // Debug-build Recycler JsAddRef/JsRelease pairing verification probe.
 // Exercises napi_run_script and napi_create_async_work(..., undefined, ...)
-// linked against debug-static libChakraCoreStatic.a (assertions enabled)
+// linked against debug-static libagnijs_static.a (assertions enabled)
 // to verify zero Debug Assert(false) at Recycler.cpp:649.
 
 #include "NodeApiHostApi.h"
 #include "js_native_api.h"
 #include "node_api.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <atomic>
 #include <cstdio>
@@ -115,14 +115,14 @@ int main() {
   }
 
   HostState host;
-  chakra_nodeapi_host_services svc{};
+  agni_nodeapi_host_services svc{};
   svc.post_task = &HostPostTask;
   svc.post_work = &HostPostWork;
   svc.cancel_work = &HostCancelWork;
   svc.ref_loop = &HostRefLoop;
   svc.unref_loop = &HostUnrefLoop;
 
-  napi_env env = chakra_nodeapi_create_env(rt, ctx, "debug_jsrelease", &svc, &host);
+  napi_env env = agni_nodeapi_create_env(rt, ctx, "debug_jsrelease", &svc, &host);
   Check(env != nullptr, "create env");
   if (env != nullptr) {
     napi_handle_scope scope = nullptr;
@@ -196,7 +196,7 @@ int main() {
 
     JsCollectGarbage(rt);
     Check(napi_close_handle_scope(env, scope) == napi_ok, "close handle scope");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
   }
 
   JsSetCurrentContext(JS_INVALID_REFERENCE);

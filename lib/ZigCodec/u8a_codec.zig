@@ -4,7 +4,7 @@
 //-------------------------------------------------------------------------------------------------------
 // Freestanding/leaf Zig 0.17 SIMD codec for ES2026 Uint8Array Base64 & Hex.
 // Zero heap allocators, zero Recycler pointers, zero exceptions, zero syscalls/I/O.
-// Exported symbols use hidden visibility so libChakraCore never leaks internal symbols.
+// Exported symbols use hidden visibility so libagnijs never leaks internal symbols.
 
 const std = @import("std");
 

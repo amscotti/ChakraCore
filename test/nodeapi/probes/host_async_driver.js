@@ -14,7 +14,7 @@ if (mode === '1' || mode === 'ref') {
 } else if (mode === 'work') {
   addon.slowWorkTimeout();
 } else if (mode === 'queued_work') {
-  // Exceed ch-nodeapi kMaxWorkers=4 so unstarted works stay in work_queue on timeout.
+  // Exceed agni-nodeapi kMaxWorkers=4 so unstarted works stay in work_queue on timeout.
   addon.slowWorkTimeout(8);
 } else if (mode === 'limit') {
   Promise.resolve().then(() => Promise.resolve().then(() => 1));

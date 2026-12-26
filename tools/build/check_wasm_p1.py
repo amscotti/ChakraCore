@@ -912,9 +912,9 @@ def self_test():
         win_lines = []
         for idx, r in enumerate(refs, 1):
             win_short = r["suite"] + "\\" + r["files"]
-            win_cmd = (r"D:\a\ChakraCore\zig-out\bin\ch.exe -nonative "
+            win_cmd = (r"D:\a\AgniJS\zig-out\bin\agni.exe -nonative "
                        r"-maxInterpretCount:1 -dynamicprofilecache:profile.dpl.%d "
-                       r"%sD:\a\ChakraCore\test\%s\%s" % (
+                       r"%sD:\a\AgniJS\test\%s\%s" % (
                            r["id"],
                            (r["flags"] + " ") if r["flags"] else "",
                            r["suite"], r["files"]))

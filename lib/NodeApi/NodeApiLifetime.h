@@ -129,14 +129,14 @@
 //   use ValidateLifetime (no context) because they issue no Js* calls.
 //   ContextGuard is reused once via EntryGuard (no duplication).
 
-#ifndef CHAKRA_NODEAPI_LIFETIME_H_
-#define CHAKRA_NODEAPI_LIFETIME_H_
+#ifndef AGNI_NODEAPI_LIFETIME_H_
+#define AGNI_NODEAPI_LIFETIME_H_
 
 #include "NodeApiEnv.h"
 
 namespace nodeapi {
 
-// Teardown steps 3-5, called from chakra_nodeapi_destroy_env in exact
+// Teardown steps 3-5, called from agni_nodeapi_destroy_env in exact
 // order. Each must be called with the env in Closing state, on the
 // owner thread, with NO provider-global lock held, and must not hold
 // any lock across user callbacks.
@@ -195,4 +195,4 @@ void Lifetime_DiscardEnvState(NodeEnv* env);
 
 } /* namespace nodeapi */
 
-#endif /* CHAKRA_NODEAPI_LIFETIME_H_ */
+#endif /* AGNI_NODEAPI_LIFETIME_H_ */

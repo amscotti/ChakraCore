@@ -1,5 +1,7 @@
 # Open-cards register (consolidated)
 
+> **AgniJS `0.1.0` rebrand note:** Live build, CLI, SDK, and API docs use **AgniJS `0.1.0`** (`agni`, `agni-nodeapi`, `AgniJS.h`, `agni_nodeapi_host.h`, `libagnijs`, `libagni_nodeapi`; see [REBRAND-AGNIJS.md](REBRAND-AGNIJS.md)). All historical dated entries and audit receipts below intentionally retain the pre-rebrand `ChakraCore` / `ch` / `1.13.0` names as recorded at the time.
+
 **Baseline Waves 1-4 (2026-12-14):** [Waves 1-4 integration & macOS ARM64 certification](#37-waves-1-4-final-integration--macos-arm64-certification-2026-12-14) and [prior performance-branch gates](#368-integrated-results). The dated entries below retain the results for each milestone.
 
 The consolidated status of every residual card filed across the session's

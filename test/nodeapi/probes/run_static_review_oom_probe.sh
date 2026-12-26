@@ -35,8 +35,8 @@ run_zig() {
 }
 
 if [ "$(uname -s)" = "Linux" ]; then
-  ENGINE_NAME="libChakraCore.so"
-  ENGINE_TEST="zig-out/bin/libChakraCore.so"
+  ENGINE_NAME="libagnijs.so"
+  ENGINE_TEST="zig-out/bin/libagnijs.so"
   LINK_SYSTEM="-ldl -lpthread"
   RPATH_FLAG="-Wl,-rpath,\$ORIGIN"
   if command -v clang++ >/dev/null 2>&1; then
@@ -47,7 +47,7 @@ if [ "$(uname -s)" = "Linux" ]; then
     echo "run_static_review_oom_probe: no system C++ compiler found" >&2
     exit 1
   fi
-  CXXFLAGS="-std=gnu++17 -O2 -g -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi"
+  CXXFLAGS="-std=gnu++17 -O2 -g -Wno-date-time -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi"
   run_probe_cxx() { "$CXX_BIN" "$@"; }
 elif [ "$(uname -s)" = "Darwin" ]; then
   ARCH=$(uname -m)
@@ -78,12 +78,12 @@ elif [ "$(uname -s)" = "Darwin" ]; then
     echo "run_static_review_oom_probe: cannot locate macOS SDK (xcrun failed)" >&2
     exit 1
   fi
-  ENGINE_NAME="libChakraCore.dylib"
-  ENGINE_TEST="zig-out/bin/libChakraCore.dylib"
+  ENGINE_NAME="libagnijs.dylib"
+  ENGINE_TEST="zig-out/bin/libagnijs.dylib"
   LINK_SYSTEM="-framework CoreFoundation -framework Security"
   RPATH_FLAG="-Wl,-rpath,@executable_path"
   CXX_BIN="zig c++"
-  CXXFLAGS="-target $TARGET -std=gnu++17 -O2 -g ${MCPU_FLAG:+$MCPU_FLAG }-Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -F/System/Library/Frameworks"
+  CXXFLAGS="-target $TARGET -std=gnu++17 -O2 -g ${MCPU_FLAG:+$MCPU_FLAG }-Wno-date-time -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -F/System/Library/Frameworks"
   run_probe_cxx() { run_zig c++ --sysroot "$SDK" -isystem "$SDK/usr/include" "$@"; }
 else
   echo "run_static_review_oom_probe: unsupported OS: $(uname -s)" >&2
@@ -98,7 +98,7 @@ run_profile() {
   echo "===== profile: $profile (engine: $engine_lib, cxx: $CXX_BIN) ====="
   if [ ! -f "$engine_lib" ]; then
     echo "run_static_review_oom_probe: engine dylib missing for $profile: $engine_lib" >&2
-    echo "hint: run it via: zig build libChakraNodeApi" >&2
+    echo "hint: run it via: zig build libagni_nodeapi" >&2
     return 1
   fi
   # shellcheck disable=SC2086
@@ -132,8 +132,8 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/static-review-oom-probe.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
-  echo "===== building test-profile engine (zig build libChakraNodeApi) ====="
-  run_zig build libChakraNodeApi
+  echo "===== building test-profile engine (zig build libagni_nodeapi) ====="
+  run_zig build libagni_nodeapi
 fi
 
 rc=0

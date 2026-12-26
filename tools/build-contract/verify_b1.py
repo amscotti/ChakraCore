@@ -14,7 +14,7 @@ doc/build-contract-mac.md, doc/pal-config-contract-mac.md section 5):
      contracts; byte-identical to the build-zigpilot/pal/src/config.h
      reference (cmp) when that git-ignored ref exists.
   3. PAL archive check against the CURRENT build graph artifact
-     <private-prefix>/lib/libChakra.Pal.Singular.a (B2 NNNN-basename.o members,
+     <private-prefix>/lib/libAgni.Pal.Singular.a (B2 NNNN-basename.o members,
      basename keeping its source extension): exactly the 91 contract
      objects (NNNN- stripped, then basename.o vs doc/build-contract-
      mac.md section 4.1) and no non-object member besides __.SYMDEF.
@@ -61,7 +61,7 @@ REFERENCE_CONFIG = "build-zigpilot/pal/src/config.h"
 GENERATED_CONFIG = "zig-out/pal/src/config.h"
 EXPECTED_CONFIG_MD5 = "855152b0a1b6da1d8abfef52e1f45f4e"
 ARCHIVE_B1 = "zig-out/lib/libChakra.Pal.a"
-ARCHIVE_B2 = "zig-out/lib/libChakra.Pal.Singular.a"
+ARCHIVE_B2 = "zig-out/lib/libAgni.Pal.Singular.a"
 BUILD_TIMEOUT = 1200
 FAIL_TIMEOUT = 180
 
@@ -195,7 +195,7 @@ def self_test():
 
     with tempfile.TemporaryDirectory(prefix="verify-b1-selftest-") as tmp:
         b1 = os.path.join(tmp, "libChakra.Pal.a")
-        b2 = os.path.join(tmp, "libChakra.Pal.Singular.a")
+        b2 = os.path.join(tmp, "libAgni.Pal.Singular.a")
         open(b1, "w").close()
         open(b2, "w").close()
         path, kind = select_archive(b1, b2)

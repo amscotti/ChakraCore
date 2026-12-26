@@ -3,9 +3,9 @@ if(NOT CC_LIBS_ONLY_BUILD)
         add_subdirectory (GCStress)
     endif()
 
-    add_subdirectory (ch)
+    add_subdirectory (agni)
 endif()
 
 if (NOT STATIC_LIBRARY)
-    add_subdirectory (ChakraCore)
+    add_subdirectory (AgniJS)
 endif()

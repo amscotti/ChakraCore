@@ -24,8 +24,8 @@
 #include "NodeApiEnv.h"
 #include "NodeApiScopes.h"
 #include "NodeApiWrap.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdint>
 #include <new>
@@ -1526,7 +1526,7 @@ napi_status NAPI_CDECL napi_define_properties(
     }
     // --- Build the REAL descriptor object ---
     // AUDIT #7 ASYMMETRY (do not "simplify"): JsObjectDefinePropertyFull
-    // (ChakraCore.h) cannot force false writable/enumerable/configurable
+    // (AgniJS.h) cannot force false writable/enumerable/configurable
     // on properties that already exist -- it only ORs flags and drops
     // data out of the descriptor, so redefining an existing property
     // with false flags would silently keep true. JsDefineProperty on a

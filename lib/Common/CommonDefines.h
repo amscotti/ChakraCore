@@ -11,7 +11,7 @@
 
 #include "TargetVer.h"
 #include "Warnings.h"
-#include "ChakraCoreVersion.h"
+#include "AgniJSVersion.h"
 
 // CFG was never enabled for ARM32 and requires WIN10 SDK
 #if !defined(_M_ARM) && defined(_WIN32) && defined(NTDDI_WIN10)
@@ -323,7 +323,7 @@
 #endif
 
 // Other features
-#if defined(_CHAKRACOREBUILD)
+#if defined(_AGNIJSBUILD)
 # define CHAKRA_CORE_DOWN_COMPAT 1
 #endif
 

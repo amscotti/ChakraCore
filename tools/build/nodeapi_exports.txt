@@ -1,22 +1,22 @@
-# libChakraNodeApi exports (generated) -- do not edit by hand.
+# libagni_nodeapi exports (generated) -- do not edit by hand.
 # Regenerate: python3 tools/build/gen_nodeapi_exports.py
 # Sources: doc/node-api-inventory.md (161 at NAPI_VERSION=10 + NAPI_EXPERIMENTAL)
-#   + public host API (include/nodeapi/chakra_nodeapi_host.h):
-#     chakra_nodeapi_create_env, chakra_nodeapi_destroy_env,
-#     chakra_nodeapi_drain_finalizers, chakra_nodeapi_set_module_api_version,
+#   + public host API (include/nodeapi/agni_nodeapi_host.h):
+#     agni_nodeapi_create_env, agni_nodeapi_destroy_env,
+#     agni_nodeapi_drain_finalizers, agni_nodeapi_set_module_api_version,
 #     plus 3 pending-module helpers (7 host symbols).
 # Full coverage: 161 napi_*/node_api_* + 7 host = 168 symbols.
 # Format: one symbol per line, plain C name (no Mach-O leading
 # underscore). check-nodeapi compares nm -gU T symbols,
 # normalized by stripping one leading underscore on Mach-O.
 
-chakra_nodeapi_create_env
-chakra_nodeapi_destroy_env
-chakra_nodeapi_drain_finalizers
-chakra_nodeapi_get_pending_module
-chakra_nodeapi_pending_module_count
-chakra_nodeapi_run_pending_registrations
-chakra_nodeapi_set_module_api_version
+agni_nodeapi_create_env
+agni_nodeapi_destroy_env
+agni_nodeapi_drain_finalizers
+agni_nodeapi_get_pending_module
+agni_nodeapi_pending_module_count
+agni_nodeapi_run_pending_registrations
+agni_nodeapi_set_module_api_version
 napi_acquire_threadsafe_function
 napi_add_async_cleanup_hook
 napi_add_env_cleanup_hook

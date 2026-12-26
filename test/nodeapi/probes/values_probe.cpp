@@ -7,7 +7,7 @@
 // status mapping rows for get_value_*/create_*/get_value_string_*).
 //
 // Direct C++ probe: creates a Chakra runtime + context, a real env via
-// chakra_nodeapi_create_env, and exercises the 19 napi_* scalar/string
+// agni_nodeapi_create_env, and exercises the 19 napi_* scalar/string
 // functions in lib/NodeApi/NodeApiValues.cpp in-process (no addon).
 // Run via run_values_probe.sh (compiles with `zig c++` through
 // the runner script and links the engine dylib).
@@ -38,8 +38,8 @@
 #include "js_native_api.h"
 #include "NodeApiEnv.h"
 #include "NodeApiScopes.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cmath>
 #include <cstdint>
@@ -139,14 +139,14 @@ int main() {
     return 2;
   }
 
-  napi_env env = chakra_nodeapi_create_env(rt, ctx, nullptr, nullptr, nullptr);
+  napi_env env = agni_nodeapi_create_env(rt, ctx, nullptr, nullptr, nullptr);
   if (!env) {
-    std::fprintf(stderr, "FATAL: chakra_nodeapi_create_env failed\n");
+    std::fprintf(stderr, "FATAL: agni_nodeapi_create_env failed\n");
     JsSetCurrentContext(JS_INVALID_REFERENCE);
     JsDisposeRuntime(rt);
     return 2;
   }
-  const size_t baseline = chakra_nodeapi_test_root_count(env);
+  const size_t baseline = agni_nodeapi_test_root_count(env);
   expect(baseline == 0, "baseline root count is zero");
 
   const double k2_53 = 9007199254740992.0; /* 2**53 */
@@ -405,15 +405,15 @@ int main() {
   /* ---- Rooting spot check (R1) ---- */
   {
     std::fprintf(stdout, "-- case rooting --\n");
-    size_t before = chakra_nodeapi_test_root_count(env);
+    size_t before = agni_nodeapi_test_root_count(env);
     napi_handle_scope inner = nullptr;
     expect_status(napi_open_handle_scope(env, &inner), napi_ok, "root open");
     napi_value v = nullptr;
     expect_status(napi_create_double(env, 3.14, &v), napi_ok, "root create");
-    expect(chakra_nodeapi_test_root_count(env) == before + 1,
+    expect(agni_nodeapi_test_root_count(env) == before + 1,
            "root count +1 inside scope");
     expect_status(napi_close_handle_scope(env, inner), napi_ok, "root close");
-    expect(chakra_nodeapi_test_root_count(env) == before,
+    expect(agni_nodeapi_test_root_count(env) == before,
            "root count back to baseline after close");
     (void)v;
   }
@@ -910,10 +910,10 @@ int main() {
   }
 
   /* Root count should be > baseline (all creates rooted in default scope). */
-  expect(chakra_nodeapi_test_root_count(env) > baseline,
+  expect(agni_nodeapi_test_root_count(env) > baseline,
          "roots accumulated in default scope");
 
-  chakra_nodeapi_destroy_env(env);
+  agni_nodeapi_destroy_env(env);
   expect(true, "env destroyed");
   JsSetCurrentContext(JS_INVALID_REFERENCE);
   JsDisposeRuntime(rt);

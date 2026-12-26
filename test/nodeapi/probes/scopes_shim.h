@@ -18,17 +18,17 @@
 // dereference, R-ENV-10), owner-thread check with debug assert + release
 // napi_invalid_arg (HIGH-3 / R-ENV-11), Alive vs Closing/Dead state.
 // When the scopes probe migrates to the real env
-// (chakra_nodeapi_create_env), the shim accessors + guards below are
+// (agni_nodeapi_create_env), the shim accessors + guards below are
 // deleted; the real NodeApiEnv.cpp implementations take over.
 //
-// Build: compiled with -DCHAKRA_NODEAPI_TEST_HOOKS together with
+// Build: compiled with -DAGNI_NODEAPI_TEST_HOOKS together with
 // lib/NodeApi/NodeApiScopes.cpp (see tools/nodeapi/run_probe.sh).
 
 #ifndef TEST_SCOPES_SHIM_H_
 #define TEST_SCOPES_SHIM_H_
 
 #include "js_native_api.h"
-#include "ChakraCommon.h"
+#include "AgniCommon.h"
 
 /* Opaque probe env. Layout is private to this shim (the "real" NodeEnv
  * layout is N1.1's). The only contract points are the NodeApiEnv_*

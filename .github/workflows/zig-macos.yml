@@ -612,22 +612,22 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/build/ci_record.py inputs --profile test --out ci-evidence
-      - name: zig build libChakraNodeApi
+      - name: zig build libagni_nodeapi
         run: |
           set -euo pipefail
-          mise exec -- zig build libChakraNodeApi 2>&1 | tee ci-evidence/nodeapi-provider.log
-      - name: zig build -Dprofile=jit libChakraNodeApi (plain-jit guard)
+          mise exec -- zig build libagni_nodeapi 2>&1 | tee ci-evidence/nodeapi-provider.log
+      - name: zig build -Dprofile=jit libagni_nodeapi (plain-jit guard)
         run: |
           set -euo pipefail
-          mise exec -- zig build -Dprofile=jit libChakraNodeApi 2>&1 | tee ci-evidence/nodeapi-provider-jit.log
-      - name: zig build ch-nodeapi
+          mise exec -- zig build -Dprofile=jit libagni_nodeapi 2>&1 | tee ci-evidence/nodeapi-provider-jit.log
+      - name: zig build agni-nodeapi
         run: |
           set -euo pipefail
-          mise exec -- zig build ch-nodeapi 2>&1 | tee ci-evidence/nodeapi-host.log
-      - name: zig build -Dprofile=jit ch-nodeapi
+          mise exec -- zig build agni-nodeapi 2>&1 | tee ci-evidence/nodeapi-host.log
+      - name: zig build -Dprofile=jit agni-nodeapi
         run: |
           set -euo pipefail
-          mise exec -- zig build -Dprofile=jit ch-nodeapi 2>&1 | tee ci-evidence/nodeapi-host-jit.log
+          mise exec -- zig build -Dprofile=jit agni-nodeapi 2>&1 | tee ci-evidence/nodeapi-host-jit.log
       - name: zig build check-nodeapi (test + jit)
         run: |
           set -euo pipefail
@@ -649,11 +649,11 @@ jobs:
         run: |
           set -euo pipefail
           export CC_GATE_LOCK="$RUNNER_TEMP/ci-gate-exec.sh"
-          export CHAKRA_NODEAPI_HOST="$PWD/zig-out/bin/ch-nodeapi"
+          export AGNI_NODEAPI_HOST="$PWD/zig-out/bin/agni-nodeapi"
           mise exec -- python3 test/nodeapi/run_matrix.py --verify-manifest 2>&1 | tee ci-evidence/nodeapi-manifest.log
-          mise exec -- python3 test/nodeapi/run_matrix.py --suite all --host ch-nodeapi --results ci-evidence/nodeapi-matrix.json 2>&1 | tee ci-evidence/nodeapi-matrix.log
+          mise exec -- python3 test/nodeapi/run_matrix.py --suite all --host agni-nodeapi --results ci-evidence/nodeapi-matrix.json 2>&1 | tee ci-evidence/nodeapi-matrix.log
           rm -f ci-evidence/node-addon-api.json
-          mise exec -- python3 test/nodeapi/run_node_addon_api_matrix.py --hosts ch-nodeapi --results ci-evidence/node-addon-api.json 2>&1 | tee ci-evidence/node-addon-api.log || true
+          mise exec -- python3 test/nodeapi/run_node_addon_api_matrix.py --hosts agni-nodeapi --results ci-evidence/node-addon-api.json 2>&1 | tee ci-evidence/node-addon-api.log || true
           python3 - <<'PY'
           import json
           doc = json.load(open("ci-evidence/node-addon-api.json"))

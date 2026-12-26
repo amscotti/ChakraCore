@@ -47,6 +47,7 @@ git diff --name-only "$MERGE_BASE" HEAD |
     grep -v -E '\.json$' |
     grep -v -E '\.(log|time)$' |
     grep -v -E '\.man$' |
+    grep -v -E '\.manifest$' |
     grep -v -E '\.testconfig$' |
     grep -v -E '\.editorconfig$' |
     grep -v -E '\.proj$' |
@@ -61,7 +62,7 @@ git diff --name-only "$MERGE_BASE" HEAD |
     grep -v -E 'test/benchmarks/.*\.js_c$' |
     grep -v -E 'bin/External/.*$' |
     grep -v -E 'bin/NativeTests/Scripts/splay.js$' |
-    grep -v -E 'libChakraCoreLib.version|ch.version' |
+    grep -v -E 'libagnijs\.version|agni\.version' |
     grep -v -E 'lib/Backend/CRC.h' |
     while IFS= read -r file; do
         # (while-read loop, not xargs -I %: BSD xargs aborts with

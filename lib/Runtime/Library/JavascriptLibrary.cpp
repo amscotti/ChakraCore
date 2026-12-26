@@ -5825,7 +5825,7 @@ namespace Js
     }
 
     JsrtExternalType* JavascriptLibrary::GetCachedJsrtExternalType(
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
         uintptr_t traceCallback,
 #endif
         uintptr_t finalizeCallback,
@@ -5840,7 +5840,7 @@ namespace Js
             scriptContext->RegisterWeakReferenceDictionary(jsrtExternalTypesCache);
         }
         if (jsrtExternalTypesCache->TryGetValue(JsrtExternalCallbacks(
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
             traceCallback,
 #endif
             finalizeCallback,
@@ -5851,7 +5851,7 @@ namespace Js
         return (JsrtExternalType*)dynamicType;
     }
 
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
     void JavascriptLibrary::CacheJsrtExternalType(uintptr_t traceCallback, uintptr_t finalizeCallback, uintptr_t prototype, JsrtExternalType* dynamicTypeToCache)
     {
         jsrtExternalTypesCache->Item(JsrtExternalCallbacks(traceCallback, finalizeCallback, prototype), recycler->CreateWeakReferenceHandle<DynamicType>((DynamicType*)dynamicTypeToCache));
@@ -5863,7 +5863,7 @@ namespace Js
     }
 #endif
 
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
     DynamicType* JavascriptLibrary::GetCachedCustomExternalWrapperType(uintptr_t traceCallback, uintptr_t finalizeCallback, uintptr_t interceptors, uintptr_t prototype)
     {
         RecyclerWeakReference<DynamicType>* dynamicTypeWeakRef = nullptr;

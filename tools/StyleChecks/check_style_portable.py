@@ -305,7 +305,7 @@ def run_self_test():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Portable ASCII and tab style checker for ChakraCore."
+        description="Portable ASCII and tab style checker for AgniJS."
     )
     parser.add_argument(
         "--mode",

@@ -59,7 +59,7 @@
 //           looks it up in `g_ext_records` (no raw pointer dereference!), removes
 //           it + `ab_key`, and enqueues via `EnqueueRecord`.
 //     Borrow invalidation: `napi_detach_arraybuffer`, GC finalization, or
-//       `chakra_nodeapi_destroy_env` step 6 (`NodeApiBinary_TeardownForEnv`).
+//       `agni_nodeapi_destroy_env` step 6 (`NodeApiBinary_TeardownForEnv`).
 //       `NodeApiBinary_TeardownForEnv` runs while the env is `Closing` with
 //       context entered, atomically claiming and erasing every still-live or
 //       queued record for `generation` from `g_ext_records` / `g_ext_queues`
@@ -137,8 +137,8 @@
 
 #include "NodeApiEnv.h"
 #include "NodeApiScopes.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <atomic>
 #include <cstddef>
@@ -660,7 +660,7 @@ struct ExternalSabRecord {
 
 std::atomic<size_t> g_ext_sab_live_records{0};
 
-void CHAKRA_CALLBACK ExternalSabTrampoline(void* state) {
+void AGNI_CALLBACK ExternalSabTrampoline(void* state) {
   ExternalSabRecord* rec = static_cast<ExternalSabRecord*>(state);
   if (rec == nullptr) return;
   node_api_noenv_finalize cb = rec->finalize_cb;
@@ -728,7 +728,7 @@ napi_status NodeApiBinary_IsArrayBufferDetached(napi_env env, JsValueRef ab,
 
 namespace {
 
-// NAPI type <-> JsTypedArrayType enum maps (lib/Jsrt/ChakraCommon.h).
+// NAPI type <-> JsTypedArrayType enum maps (lib/Jsrt/AgniCommon.h).
 bool NapiTypeToJs(napi_typedarray_type n, JsTypedArrayType* out) {
   switch (n) {
     case napi_int8_array: *out = JsArrayTypeInt8; return true;

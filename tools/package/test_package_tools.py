@@ -3,7 +3,7 @@
 # Copyright (c) ChakraCore Project Contributors. All rights reserved.
 # Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 #-------------------------------------------------------------------------------------------------------
-"""Unit tests for ChakraCore packaging tools.
+"""Unit tests for AgniJS packaging tools.
 
 Verifies:
 - Package staging layout and manifest generation
@@ -47,54 +47,54 @@ def make_dummy_file(path, content=b"dummy content", mode=0o644):
 
 def populate_dummy_sdk_metadata(prefix, is_windows=False, is_darwin=False):
     if is_windows:
-        core_libs = "Libs: -L${libdir} -lChakraCore\nLibs.private: -licuuc -licuin -lkernel32\n"
-        napi_libs = "Libs: -L${libdir} -lChakraNodeApi\nLibs.private: -lkernel32\n"
+        core_libs = "Libs: -L${libdir} -lagnijs\nLibs.private: -licuuc -licuin -lkernel32\n"
+        napi_libs = "Libs: -L${libdir} -lagni_nodeapi\nLibs.private: -lkernel32\n"
     elif is_darwin:
-        core_libs = "Libs: -L${libdir} -Wl,-rpath,${libdir} -lChakraCore\nLibs.private: -framework CoreFoundation -licuuc -licui18n -licudata -lc++ -lpthread -lm\n"
-        napi_libs = "Libs: -L${libdir} -Wl,-rpath,${libdir} -lChakraNodeApi\nLibs.private: -lc++ -lpthread -lm\n"
+        core_libs = "Libs: -L${libdir} -Wl,-rpath,${libdir} -lagnijs\nLibs.private: -framework CoreFoundation -licuuc -licui18n -licudata -lc++ -lpthread -lm\n"
+        napi_libs = "Libs: -L${libdir} -Wl,-rpath,${libdir} -lagni_nodeapi\nLibs.private: -lc++ -lpthread -lm\n"
     else:
-        core_libs = "Libs: -L${libdir} -Wl,-rpath,${libdir} -lChakraCore\nLibs.private: -licuuc -licui18n -licudata -lpthread -ldl -lm\n"
-        napi_libs = "Libs: -L${libdir} -Wl,-rpath,${libdir} -lChakraNodeApi\nLibs.private: -lpthread -ldl -lm\n"
+        core_libs = "Libs: -L${libdir} -Wl,-rpath,${libdir} -lagnijs\nLibs.private: -licuuc -licui18n -licudata -lpthread -ldl -lm\n"
+        napi_libs = "Libs: -L${libdir} -Wl,-rpath,${libdir} -lagni_nodeapi\nLibs.private: -lpthread -ldl -lm\n"
     make_dummy_file(
-        os.path.join(prefix, "lib", "pkgconfig", "chakracore.pc"),
+        os.path.join(prefix, "lib", "pkgconfig", "agnijs.pc"),
         (
             "prefix=${pcfiledir}/../..\n"
             "exec_prefix=${prefix}\n"
             "libdir=${exec_prefix}/lib\n"
             "includedir=${prefix}/include\n\n"
-            "Name: ChakraCore\n"
-            "Description: ChakraCore JavaScript Engine\n"
-            "Version: 1.13.0\n"
+            "Name: AgniJS\n"
+            "Description: AgniJS JavaScript Engine\n"
+            "Version: 0.1.0\n"
             "Cflags: -I${includedir}\n"
             + core_libs
         ).encode("ascii"),
         0o644,
     )
     make_dummy_file(
-        os.path.join(prefix, "lib", "pkgconfig", "chakracore-nodeapi.pc"),
+        os.path.join(prefix, "lib", "pkgconfig", "agnijs-nodeapi.pc"),
         (
             "prefix=${pcfiledir}/../..\n"
             "exec_prefix=${prefix}\n"
             "libdir=${exec_prefix}/lib\n"
             "includedir=${prefix}/include\n\n"
-            "Name: ChakraCore Node-API\n"
-            "Description: ChakraCore Node-API v10 Provider\n"
-            "Version: 1.13.0\n"
-            "Requires: chakracore = 1.13.0\n"
+            "Name: AgniJS Node-API\n"
+            "Description: AgniJS Node-API v10 Provider\n"
+            "Version: 0.1.0\n"
+            "Requires: agnijs = 0.1.0\n"
             "Cflags: -DNAPI_VERSION=10 -I${includedir} -I${includedir}/nodeapi\n"
             + napi_libs
         ).encode("ascii"),
         0o644,
     )
     make_dummy_file(
-        os.path.join(prefix, "lib", "cmake", "ChakraCore", "ChakraCoreConfig.cmake"),
+        os.path.join(prefix, "lib", "cmake", "AgniJS", "AgniJSConfig.cmake"),
         (
-            "get_filename_component(_CHAKRACORE_PREFIX \"${CMAKE_CURRENT_LIST_DIR}/../../..\" ABSOLUTE)\n"
-            "add_library(ChakraCore::ChakraCore SHARED IMPORTED)\n"
-            "add_library(ChakraCore::NodeApi SHARED IMPORTED)\n"
-            "set_target_properties(ChakraCore::NodeApi PROPERTIES INTERFACE_COMPILE_DEFINITIONS \"NAPI_VERSION=10\")\n"
-            "unset(_CHAKRACORE_PREFIX)\n"
-            "set(ChakraCore_FOUND TRUE)\n"
+            "get_filename_component(_AGNIJS_PREFIX \"${CMAKE_CURRENT_LIST_DIR}/../../..\" ABSOLUTE)\n"
+            "add_library(AgniJS::AgniJS SHARED IMPORTED)\n"
+            "add_library(AgniJS::NodeApi SHARED IMPORTED)\n"
+            "set_target_properties(AgniJS::NodeApi PROPERTIES INTERFACE_COMPILE_DEFINITIONS \"NAPI_VERSION=10\")\n"
+            "unset(_AGNIJS_PREFIX)\n"
+            "set(AgniJS_FOUND TRUE)\n"
         ).encode("ascii"),
         0o644,
     )
@@ -102,7 +102,7 @@ def populate_dummy_sdk_metadata(prefix, is_windows=False, is_darwin=False):
 
 class PackagingToolsTest(unittest.TestCase):
     def setUp(self):
-        self.tmpdir = tempfile.mkdtemp(prefix="chakra-pkg-test-")
+        self.tmpdir = tempfile.mkdtemp(prefix="agnijs-pkg-test-")
         self.repo_root = os.path.join(self.tmpdir, "repo")
         self.prefix = os.path.join(self.tmpdir, "prefix")
         self.out_dir = os.path.join(self.tmpdir, "out_pkg")
@@ -112,51 +112,51 @@ class PackagingToolsTest(unittest.TestCase):
         os.makedirs(self.out_dir)
 
         is_darwin = sys.platform == "darwin"
-        self.core_lib = "libChakraCore.dylib" if is_darwin else "libChakraCore.so"
-        self.nodeapi_lib = "libChakraNodeApi.dylib" if is_darwin else "libChakraNodeApi.so"
+        self.core_lib = "libagnijs.dylib" if is_darwin else "libagnijs.so"
+        self.nodeapi_lib = "libagni_nodeapi.dylib" if is_darwin else "libagni_nodeapi.so"
 
         # Populate fake repo root docs and headers
         make_dummy_file(os.path.join(self.repo_root, "LICENSE.txt"), b"MIT License\n")
         make_dummy_file(os.path.join(self.repo_root, "THIRD-PARTY-NOTICES.txt"), b"Third Party Notices\n")
-        make_dummy_file(os.path.join(self.repo_root, "README.md"), b"# ChakraCore\n")
+        make_dummy_file(os.path.join(self.repo_root, "README.md"), b"# AgniJS\n")
 
         # Fake repo-root headers (decoy: build_package must NEVER fall back here)
-        make_dummy_file(os.path.join(self.repo_root, "lib", "Jsrt", "ChakraCore.h"), b"// repo ChakraCore.h\n")
-        make_dummy_file(os.path.join(self.repo_root, "lib", "Jsrt", "ChakraCommon.h"), b"// repo ChakraCommon.h\n")
-        make_dummy_file(os.path.join(self.repo_root, "lib", "Jsrt", "ChakraCommonWindows.h"), b"// repo ChakraCommonWindows.h\n")
-        make_dummy_file(os.path.join(self.repo_root, "lib", "Jsrt", "ChakraCoreWindows.h"), b"// repo ChakraCoreWindows.h\n")
-        make_dummy_file(os.path.join(self.repo_root, "lib", "Jsrt", "ChakraDebug.h"), b"// repo ChakraDebug.h\n")
-        make_dummy_file(os.path.join(self.repo_root, "lib", "Common", "ChakraCoreVersion.h"),
-                        b"#define CHAKRA_CORE_MAJOR_VERSION 1\n#define CHAKRA_CORE_MINOR_VERSION 13\n#define CHAKRA_CORE_PATCH_VERSION 0\n")
+        make_dummy_file(os.path.join(self.repo_root, "lib", "Jsrt", "AgniJS.h"), b"// repo AgniJS.h\n")
+        make_dummy_file(os.path.join(self.repo_root, "lib", "Jsrt", "AgniCommon.h"), b"// repo AgniCommon.h\n")
+        make_dummy_file(os.path.join(self.repo_root, "lib", "Jsrt", "AgniCommonWindows.h"), b"// repo AgniCommonWindows.h\n")
+        make_dummy_file(os.path.join(self.repo_root, "lib", "Jsrt", "AgniJSWindows.h"), b"// repo AgniJSWindows.h\n")
+        make_dummy_file(os.path.join(self.repo_root, "lib", "Jsrt", "AgniDebug.h"), b"// repo AgniDebug.h\n")
+        make_dummy_file(os.path.join(self.repo_root, "lib", "Common", "AgniJSVersion.h"),
+                        b"#define AGNI_MAJOR_VERSION 0\n#define AGNI_MINOR_VERSION 1\n#define AGNI_PATCH_VERSION 0\n")
 
         # Fake repo-root Node-API headers (decoy: must come from prefix only)
-        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h"):
+        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "agni_nodeapi_host.h"):
             make_dummy_file(os.path.join(self.repo_root, "include", "nodeapi", nh),
                             "// repo {}\n".format(nh).encode("ascii"))
 
         # Populate prefix headers (all 6 Chakra headers + all 5 Node-API headers)
-        for hname in ("ChakraCore.h", "ChakraCommon.h", "ChakraCommonWindows.h", "ChakraCoreWindows.h", "ChakraDebug.h", "ChakraCoreVersion.h"):
+        for hname in ("AgniJS.h", "AgniCommon.h", "AgniCommonWindows.h", "AgniJSWindows.h", "AgniDebug.h", "AgniJSVersion.h"):
             make_dummy_file(os.path.join(self.prefix, "include", hname),
                             "// prefix {}\n".format(hname).encode("ascii"))
-        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h"):
+        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "agni_nodeapi_host.h"):
             make_dummy_file(os.path.join(self.prefix, "include", "nodeapi", nh),
                             "// prefix {}\n".format(nh).encode("ascii"))
 
         # Populate fake prefix binaries and libraries
         fake_ch_script = (
             b"#!/bin/sh\n"
-            b"if [ \"$1\" = \"--version\" ]; then echo 'ch version 1.13.0'; exit 0; fi\n"
+            b"if [ \"$1\" = \"--version\" ]; then echo 'agni version 0.1.0'; exit 0; fi\n"
             b"if [ \"$1\" = \"-e\" ]; then echo 'package smoke'; exit 0; fi\n"
             b"exit 0\n"
         )
         fake_ch_nodeapi_script = (
             b"#!/bin/sh\n"
-            b"if [ \"$1\" = \"--help\" ]; then echo 'usage: ch-nodeapi'; exit 0; fi\n"
+            b"if [ \"$1\" = \"--help\" ]; then echo 'usage: agni-nodeapi'; exit 0; fi\n"
             b"echo 'hello: world'\n"
             b"exit 0\n"
         )
-        make_dummy_file(os.path.join(self.prefix, "bin", "ch"), fake_ch_script, 0o755)
-        make_dummy_file(os.path.join(self.prefix, "bin", "ch-nodeapi"), fake_ch_nodeapi_script, 0o755)
+        make_dummy_file(os.path.join(self.prefix, "bin", "agni"), fake_ch_script, 0o755)
+        make_dummy_file(os.path.join(self.prefix, "bin", "agni-nodeapi"), fake_ch_nodeapi_script, 0o755)
         make_dummy_file(os.path.join(self.prefix, "lib", self.core_lib), b"fake_core_lib", 0o755)
         make_dummy_file(os.path.join(self.prefix, "lib", self.nodeapi_lib), b"fake_nodeapi_lib", 0o755)
         populate_dummy_sdk_metadata(self.prefix, is_darwin=is_darwin)
@@ -170,15 +170,15 @@ class PackagingToolsTest(unittest.TestCase):
         self.assertTrue(target.startswith("darwin-") or target.startswith("linux-") or target.startswith("windows-"))
 
         version = build_package.get_default_version(self.repo_root)
-        self.assertEqual(version, "1.13.0")
+        self.assertEqual(version, "0.1.0")
 
     def test_package_staging_and_manifest(self):
-        staging_dir = os.path.join(self.out_dir, "chakracore-1.13.0-test")
+        staging_dir = os.path.join(self.out_dir, "agnijs-0.1.0-test")
         manifest = build_package.stage_package(
-            self.prefix, staging_dir, self.repo_root, "1.13.0", "test-plat"
+            self.prefix, staging_dir, self.repo_root, "0.1.0", "test-plat"
         )
 
-        self.assertEqual(manifest["version"], "1.13.0")
+        self.assertEqual(manifest["version"], "0.1.0")
         self.assertEqual(manifest["target"], "test-plat")
         self.assertIsInstance(manifest["files"], list)
         self.assertGreater(len(manifest["files"]), 5)
@@ -188,7 +188,7 @@ class PackagingToolsTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(manifest_path))
 
         # Check binary modes (POSIX only; Windows has no exec-bit semantics)
-        for b in ("bin/ch", "bin/ch-nodeapi"):
+        for b in ("bin/agni", "bin/agni-nodeapi"):
             p = os.path.join(staging_dir, b)
             self.assertTrue(os.path.isfile(p))
             if os.name != "nt":
@@ -215,8 +215,8 @@ class PackagingToolsTest(unittest.TestCase):
         self.assertEqual(len(errs), 0)
 
     def test_deterministic_tarball_reproducibility(self):
-        staging_dir = os.path.join(self.out_dir, "chakracore-1.13.0-test")
-        build_package.stage_package(self.prefix, staging_dir, self.repo_root, "1.13.0", "test-plat")
+        staging_dir = os.path.join(self.out_dir, "agnijs-0.1.0-test")
+        build_package.stage_package(self.prefix, staging_dir, self.repo_root, "0.1.0", "test-plat")
 
         tb1 = os.path.join(self.out_dir, "pkg1.tar.gz")
         tb2 = os.path.join(self.out_dir, "pkg2.tar.gz")
@@ -233,8 +233,8 @@ class PackagingToolsTest(unittest.TestCase):
         self.assertTrue(ok, "Expected tarball verify to pass, got errors: {}".format(errs))
 
     def test_verify_detects_checksum_tampering(self):
-        staging_dir = os.path.join(self.out_dir, "chakracore-tampered")
-        build_package.stage_package(self.prefix, staging_dir, self.repo_root, "1.13.0", "test-plat")
+        staging_dir = os.path.join(self.out_dir, "agnijs-tampered")
+        build_package.stage_package(self.prefix, staging_dir, self.repo_root, "0.1.0", "test-plat")
 
         # Tamper with README.md
         readme = os.path.join(staging_dir, "README.md")
@@ -247,21 +247,21 @@ class PackagingToolsTest(unittest.TestCase):
                         "Expected SHA-256 or size mismatch error for README.md in: {}".format(errs))
 
     def test_verify_detects_missing_file(self):
-        staging_dir = os.path.join(self.out_dir, "chakracore-missing")
-        build_package.stage_package(self.prefix, staging_dir, self.repo_root, "1.13.0", "test-plat")
+        staging_dir = os.path.join(self.out_dir, "agnijs-missing")
+        build_package.stage_package(self.prefix, staging_dir, self.repo_root, "0.1.0", "test-plat")
 
-        # Remove bin/ch
-        ch_file = os.path.join(staging_dir, "bin", "ch")
+        # Remove bin/agni
+        ch_file = os.path.join(staging_dir, "bin", "agni")
         os.remove(ch_file)
 
         ok, errs = verify_package.verify_extracted_dir(staging_dir)
         self.assertFalse(ok)
-        self.assertTrue(any("Missing expected file: bin/ch" in e for e in errs),
-                        "Expected missing file error for bin/ch in: {}".format(errs))
+        self.assertTrue(any("Missing expected file: bin/agni" in e for e in errs),
+                        "Expected missing file error for bin/agni in: {}".format(errs))
 
     def test_verify_detects_unexpected_file(self):
-        staging_dir = os.path.join(self.out_dir, "chakracore-unexpected")
-        build_package.stage_package(self.prefix, staging_dir, self.repo_root, "1.13.0", "test-plat")
+        staging_dir = os.path.join(self.out_dir, "agnijs-unexpected")
+        build_package.stage_package(self.prefix, staging_dir, self.repo_root, "0.1.0", "test-plat")
 
         # Add unmanifested file
         make_dummy_file(os.path.join(staging_dir, "unmanifested.txt"), b"surplus")
@@ -273,17 +273,17 @@ class PackagingToolsTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "POSIX permission bits; verify skips them on Windows")
     def test_verify_detects_permissions_error(self):
-        staging_dir = os.path.join(self.out_dir, "chakracore-perms")
-        build_package.stage_package(self.prefix, staging_dir, self.repo_root, "1.13.0", "test-plat")
+        staging_dir = os.path.join(self.out_dir, "agnijs-perms")
+        build_package.stage_package(self.prefix, staging_dir, self.repo_root, "0.1.0", "test-plat")
 
-        # Drop executable permission on bin/ch
-        ch_file = os.path.join(staging_dir, "bin", "ch")
+        # Drop executable permission on bin/agni
+        ch_file = os.path.join(staging_dir, "bin", "agni")
         os.chmod(ch_file, 0o644)
 
         ok, errs = verify_package.verify_extracted_dir(staging_dir)
         self.assertFalse(ok)
         self.assertTrue(any("missing" in e and "executable permission" in e for e in errs),
-                        "Expected permission error for bin/ch in: {}".format(errs))
+                        "Expected permission error for bin/agni in: {}".format(errs))
 
     def test_cli_build_and_verify_roundtrip(self):
         out_pkg = os.path.join(self.out_dir, "cli_test")
@@ -296,7 +296,7 @@ class PackagingToolsTest(unittest.TestCase):
         ])
         self.assertEqual(rc, 0)
 
-        tarball = os.path.join(out_pkg, "chakracore-2.0.0-custom-target.tar.gz")
+        tarball = os.path.join(out_pkg, "agnijs-2.0.0-custom-target.tar.gz")
         self.assertTrue(os.path.isfile(tarball))
 
         v_rc = verify_package.main(["--tarball", tarball])
@@ -304,8 +304,8 @@ class PackagingToolsTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "fake binaries are POSIX shell scripts (#!/bin/sh)")
     def test_test_package_smoke_runner(self):
-        staging_dir = os.path.join(self.out_dir, "chakracore-smoke-test")
-        build_package.stage_package(self.prefix, staging_dir, self.repo_root, "1.13.0", "test-plat")
+        staging_dir = os.path.join(self.out_dir, "agnijs-smoke-test")
+        build_package.stage_package(self.prefix, staging_dir, self.repo_root, "0.1.0", "test-plat")
         tb = os.path.join(self.out_dir, "smoke.tar.gz")
         build_package.create_deterministic_tarball(staging_dir, tb)
 
@@ -320,16 +320,16 @@ class PackagingToolsTest(unittest.TestCase):
 
     def test_windows_x64_staging_manifest_and_verify(self):
         win_prefix = os.path.join(self.tmpdir, "win_prefix")
-        make_dummy_file(os.path.join(win_prefix, "bin", "ch.exe"), b"MZch", 0o755)
-        make_dummy_file(os.path.join(win_prefix, "bin", "ch-nodeapi.exe"), b"MZchnodeapi", 0o755)
-        make_dummy_file(os.path.join(win_prefix, "bin", "ChakraCore.dll"), b"MZcore", 0o755)
-        make_dummy_file(os.path.join(win_prefix, "lib", "libChakraNodeApi.dll"), b"MZnodeapi", 0o755)
-        make_dummy_file(os.path.join(win_prefix, "lib", "ChakraCore.lib"), b"!<arch>\ncore", 0o755)
-        make_dummy_file(os.path.join(win_prefix, "lib", "libChakraNodeApi.lib"), b"!<arch>\nnodeapi", 0o755)
-        for hname in ("ChakraCore.h", "ChakraCommon.h", "ChakraCommonWindows.h", "ChakraCoreWindows.h", "ChakraDebug.h", "ChakraCoreVersion.h"):
+        make_dummy_file(os.path.join(win_prefix, "bin", "agni.exe"), b"MZagni", 0o755)
+        make_dummy_file(os.path.join(win_prefix, "bin", "agni-nodeapi.exe"), b"MZchnodeapi", 0o755)
+        make_dummy_file(os.path.join(win_prefix, "bin", "agnijs.dll"), b"MZcore", 0o755)
+        make_dummy_file(os.path.join(win_prefix, "lib", "libagni_nodeapi.dll"), b"MZnodeapi", 0o755)
+        make_dummy_file(os.path.join(win_prefix, "lib", "agnijs.lib"), b"!<arch>\ncore", 0o755)
+        make_dummy_file(os.path.join(win_prefix, "lib", "libagni_nodeapi.lib"), b"!<arch>\nnodeapi", 0o755)
+        for hname in ("AgniJS.h", "AgniCommon.h", "AgniCommonWindows.h", "AgniJSWindows.h", "AgniDebug.h", "AgniJSVersion.h"):
             make_dummy_file(os.path.join(win_prefix, "include", hname),
                             "// win {}\n".format(hname).encode("ascii"))
-        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h"):
+        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "agni_nodeapi_host.h"):
             make_dummy_file(os.path.join(win_prefix, "include", "nodeapi", nh),
                             "// win {}\n".format(nh).encode("ascii"))
         populate_dummy_sdk_metadata(win_prefix, is_windows=True)
@@ -338,38 +338,38 @@ class PackagingToolsTest(unittest.TestCase):
         rc = build_package.main([
             "--prefix", win_prefix,
             "--out-dir", out_pkg,
-            "--version", "1.13.0",
+            "--version", "0.1.0",
             "--target", "windows-x64",
             "--repo-root", self.repo_root,
         ])
         self.assertEqual(rc, 0)
 
-        staging_dir = os.path.join(out_pkg, "chakracore-1.13.0-windows-x64")
-        tarball = os.path.join(out_pkg, "chakracore-1.13.0-windows-x64.tar.gz")
+        staging_dir = os.path.join(out_pkg, "agnijs-0.1.0-windows-x64")
+        tarball = os.path.join(out_pkg, "agnijs-0.1.0-windows-x64.tar.gz")
         self.assertTrue(os.path.isfile(tarball))
 
         # DLLs must be regular copied files in bin/, never symlinks.
         for rel in (
-            "bin/ch.exe",
-            "bin/ch-nodeapi.exe",
-            "bin/ChakraCore.dll",
-            "bin/libChakraNodeApi.dll",
-            "lib/ChakraCore.lib",
-            "lib/libChakraNodeApi.lib",
-            "include/ChakraCore.h",
-            "include/ChakraCommon.h",
-            "include/ChakraCommonWindows.h",
-            "include/ChakraCoreWindows.h",
-            "include/ChakraDebug.h",
-            "include/ChakraCoreVersion.h",
+            "bin/agni.exe",
+            "bin/agni-nodeapi.exe",
+            "bin/agnijs.dll",
+            "bin/libagni_nodeapi.dll",
+            "lib/agnijs.lib",
+            "lib/libagni_nodeapi.lib",
+            "include/AgniJS.h",
+            "include/AgniCommon.h",
+            "include/AgniCommonWindows.h",
+            "include/AgniJSWindows.h",
+            "include/AgniDebug.h",
+            "include/AgniJSVersion.h",
             "include/nodeapi/js_native_api.h",
             "include/nodeapi/js_native_api_types.h",
             "include/nodeapi/node_api.h",
             "include/nodeapi/node_api_types.h",
-            "include/nodeapi/chakra_nodeapi_host.h",
-            "lib/pkgconfig/chakracore.pc",
-            "lib/pkgconfig/chakracore-nodeapi.pc",
-            "lib/cmake/ChakraCore/ChakraCoreConfig.cmake",
+            "include/nodeapi/agni_nodeapi_host.h",
+            "lib/pkgconfig/agnijs.pc",
+            "lib/pkgconfig/agnijs-nodeapi.pc",
+            "lib/cmake/AgniJS/AgniJSConfig.cmake",
             "LICENSE.txt",
             "THIRD-PARTY-NOTICES.txt",
             "README.md",
@@ -393,44 +393,44 @@ class PackagingToolsTest(unittest.TestCase):
         )
 
         # Negative controls on Windows staging.
-        os.remove(os.path.join(staging_dir, "bin", "ChakraCore.dll"))
+        os.remove(os.path.join(staging_dir, "bin", "agnijs.dll"))
         ok_miss, errs_miss = verify_package.verify_extracted_dir(staging_dir)
         self.assertFalse(ok_miss)
-        self.assertTrue(any("bin/ChakraCore.dll" in e for e in errs_miss))
+        self.assertTrue(any("bin/agnijs.dll" in e for e in errs_miss))
 
     def test_windows_x64_smoke_runner_mocked(self):
         win_prefix = os.path.join(self.tmpdir, "win_smoke_prefix")
-        make_dummy_file(os.path.join(win_prefix, "bin", "ch.exe"), b"MZch", 0o755)
-        make_dummy_file(os.path.join(win_prefix, "bin", "ch-nodeapi.exe"), b"MZchnodeapi", 0o755)
-        make_dummy_file(os.path.join(win_prefix, "bin", "ChakraCore.dll"), b"MZcore", 0o755)
-        make_dummy_file(os.path.join(win_prefix, "bin", "libChakraNodeApi.dll"), b"MZnodeapi", 0o755)
-        make_dummy_file(os.path.join(win_prefix, "lib", "ChakraCore.lib"), b"!<arch>\ncore", 0o755)
-        make_dummy_file(os.path.join(win_prefix, "lib", "libChakraNodeApi.lib"), b"!<arch>\nnodeapi", 0o755)
-        for hname in ("ChakraCore.h", "ChakraCommon.h", "ChakraCommonWindows.h", "ChakraCoreWindows.h", "ChakraDebug.h", "ChakraCoreVersion.h"):
+        make_dummy_file(os.path.join(win_prefix, "bin", "agni.exe"), b"MZagni", 0o755)
+        make_dummy_file(os.path.join(win_prefix, "bin", "agni-nodeapi.exe"), b"MZchnodeapi", 0o755)
+        make_dummy_file(os.path.join(win_prefix, "bin", "agnijs.dll"), b"MZcore", 0o755)
+        make_dummy_file(os.path.join(win_prefix, "bin", "libagni_nodeapi.dll"), b"MZnodeapi", 0o755)
+        make_dummy_file(os.path.join(win_prefix, "lib", "agnijs.lib"), b"!<arch>\ncore", 0o755)
+        make_dummy_file(os.path.join(win_prefix, "lib", "libagni_nodeapi.lib"), b"!<arch>\nnodeapi", 0o755)
+        for hname in ("AgniJS.h", "AgniCommon.h", "AgniCommonWindows.h", "AgniJSWindows.h", "AgniDebug.h", "AgniJSVersion.h"):
             make_dummy_file(os.path.join(win_prefix, "include", hname),
                             "// win {}\n".format(hname).encode("ascii"))
-        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h"):
+        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "agni_nodeapi_host.h"):
             make_dummy_file(os.path.join(win_prefix, "include", "nodeapi", nh),
                             "// win {}\n".format(nh).encode("ascii"))
         populate_dummy_sdk_metadata(win_prefix, is_windows=True)
 
-        staging_dir = os.path.join(self.out_dir, "chakracore-1.13.0-windows-x64-smoke")
-        build_package.stage_package(win_prefix, staging_dir, self.repo_root, "1.13.0", "windows-x64")
+        staging_dir = os.path.join(self.out_dir, "agnijs-0.1.0-windows-x64-smoke")
+        build_package.stage_package(win_prefix, staging_dir, self.repo_root, "0.1.0", "windows-x64")
 
         def fake_subprocess_run(cmd, **kwargs):
             _ = kwargs
             exe = os.path.basename(cmd[0])
-            if exe == "ch.exe":
+            if exe == "agni.exe":
                 if cmd[1:] == ["--version"]:
-                    return mock.Mock(returncode=0, stdout="ch.exe version 1.13.0.0-beta\n", stderr="")
+                    return mock.Mock(returncode=0, stdout="agni.exe version 0.1.0.0\n", stderr="")
                 if cmd[1] == "-e":
                     return mock.Mock(returncode=0, stdout="package smoke\n", stderr="")
                 if len(cmd) == 2 and cmd[1].endswith(".js"):
                     return mock.Mock(returncode=0, stdout="intl:1.234,50\n", stderr="")
-            elif exe == "ch-nodeapi.exe":
+            elif exe == "agni-nodeapi.exe":
                 if cmd[1:] == ["--help"]:
-                    return mock.Mock(returncode=0, stdout="usage: ch-nodeapi\n", stderr="")
-                return mock.Mock(returncode=1, stdout="", stderr="ch-nodeapi: dlopen addon missing\n")
+                    return mock.Mock(returncode=0, stdout="usage: agni-nodeapi\n", stderr="")
+                return mock.Mock(returncode=1, stdout="", stderr="agni-nodeapi: dlopen addon missing\n")
             raise AssertionError("unexpected command: %r" % (cmd,))
 
         with mock.patch.object(test_package.subprocess, "run", side_effect=fake_subprocess_run):
@@ -443,14 +443,14 @@ class PackagingToolsTest(unittest.TestCase):
             "--prefix", self.prefix,
             "--profile", "jit",
             "--out-dir", out_pkg,
-            "--version", "1.13.0",
+            "--version", "0.1.0",
             "--target", "custom-target",
             "--repo-root", self.repo_root,
         ])
         self.assertEqual(rc, 0)
 
-        staging_dir = os.path.join(out_pkg, "chakracore-1.13.0-jit-custom-target")
-        tarball = os.path.join(out_pkg, "chakracore-1.13.0-jit-custom-target.tar.gz")
+        staging_dir = os.path.join(out_pkg, "agnijs-0.1.0-jit-custom-target")
+        tarball = os.path.join(out_pkg, "agnijs-0.1.0-jit-custom-target.tar.gz")
         self.assertTrue(os.path.isdir(staging_dir))
         self.assertTrue(os.path.isfile(tarball))
         with open(os.path.join(staging_dir, "MANIFEST.json"), encoding="utf-8") as mf:
@@ -463,14 +463,14 @@ class PackagingToolsTest(unittest.TestCase):
         if os.name == "nt":
             def fake_posix_stub_run(cmd, **kwargs):
                 exe = os.path.basename(cmd[0])
-                if exe == "ch":
+                if exe == "agni":
                     if cmd[1:] == ["--version"]:
-                        return mock.Mock(returncode=0, stdout="ch version 1.13.0\n", stderr="")
+                        return mock.Mock(returncode=0, stdout="agni version 0.1.0\n", stderr="")
                     if cmd[1] == "-e":
                         return mock.Mock(returncode=0, stdout="package smoke\n", stderr="")
-                elif exe == "ch-nodeapi":
+                elif exe == "agni-nodeapi":
                     if cmd[1:] == ["--help"]:
-                        return mock.Mock(returncode=0, stdout="usage: ch-nodeapi\n", stderr="")
+                        return mock.Mock(returncode=0, stdout="usage: agni-nodeapi\n", stderr="")
                     return mock.Mock(returncode=0, stdout="hello: world\n", stderr="")
                 raise AssertionError("unexpected command: %r" % (cmd,))
 
@@ -486,7 +486,7 @@ class PackagingToolsTest(unittest.TestCase):
             "--prefix", self.prefix,
             "--profile", "release-shared",
             "--out-dir", out_pkg,
-            "--version", "1.13.0",
+            "--version", "0.1.0",
             "--target", "custom-target",
             "--repo-root", self.repo_root,
         ])
@@ -494,32 +494,32 @@ class PackagingToolsTest(unittest.TestCase):
 
     def test_no_cross_prefix_fallback_and_missing_files_fail_loudly(self):
         # Populate decoy other prefixes in repo_root that must NEVER be used.
-        make_dummy_file(os.path.join(self.repo_root, "zig-out", "bin", "ch"), b"decoy", 0o755)
+        make_dummy_file(os.path.join(self.repo_root, "zig-out", "bin", "agni"), b"decoy", 0o755)
         make_dummy_file(os.path.join(self.repo_root, "zig-out", "lib", self.nodeapi_lib), b"decoy", 0o755)
         make_dummy_file(os.path.join(self.repo_root, "out", "release-shared", "lib", self.nodeapi_lib), b"decoy", 0o755)
 
         # Missing both --prefix and --profile fails loudly.
         self.assertEqual(build_package.main(["--repo-root", self.repo_root]), 2)
 
-        # Remove Node-API lib + ChakraDebug.h + ChakraCommonWindows.h + node_api_types.h + chakra_nodeapi_host.h
+        # Remove Node-API lib + AgniDebug.h + AgniCommonWindows.h + node_api_types.h + agni_nodeapi_host.h
         # from self.prefix; decoys in repo_root/out/release-shared, lib/Jsrt, include/nodeapi must NOT rescue it.
         os.remove(os.path.join(self.prefix, "lib", self.nodeapi_lib))
-        os.remove(os.path.join(self.prefix, "include", "ChakraDebug.h"))
-        os.remove(os.path.join(self.prefix, "include", "ChakraCommonWindows.h"))
+        os.remove(os.path.join(self.prefix, "include", "AgniDebug.h"))
+        os.remove(os.path.join(self.prefix, "include", "AgniCommonWindows.h"))
         os.remove(os.path.join(self.prefix, "include", "nodeapi", "node_api_types.h"))
-        os.remove(os.path.join(self.prefix, "include", "nodeapi", "chakra_nodeapi_host.h"))
+        os.remove(os.path.join(self.prefix, "include", "nodeapi", "agni_nodeapi_host.h"))
 
         with self.assertRaises(RuntimeError) as ctx:
             build_package.stage_package(
                 self.prefix, os.path.join(self.out_dir, "fail-staging"),
-                self.repo_root, "1.13.0", "test-plat",
+                self.repo_root, "0.1.0", "test-plat",
             )
         msg = str(ctx.exception)
         self.assertIn(self.nodeapi_lib, msg)
-        self.assertIn("include/ChakraDebug.h", msg)
-        self.assertIn("include/ChakraCommonWindows.h", msg)
+        self.assertIn("include/AgniDebug.h", msg)
+        self.assertIn("include/AgniCommonWindows.h", msg)
         self.assertIn("include/nodeapi/node_api_types.h", msg)
-        self.assertIn("include/nodeapi/chakra_nodeapi_host.h", msg)
+        self.assertIn("include/nodeapi/agni_nodeapi_host.h", msg)
 
         self.assertEqual(build_package.main([
             "--prefix", self.prefix,
@@ -541,10 +541,10 @@ class PackagingToolsTest(unittest.TestCase):
         os.makedirs(os.path.join(macho_prefix, "include", "nodeapi"))
         os.makedirs(src_dir)
 
-        for hname in ("ChakraCore.h", "ChakraCommon.h", "ChakraCommonWindows.h", "ChakraCoreWindows.h", "ChakraDebug.h", "ChakraCoreVersion.h"):
+        for hname in ("AgniJS.h", "AgniCommon.h", "AgniCommonWindows.h", "AgniJSWindows.h", "AgniDebug.h", "AgniJSVersion.h"):
             make_dummy_file(os.path.join(macho_prefix, "include", hname),
                             "// macho {}\n".format(hname).encode("ascii"))
-        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h"):
+        for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "agni_nodeapi_host.h"):
             make_dummy_file(os.path.join(macho_prefix, "include", "nodeapi", nh),
                             "// macho {}\n".format(nh).encode("ascii"))
         populate_dummy_sdk_metadata(macho_prefix, is_darwin=True)
@@ -555,7 +555,7 @@ class PackagingToolsTest(unittest.TestCase):
             f.write(
                 "#include <unicode/unum.h>\n"
                 "#include <stdio.h>\n"
-                "int chakra_icu_probe(void) {\n"
+                "int agni_icu_probe(void) {\n"
                 "    UErrorCode ec = U_ZERO_ERROR;\n"
                 "    UNumberFormat* nf = unum_open(UNUM_CURRENCY, NULL, 0, \"de_DE\", NULL, &ec);\n"
                 "    if (nf) unum_close(nf);\n"
@@ -564,7 +564,7 @@ class PackagingToolsTest(unittest.TestCase):
             )
         napi_c = os.path.join(src_dir, "nodeapi.c")
         with open(napi_c, "w", encoding="utf-8") as f:
-            f.write("extern int chakra_icu_probe(void);\nint napi_probe(void) { return chakra_icu_probe(); }\n")
+            f.write("extern int agni_icu_probe(void);\nint napi_probe(void) { return agni_icu_probe(); }\n")
         ch_c = os.path.join(src_dir, "ch.c")
         with open(ch_c, "w", encoding="utf-8") as f:
             f.write(
@@ -584,10 +584,10 @@ class PackagingToolsTest(unittest.TestCase):
                 "    char buf[4096]; uint32_t sz = sizeof(buf);\n"
                 "    _NSGetExecutablePath(buf, &sz);\n"
                 "    char libp[4096];\n"
-                "    snprintf(libp, sizeof(libp), \"%s/libChakraCore.dylib\", dirname(buf));\n"
+                "    snprintf(libp, sizeof(libp), \"%s/libagnijs.dylib\", dirname(buf));\n"
                 "    void* h = dlopen(libp, RTLD_NOW);\n"
                 "    if (!h) { fprintf(stderr, \"dlopen: %s\\n\", dlerror()); return 2; }\n"
-                "    int (*fn)(void) = (int(*)(void))dlsym(h, \"chakra_icu_probe\");\n"
+                "    int (*fn)(void) = (int(*)(void))dlsym(h, \"agni_icu_probe\");\n"
                 "    return fn ? fn() : 3;\n"
                 "}\n"
             )
@@ -597,20 +597,20 @@ class PackagingToolsTest(unittest.TestCase):
 
         icu_inc = "/opt/homebrew/opt/icu4c/include"
         icu_lib = "/opt/homebrew/opt/icu4c/lib"
-        core_dy = os.path.join(macho_prefix, "lib", "libChakraCore.dylib")
-        napi_dy = os.path.join(macho_prefix, "lib", "libChakraNodeApi.dylib")
-        ch_bin = os.path.join(macho_prefix, "bin", "ch")
-        chn_bin = os.path.join(macho_prefix, "bin", "ch-nodeapi")
+        core_dy = os.path.join(macho_prefix, "lib", "libagnijs.dylib")
+        napi_dy = os.path.join(macho_prefix, "lib", "libagni_nodeapi.dylib")
+        ch_bin = os.path.join(macho_prefix, "bin", "agni")
+        chn_bin = os.path.join(macho_prefix, "bin", "agni-nodeapi")
 
         subprocess.run([
             "clang", "-shared", "-fPIC", "-I" + icu_inc, "-L" + icu_lib,
             "-licuuc", "-licui18n", "-licudata",
-            "-Wl,-install_name,@rpath/libChakraCore.dylib", "-Wl,-headerpad_max_install_names",
+            "-Wl,-install_name,@rpath/libagnijs.dylib", "-Wl,-headerpad_max_install_names",
             core_c, "-o", core_dy,
         ], check=True)
         subprocess.run([
             "clang", "-shared", "-fPIC", core_dy,
-            "-Wl,-install_name,@rpath/libChakraNodeApi.dylib", "-Wl,-headerpad_max_install_names",
+            "-Wl,-install_name,@rpath/libagni_nodeapi.dylib", "-Wl,-headerpad_max_install_names",
             napi_c, "-o", napi_dy,
         ], check=True)
         subprocess.run([
@@ -630,14 +630,14 @@ class PackagingToolsTest(unittest.TestCase):
             "--prefix", macho_prefix,
             "--profile", "jit",
             "--out-dir", pkg_out,
-            "--version", "1.13.0",
+            "--version", "0.1.0",
             "--target", "darwin-arm64",
             "--repo-root", self.repo_root,
         ])
         self.assertEqual(rc, 0)
 
-        staging = os.path.join(pkg_out, "chakracore-1.13.0-jit-darwin-arm64")
-        tarball = os.path.join(pkg_out, "chakracore-1.13.0-jit-darwin-arm64.tar.gz")
+        staging = os.path.join(pkg_out, "agnijs-0.1.0-jit-darwin-arm64")
+        tarball = os.path.join(pkg_out, "agnijs-0.1.0-jit-darwin-arm64.tar.gz")
         with open(os.path.join(staging, "MANIFEST.json"), encoding="utf-8") as mf:
             manifest = json.load(mf)
         self.assertEqual(manifest.get("icu_mode"), "bundled")
@@ -656,12 +656,12 @@ class PackagingToolsTest(unittest.TestCase):
             "--prefix", macho_prefix,
             "--profile", "jit",
             "--out-dir", pkg_out2,
-            "--version", "1.13.0",
+            "--version", "0.1.0",
             "--target", "darwin-arm64",
             "--repo-root", self.repo_root,
         ])
         self.assertEqual(rc2, 0)
-        tarball2 = os.path.join(pkg_out2, "chakracore-1.13.0-jit-darwin-arm64.tar.gz")
+        tarball2 = os.path.join(pkg_out2, "agnijs-0.1.0-jit-darwin-arm64.tar.gz")
         self.assertEqual(
             build_package.compute_sha256(tarball),
             build_package.compute_sha256(tarball2),
@@ -678,21 +678,21 @@ class PackagingToolsTest(unittest.TestCase):
             clean_env = os.environ.copy()
             for k in ("DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "LD_LIBRARY_PATH"):
                 clean_env.pop(k, None)
-            r_ver = subprocess.run([os.path.join(ex_dir, "bin", "ch"), "--version"],
+            r_ver = subprocess.run([os.path.join(ex_dir, "bin", "agni"), "--version"],
                                    env=clean_env, capture_output=True, text=True)
             self.assertEqual(r_ver.returncode, 0, r_ver.stderr)
             self.assertIn("ch icu ", r_ver.stdout)
-            r_dl = subprocess.run([os.path.join(ex_dir, "bin", "ch")],
+            r_dl = subprocess.run([os.path.join(ex_dir, "bin", "agni")],
                                   env=clean_env, capture_output=True, text=True)
             self.assertEqual(r_dl.returncode, 0, r_dl.stderr)
-            r_na = subprocess.run([os.path.join(ex_dir, "bin", "ch-nodeapi")],
+            r_na = subprocess.run([os.path.join(ex_dir, "bin", "agni-nodeapi")],
                                   env=clean_env, capture_output=True, text=True)
             self.assertEqual(r_na.returncode, 0, r_na.stderr)
             test_package.check_macos_no_external_homebrew(
                 ex_dir,
-                [os.path.join(ex_dir, "bin", "ch"), os.path.join(ex_dir, "bin", "ch-nodeapi")],
-                [os.path.join(ex_dir, "lib", "libChakraCore.dylib"),
-                 os.path.join(ex_dir, "lib", "libChakraNodeApi.dylib")],
+                [os.path.join(ex_dir, "bin", "agni"), os.path.join(ex_dir, "bin", "agni-nodeapi")],
+                [os.path.join(ex_dir, "lib", "libagnijs.dylib"),
+                 os.path.join(ex_dir, "lib", "libagni_nodeapi.dylib")],
             )
 
         # Negative control: external ICU package tampered to claim icu_mode='bundled' fails verify_package.
@@ -702,12 +702,12 @@ class PackagingToolsTest(unittest.TestCase):
             "--profile", "jit",
             "--icu-mode", "external",
             "--out-dir", ext_out,
-            "--version", "1.13.0",
+            "--version", "0.1.0",
             "--target", "darwin-arm64",
             "--repo-root", self.repo_root,
         ])
         self.assertEqual(rc_ext, 0)
-        ext_staging = os.path.join(ext_out, "chakracore-1.13.0-jit-darwin-arm64")
+        ext_staging = os.path.join(ext_out, "agnijs-0.1.0-jit-darwin-arm64")
         ok_ext, errs_ext = verify_package.verify_extracted_dir(ext_staging, expected_profile="jit")
         self.assertTrue(ok_ext, "External ICU verify failed: {}".format(errs_ext))
 
@@ -729,44 +729,44 @@ def _make_fake_pkg_tree(td, profile="jit", is_darwin=True, is_windows=False):
     for fn, data in (
         ("LICENSE.txt", b"MIT\n"),
         ("THIRD-PARTY-NOTICES.txt", b"Notices\n"),
-        ("README.md", b"# ChakraCore\n"),
-        (os.path.join("lib", "Common", "ChakraCoreVersion.h"),
-         b"#define CHAKRA_CORE_MAJOR_VERSION 1\n#define CHAKRA_CORE_MINOR_VERSION 13\n#define CHAKRA_CORE_PATCH_VERSION 0\n"),
+        ("README.md", b"# AgniJS\n"),
+        (os.path.join("lib", "Common", "AgniJSVersion.h"),
+         b"#define AGNI_MAJOR_VERSION 0\n#define AGNI_MINOR_VERSION 1\n#define AGNI_PATCH_VERSION 0\n"),
     ):
         make_dummy_file(os.path.join(repo_root, fn), data)
-    for hname in ("ChakraCore.h", "ChakraCommon.h", "ChakraCommonWindows.h", "ChakraCoreWindows.h", "ChakraDebug.h", "ChakraCoreVersion.h"):
+    for hname in ("AgniJS.h", "AgniCommon.h", "AgniCommonWindows.h", "AgniJSWindows.h", "AgniDebug.h", "AgniJSVersion.h"):
         make_dummy_file(os.path.join(prefix, "include", hname), "// {}\n".format(hname).encode("ascii"))
-    for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h"):
+    for nh in ("js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "agni_nodeapi_host.h"):
         make_dummy_file(os.path.join(prefix, "include", "nodeapi", nh), "// {}\n".format(nh).encode("ascii"))
     make_dummy_file(os.path.join(prefix, ".profile"), (profile + "\n").encode("ascii"))
     if is_windows:
-        make_dummy_file(os.path.join(prefix, "bin", "ch.exe"), b"MZch", 0o755)
-        make_dummy_file(os.path.join(prefix, "bin", "ch-nodeapi.exe"), b"MZnode", 0o755)
-        make_dummy_file(os.path.join(prefix, "bin", "ChakraCore.dll"), b"MZcore", 0o755)
-        make_dummy_file(os.path.join(prefix, "bin", "libChakraNodeApi.dll"), b"MZnapi", 0o755)
-        make_dummy_file(os.path.join(prefix, "lib", "ChakraCore.lib"), b"!<arch>\nc", 0o755)
-        make_dummy_file(os.path.join(prefix, "lib", "libChakraNodeApi.lib"), b"!<arch>\nn", 0o755)
+        make_dummy_file(os.path.join(prefix, "bin", "agni.exe"), b"MZagni", 0o755)
+        make_dummy_file(os.path.join(prefix, "bin", "agni-nodeapi.exe"), b"MZnode", 0o755)
+        make_dummy_file(os.path.join(prefix, "bin", "agnijs.dll"), b"MZcore", 0o755)
+        make_dummy_file(os.path.join(prefix, "bin", "libagni_nodeapi.dll"), b"MZnapi", 0o755)
+        make_dummy_file(os.path.join(prefix, "lib", "agnijs.lib"), b"!<arch>\nc", 0o755)
+        make_dummy_file(os.path.join(prefix, "lib", "libagni_nodeapi.lib"), b"!<arch>\nn", 0o755)
     else:
         ext = "dylib" if is_darwin else "so"
-        make_dummy_file(os.path.join(prefix, "bin", "ch"), b"#!/bin/sh\necho 'ch version 1.13.0'\necho 'package smoke'\n", 0o755)
-        make_dummy_file(os.path.join(prefix, "bin", "ch-nodeapi"), b"#!/bin/sh\necho 'hello: world'\n", 0o755)
-        make_dummy_file(os.path.join(prefix, "lib", "libChakraCore." + ext), b"dummy-core", 0o755)
-        make_dummy_file(os.path.join(prefix, "lib", "libChakraNodeApi." + ext), b"dummy-napi", 0o755)
+        make_dummy_file(os.path.join(prefix, "bin", "agni"), b"#!/bin/sh\necho 'agni version 0.1.0'\necho 'package smoke'\n", 0o755)
+        make_dummy_file(os.path.join(prefix, "bin", "agni-nodeapi"), b"#!/bin/sh\necho 'hello: world'\n", 0o755)
+        make_dummy_file(os.path.join(prefix, "lib", "libagnijs." + ext), b"dummy-core", 0o755)
+        make_dummy_file(os.path.join(prefix, "lib", "libagni_nodeapi." + ext), b"dummy-napi", 0o755)
     populate_dummy_sdk_metadata(prefix, is_windows=is_windows, is_darwin=is_darwin)
     return repo_root, prefix
 
 
 class TestWave2RpathAndIcu(unittest.TestCase):
     def test_verify_rejects_bad_macho_rpaths_mocked(self):
-        with tempfile.TemporaryDirectory(prefix="chakra-rv05-macho-") as td:
+        with tempfile.TemporaryDirectory(prefix="agnijs-rv05-macho-") as td:
             repo_root, prefix = _make_fake_pkg_tree(td, profile="jit")
             out_dir = os.path.join(td, "pkg")
             self.assertEqual(build_package.main([
                 "--prefix", prefix, "--profile", "jit", "--out-dir", out_dir,
-                "--version", "1.13.0", "--target", "darwin-arm64",
+                "--version", "0.1.0", "--target", "darwin-arm64",
                 "--icu-mode", "external", "--repo-root", repo_root,
             ]), 0)
-            archive = os.path.join(out_dir, "chakracore-1.13.0-jit-darwin-arm64.tar.gz")
+            archive = os.path.join(out_dir, "agnijs-0.1.0-jit-darwin-arm64.tar.gz")
             for bad_rp, needle in (
                 (".zig-cache/o/abc123", ".zig-cache"),
                 ("/opt/homebrew/opt/icu4c/lib", "external LC_RPATH"),
@@ -789,15 +789,15 @@ class TestWave2RpathAndIcu(unittest.TestCase):
                     self.assertTrue(any(needle in e for e in errs), repr(errs))
 
     def test_verify_rejects_bad_elf_runpath_mocked(self):
-        with tempfile.TemporaryDirectory(prefix="chakra-rv05-elf-") as td:
+        with tempfile.TemporaryDirectory(prefix="agnijs-rv05-elf-") as td:
             repo_root, prefix = _make_fake_pkg_tree(td, profile="release-shared", is_darwin=False)
             out_dir = os.path.join(td, "pkg")
             self.assertEqual(build_package.main([
                 "--prefix", prefix, "--profile", "release-shared", "--out-dir", out_dir,
-                "--version", "1.13.0", "--target", "linux-x64",
+                "--version", "0.1.0", "--target", "linux-x64",
                 "--icu-mode", "external", "--repo-root", repo_root,
             ]), 0)
-            archive = os.path.join(out_dir, "chakracore-1.13.0-release-shared-linux-x64.tar.gz")
+            archive = os.path.join(out_dir, "agnijs-0.1.0-release-shared-linux-x64.tar.gz")
             for bad_rp, needle in (
                 (".zig-cache/o/deadbeef", ".zig-cache"),
                 ("lib/relative", "relative RPATH/RUNPATH"),
@@ -817,77 +817,77 @@ class TestWave2RpathAndIcu(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("clang"), "requires macOS clang")
     def test_macho_rpath_and_out_of_tree_provider_dlopen(self):
-        with tempfile.TemporaryDirectory(prefix="chakra-rv05-real-") as td:
+        with tempfile.TemporaryDirectory(prefix="agnijs-rv05-real-") as td:
             repo_root, prefix = _make_fake_pkg_tree(td, profile="release-shared")
             core_c = os.path.join(td, "core.c")
             prov_c = os.path.join(td, "prov.c")
             with open(core_c, "w", encoding="utf-8") as f:
-                f.write("int chakra_core_ping(void) { return 42; }\n")
+                f.write("int agni_core_ping(void) { return 42; }\n")
             with open(prov_c, "w", encoding="utf-8") as f:
                 f.write(
-                    "extern int chakra_core_ping(void);\n"
-                    "int napi_get_version(void* env, unsigned int* res) { (void)env; if (res) *res = (unsigned int)chakra_core_ping(); return 0; }\n"
+                    "extern int agni_core_ping(void);\n"
+                    "int napi_get_version(void* env, unsigned int* res) { (void)env; if (res) *res = (unsigned int)agni_core_ping(); return 0; }\n"
                 )
-            core_dylib = os.path.join(prefix, "lib", "libChakraCore.dylib")
-            prov_dylib = os.path.join(prefix, "lib", "libChakraNodeApi.dylib")
+            core_dylib = os.path.join(prefix, "lib", "libagnijs.dylib")
+            prov_dylib = os.path.join(prefix, "lib", "libagni_nodeapi.dylib")
             subprocess.check_call([
-                "clang", "-dynamiclib", "-install_name", "@rpath/libChakraCore.dylib",
+                "clang", "-dynamiclib", "-install_name", "@rpath/libagnijs.dylib",
                 core_c, "-o", core_dylib,
             ])
             subprocess.check_call([
-                "clang", "-dynamiclib", "-install_name", "@rpath/libChakraNodeApi.dylib",
+                "clang", "-dynamiclib", "-install_name", "@rpath/libagni_nodeapi.dylib",
                 "-Wl,-rpath,@loader_path", prov_c, core_dylib, "-o", prov_dylib,
             ])
             out_dir = os.path.join(td, "pkg_good")
             self.assertEqual(build_package.main([
                 "--prefix", prefix, "--profile", "release-shared", "--out-dir", out_dir,
-                "--version", "1.13.0", "--target", "darwin-arm64",
+                "--version", "0.1.0", "--target", "darwin-arm64",
                 "--icu-mode", "external", "--repo-root", repo_root,
             ]), 0)
-            archive = os.path.join(out_dir, "chakracore-1.13.0-release-shared-darwin-arm64.tar.gz")
+            archive = os.path.join(out_dir, "agnijs-0.1.0-release-shared-darwin-arm64.tar.gz")
             ok, errs = verify_package.verify_package(archive, expected_profile="release-shared")
             self.assertTrue(ok, errs)
             self.assertEqual(test_package.main(["--tarball", archive, "--repo-root", repo_root]), 0)
 
             # Negative control: provider with .zig-cache rpath (missing @loader_path) fails both verify and Test 5 dlopen.
             subprocess.check_call([
-                "clang", "-dynamiclib", "-install_name", "@rpath/libChakraNodeApi.dylib",
+                "clang", "-dynamiclib", "-install_name", "@rpath/libagni_nodeapi.dylib",
                 "-Wl,-rpath,.zig-cache/o/bad123", prov_c, core_dylib, "-o", prov_dylib,
             ])
             out_bad = os.path.join(td, "pkg_bad")
             self.assertEqual(build_package.main([
                 "--prefix", prefix, "--profile", "release-shared", "--out-dir", out_bad,
-                "--version", "1.13.0", "--target", "darwin-arm64",
+                "--version", "0.1.0", "--target", "darwin-arm64",
                 "--icu-mode", "external", "--repo-root", repo_root,
             ]), 0)
-            bad_archive = os.path.join(out_bad, "chakracore-1.13.0-release-shared-darwin-arm64.tar.gz")
+            bad_archive = os.path.join(out_bad, "agnijs-0.1.0-release-shared-darwin-arm64.tar.gz")
             ok_bad, errs_bad = verify_package.verify_package(bad_archive, expected_profile="release-shared")
             self.assertFalse(ok_bad)
             self.assertTrue(any(".zig-cache" in e for e in errs_bad), errs_bad)
-            staging_bad = os.path.join(out_bad, "chakracore-1.13.0-release-shared-darwin-arm64")
+            staging_bad = os.path.join(out_bad, "agnijs-0.1.0-release-shared-darwin-arm64")
             with self.assertRaises(RuntimeError) as cm:
                 test_package.run_package_smoke_tests(staging_bad, repo_root)
             self.assertIn("dlopen failed", str(cm.exception))
 
     def test_windows_auto_and_env_icu_bundling(self):
-        for env_key in ("CHAKRA_ICU_DIR", "ICU_LIB_DIR"):
-            with self.subTest(env_key=env_key), tempfile.TemporaryDirectory(prefix="chakra-rv17-") as td:
+        for env_key in ("AGNI_ICU_DIR", "ICU_LIB_DIR"):
+            with self.subTest(env_key=env_key), tempfile.TemporaryDirectory(prefix="agnijs-rv17-") as td:
                 repo_root, prefix = _make_fake_pkg_tree(td, profile="release-shared", is_windows=True)
                 icu_root = os.path.join(td, "icu_stage")
                 icu_bin = os.path.join(icu_root, "bin")
                 os.makedirs(icu_bin, exist_ok=True)
                 for dll in ("icuuc74.dll", "icuin74.dll", "icudt74.dll"):
                     make_dummy_file(os.path.join(icu_bin, dll), b"MZ" + dll.encode("ascii"))
-                env_val = icu_root if env_key == "CHAKRA_ICU_DIR" else os.path.join(icu_root, "lib")
+                env_val = icu_root if env_key == "AGNI_ICU_DIR" else os.path.join(icu_root, "lib")
                 os.makedirs(env_val, exist_ok=True)
                 out_dir = os.path.join(td, "pkg_win")
                 with unittest.mock.patch.dict(os.environ, {env_key: env_val}, clear=False):
                     self.assertEqual(build_package.main([
                         "--prefix", prefix, "--profile", "release-shared", "--out-dir", out_dir,
-                        "--version", "1.13.0", "--target", "windows-x64",
+                        "--version", "0.1.0", "--target", "windows-x64",
                         "--icu-mode", "auto", "--repo-root", repo_root,
                     ]), 0)
-                archive = os.path.join(out_dir, "chakracore-1.13.0-release-shared-windows-x64.tar.gz")
+                archive = os.path.join(out_dir, "agnijs-0.1.0-release-shared-windows-x64.tar.gz")
                 ok, errs = verify_package.verify_package(archive, expected_profile="release-shared")
                 self.assertTrue(ok, errs)
                 with tarfile.open(archive, "r:gz") as tf:
@@ -901,14 +901,14 @@ class TestWave2RpathAndIcu(unittest.TestCase):
     def test_smoke_subprocess_timeout_raises_runtime_error(self):
         with unittest.mock.patch.object(
             test_package.subprocess, "run",
-            side_effect=subprocess.TimeoutExpired(["ch", "--version"], 0.5),
+            side_effect=subprocess.TimeoutExpired(["agni", "--version"], 0.5),
         ):
             with self.assertRaises(RuntimeError) as cm:
-                test_package._run_subprocess(["ch", "--version"], timeout=0.5)
+                test_package._run_subprocess(["agni", "--version"], timeout=0.5)
         self.assertIn("timed out", str(cm.exception))
 
     def test_sdk_metadata_negative_controls_and_pkgconfig(self):
-        with tempfile.TemporaryDirectory(prefix="chakra-sdk-meta-") as td:
+        with tempfile.TemporaryDirectory(prefix="agnijs-sdk-meta-") as td:
             is_windows = (os.name == "nt")
             is_darwin = (sys.platform == "darwin")
             target = "windows-x64" if is_windows else ("darwin-arm64" if is_darwin else "linux-x64")
@@ -916,18 +916,18 @@ class TestWave2RpathAndIcu(unittest.TestCase):
                 td, profile="test", is_darwin=is_darwin, is_windows=is_windows
             )
             # Removing a required .pc file fails staging loudly.
-            pc_path = os.path.join(prefix, "lib", "pkgconfig", "chakracore-nodeapi.pc")
+            pc_path = os.path.join(prefix, "lib", "pkgconfig", "agnijs-nodeapi.pc")
             with open(pc_path, "rb") as pf:
                 saved_pc = pf.read()
             os.remove(pc_path)
             with self.assertRaises(RuntimeError) as ctx:
-                build_package.stage_package(prefix, os.path.join(td, "fail_stage"), repo_root, "1.13.0", target)
-            self.assertIn("lib/pkgconfig/chakracore-nodeapi.pc", str(ctx.exception))
+                build_package.stage_package(prefix, os.path.join(td, "fail_stage"), repo_root, "0.1.0", target)
+            self.assertIn("lib/pkgconfig/agnijs-nodeapi.pc", str(ctx.exception))
 
             # Restore and verify full roundtrip + relocatable pkg-config validation.
             make_dummy_file(pc_path, saved_pc, 0o644)
             staging = os.path.join(td, "ok_stage")
-            build_package.stage_package(prefix, staging, repo_root, "1.13.0", target)
+            build_package.stage_package(prefix, staging, repo_root, "0.1.0", target)
             ok, errs = verify_package.verify_extracted_dir(staging)
             self.assertTrue(ok, errs)
 
@@ -936,17 +936,17 @@ class TestWave2RpathAndIcu(unittest.TestCase):
                 pc_env = os.environ.copy()
                 pc_env["PKG_CONFIG_PATH"] = os.path.join(staging, "lib", "pkgconfig")
                 res = subprocess.run(
-                    [pkg_config, "--cflags", "--libs", "chakracore-nodeapi"],
+                    [pkg_config, "--cflags", "--libs", "agnijs-nodeapi"],
                     env=pc_env, capture_output=True, text=True, check=True,
                 )
                 self.assertIn("-DNAPI_VERSION=10", res.stdout)
-                self.assertIn("-lChakraNodeApi", res.stdout)
-                self.assertIn("-lChakraCore", res.stdout)
+                self.assertIn("-lagni_nodeapi", res.stdout)
+                self.assertIn("-lagnijs", res.stdout)
                 inc_dirs = [os.path.normpath(tok[2:]) for tok in res.stdout.split() if tok.startswith("-I")]
                 self.assertIn(os.path.normpath(os.path.join(staging, "include", "nodeapi")), inc_dirs)
 
             # Negative control: hardcoded host path in .pc fails verify_package.
-            staged_pc = os.path.join(staging, "lib", "pkgconfig", "chakracore.pc")
+            staged_pc = os.path.join(staging, "lib", "pkgconfig", "agnijs.pc")
             with open(staged_pc, "ab") as f:
                 f.write(b"# /Users/leak/path\n")
             # Update manifest sha/size so only the content check triggers.
@@ -954,7 +954,7 @@ class TestWave2RpathAndIcu(unittest.TestCase):
             with open(mpath, "r", encoding="utf-8") as mf:
                 mdata = json.load(mf)
             for rec in mdata["files"]:
-                if rec["path"] == "lib/pkgconfig/chakracore.pc":
+                if rec["path"] == "lib/pkgconfig/agnijs.pc":
                     rec["size"] = os.path.getsize(staged_pc)
                     rec["sha256"] = build_package.compute_sha256(staged_pc)
             with open(mpath, "w", encoding="utf-8") as mf:
@@ -964,10 +964,10 @@ class TestWave2RpathAndIcu(unittest.TestCase):
             self.assertTrue(any("non-relocatable host path" in e for e in errs_bad), errs_bad)
 
     def test_consumer_c11_smoke_mocked_flow(self):
-        with tempfile.TemporaryDirectory(prefix="chakra-c11-mock-") as td:
+        with tempfile.TemporaryDirectory(prefix="agnijs-c11-mock-") as td:
             repo_root, prefix = _make_fake_pkg_tree(td, profile="test", is_darwin=True, is_windows=False)
             staging = os.path.join(td, "stage")
-            build_package.stage_package(prefix, staging, repo_root, "1.13.0", "darwin-arm64")
+            build_package.stage_package(prefix, staging, repo_root, "0.1.0", "darwin-arm64")
 
             calls = []
 
@@ -977,12 +977,12 @@ class TestWave2RpathAndIcu(unittest.TestCase):
                 if os.path.basename(cmd[0]).lower().startswith("pkg-config"):
                     return mock.Mock(
                         returncode=0,
-                        stdout="-DNAPI_VERSION=10 -I{0}/include -I{0}/include/nodeapi -L{0}/lib -lChakraNodeApi -lChakraCore\n".format(staging),
+                        stdout="-DNAPI_VERSION=10 -I{0}/include -I{0}/include/nodeapi -L{0}/lib -lagni_nodeapi -lagnijs\n".format(staging),
                         stderr="",
                     )
                 if "-std=c11" in cmd:
                     return mock.Mock(returncode=0, stdout="", stderr="")
-                return mock.Mock(returncode=0, stdout="consumer-smoke:PASS version=1.13.0 napi=10\n", stderr="")
+                return mock.Mock(returncode=0, stdout="consumer-smoke:PASS version=0.1.0 napi=10\n", stderr="")
 
             with mock.patch.object(test_package.subprocess, "run", side_effect=fake_run), \
                     mock.patch.object(test_package, "_find_c_compiler", return_value=["clang"]):

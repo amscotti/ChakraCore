@@ -181,9 +181,9 @@ void JsrtInvokeFinalizeCallback(JsFinalizeCallback cb, void* state)
 
         HMODULE mod = GetModuleHandleW(NULL);
 #if defined(_WIN32) && defined(CHAKRA_STATIC_LIBRARY)
-        // Static Windows builds have no DllMain (ChakraCoreDllFunc.cpp); point
+        // Static Windows builds have no DllMain (AgniJSDllFunc.cpp); point
         // g_hInstance at the host executable so BstrGetResourceString finds the
-        // embedded jserr.gen RT_STRING table linked into ch.exe.
+        // embedded jserr.gen RT_STRING table linked into agni.exe.
         extern HANDLE g_hInstance;
         g_hInstance = mod;
 #endif

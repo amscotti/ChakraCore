@@ -3,10 +3,10 @@
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 //
-// TEST-ONLY STUB PROVIDER for N0.3 loader mechanics. NOT libChakraNodeApi.
+// TEST-ONLY STUB PROVIDER for N0.3 loader mechanics. NOT libagni_nodeapi.
 //
 // The real provider (lib/NodeApi/, Wave 1+) is not implemented yet. This stub
-// exists only so the host loader (tools/nodeapi/ch-nodeapi.cpp) can prove:
+// exists only so the host loader (tools/nodeapi/agni-nodeapi.cpp) can prove:
 // dlopen RTLD_GLOBAL, version negotiation, registration scope, return-replaces-
 // exports, global binding, JsRun, promise pumping, and env-before-runtime
 // teardown, without waiting for the full N1 provider.
@@ -26,8 +26,8 @@
 
 #include "node_api.h"
 #include "NodeApiHostApi.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdint>
 #include <cstring>
@@ -146,10 +146,10 @@ extern "C" {
 // ---- Private host API (this stub's create/destroy) ----
 
 STUB_HOST_EXPORT
-napi_env chakra_nodeapi_create_env(JsRuntimeHandle runtime,
+napi_env agni_nodeapi_create_env(JsRuntimeHandle runtime,
                                    JsContextRef context,
                                    const char*,
-                                   const chakra_nodeapi_host_services*,
+                                   const agni_nodeapi_host_services*,
                                    void*) {
   if (!runtime || !context) return nullptr;
   StubEnv* e = new (std::nothrow) StubEnv{runtime, context};
@@ -157,13 +157,13 @@ napi_env chakra_nodeapi_create_env(JsRuntimeHandle runtime,
 }
 
 STUB_HOST_EXPORT
-void chakra_nodeapi_destroy_env(napi_env env) {
+void agni_nodeapi_destroy_env(napi_env env) {
   auto* e = to_stub(env);
   delete e;
 }
 
 STUB_HOST_EXPORT
-napi_status chakra_nodeapi_set_module_api_version(napi_env env,
+napi_status agni_nodeapi_set_module_api_version(napi_env env,
                                                   int32_t version) {
   if (!env) return napi_invalid_arg;
   return (version >= 1 && version <= 10) ? napi_ok : napi_invalid_arg;

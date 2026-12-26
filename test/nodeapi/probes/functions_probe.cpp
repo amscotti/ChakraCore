@@ -8,14 +8,14 @@
 // doc/node-api-status-mapping.md C column).
 //
 // Direct C++ probe: creates a Chakra runtime + context, a real env
-// (nodeapi_refs_test_create_env adapter over chakra_nodeapi_create_env),
+// (nodeapi_refs_test_create_env adapter over agni_nodeapi_create_env),
 // and exercises lib/NodeApi/NodeApiFunctions.cpp (napi_create_function
 // / get_cb_info / get_new_target / call_function / new_instance /
-// define_class) in-process (no addon, no ch-nodeapi host). Run via
+// define_class) in-process (no addon, no agni-nodeapi host). Run via
 // run_functions_probe.sh, which builds with `zig c++` through
 // the runner script and links the engine
-// libChakraCore.dylib produced by `mise exec -- zig build
-// libChakraNodeApi`.
+// libagnijs.dylib produced by `mise exec -- zig build
+// libagni_nodeapi`.
 //
 // Function `length` note (deviation from plan §3.8, see
 // NodeApiFunctions.h): napi_create_function's `length` is the
@@ -42,8 +42,8 @@
 #include "NodeApiScopes.h"
 #include "NodeApiObjects.h"
 #include "NodeApiWrap.h"
-#include "ChakraCore.h"
-#include "ChakraCommon.h"
+#include "AgniJS.h"
+#include "AgniCommon.h"
 
 #include <chrono>
 #include <cstdint>
@@ -53,8 +53,8 @@
 #include <string>
 #include <vector>
 
-#ifndef CHAKRA_NODEAPI_TEST_HOOKS
-#error "functions_probe requires -DCHAKRA_NODEAPI_TEST_HOOKS (root counter)"
+#ifndef AGNI_NODEAPI_TEST_HOOKS
+#error "functions_probe requires -DAGNI_NODEAPI_TEST_HOOKS (root counter)"
 #endif
 
 namespace {
@@ -132,7 +132,7 @@ napi_status CloseScope(napi_handle_scope s) {
   if (st == napi_ok) g_scope_open--;
   return st;
 }
-size_t CancelCount() { return chakra_nodeapi_test_root_count(g_env); }
+size_t CancelCount() { return agni_nodeapi_test_root_count(g_env); }
 bool AtBaseline(const char* name) {
   bool ok = (CancelCount() == g_baseline && g_scope_open == 0);
   expect(ok, name);

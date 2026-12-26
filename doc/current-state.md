@@ -1,4 +1,11 @@
-# Current State of ChakraCore
+# Current State of AgniJS (Historical Baseline Snapshot)
+
+> **AgniJS `0.1.0` rebrand note:** The active project brand and version are
+> **AgniJS `0.1.0`** (independent continuation forked from the retired
+> Microsoft ChakraCore project; see [README.md](../README.md) and
+> [REBRAND-AGNIJS.md](REBRAND-AGNIJS.md)). The inventory below is the
+> historical pre-rebrand `97e68c917` baseline snapshot (`ChakraCore`, `ch`,
+> `1.13.0 dev`), preserved as recorded for traceability.
 
 Engine-source baseline `97e68c917` (19 Feb 2026; see §7), with modernization
 execution/decisions updated through 2026-11-05. Version **1.13.0 dev**

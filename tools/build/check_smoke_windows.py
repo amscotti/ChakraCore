@@ -5,13 +5,13 @@
 #-------------------------------------------------------------------------------------------------------
 """B6 / Windows x64 smoke and flag-output verification gate.
 
-Sub-checks against the zig-built ch.exe (and optional ch-nodeapi.exe),
+Sub-checks against the zig-built agni.exe (and optional agni-nodeapi.exe),
 asserting OUTPUT TEXT rather than exit code alone:
 
-  1. `ch.exe -v` exits 0 and prints a `ch.exe version N.N...` line.
-  2. `ch.exe --this-flag-does-not-exist <snippet>`: matches the Windows
+  1. `agni.exe -v` exits 0 and prints an `agni.exe version N.N...` line.
+  2. `agni.exe --this-flag-does-not-exist <snippet>`: matches the Windows
      profile flag-parser contract (test & debug-static: nonzero + Invalid Flag +
-     Usage:, because Windows ch.cpp returns E_FAIL instead of POSIX's exit(0);
+     Usage:, because Windows agni.cpp returns E_FAIL instead of POSIX's exit(0);
      release-shared: nonzero with `Error in opening file '--this-flag-does-not-exist'`
      and NO `Invalid Flag`/`Usage:` text, because Release has no debug flaglist).
   3. One-line JS snippet (`print("zig-smoke-ok " + ... + JSON.stringify(Math.LOG2E))`)
@@ -27,18 +27,18 @@ asserting OUTPUT TEXT rather than exit code alone:
        - Unicode property escapes: \\p{ASCII}, \\P{ASCII}, \\p{Any}
          (and, under --icu none, \\p{Letter} still throws SyntaxError)
      exits 0 with stdout `windows-core-js-ok`.
-  5. For release-shared: `ch.exe test/Basics/hello.js` exits 0 with
+  5. For release-shared: `agni.exe test/Basics/hello.js` exits 0 with
      lines `hello world` and `PASS`.
   6. Test/Debug profiles record a ShadowRealm script and require the
      clear TTD snapshot rejection diagnostic.
-  7. When ch-nodeapi.exe is supplied via --ch-nodeapi (or present beside
-     ch.exe on shared profiles): `ch-nodeapi.exe --help` and
-     `ch-nodeapi.exe --version` both exit 0 with expected text.
+  7. When agni-nodeapi.exe is supplied via --agni-nodeapi (or present beside
+     agni.exe on shared profiles): `agni-nodeapi.exe --help` and
+     `agni-nodeapi.exe --version` both exit 0 with expected text.
 
 Usage:
-  python3 tools/build/check_smoke_windows.py <ch.exe|prefix>
+  python3 tools/build/check_smoke_windows.py <agni.exe|prefix>
       [--profile test|debug-static|release-shared]
-      [--ch-nodeapi <ch-nodeapi.exe>] [--icu icu4c|windows|none]
+      [--agni-nodeapi <agni-nodeapi.exe>] [--icu icu4c|windows|none]
   python3 tools/build/check_smoke_windows.py --self-test
 
 Exit code: 0 iff every sub-check passes.
@@ -58,12 +58,12 @@ import common
 PROFILES = ("test", "debug-static", "release-shared")
 ICU_MODES = ("icu4c", "windows", "none")
 
-VERSION_RE = re.compile(r"^ch(?:\.exe)? version \d+\.\d+", re.MULTILINE)
+VERSION_RE = re.compile(r"^agni(?:\.exe)? version \d+\.\d+", re.MULTILINE)
 BOGUS_FLAG = "--this-flag-does-not-exist"
 SNIPPET = ('print("zig-smoke-ok " + (1+1) + " " + String(Math.LOG2E)'
            ' + " " + JSON.stringify(Math.LOG2E));\n')
 SNIPPET_WANT = "zig-smoke-ok 2 1.4426950408889634 1.4426950408889634"
-# Windows ch.exe invalid-flag contract per profile:
+# Windows agni.exe invalid-flag contract per profile:
 #   test:           nonzero + Invalid Flag + Usage:
 #   debug-static:   nonzero + Invalid Flag + Usage: (Windows ch.cpp returns
 #                   E_FAIL instead of POSIX's silent exit(0))
@@ -181,12 +181,12 @@ def build_core_js(icu_mode="icu4c"):
 def check_version(ch):
     rc, out, err = common.run_capture([ch, "-v"])
     first = out.splitlines()[0] if out.splitlines() else ""
-    print("check_smoke_windows: ch -v -> rc=%d out=%r err=%r"
+    print("check_smoke_windows: agni -v -> rc=%d out=%r err=%r"
           % (rc, first, err))
     if rc != 0:
-        return "ch -v exited %d, require 0" % rc
+        return "agni -v exited %d, require 0" % rc
     if not VERSION_RE.search(out):
-        return "ch -v output %r lacks a 'ch(.exe) version N.N' line" % out
+        return "agni -v output %r lacks an 'agni(.exe) version N.N' line" % out
     return None
 
 
@@ -270,22 +270,22 @@ def check_hello(ch, hello_path):
 def check_ch_nodeapi(ch_nodeapi):
     rc_h, out_h, err_h = common.run_capture([ch_nodeapi, "--help"])
     comb_h = out_h + err_h
-    print("check_smoke_windows: ch-nodeapi --help -> rc=%d out=%r"
+    print("check_smoke_windows: agni-nodeapi --help -> rc=%d out=%r"
           % (rc_h, out_h.splitlines()[:1]))
     if rc_h != 0:
-        return "ch-nodeapi --help exited %d, require 0 (err=%r)" % (rc_h, err_h)
-    if "usage: ch-nodeapi" not in comb_h.lower():
-        return "ch-nodeapi --help output lacks 'usage: ch-nodeapi'"
+        return "agni-nodeapi --help exited %d, require 0 (err=%r)" % (rc_h, err_h)
+    if "usage: agni-nodeapi" not in comb_h.lower():
+        return "agni-nodeapi --help output lacks 'usage: agni-nodeapi'"
 
     rc_v, out_v, err_v = common.run_capture([ch_nodeapi, "--version"])
     comb_v = out_v + err_v
-    print("check_smoke_windows: ch-nodeapi --version -> rc=%d out=%r"
+    print("check_smoke_windows: agni-nodeapi --version -> rc=%d out=%r"
           % (rc_v, out_v.splitlines()[:1]))
     if rc_v != 0:
-        return ("ch-nodeapi --version exited %d, require 0 (err=%r)"
+        return ("agni-nodeapi --version exited %d, require 0 (err=%r)"
                 % (rc_v, err_v))
-    if "ch-nodeapi" not in comb_v.lower():
-        return "ch-nodeapi --version output lacks 'ch-nodeapi'"
+    if "agni-nodeapi" not in comb_v.lower():
+        return "agni-nodeapi --version output lacks 'agni-nodeapi'"
     return None
 
 
@@ -313,12 +313,12 @@ def parse_args(args):
         elif a.startswith("--icu="):
             icu_mode = a.split("=", 1)[1]
             i += 1
-        elif a == "--ch-nodeapi":
+        elif a in ("--agni-nodeapi", "--ch-nodeapi"):
             if i + 1 >= len(args):
-                return None, "--ch-nodeapi needs a value"
+                return None, "%s needs a value" % a
             ch_nodeapi = args[i + 1]
             i += 2
-        elif a.startswith("--ch-nodeapi="):
+        elif a.startswith(("--agni-nodeapi=", "--ch-nodeapi=")):
             ch_nodeapi = a.split("=", 1)[1]
             i += 1
         elif a.startswith("-"):
@@ -333,15 +333,15 @@ def parse_args(args):
         return None, ("bad --icu %r: expected one of: %s"
                       % (icu_mode, ", ".join(ICU_MODES)))
     if len(positional) != 1:
-        return None, ("usage: check_smoke_windows.py <ch.exe|prefix> "
+        return None, ("usage: check_smoke_windows.py <agni.exe|prefix> "
                       "[--profile test|debug-static|release-shared] "
-                      "[--ch-nodeapi <ch-nodeapi.exe>] "
+                      "[--agni-nodeapi <agni-nodeapi.exe>] "
                       "[--icu icu4c|windows|none]")
     return {
         "target": positional[0],
         "profile": profile,
         "icu": icu_mode,
-        "ch_nodeapi": ch_nodeapi,
+        "agni_nodeapi": ch_nodeapi,
     }, None
 
 
@@ -355,8 +355,8 @@ def self_test():
 
     tmp = tempfile.mkdtemp(prefix="check-smoke-win-selftest-")
     try:
-        ch_exe = os.path.join(tmp, "ch.exe")
-        ch_nodeapi = os.path.join(tmp, "ch-nodeapi.exe")
+        ch_exe = os.path.join(tmp, "agni.exe")
+        ch_nodeapi = os.path.join(tmp, "agni-nodeapi.exe")
         snippet = os.path.join(tmp, "snippet.js")
         core_js = os.path.join(tmp, "core.js")
         for p in (ch_exe, ch_nodeapi):
@@ -384,27 +384,27 @@ def self_test():
         # 1. Version checks.
         with mock.patch.object(
             common, "run_capture",
-            side_effect=fake_run([("ch.exe -v", (0, "ch.exe version 1.13.0.0-beta\r\n", ""))])
+            side_effect=fake_run([("agni.exe -v", (0, "agni.exe version 0.1.0.0\r\n", ""))])
         ):
-            bad += report("ch.exe version text passes", check_version(ch_exe) is None)
+            bad += report("agni.exe version text passes", check_version(ch_exe) is None)
 
         with mock.patch.object(
             common, "run_capture",
-            side_effect=fake_run([("ch.exe -v", (0, "", ""))])
+            side_effect=fake_run([("agni.exe -v", (0, "", ""))])
         ):
             bad += report("silent rc-0 fails version gate", check_version(ch_exe) is not None)
 
         with mock.patch.object(
             common, "run_capture",
-            side_effect=fake_run([("ch.exe -v", (1, "ch.exe version 1.13.0\n", ""))])
+            side_effect=fake_run([("agni.exe -v", (1, "agni.exe version 0.1.0\n", ""))])
         ):
             bad += report("nonzero rc fails version gate", check_version(ch_exe) is not None)
 
         # 2. Invalid flag profile contracts.
-        flag_text = "Invalid Flag : %s\r\nUsage: ch.exe\r\n" % BOGUS_FLAG
+        flag_text = "Invalid Flag : %s\r\nUsage: agni.exe\r\n" % BOGUS_FLAG
         with mock.patch.object(
             common, "run_capture",
-            side_effect=fake_run([("ch.exe " + BOGUS_FLAG, (5, flag_text, ""))])
+            side_effect=fake_run([("agni.exe " + BOGUS_FLAG, (5, flag_text, ""))])
         ):
             bad += report("rc-5 flag text passes test",
                           check_invalid_flag(ch_exe, snippet, "test") is None)
@@ -415,7 +415,7 @@ def self_test():
 
         with mock.patch.object(
             common, "run_capture",
-            side_effect=fake_run([("ch.exe " + BOGUS_FLAG, (0, flag_text, ""))])
+            side_effect=fake_run([("agni.exe " + BOGUS_FLAG, (0, flag_text, ""))])
         ):
             bad += report("rc-0 flag text fails debug-static",
                           check_invalid_flag(ch_exe, snippet, "debug-static") is not None)
@@ -427,7 +427,7 @@ def self_test():
         file_err_text = "Error in opening file '%s' : The system cannot find the file specified.\r\n" % BOGUS_FLAG
         with mock.patch.object(
             common, "run_capture",
-            side_effect=fake_run([("ch.exe " + BOGUS_FLAG, (2147500037, "", file_err_text))])
+            side_effect=fake_run([("agni.exe " + BOGUS_FLAG, (2147500037, "", file_err_text))])
         ):
             bad += report("E_FAIL file-open error passes release-shared",
                           check_invalid_flag(ch_exe, snippet, "release-shared") is None)
@@ -436,7 +436,7 @@ def self_test():
 
         with mock.patch.object(
             common, "run_capture",
-            side_effect=fake_run([("ch.exe " + BOGUS_FLAG, (0, "", ""))])
+            side_effect=fake_run([("agni.exe " + BOGUS_FLAG, (0, "", ""))])
         ):
             bad += report("silent rc-0 fails release-shared",
                           check_invalid_flag(ch_exe, snippet, "release-shared") is not None)
@@ -447,9 +447,9 @@ def self_test():
         with mock.patch.object(
             common, "run_capture",
             side_effect=fake_run([
-                ("ch.exe " + snippet, (0, "zig-smoke-ok 2 1.4426950408889634 1.4426950408889634\r\n", "")),
-                ("ch.exe " + core_js, (0, "windows-core-js-ok\r\n", "")),
-                ("ch.exe hello.js", (0, "hello world\r\nPASS\r\n", "")),
+                ("agni.exe " + snippet, (0, "zig-smoke-ok 2 1.4426950408889634 1.4426950408889634\r\n", "")),
+                ("agni.exe " + core_js, (0, "windows-core-js-ok\r\n", "")),
+                ("agni.exe hello.js", (0, "hello world\r\nPASS\r\n", "")),
             ])
         ):
             bad += report("CRLF snippet output passes", check_snippet(ch_exe, snippet) is None)
@@ -459,8 +459,8 @@ def self_test():
         with mock.patch.object(
             common, "run_capture",
             side_effect=fake_run([
-                ("ch.exe " + core_js, (0, "CORE_JS_FAIL: Promise.allKeyed\r\n", "")),
-                ("ch.exe hello.js", (0, "hello world\r\n", "")),
+                ("agni.exe " + core_js, (0, "CORE_JS_FAIL: Promise.allKeyed\r\n", "")),
+                ("agni.exe hello.js", (0, "hello world\r\n", "")),
             ])
         ):
             bad += report("wrong core-js stdout fails", check_core_js(ch_exe, core_js) is not None)
@@ -470,7 +470,7 @@ def self_test():
         with mock.patch.object(
             common, "run_capture",
             side_effect=fake_run([
-                ("ch.exe -TTRecord=shadowRealmRejectSmoke",
+                ("agni.exe -TTRecord=shadowRealmRejectSmoke",
                  (134, "", SHADOWREALM_REJECT_MARKER + "\r\n")),
             ])
         ):
@@ -480,7 +480,7 @@ def self_test():
         with mock.patch.object(
             common, "run_capture",
             side_effect=fake_run([
-                ("ch.exe -TTRecord=shadowRealmRejectSmoke",
+                ("agni.exe -TTRecord=shadowRealmRejectSmoke",
                  (0, "", "")),
             ])
         ):
@@ -490,7 +490,7 @@ def self_test():
         with mock.patch.object(
             common, "run_capture",
             side_effect=fake_run([
-                ("ch.exe -TTRecord=shadowRealmRejectSmoke",
+                ("agni.exe -TTRecord=shadowRealmRejectSmoke",
                  (134, "", "unrelated abort\r\n")),
             ])
         ):
@@ -533,41 +533,41 @@ def self_test():
         bad += report("icu=windows core js skips Letter SyntaxError control",
                       "if (false)" in core_windows and letter_eval in core_windows)
 
-        # 5. ch-nodeapi --help and --version controls.
+        # 5. agni-nodeapi --help and --version controls.
         with mock.patch.object(
             common, "run_capture",
             side_effect=fake_run([
-                ("ch-nodeapi.exe --help", (0, "usage: ch-nodeapi [opts]\r\n", "")),
-                ("ch-nodeapi.exe --version", (0, "ch-nodeapi 1.0.0\r\n", "")),
+                ("agni-nodeapi.exe --help", (0, "usage: agni-nodeapi [opts]\r\n", "")),
+                ("agni-nodeapi.exe --version", (0, "agni-nodeapi 0.1.0\r\n", "")),
             ])
         ):
-            bad += report("ch-nodeapi --help/--version passes",
+            bad += report("agni-nodeapi --help/--version passes",
                           check_ch_nodeapi(ch_nodeapi) is None)
 
         with mock.patch.object(
             common, "run_capture",
             side_effect=fake_run([
-                ("ch-nodeapi.exe --help", (0, "usage: ch-nodeapi\r\n", "")),
-                ("ch-nodeapi.exe --version", (1, "unknown option --version\r\n", "")),
+                ("agni-nodeapi.exe --help", (0, "usage: agni-nodeapi\r\n", "")),
+                ("agni-nodeapi.exe --version", (1, "unknown option --version\r\n", "")),
             ])
         ):
-            bad += report("ch-nodeapi failing --version fails",
+            bad += report("agni-nodeapi failing --version fails",
                           check_ch_nodeapi(ch_nodeapi) is not None)
 
         # 6. CLI argument parsing controls.
         opts, err = parse_args(["zig-out", "--profile=release-shared",
-                                "--icu", "windows", "--ch-nodeapi", ch_nodeapi])
+                                "--icu", "windows", "--agni-nodeapi", ch_nodeapi])
         bad += report("parse_args accepts valid options",
                       err is None and opts == {
                           "target": "zig-out",
                           "profile": "release-shared",
                           "icu": "windows",
-                          "ch_nodeapi": ch_nodeapi,
+                          "agni_nodeapi": ch_nodeapi,
                       })
         bad += report("parse_args rejects invalid profile",
-                      parse_args(["ch.exe", "--profile", "bogus"])[1] is not None)
+                      parse_args(["agni.exe", "--profile", "bogus"])[1] is not None)
         bad += report("parse_args rejects invalid icu",
-                      parse_args(["ch.exe", "--icu", "bogus"])[1] is not None)
+                      parse_args(["agni.exe", "--icu", "bogus"])[1] is not None)
 
         # 7. Real subprocess timeout ceiling pin.
         try:
@@ -599,30 +599,30 @@ def main(argv):
     target = opts["target"]
     profile = opts["profile"]
     icu_mode = opts["icu"]
-    ch_nodeapi = opts["ch_nodeapi"]
+    ch_nodeapi = opts["agni_nodeapi"]
 
     if os.path.isdir(target):
-        cand_exe = os.path.join(target, "bin", "ch.exe")
-        cand_posix = os.path.join(target, "bin", "ch")
+        cand_exe = os.path.join(target, "bin", "agni.exe")
+        cand_posix = os.path.join(target, "bin", "agni")
         ch = cand_exe if os.path.isfile(cand_exe) else cand_posix
     else:
         ch = target
 
     if not os.path.isfile(ch):
-        print("check_smoke_windows: missing ch executable: %s" % ch,
+        print("check_smoke_windows: missing agni executable: %s" % ch,
               file=sys.stderr)
         return 2
 
     explicit_nodeapi = ch_nodeapi is not None
     if ch_nodeapi is None and profile != "debug-static":
         bin_dir = os.path.dirname(os.path.abspath(ch))
-        for cand_name in ("ch-nodeapi.exe", "ch-nodeapi"):
+        for cand_name in ("agni-nodeapi.exe", "agni-nodeapi"):
             cand = os.path.join(bin_dir, cand_name)
             if os.path.isfile(cand):
                 ch_nodeapi = cand
                 break
     if explicit_nodeapi and not os.path.isfile(ch_nodeapi):
-        print("check_smoke_windows: missing ch-nodeapi executable: %s"
+        print("check_smoke_windows: missing agni-nodeapi executable: %s"
               % ch_nodeapi, file=sys.stderr)
         return 2
 
@@ -661,10 +661,10 @@ def main(argv):
             if hello_path is not None:
                 failures.append(("hello", check_hello(ch, hello_path)))
             if ch_nodeapi is not None:
-                failures.append(("ch-nodeapi", check_ch_nodeapi(ch_nodeapi)))
+                failures.append(("agni-nodeapi", check_ch_nodeapi(ch_nodeapi)))
             else:
-                print("check_smoke_windows: ch-nodeapi not present beside ch "
-                      "(skipping optional ch-nodeapi check)")
+                print("check_smoke_windows: agni-nodeapi not present beside agni "
+                      "(skipping optional agni-nodeapi check)")
         except subprocess.TimeoutExpired as e:
             failures = [("timeout", "probe exceeded the %ds ceiling: %s"
                          % (e.timeout, " ".join(e.cmd)))]
@@ -680,7 +680,7 @@ def main(argv):
         return 1
     print("check_smoke_windows: PASS: version + invalid-flag + snippet + "
           "core ES5/ES6/ES2025/ES2026%s verified"
-          % (" + ch-nodeapi" if ch_nodeapi else ""))
+          % (" + agni-nodeapi" if ch_nodeapi else ""))
     return 0
 
 

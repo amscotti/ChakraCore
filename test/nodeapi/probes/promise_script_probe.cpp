@@ -49,7 +49,7 @@
 //         (global unchanged).
 //   Version/memory (N3.5 Done-when):
 //     V1. napi_get_version => 10; NULL result => invalid_arg.
-//     V2. napi_get_node_version => {1,0,0,"libChakraNodeApi/1.0.0"}
+//     V2. napi_get_node_version => {0,1,0,"libagni_nodeapi/0.1.0"}
 //         (provider truth per B7, already landed Wave 1 -- shape
 //         verification only, no duplicate implementation).
 //     M1. napi_adjust_external_memory accumulates: +100=>100,
@@ -58,7 +58,7 @@
 //
 // Build (repo root, via gate lock — see run_promise_script_probe.sh):
 //   zig c++ \
-//     -std=gnu++17 -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS \
+//     -std=gnu++17 -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS \
 //     -Iinclude/nodeapi -Ilib/Jsrt -Ilib/NodeApi \
 //     test/nodeapi/probes/promise_script_probe.cpp \
 //     lib/NodeApi/NodeApiEnv.cpp lib/NodeApi/NodeApiLifetime.cpp \
@@ -66,7 +66,7 @@
 //     lib/NodeApi/NodeApiValues.cpp lib/NodeApi/NodeApiErrorsImpl.cpp \
 //     lib/NodeApi/NodeApiObjects.cpp lib/NodeApi/NodeApiFunctions.cpp \
 //     lib/NodeApi/NodeApiPromise.cpp lib/NodeApi/NodeApiScript.cpp \
-//     -o /tmp/promise_script_probe -Lzig-out/lib -lChakraCore ...
+//     -o /tmp/promise_script_probe -Lzig-out/lib -lagnijs ...
 // Exit 0 = green; 1 = any mismatch.
 
 #include "NodeApiHostApi.h"
@@ -76,8 +76,8 @@
 #include "NodeApiPromise.h"
 #include "NodeApiScript.h"
 #include "NodeApiScopes.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -137,7 +137,7 @@ void ShutdownEngine() {
   }
 }
 
-/* --- Host pump queue (mirrors ch-nodeapi.cpp PR-8 host pump) --- */
+/* --- Host pump queue (mirrors agni-nodeapi.cpp PR-8 host pump) --- */
 
 struct HostPump {
   std::vector<JsValueRef> tasks;
@@ -321,7 +321,7 @@ int main() {
   /* ========== R1: host-queue resolve ========== */
   {
     std::printf("phaseR1 host-queue resolve: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "r1", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "r1", nullptr, nullptr);
     Check(env != nullptr, "R1 create env");
     /* Host installs AFTER env create (last-writer-wins contract). */
     HostPump pump;
@@ -378,14 +378,14 @@ int main() {
     Check(JsGetPromiseState(reinterpret_cast<JsValueRef>(prom), &ps) == JsNoError,
           "R1 state query ok");
     Check(ps == JsPromiseStateFulfilled, "R1 fulfilled");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseR1: done\n");
   }
 
   /* ========== R2: host-queue reject ========== */
   {
     std::printf("phaseR2 host-queue reject: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "r2", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "r2", nullptr, nullptr);
     Check(env != nullptr, "R2 create env");
     HostPump pump;
     JsSetPromiseContinuationCallback(HostContinuation, &pump);
@@ -427,14 +427,14 @@ int main() {
     Check(JsGetPromiseState(reinterpret_cast<JsValueRef>(prom), &ps) == JsNoError,
           "R2 state query ok");
     Check(ps == JsPromiseStateRejected, "R2 rejected");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseR2: done\n");
   }
 
   /* ========== R3: provider-queue resolve (no host install) ========== */
   {
     std::printf("phaseR3 provider-queue resolve: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "r3", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "r3", nullptr, nullptr);
     Check(env != nullptr, "R3 create env");
     /* Do NOT install host callback: the provider's trampoline (from
      * Ensure at create) is the effective callback. But earlier phases
@@ -452,7 +452,7 @@ int main() {
             "R3 rt2 created");
       Check(JsCreateContext(rt2, &ctx2) == JsNoError, "R3 ctx2 created");
       Check(JsSetCurrentContext(ctx2) == JsNoError, "R3 ctx2 current");
-      napi_env env2 = chakra_nodeapi_create_env(rt2, ctx2, "r3b", nullptr, nullptr);
+      napi_env env2 = agni_nodeapi_create_env(rt2, ctx2, "r3b", nullptr, nullptr);
       Check(env2 != nullptr, "R3 env2 created");
       napi_deferred def = nullptr;
       napi_value prom = nullptr;
@@ -494,19 +494,19 @@ int main() {
       Check(GetGlobalNumber("__r3_seen", &seen), "R3 seen readable after");
       Check(seen == 7, "R3 handler saw 7 after provider pump");
       Check(NodeApiPromise_QueueDepth(env2) == 0, "R3 provider queue quiet");
-      chakra_nodeapi_destroy_env(env2);
+      agni_nodeapi_destroy_env(env2);
       JsSetCurrentContext(g_context);
       JsDisposeRuntime(rt2);
       /* g_runtime/g_context still current for later phases. */
     }
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseR3: done\n");
   }
 
   /* ========== R4: double-settle no-op ========== */
   {
     std::printf("phaseR4 double-settle: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "r4", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "r4", nullptr, nullptr);
     Check(env != nullptr, "R4 create env");
     HostPump pump;
     JsSetPromiseContinuationCallback(HostContinuation, &pump);
@@ -587,14 +587,14 @@ int main() {
     std::string sb;
     Check(GetGlobalString("__r4_b", &sb), "R4 seen b readable");
     Check(sb == "first-reject", "R4 first reject wins");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseR4: done\n");
   }
 
   /* ========== R5: is_promise discrimination ========== */
   {
     std::printf("phaseR5 is_promise: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "r5", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "r5", nullptr, nullptr);
     Check(env != nullptr, "R5 create env");
     napi_deferred def = nullptr;
     napi_value prom = nullptr;
@@ -688,14 +688,14 @@ int main() {
       (void)napi_get_and_clear_last_exception(env, &cleared);
       Check(cleared == reinterpret_cast<napi_value>(m), "R5 original preserved");
     }
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseR5: done\n");
   }
 
   /* ========== R6: deferred-after-destroy + cross-env ========== */
   {
     std::printf("phaseR6 after-destroy/cross-env: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "r6a", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "r6a", nullptr, nullptr);
     Check(env != nullptr, "R6 env A created");
     napi_deferred def = nullptr;
     napi_value prom = nullptr;
@@ -713,7 +713,7 @@ int main() {
     /* res_val is unrooted but the call must fail on env check BEFORE
      * touching it; that is exactly the no-UAF assertion. */
     napi_value res_napi = reinterpret_cast<napi_value>(res_val);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     env = nullptr;
     /* Deferred-after-destroy: clean invalid_arg, no crash. */
     CheckStatus(napi_resolve_deferred(saved_env, saved_def, res_napi),
@@ -721,7 +721,7 @@ int main() {
     CheckStatus(napi_reject_deferred(saved_env, saved_def, res_napi),
                 napi_invalid_arg, "R6 reject on dead env => invalid_arg");
     /* Cross-env: deferred from dead env A used on live env B. */
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "r6b", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "r6b", nullptr, nullptr);
     Check(env != nullptr, "R6 env B created");
     napi_value live_res = NapiStr(env, "cross");
     CheckStatus(napi_resolve_deferred(env, saved_def, live_res),
@@ -733,7 +733,7 @@ int main() {
                 "R6 fresh create on B ok");
     CheckStatus(napi_resolve_deferred(env, defB, live_res), napi_ok,
                 "R6 fresh resolve on B ok");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     env = nullptr;
     std::printf("phaseR6: done\n");
   }
@@ -741,7 +741,7 @@ int main() {
   /* ========== R7: thenable assimilation rejects (engine truth) ========== */
   {
     std::printf("phaseR7 thenable assimilation: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "r7", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "r7", nullptr, nullptr);
     Check(env != nullptr, "R7 create env");
     HostPump pump;
     JsSetPromiseContinuationCallback(HostContinuation, &pump);
@@ -794,14 +794,14 @@ int main() {
     napi_value okval = NapiStr(env, "after");
     CheckStatus(napi_resolve_deferred(env, def, okval), napi_ok,
                 "R7 second settle ok (tombstone)");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseR7: done\n");
   }
 
   /* ========== R8: invalid args ========== */
   {
     std::printf("phaseR8 invalid args: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "r8", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "r8", nullptr, nullptr);
     Check(env != nullptr, "R8 create env");
     napi_deferred def = nullptr;
     napi_value prom = reinterpret_cast<napi_value>(reinterpret_cast<void*>(0xBAD));
@@ -826,14 +826,14 @@ int main() {
      * settle marked). */
     CheckStatus(napi_resolve_deferred(env, def, v), napi_ok,
                 "R8 resolve after invalid ok");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseR8: done\n");
   }
 
   /* ========== S1: run_script value + globals ========== */
   {
     std::printf("phaseS1 run_script value/globals: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "s1", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "s1", nullptr, nullptr);
     Check(env != nullptr, "S1 create env");
     SetGlobalNumber(env, "__s1_base", 10);
     napi_value script = NapiStr(env, "globalThis.__s1_base + 2");
@@ -857,14 +857,14 @@ int main() {
       JsNumberToDouble(reinterpret_cast<JsValueRef>(res), &d);
       Check(d == 3, "S1 last statement wins (3)");
     }
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseS1: done\n");
   }
 
   /* ========== S2/S3: run_script errors ========== */
   {
     std::printf("phaseS2 syntax error: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "s2", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "s2", nullptr, nullptr);
     Check(env != nullptr, "S2 create env");
     napi_value script = NapiStr(env, "var x = ;");
     napi_value res = reinterpret_cast<napi_value>(reinterpret_cast<void*>(0xBAD));
@@ -879,12 +879,12 @@ int main() {
     Check(cleared != nullptr, "S2 cleared non-null");
     Check(GetStrProp(cleared, "name") == "SyntaxError", "S2 name SyntaxError");
     Check(!HasPending(env), "S2 cleared (no longer pending)");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseS2: done\n");
   }
   {
     std::printf("phaseS3 runtime error class: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "s3", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "s3", nullptr, nullptr);
     Check(env != nullptr, "S3 create env");
     {
       napi_value script = NapiStr(env, "throw new TypeError('boom')");
@@ -962,14 +962,14 @@ int main() {
       CheckStatus(napi_run_script(env, ok, nullptr), napi_invalid_arg,
                   "S3 NULL result => invalid_arg");
     }
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseS3: done\n");
   }
 
   /* ========== V1/V2: versions (landed Wave 1, shape verification) ========== */
   {
     std::printf("phaseV versions: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "v1", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "v1", nullptr, nullptr);
     Check(env != nullptr, "V create env");
     uint32_t ver = 0;
     CheckStatus(napi_get_version(env, &ver), napi_ok, "V get_version ok");
@@ -980,22 +980,22 @@ int main() {
     CheckStatus(napi_get_node_version(env, &nv), napi_ok, "V get_node_version ok");
     Check(nv != nullptr, "V version struct non-null");
     if (nv != nullptr) {
-      Check(nv->major == 1 && nv->minor == 0 && nv->patch == 0,
-            "V provider 1.0.0");
+      Check(nv->major == 0 && nv->minor == 1 && nv->patch == 0,
+            "V provider 0.1.0");
       Check(nv->release != nullptr &&
-                std::strcmp(nv->release, "libChakraNodeApi/1.0.0") == 0,
-            "V release identifies Chakra provider (B7)");
+                std::strcmp(nv->release, "libagni_nodeapi/0.1.0") == 0,
+            "V release identifies AgniJS provider (B7)");
     }
     CheckStatus(napi_get_node_version(env, nullptr), napi_invalid_arg,
                 "V NULL version => invalid_arg");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseV: done\n");
   }
 
   /* ========== M1: adjust_external_memory accumulates ========== */
   {
     std::printf("phaseM adjust_external_memory: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "m1", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "m1", nullptr, nullptr);
     Check(env != nullptr, "M create env");
     Check(NodeApiScript_ExternalTotal(env) == 0, "M initial total 0");
     int64_t adj = -777;
@@ -1027,15 +1027,15 @@ int main() {
       (void)napi_get_and_clear_last_exception(env, &cleared);
       Check(cleared == reinterpret_cast<napi_value>(m), "M original preserved");
     }
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     /* Per-env: second env starts at 0. */
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "m2", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "m2", nullptr, nullptr);
     Check(env != nullptr, "M second env created");
     Check(NodeApiScript_ExternalTotal(env) == 0, "M second env starts 0");
     adj = -1;
     CheckStatus(napi_adjust_external_memory(env, 5, &adj), napi_ok, "M second +5 ok");
     Check(adj == 5, "M second total 5 (per-env)");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseM: done\n");
   }
 
@@ -1051,29 +1051,29 @@ int main() {
     size_t q0 = NodeApiPromise_ActiveQueueCount();
 
     /* 1. Provider-managed queue allocates 1 queue and reclaims it on destroy. */
-    napi_env e1 = chakra_nodeapi_create_env(rt3, ctx3, "a8-3-1", nullptr, nullptr);
+    napi_env e1 = agni_nodeapi_create_env(rt3, ctx3, "a8-3-1", nullptr, nullptr);
     Check(e1 != nullptr, "A8-3 e1 created");
     Check(NodeApiPromise_ActiveQueueCount() == q0 + 1, "A8-3 queue count +1");
-    chakra_nodeapi_destroy_env(e1);
+    agni_nodeapi_destroy_env(e1);
     Check(NodeApiPromise_ActiveQueueCount() == q0, "A8-3 queue reclaimed to baseline");
 
     /* 2. Sibling envs on the same context share the queue; only last destroy frees. */
-    napi_env s1 = chakra_nodeapi_create_env(rt3, ctx3, "a8-3-s1", nullptr, nullptr);
-    napi_env s2 = chakra_nodeapi_create_env(rt3, ctx3, "a8-3-s2", nullptr, nullptr);
+    napi_env s1 = agni_nodeapi_create_env(rt3, ctx3, "a8-3-s1", nullptr, nullptr);
+    napi_env s2 = agni_nodeapi_create_env(rt3, ctx3, "a8-3-s2", nullptr, nullptr);
     Check(s1 != nullptr && s2 != nullptr, "A8-3 sibling envs created");
     Check(NodeApiPromise_ActiveQueueCount() == q0 + 1, "A8-3 sibling envs share queue");
-    chakra_nodeapi_destroy_env(s1);
+    agni_nodeapi_destroy_env(s1);
     Check(NodeApiPromise_ActiveQueueCount() == q0 + 1, "A8-3 queue kept while sibling live");
-    chakra_nodeapi_destroy_env(s2);
+    agni_nodeapi_destroy_env(s2);
     Check(NodeApiPromise_ActiveQueueCount() == q0, "A8-3 queue reclaimed after last sibling");
 
     /* 3. Pre-create host callback + host_manages_promise_queue: never clobbered,
      * never creates a provider queue, and destroy does not clear host callback. */
     HostPump host_pump;
     JsSetPromiseContinuationCallback(HostContinuation, &host_pump);
-    chakra_nodeapi_host_services svc = {};
+    agni_nodeapi_host_services svc = {};
     svc.host_manages_promise_queue = true;
-    napi_env h1 = chakra_nodeapi_create_env(rt3, ctx3, "a8-3-h1", &svc, nullptr);
+    napi_env h1 = agni_nodeapi_create_env(rt3, ctx3, "a8-3-h1", &svc, nullptr);
     Check(h1 != nullptr, "A8-3 h1 created");
     Check(NodeApiPromise_ActiveQueueCount() == q0, "A8-3 host-managed creates 0 provider queues");
     napi_deferred def = nullptr;
@@ -1099,7 +1099,7 @@ int main() {
     CheckStatus(PumpHost(&host_pump), napi_ok, "A8-3 host pump ok");
     double a83 = 0;
     Check(GetGlobalNumber("__a83_seen", &a83) && a83 == 42.0, "A8-3 handler saw 42");
-    chakra_nodeapi_destroy_env(h1);
+    agni_nodeapi_destroy_env(h1);
     Check(NodeApiPromise_ActiveQueueCount() == q0, "A8-3 host-managed count still baseline");
 
     /* Confirm host continuation still works after destroying host-managed env. */
@@ -1122,7 +1122,7 @@ int main() {
 
   /* ========== GR-NA9: bounded settled deferred tombstones ========== */
   {
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "gr-na9",
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "gr-na9",
                                              nullptr, nullptr);
     Check(env != nullptr, "GR-NA9 env created");
     JsValueRef undef = JS_INVALID_REFERENCE;
@@ -1143,7 +1143,7 @@ int main() {
     Check(all_ok, "GR-NA9 600 create+resolve promises ok");
     Check(NodeApiPromise_DeferredCount(env) <= 256,
           "GR-NA9 settled deferred tombstones bounded <= 256");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseGR-NA9: done\n");
   }
 

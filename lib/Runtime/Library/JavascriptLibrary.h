@@ -814,7 +814,7 @@ namespace Js
         Field(JavascriptFunction*) captureStackTraceSetterFunction = nullptr;
 
         typedef SList<Js::FunctionProxy*, Recycler> FunctionReferenceList;
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
         struct JsrtExternalCallbacks
         {
             JsrtExternalCallbacks() : traceCallback(0), finalizeCallback(0), prototype(0) {}
@@ -1481,7 +1481,7 @@ namespace Js
         JavascriptExternalFunction* CreateIdMappedExternalFunction(MethodType entryPoint, DynamicType *pPrototypeType);
         JavascriptExternalFunction* CreateExternalConstructor(Js::ExternalMethod entryPoint, PropertyId nameId, RecyclableObject * prototype);
         JavascriptExternalFunction* CreateExternalConstructor(Js::ExternalMethod entryPoint, PropertyId nameId, InitializeMethod method, unsigned short deferredTypeSlots, bool hasAccessors);
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
         DynamicType* GetCachedCustomExternalWrapperType(uintptr_t traceCallback, uintptr_t finalizeCallback, uintptr_t interceptors, uintptr_t prototype);
         void CacheCustomExternalWrapperType(uintptr_t traceCallback, uintptr_t finalizeCallback, uintptr_t interceptors, uintptr_t prototype, DynamicType* dynamicType);
 

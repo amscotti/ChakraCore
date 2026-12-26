@@ -6,10 +6,10 @@
 // N4.2 Buffer probes (plan task N4.2, B2 group; §3.9 PR-6).
 //
 // Direct C++ probe: creates a Chakra runtime + context, a real env
-// (chakra_nodeapi_create_env) and exercises lib/NodeApi/NodeApiBuffers.cpp
-// in-process (no addon, no ch-nodeapi host). Run via
+// (agni_nodeapi_create_env) and exercises lib/NodeApi/NodeApiBuffers.cpp
+// in-process (no addon, no agni-nodeapi host). Run via
 // run_buffers_probe.sh, which builds with `zig c++` through
-// the runner script and links the engine libChakraCore.dylib
+// the runner script and links the engine libagnijs.dylib
 // produced by `mise exec -- zig build`.
 //
 // Coverage (each MUST fail on mismatch):
@@ -55,8 +55,8 @@
 #include "node_api.h"
 #include "NodeApiEnv.h"
 #include "NodeApiScopes.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -65,8 +65,8 @@
 #include <string>
 #include <vector>
 
-#ifndef CHAKRA_NODEAPI_TEST_HOOKS
-#error "buffers_probe requires -DCHAKRA_NODEAPI_TEST_HOOKS (root counter)"
+#ifndef AGNI_NODEAPI_TEST_HOOKS
+#error "buffers_probe requires -DAGNI_NODEAPI_TEST_HOOKS (root counter)"
 #endif
 
 namespace {
@@ -214,8 +214,8 @@ napi_handle_scope OpenScope() {
 }
 void CloseScope(napi_handle_scope s) { napi_close_handle_scope(g_env, s); }
 
-size_t RootCount() { return chakra_nodeapi_test_root_count(g_env); }
-size_t Baseline() { return chakra_nodeapi_test_root_baseline(g_env); }
+size_t RootCount() { return agni_nodeapi_test_root_count(g_env); }
+size_t Baseline() { return agni_nodeapi_test_root_baseline(g_env); }
 
 void AtBaseline(const char* where) {
   expect(RootCount() == Baseline(), where);
@@ -253,15 +253,15 @@ int main() {
     JsDisposeRuntime(rt);
     return 2;
   }
-  napi_env env = chakra_nodeapi_create_env(rt, ctx, nullptr, nullptr, nullptr);
+  napi_env env = agni_nodeapi_create_env(rt, ctx, nullptr, nullptr, nullptr);
   if (!env) {
-    std::fprintf(stderr, "FATAL: chakra_nodeapi_create_env failed\n");
+    std::fprintf(stderr, "FATAL: agni_nodeapi_create_env failed\n");
     JsSetCurrentContext(JS_INVALID_REFERENCE);
     JsDisposeRuntime(rt);
     return 2;
   }
   g_env = env;
-  size_t baseline = chakra_nodeapi_test_root_count(env);
+  size_t baseline = agni_nodeapi_test_root_count(env);
   expect(baseline == 0, "baseline root count is zero");
 
   // ---- napi_create_buffer: visible both directions ----
@@ -838,7 +838,7 @@ int main() {
     expect(RootCount() == Baseline(), "pending at baseline");
   }
 
-  chakra_nodeapi_destroy_env(env);
+  agni_nodeapi_destroy_env(env);
   expect(true, "teardown: env destroyed");
   JsSetCurrentContext(JS_INVALID_REFERENCE);
   JsDisposeRuntime(rt);

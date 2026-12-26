@@ -6,7 +6,7 @@
 //! native MSBuild .vcxproj project definitions and cross-checked with
 //! tools/build/tables.zig and tools/build/tables_linux.zig.
 //!
-//! Includes all Win64 ChakraCore engine modules, MASM .asm thunks/helpers,
+//! Includes all Win64 AgniJS engine modules, MASM .asm thunks/helpers,
 //! wabt, Node-API provider TUs, zig_codec.zig path, and executable/DLL
 //! targets while omitting pal/, JITClient/, JITIDL/, and JITServer/.
 
@@ -28,7 +28,7 @@ pub const global_includes: []const []const u8 = &.{
 /// Base preprocessor definitions shared by every Windows engine TU.
 /// Profile, JIT, WABT, and ICU flags are layered cleanly on top by windows.zig.
 pub const engine_base_defines: []const []const u8 = &.{
-    "-D_CHAKRACOREBUILD",
+    "-D_AGNIJSBUILD",
     "-D_WIN32_WINNT=0x0A00",
     "-DWINVER=0x0A00",
     "-DNTDDI_VERSION=0x0A000000",
@@ -178,12 +178,12 @@ pub const dynamic_thunk_asm_files: []const []const u8 = &.{
     "lib/Runtime/Library/amd64/JavascriptFunctionA.asm",
 };
 
-/// Static builds compile TestHooks.cpp into ch.exe (mirroring Mac/Linux).
+/// Static builds compile TestHooks.cpp into agni.exe (mirroring Mac/Linux).
 pub const ch_static_extra_cxx: []const []const u8 = &.{
-    "bin/ChakraCore/TestHooks.cpp",
+    "bin/AgniJS/TestHooks.cpp",
 };
 
-/// Must appear first on ChakraCore.dll link command line (ChakraCore.vcxproj).
+/// Must appear first on agnijs.dll link command line (AgniJS.vcxproj).
 pub const heap_allocator_operators_tu: []const u8 = "lib/Common/Memory/HeapAllocatorOperators.cpp";
 pub const common_codex_group = Group{
     .target_define = "-DINC_OLE2",
@@ -1061,12 +1061,12 @@ pub const backend_group = Group{
 
 pub const dll_group = Group{
     .cxx = &.{
-        "bin/ChakraCore/ConfigParserExternals.cpp",
-        "bin/ChakraCore/ChakraCoreDllFunc.cpp",
-        "bin/ChakraCore/TestHooks.cpp",
+        "bin/AgniJS/ConfigParserExternals.cpp",
+        "bin/AgniJS/AgniJSDllFunc.cpp",
+        "bin/AgniJS/TestHooks.cpp",
     },
     .extra_includes = &.{
-        "bin/ChakraCore",
+        "bin/AgniJS",
         "lib/Parser",
         "lib/WasmReader",
         "lib/Runtime",
@@ -1079,22 +1079,22 @@ pub const dll_group = Group{
 
 pub const ch_group = Group{
     .cxx = &.{
-        "bin/ch/ch.cpp",
-        "bin/ch/ChakraRtInterface.cpp",
-        "bin/ch/CodexAssert.cpp",
-        "bin/ch/Debugger.cpp",
-        "bin/ch/Helpers.cpp",
-        "bin/ch/HostConfigFlags.cpp",
-        "bin/ch/JITProcessManager.cpp",
-        "bin/ch/RuntimeThreadData.cpp",
-        "bin/ch/WScriptJsrt.cpp",
+        "bin/agni/agni.cpp",
+        "bin/agni/AgniRtInterface.cpp",
+        "bin/agni/CodexAssert.cpp",
+        "bin/agni/Debugger.cpp",
+        "bin/agni/Helpers.cpp",
+        "bin/agni/HostConfigFlags.cpp",
+        "bin/agni/JITProcessManager.cpp",
+        "bin/agni/RuntimeThreadData.cpp",
+        "bin/agni/WScriptJsrt.cpp",
     },
     .extra_includes = &.{
         "lib/Jsrt",
-        "bin/ch",
+        "bin/agni",
         "lib/Runtime",
         "lib/Parser",
-        "bin/ChakraCore",
+        "bin/AgniJS",
     },
 };
 
@@ -1127,7 +1127,7 @@ pub const rt_platformagnostic_icu_group = Group{
     },
 };
 
-/// All engine groups archived/linked into ChakraCore (excluding dll_group/ch_group/gcstress_group).
+/// All engine groups archived/linked into AgniJS (excluding dll_group/ch_group/gcstress_group).
 pub const engine_groups: []const *const Group = &.{
     &common_codex_group,
     &common_common_group,

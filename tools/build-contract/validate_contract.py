@@ -117,8 +117,8 @@ GROUPS = {
     'lib/Runtime/Math': 'lib/Runtime/Math/CMakeLists.txt',
     'lib/Runtime/Types': 'lib/Runtime/Types/CMakeLists.txt',
     'lib/Runtime/PlatformAgnostic/Platform': 'lib/Runtime/PlatformAgnostic/Platform/CMakeLists.txt',
-    'bin/ch': 'bin/ch/CMakeLists.txt',
-    'bin/ChakraCore': 'bin/ChakraCore/CMakeLists.txt',
+    'bin/agni': 'bin/agni/CMakeLists.txt',
+    'bin/AgniJS': 'bin/AgniJS/CMakeLists.txt',
     'bin/GCStress': 'bin/GCStress/CMakeLists.txt',
 }
 

@@ -7,8 +7,8 @@
 #     zig_codec.zig) + Python build/package tool unit tests & gate self-tests;
 #   - zig (test): default native x86_64-windows-msvc build (`zig build`) +
 #     check-build-tools, check-metadata (PE32+ & COFF .lib), verify-bytecode,
-#     check-jit, check-gcstress, libChakraNodeApi (`168` PE32+ exports),
-#     ch-nodeapi, check-nodeapi, check-smoke (`ch.exe` + `ch-nodeapi.exe`),
+#     check-jit, check-gcstress, libagni_nodeapi (`168` PE32+ exports),
+#     agni-nodeapi, check-nodeapi, check-smoke (`agni.exe` + `agni-nodeapi.exe`),
 #     and check-package;
 #   - zig-variants: parameterized Windows build matrix (-Djit=false,
 #     -Dprofile=release-shared, -Dprofile=debug-static);
@@ -269,7 +269,7 @@ jobs:
           if (-not (Get-ChildItem "$icuBin\icuin*.dll" -ErrorAction SilentlyContinue)) {
             throw "Missing icuin*.dll under $icuBin"
           }
-          "CHAKRA_ICU_DIR=$icuDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "AGNI_ICU_DIR=$icuDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "ICU_INCLUDE_DIR=$icuInclude" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "ICU_LIB_DIR=$icuLib" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $icuBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
@@ -290,7 +290,7 @@ jobs:
             "VCPKG_ROOT=$env:VCPKG_ROOT"
             "VCPKG_ICU_VERSION=$env:VCPKG_ICU_VERSION"
             "VCPKG_REV=$env:VCPKG_REV"
-            "CHAKRA_ICU_DIR=$env:CHAKRA_ICU_DIR"
+            "AGNI_ICU_DIR=$env:AGNI_ICU_DIR"
             "ICU_INCLUDE_DIR=$env:ICU_INCLUDE_DIR"
             "ICU_LIB_DIR=$env:ICU_LIB_DIR"
             "ml64=$((Get-Command ml64.exe).Source)"
@@ -329,7 +329,7 @@ jobs:
             zig build @icuFlags $step 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath "ci-evidence/$step.log"
             if ($LASTEXITCODE -ne 0) { throw "zig build $step failed ($LASTEXITCODE)" }
           }
-      - name: Node-API stack, Windows smoke, & package gate (libChakraNodeApi, ch-nodeapi, check-nodeapi, check-smoke, check-package)
+      - name: Node-API stack, Windows smoke, & package gate (libagni_nodeapi, agni-nodeapi, check-nodeapi, check-smoke, check-package)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -337,7 +337,7 @@ jobs:
             $PSNativeCommandUseErrorActionPreference = $false
           }
           $icuFlags = @("-Dicu-include=$env:ICU_INCLUDE_DIR", "-Dicu-libdir=$env:ICU_LIB_DIR")
-          foreach ($step in @("libChakraNodeApi", "ch-nodeapi", "check-nodeapi", "check-smoke", "check-package")) {
+          foreach ($step in @("libagni_nodeapi", "agni-nodeapi", "check-nodeapi", "check-smoke", "check-package")) {
             Write-Host "=== zig build $step ==="
             zig build @icuFlags $step 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath "ci-evidence/$step.log"
             if ($LASTEXITCODE -ne 0) { throw "zig build $step failed ($LASTEXITCODE)" }
@@ -395,7 +395,7 @@ jobs:
             checks: "check-smoke check-metadata verify-bytecode check-gcstress check-regression"
           - name: release-shared
             flags: "-Dprofile=release-shared"
-            checks: "check-metadata check-jit check-gcstress libChakraNodeApi ch-nodeapi check-nodeapi check-smoke check-package"
+            checks: "check-metadata check-jit check-gcstress libagni_nodeapi agni-nodeapi check-nodeapi check-smoke check-package"
           - name: debug-static
             flags: "-Dprofile=debug-static"
             checks: "check-smoke check-metadata verify-bytecode check-gcstress check-regression"

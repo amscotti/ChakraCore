@@ -22,7 +22,7 @@ import time
 
 # handle command line args
 parser = argparse.ArgumentParser(
-    description='ChakraCore *nix Test Script',
+    description='AgniJS *nix Test Script',
     formatter_class=argparse.RawDescriptionHelpFormatter,
     epilog='''\
 Samples:
@@ -43,7 +43,7 @@ SLOW_TIMEOUT = 180
 parser.add_argument('folders', metavar='folder', nargs='*',
                     help='folder subset to run tests')
 parser.add_argument('-b', '--binary', metavar='bin',
-                    help='ch full path')
+                    help='agni full path')
 parser.add_argument('-v', '--verbose', action='store_true',
                     help='increase verbosity of output')
 parser.add_argument('--sanitize', metavar='sanitizers',
@@ -63,7 +63,7 @@ parser.add_argument('--tag', nargs='*',
 parser.add_argument('--not-tag', action='append',
                     help='exclude tests with given tags')
 parser.add_argument('--flags', default='',
-                    help='global test flags to ch')
+                    help='global test flags to agni')
 parser.add_argument('--timeout', type=int, default=DEFAULT_TIMEOUT,
                     help='test timeout (default ' + str(DEFAULT_TIMEOUT) + ' seconds)')
 parser.add_argument('--swb', action='store_true',
@@ -137,11 +137,11 @@ if not args.variants:
     args.variants = ['interpreted', 'dynapogo']
 
 # append exe to the binary name on windows
-binary_name = "ch"
+binary_name = "agni"
 if sys.platform == 'win32':
-    binary_name = "ch.exe"
+    binary_name = "agni.exe"
 
-# binary: full ch path
+# binary: full agni path
 binary = args.binary
 if binary == None:
     if sys.platform == 'win32':
@@ -854,7 +854,7 @@ def main():
             ])
     ] if x.name in args.variants]
 
-    print('############# ChakraCore Test Suite #############')
+    print('############# AgniJS Test Suite #############')
     print('Testing {} build'.format('Test' if flavor == 'Test' else 'Debug'))
     print('Using {} threads'.format(processcount))
     # run each variant

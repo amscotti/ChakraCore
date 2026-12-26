@@ -29,7 +29,7 @@ Tests:
   header      Content-touch a widely-included header -> a bounded
               middle count of TU compiles (true dependents: more
               than one, fewer than a full rebuild) + green.
-  jstoc       Content-touch bin/ch/DbgController.js -> the generator
+  jstoc       Content-touch bin/agni/DbgController.js -> the generator
               re-runs and exactly the ch TUs recompile (8 test /
               9 debug-static / 8 release-shared: the B2.2 edge holds
               across profiles) + green.
@@ -81,7 +81,7 @@ SOURCE_TU = "lib/Runtime/Library/JavascriptArray.cpp"
 HEADER = "lib/Common/Common.h"
 HEADER_MIN, HEADER_MAX = 10, 550
 FULL_MIN = 500
-JSCONTROLLER = "bin/ch/DbgController.js"
+JSCONTROLLER = "bin/agni/DbgController.js"
 ICU_REAL = "/opt/homebrew/opt/icu4c/include"
 PROBE_C = "\n/* B3.4 incremental probe (removed after proof) */\n"
 PROBE_JS = "\n// B3.4 incremental probe (removed after proof)\n"
@@ -286,7 +286,7 @@ def t_isolation(profiles):
         return
     # Real write activity: delete one installed debug file, rebuild,
     # prove byte-identical self-heal + untouched neighbors.
-    victim = os.path.join(ROOT, PREFIX["debug-static"], "bin", "ch")
+    victim = os.path.join(ROOT, PREFIX["debug-static"], "bin", "agni")
     before = md5_of(victim)
     os.remove(victim)
     rc, out, dt = zig_build("debug-static")
@@ -331,7 +331,7 @@ def t_noop(profiles):
 
 def t_source():
     log("== source: %s ==" % SOURCE_TU)
-    watched = ["bin/ch", "bin/GCStress", "lib/libChakraCore.dylib"]
+    watched = ["bin/agni", "bin/GCStress", "lib/libagnijs.dylib"]
     with touched(SOURCE_TU, PROBE_SEMANTIC_C):
         before = {w: md5_of(os.path.join(ROOT, PREFIX["test"], w))
                   for w in watched}
@@ -349,8 +349,8 @@ def t_source():
                  for w in watched}
         for w in watched[1:]:
             check("%s relinked" % w, after[w] != before[w])
-        check("shared ch NOT relinked (no gratuitous work)",
-              after["bin/ch"] == before["bin/ch"])
+        check("shared agni NOT relinked (no gratuitous work)",
+              after["bin/agni"] == before["bin/agni"])
     rc, out, dt = zig_build("test", verbose=True, tag="source-restore")
     if build_green("test", out, rc, "source-restore rebuild"):
         check("restore recompiles 1 TU",
@@ -376,9 +376,9 @@ def t_header():
 
 
 def is_ch_tu(src):
-    # ch TUs: the 8 bin/ch sources plus bin/ChakraCore/
-    # TestHooks.cpp (debug-static's 9th ch TU).
-    return ("/bin/ch/" in src or src.startswith("bin/ch/")
+    # agni TUs: the 8 bin/agni sources plus bin/AgniJS/
+    # TestHooks.cpp (debug-static's 9th agni TU).
+    return ("/bin/agni/" in src or src.startswith("bin/agni/")
             or "TestHooks.cpp" in src)
 
 
@@ -510,7 +510,7 @@ def t_concurrent():
 
 def t_nodeapi_header():
     hdr = "lib/NodeApi/NodeApiHostApi.h"
-    targets = ["libChakraNodeApi", "ch-nodeapi"]
+    targets = ["libagni_nodeapi", "agni-nodeapi"]
     log("== nodeapi-header: %s (test) ==" % hdr)
     warm_rc, warm_out, _ = run(
         ZIG + ["build", "-Dprofile=test"] + targets, BUILD_TIMEOUT)
@@ -527,7 +527,7 @@ def t_nodeapi_header():
             return
         lines = out.splitlines()
         prov_hits = [l for l in lines if " -c " in l and "lib/NodeApi/" in l]
-        host_hits = [l for l in lines if " -c " in l and "tools/nodeapi/ch-nodeapi.cpp" in l]
+        host_hits = [l for l in lines if " -c " in l and "tools/nodeapi/agni-nodeapi.cpp" in l]
         stub_hits = [l for l in lines if " -c " in l and "tools/nodeapi/stub/stub_provider.cpp" in l]
         engine_hits = [l for l in lines if " -c " in l and ("lib/Runtime/" in l or "lib/Backend/" in l or "lib/Parser/" in l)]
         check("nodeapi header touch recompiles bounded TUs (0 < n < 25, 0 engine)",

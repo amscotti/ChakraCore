@@ -1,6 +1,8 @@
-# ChakraCore Modernization Plan
+# AgniJS Modernization Plan
 
-> **Current status:** See the [3-OS native certification & PR #2/#3 closeout](open-cards.md#39-3-os-native-certification-pr-2-review--pr-3-cert-gap-closeout-2026-12-20-to-2026-12-23), [Waves 5-12 & Audit certification](open-cards.md#38-waves-5-12--independent-multi-model-audit-certification-2026-12-15-to-2026-12-19), [b4-linux-run.md](b4-linux-run.md), and [b6-windows-run.md](b6-windows-run.md) on `modernize/baseline` (`2026-12-23`, HEAD **`c48b65c02`**, PR #2 `820bf54c9` + PR #3 `c48b65c02` merged; certified on `041a161be` across macOS ARM64 `92,975/93,141` `99.82%` broad / `80,386/80,544` `99.80%` ES2025, Linux x86_64 `92,741/93,141` `99.57%` / `80,152/80,544` `99.51%` [ICU 74.2], and Windows Server 2022 x64 `92,936/93,141` `99.78%` / `80,349/80,544` `99.76%`; negative-phase `8,752/8,752` `0` suspects on all 3 OSes; macOS `Atomics` `--jobs 1` `352/352`; `22/22` Node-API probes; `168` Node-API exports; `288` libChakraCore exports [`273 _Js*`, `0` leaked]). The dated snapshots below retain their historical counts where labeled. See [vision-and-roadmap.md](vision-and-roadmap.md) for Phase-4 tracks.
+> **AgniJS `0.1.0` rebrand note:** The active project brand and version are **AgniJS `0.1.0`** (an independent, modernized ES2025/ES2026 + WebAssembly 2.0 JavaScript JIT engine forked from the retired Microsoft ChakraCore project; not affiliated with or endorsed by Microsoft). Live build, CLI, SDK, and API surfaces use `AgniJS`, `agni`, `agni-nodeapi`, `AgniJS.h`, `agni_nodeapi_host.h`, `libagnijs`, `libagni_nodeapi`, `agnijs.pc`, `agnijs-nodeapi.pc`, `AgniJSConfig.cmake`, and `agnijs-0.1.0-<profile>-<os>-<arch>.tar.gz` -- see [REBRAND-AGNIJS.md](REBRAND-AGNIJS.md). Historical dated entries and receipts below retain the pre-rebrand `ChakraCore` / `ch` / `1.13.0` names as recorded at the time.
+
+> **Current status:** See the [3-OS native certification & PR #2/#3 closeout](open-cards.md#39-3-os-native-certification-pr-2-review--pr-3-cert-gap-closeout-2026-12-20-to-2026-12-23), [Waves 5-12 & Audit certification](open-cards.md#38-waves-5-12--independent-multi-model-audit-certification-2026-12-15-to-2026-12-19), [b4-linux-run.md](b4-linux-run.md), and [b6-windows-run.md](b6-windows-run.md) on `modernize/baseline` (`2026-12-23`, HEAD **`c48b65c02`**, PR #2 `820bf54c9` + PR #3 `c48b65c02`, followed by PR #4 `f17d2f690`; certified on `041a161be` across macOS ARM64 `92,975/93,141` `99.82%` broad / `80,386/80,544` `99.80%` ES2025, Linux x86_64 `92,741/93,141` `99.57%` / `80,152/80,544` `99.51%` [ICU 74.2], and Windows Server 2022 x64 `92,936/93,141` `99.78%` / `80,349/80,544` `99.76%`; negative-phase `8,752/8,752` `0` suspects on all 3 OSes; macOS `Atomics` `--jobs 1` `352/352`; `22/22` Node-API probes; `168` Node-API exports; `288` `libagnijs` exports [`273 _Js*`, `0` leaked]). The dated snapshots below retain their historical counts where labeled. See [vision-and-roadmap.md](vision-and-roadmap.md) for Phase-4 tracks.
 
 > **Baseline promotion snapshot (`2026-12-06`, updated `2026-12-19` for Waves 1-12 + deepseek-fixes audit closeout on `modernize/baseline`; superseding historical pre-Phase-4 `2026-11-17` `40c2fe5be` / `1bf42d1f6` `98.89%` snapshot):** All Phase-4 work (`Q1.1`-`Q3`, `I1`/`I2`/`I3`, `P1`, `C3.1`, `ARM64 WB`, `Pre-Q1.5`), Option B (**WebAssembly 2.0** `W2.0`-`W2.7a`), **Option D1 (`Temporal` `T1`-`T6`)**, **Option D2 (`ZigCodec`)**, **Wave H1-A & Wave H1-B**, Node `26.5.0` oracle/Node-API refresh (`168` exports incl. `6` `NAPI_EXPERIMENTAL` v10 APIs & static `libChakraNodeApi.a`), `-fvisibility=hidden` export hygiene (`288` exports, `0` leaked), ES2025/ES2026+ features (`Error.prototype.stack`/`Error.captureStackTrace`, `import with { type: "text" | "bytes" }`, `ShadowRealm`, `import defer`, `import source` / `%AbstractModuleSource%`, Stage 3 Decorators + `Symbol.metadata`), Dragonbox double-to-`char16`, NEON/SSE2 string SIMD + `ZigCodec` 48/64-lane Base64/Hex SIMD + Array/TypedArray/Map/Set/Object/Promise fast paths, **Waves 1-10**, **Wave 11-12 independent multi-model audit fixes (`Passes 1-3B`, all `P0`/`P1` and prioritized `P2` findings resolved)**, and the **deepseek-fixes audit closeout** (`d43822ab4`, style `d3393ca36`: P1-P3 plus second-pass lifetime/conformance/cleanup corrections) are landed and certified on **`modernize/baseline`** (`d3393ca36`). On macOS ARM64, `modernize/baseline` stands at **`99.82%` broad (`92,974/93,141`)** / **`99.80%` ES2025 (`80,379/80,544`)** JIT (`--intl402` `99,724/99,905` `99.82%`; `intl402` `2,550/2,552` ES2025), with Wave 12 focused Test262 `441/0`, regression pins **`2242/0` `test`**, **`2294/0` `debug-static`** (`551` Mac archive members), **`707/0` `check-fulljit`** (`--all-jit-suites` `1024/0`, `jit-debug` `726/0`), **`407/407` `check-wasm` / `280/407` `check-wasm-jit`**, `release-jit` `check-perf-smoke 8/8` & `check-package 6/6`, Wave 10 micro vs Node `v26.5.0` `1.3336x` (`60/190 <= Node`), Wave 11 **`37/37` ASan/UBSan**, and hosted **Linux CI `9/9` jobs / Windows CI `6/6` jobs green**.
 >
@@ -108,11 +110,11 @@ volatile C++ embedding APIs):
   queued, `windows-x64` `B6` §31 fixes landed & certification queued) built in
   under a minute from a single `zig build` front end (`Zig 0.17.0`).
 - **Dual flat C ABIs:** Embedders use versioned `JsRT` (`273` `Js*` exports / `274` Linux `.so` exports incl. `DllMain`; `288` macOS exports incl. `DllMain`, 12 runtime new/delete and 2 Mach-O bookkeeping) while
-  native addons use `libChakraNodeApi` (**`168` exports / Node-API v10
-  (`-DNAPI_VERSION=10`)** + public `include/nodeapi/chakra_nodeapi_host.h` on `modernize/baseline`, matching [README.md](../README.md);
+  native addons use `libagni_nodeapi` (**`168` exports / Node-API v10
+  (`-DNAPI_VERSION=10`)** + public `include/nodeapi/agni_nodeapi_host.h` on `modernize/baseline`, matching [README.md](../README.md);
   note upstream `include/nodeapi/js_native_api_types.h` defines
   `#define NAPI_VERSION 8` as default when `-DNAPI_VERSION` is not passed;
-  `chakracore-nodeapi.pc` and `ChakraCoreConfig.cmake` propagate `-DNAPI_VERSION=10`;
+  `agnijs-nodeapi.pc` and `AgniJSConfig.cmake` propagate `-DNAPI_VERSION=10`;
   pre-Phase-4 baseline stayed at `150` exports / v8), with explicit
   **non-goals** against `v8.h` C++ shims, upstream `nodejs/node` forks,
   or C++->Zig core rewrites ([zig-strategy.md](zig-strategy.md)).
@@ -134,33 +136,35 @@ volatile C++ embedding APIs):
 
 ### 0.1 Phase-3 JsRT Additive API Versioning Contract
 
-`ChakraCoreVersion.h` remains at pre-release dev `1.13.0`
-(`CHAKRA_CORE_MAJOR_VERSION=1`, `MINOR=13`, `PATCH=0`, `RELEASE=0`). All
-Phase-3 JsRT extensions are **strictly additive** (appended enum values,
-appended export entries, and opt-in host callbacks) so existing Phase 1–2
-callers preserve binary and source compatibility without breaking existing
-ordinals or struct layouts:
+As of the **AgniJS `0.1.0`** rebrand (`rebrand/agnijs`, see
+[REBRAND-AGNIJS.md](REBRAND-AGNIJS.md)), `lib/Common/AgniJSVersion.h` sets
+`AGNI_MAJOR_VERSION=0`, `AGNI_MINOR_VERSION=1`, `AGNI_PATCH_VERSION=0`,
+`AGNI_VERSION_RELEASE=1`, and `AGNI_VERSION_PRERELEASE=0` (superseding the
+pre-rebrand `1.13.0` `ChakraCoreVersion.h` line). All Phase-3 JsRT extensions
+are **strictly additive** (appended enum values, appended export entries, and
+opt-in host callbacks) so existing callers preserve binary and source
+compatibility without breaking existing ordinals or struct layouts:
 
 1. **Covered Phase-3 additions:**
-   - `JsTypedArrayType` enumerators (`lib/Jsrt/ChakraCommon.h:533-541`):
+   - `JsTypedArrayType` enumerators (`lib/Jsrt/AgniCommon.h:533-541`):
      `JsArrayTypeFloat16` (9), `JsArrayTypeBigInt64` (10), and
      `JsArrayTypeBigUint64` (11), appended immediately after `JsArrayTypeFloat64`
      (8) and pinned with compile-time `C_ASSERT` stride checks against
      `Js::TypeIds_*` (`lib/Jsrt/Jsrt.cpp:2231-2241`).
-   - `JsSetTimerContinuationCallback` (`lib/Jsrt/ChakraCommon.h:2537`,
+   - `JsSetTimerContinuationCallback` (`lib/Jsrt/AgniCommon.h:2537`,
      `lib/Jsrt/JsrtCommonExports.inc:106`, `lib/Jsrt/Jsrt.cpp:3621`): optional
      per-context delayed-task hook used for finite positive `Atomics.waitAsync`
      timeouts.
    - `FetchImportedModuleFromScriptWithAttributesCallBack`
-     (`lib/Jsrt/ChakraCore.h:139,251`, `lib/Jsrt/Core/JsrtCore.cpp:188,247`,
+     (`lib/Jsrt/AgniJS.h:139,251`, `lib/Jsrt/Core/JsrtCore.cpp:188,247`,
      paired with `FetchImportedModuleWithAttributesCallBack` at `0x9`):
      ES2025 import-attributes host callback registered via
      `JsModuleHostInfo_FetchImportedModuleFromScriptWithAttributesCallback` (`0xA`).
    - **Wave H1-B additive JsRT/Diag APIs (`24` new exports):** `JsBigInt = 13` + `JsCreateBigIntFrom{Int64,Uint64,Words}` / `JsBigIntTo{Int64,Uint64,Words}` / `JsBigIntGetWordCount`; `JsCreateSyntheticModuleRecord` / `JsSetSyntheticModuleExport`; `JsGetVersion` / `JsGetRuntimeCapabilities`; `JsAdjustExternalMemory` (synced with `Recycler` and `JsDiagGetHeapStatistics().externalMemoryBytes`); `JsObjectFreeze` / `JsObjectSeal`; `JsResetTimeZoneCache`; `JsGetContinuationPreservedEmbedderData` / `JsSetContinuationPreservedEmbedderData` / `JsSetPromiseHook`; and `JsDiag{GetHeapStatistics,TakeHeapSnapshot,StartCpuProfiler,StopCpuProfiler,SetAsyncStackTraceDepth,GetAsyncStackTrace}`.
 2. **Header parity guarantee:** `zig build check-metadata` (`tools/build/check_metadata.py`),
    `check_metadata_linux.py`, and `check_metadata_windows.py` verify on every profile that
-   all 6 staged public JsRT headers (`include/ChakraCore.h`, `ChakraCommon.h`,
-   `ChakraCommonWindows.h`, `ChakraCoreWindows.h`, `ChakraDebug.h`, `ChakraCoreVersion.h`)
+   all 6 staged public JsRT headers (`include/AgniJS.h`, `AgniCommon.h`,
+   `AgniCommonWindows.h`, `AgniJSWindows.h`, `AgniDebug.h`, `AgniJSVersion.h`)
    are non-empty and **byte-identical** to their `lib/` sources, and verify dynamic/static
    JsRT symbol exports (`44/44` required on macOS/Windows; exact `274`-symbol set on Linux: 273 `Js*` + `DllMain`).
 3. **Internal typed-array safety (`JsErrorInvalidArgument`):**
@@ -187,8 +191,8 @@ ordinals or struct layouts:
      `TestTypedArrayAbi`, `TestTimerContinuationCallback`,
      `TestFetchImportedModuleFromScriptWithAttributes`) exercises these contracts
      inside `check-native`. Any future breaking change to existing JsRT
-     signatures or structs requires bumping `CHAKRA_CORE_MINOR_VERSION` or
-     `MAJOR_VERSION` with an explicit migration note.
+     signatures or structs requires bumping `AGNI_MINOR_VERSION` or
+     `AGNI_MAJOR_VERSION` with an explicit migration note.
 
 ## 1. Current evidence and its limits
 

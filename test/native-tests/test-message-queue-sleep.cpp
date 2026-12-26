@@ -2,7 +2,7 @@
 // Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
-// Regression test for Defect 6: finite waits in bin/ch/MessageQueue.h must
+// Regression test for Defect 6: finite waits in bin/agni/MessageQueue.h must
 // never pass Win32 Sleep(INFINITE) (0xFFFFFFFF).
 //
 // Build:
@@ -49,7 +49,7 @@ static void Sleep(DWORD ms) {
   g_fake_tick_us += static_cast<unsigned long long>(ms) * 1000ULL;
 }
 
-#include "bin/ch/MessageQueue.h"
+#include "bin/agni/MessageQueue.h"
 
 std::atomic<unsigned int> MessageBase::s_messageCount{0};
 

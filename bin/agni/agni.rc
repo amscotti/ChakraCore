@@ -1,0 +1,13 @@
+//-------------------------------------------------------------------------------------------------------
+// Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) AgniJS Project Contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
+//-------------------------------------------------------------------------------------------------------
+#include <windows.h>
+
+#define VER_PRODUCTNAME                 L"AgniJS Host"
+#define VER_FILESUBTYPE                 VFT2_UNKNOWN
+#define VER_INTERNALNAME_STR            "agni.exe"
+#define VER_FILETYPE                    VFT_APP
+
+#include "..\CoreCommon.ver"

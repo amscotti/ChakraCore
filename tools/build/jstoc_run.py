@@ -3,7 +3,7 @@
 # Copyright (c) ChakraCore Project Contributors. All rights reserved.
 # Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 #-------------------------------------------------------------------------------------------------------
-"""Run bin/ch/jstoc.py with a private CWD and deliver the header to OUT.
+"""Run bin/agni/jstoc.py with a private CWD and deliver the header to OUT.
 
 jstoc.py writes <basename>.h into its own CWD, which cannot be a declared
 build output. This wrapper runs it in a temp dir and copies the result to

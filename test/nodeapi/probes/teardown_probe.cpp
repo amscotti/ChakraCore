@@ -30,7 +30,7 @@
 // Build (from repo root, via test/nodeapi/probes/run_teardown_probe.sh):
 //   sh test/nodeapi/probes/run_teardown_probe.sh
 //
-// Links the real engine (libChakraCore.dylib) for the destroy-time
+// Links the real engine (libagnijs.dylib) for the destroy-time
 // ContextGuard + scopes/refs teardown. Exit 0 = all checks green;
 // 1 = any mismatch (names the check).
 
@@ -39,8 +39,8 @@
 #include "js_native_api.h"
 #include "node_api.h"
 #include "NodeApiEnv.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cassert>
 #include <cstdint>
@@ -160,7 +160,7 @@ void ClosingProbeSyncHook(void* /*arg*/) {
   g_log.emplace_back("sync:closingprobe");
   g_closing_probe_ran++;
   if (g_current_env == nullptr) return;
-  const char* state = chakra_nodeapi_test_state_name(g_current_env);
+  const char* state = agni_nodeapi_test_state_name(g_current_env);
   g_closing_state_ok = (std::strcmp(state, "closing") == 0);
   void* got = nullptr;
   napi_status st = napi_get_instance_data(g_current_env, &got);
@@ -243,12 +243,12 @@ int main() {
   ResetLog();
   ResetCounts();
   {
-    napi_env env = chakra_nodeapi_create_env(
+    napi_env env = agni_nodeapi_create_env(
         FakeRuntime(), FakeContext(), "phase1", nullptr, nullptr);
     Check(env != nullptr, "P1-7: create env");
     g_current_env = env;
-    Check(chakra_nodeapi_test_state_name(env) != nullptr &&
-              std::strcmp(chakra_nodeapi_test_state_name(env), "alive") == 0,
+    Check(agni_nodeapi_test_state_name(env) != nullptr &&
+              std::strcmp(agni_nodeapi_test_state_name(env), "alive") == 0,
           "P1-7: state alive after create");
 
     void* got = (void*)(std::uintptr_t)0xDEAD;
@@ -270,11 +270,11 @@ int main() {
     Check(napi_get_instance_data(env, &got) == napi_ok && got == &g_dataB,
           "get returns B after replace");
 
-    chakra_nodeapi_test_set_teardown_log(env, Sink, nullptr);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_test_set_teardown_log(env, Sink, nullptr);
+    agni_nodeapi_destroy_env(env);
     Check(g_finA_count == 0, "destroy never calls replaced FinA");
     Check(g_finB_count == 1, "destroy calls current FinB exactly once");
-    Check(!chakra_nodeapi_test_is_live(env), "env not live after destroy");
+    Check(!agni_nodeapi_test_is_live(env), "env not live after destroy");
     g_current_env = nullptr;
   }
   std::printf("phase1 (P1-7 wart): done\n");
@@ -283,17 +283,17 @@ int main() {
   ResetLog();
   ResetCounts();
   {
-    napi_env env = chakra_nodeapi_create_env(
+    napi_env env = agni_nodeapi_create_env(
         FakeRuntime(), FakeContext(), "phase2", nullptr, nullptr);
     Check(env != nullptr, "P1-2: create");
     std::uintptr_t saved = reinterpret_cast<std::uintptr_t>(env);
-    chakra_nodeapi_test_set_teardown_log(env, Sink, nullptr);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_test_set_teardown_log(env, Sink, nullptr);
+    agni_nodeapi_destroy_env(env);
     std::vector<std::string> first = g_log;
-    Check(chakra_nodeapi_test_is_live(
+    Check(agni_nodeapi_test_is_live(
               reinterpret_cast<napi_env>(saved)) == false,
           "P1-2: not live after first destroy");
-    Check(std::strcmp(chakra_nodeapi_test_state_name(
+    Check(std::strcmp(agni_nodeapi_test_state_name(
                           reinterpret_cast<napi_env>(saved)),
                       "dead") == 0,
           "P1-2: state name dead after destroy (no deref)");
@@ -308,9 +308,9 @@ int main() {
     // -- that IS the debug contract (P1-2 asserts the abort, run
     // separately). This probe documents that split below.)
 #ifdef NDEBUG
-    chakra_nodeapi_destroy_env(reinterpret_cast<napi_env>(saved));
+    agni_nodeapi_destroy_env(reinterpret_cast<napi_env>(saved));
     Check(g_log == first, "P1-2: second destroy adds no events (NDEBUG)");
-    Check(!chakra_nodeapi_test_is_live(
+    Check(!agni_nodeapi_test_is_live(
               reinterpret_cast<napi_env>(saved)),
           "P1-2: still not live after second destroy");
 #else
@@ -325,7 +325,7 @@ int main() {
   ResetLog();
   ResetCounts();
   {
-    napi_env env = chakra_nodeapi_create_env(
+    napi_env env = agni_nodeapi_create_env(
         FakeRuntime(), FakeContext(), "phase3", nullptr, nullptr);
     Check(env != nullptr, "P1-1: create");
     g_current_env = env;
@@ -342,8 +342,8 @@ int main() {
     Check(napi_set_instance_data(env, &g_dataB, FinB,
                                  (void*)(std::uintptr_t)0xB1) == napi_ok,
           "set instance B");
-    chakra_nodeapi_test_set_teardown_log(env, Sink, nullptr);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_test_set_teardown_log(env, Sink, nullptr);
+    agni_nodeapi_destroy_env(env);
     g_current_env = nullptr;
     Check(g_sync_counts[1] == 1 && g_sync_counts[2] == 1 &&
               g_sync_counts[3] == 1,
@@ -363,7 +363,7 @@ int main() {
   ResetLog();
   ResetCounts();
   {
-    napi_env env = chakra_nodeapi_create_env(
+    napi_env env = agni_nodeapi_create_env(
         FakeRuntime(), FakeContext(), "phase4", nullptr, nullptr);
     Check(env != nullptr, "async: create");
     napi_async_cleanup_hook_handle h1 = nullptr, h2 = nullptr;
@@ -377,8 +377,8 @@ int main() {
     Check(napi_set_instance_data(env, &g_dataB, FinB,
                                  (void*)(std::uintptr_t)0xB1) == napi_ok,
           "set instance");
-    chakra_nodeapi_test_set_teardown_log(env, Sink, nullptr);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_test_set_teardown_log(env, Sink, nullptr);
+    agni_nodeapi_destroy_env(env);
     Check(g_async_counts[1] == 1 && g_async_counts[2] == 1,
           "async: each hook exactly once");
     Check(g_async_remove_status[1] == (int)napi_ok &&
@@ -398,7 +398,7 @@ int main() {
   ResetLog();
   ResetCounts();
   {
-    napi_env env = chakra_nodeapi_create_env(
+    napi_env env = agni_nodeapi_create_env(
         FakeRuntime(), FakeContext(), "phase5", nullptr, nullptr);
     Check(env != nullptr, "full: create");
     napi_add_env_cleanup_hook(env, SyncHook, (void*)(std::uintptr_t)1);
@@ -410,8 +410,8 @@ int main() {
                                 (void*)(std::uintptr_t)2, &h2);
     napi_set_instance_data(env, &g_dataB, FinB,
                            (void*)(std::uintptr_t)0xB1);
-    chakra_nodeapi_test_set_teardown_log(env, Sink, nullptr);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_test_set_teardown_log(env, Sink, nullptr);
+    agni_nodeapi_destroy_env(env);
     std::vector<std::string> expected = {
         "closing", "wrap_drain",
         "sync:S2", "sync:S1",
@@ -427,7 +427,7 @@ int main() {
   ResetLog();
   ResetCounts();
   {
-    napi_env env = chakra_nodeapi_create_env(
+    napi_env env = agni_nodeapi_create_env(
         FakeRuntime(), FakeContext(), "phase6", nullptr, nullptr);
     Check(env != nullptr, "remove: create");
     napi_add_env_cleanup_hook(env, SyncHook, (void*)(std::uintptr_t)1);
@@ -460,8 +460,8 @@ int main() {
 
     std::uintptr_t h2_value =
         reinterpret_cast<std::uintptr_t>(h2);
-    chakra_nodeapi_test_set_teardown_log(env, Sink, nullptr);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_test_set_teardown_log(env, Sink, nullptr);
+    agni_nodeapi_destroy_env(env);
     Check(g_sync_counts[1] == 1 && g_sync_counts[3] == 1 &&
               g_sync_counts[2] == 0,
           "removed sync S2 never fires");
@@ -484,7 +484,7 @@ int main() {
   ResetLog();
   ResetCounts();
   {
-    napi_env env = chakra_nodeapi_create_env(
+    napi_env env = agni_nodeapi_create_env(
         FakeRuntime(), FakeContext(), "phase7", nullptr, nullptr);
     Check(env != nullptr, "closing: create");
     g_current_env = env;
@@ -493,8 +493,8 @@ int main() {
     Check(napi_add_env_cleanup_hook(env, ClosingProbeSyncHook,
              nullptr) == napi_ok,
           "add closing probe");
-    chakra_nodeapi_test_set_teardown_log(env, Sink, nullptr);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_test_set_teardown_log(env, Sink, nullptr);
+    agni_nodeapi_destroy_env(env);
     g_current_env = nullptr;
     Check(g_closing_probe_ran == 1, "closing probe ran once");
     Check(g_closing_state_ok, "state was closing inside hook");
@@ -520,7 +520,7 @@ int main() {
              nullptr) == napi_invalid_arg,
           "add async NULL env -> invalid_arg");
 
-    napi_env env = chakra_nodeapi_create_env(
+    napi_env env = agni_nodeapi_create_env(
         FakeRuntime(), FakeContext(), "phase8", nullptr, nullptr);
     Check(env != nullptr, "nullval: create");
     Check(napi_get_instance_data(env, nullptr) == napi_invalid_arg,
@@ -539,9 +539,9 @@ int main() {
     napi_env fake = reinterpret_cast<napi_env>((std::uintptr_t)0xDEAD);
     Check(napi_get_instance_data(fake, &got) == napi_invalid_arg,
           "get fabricated env -> invalid_arg (no crash)");
-    Check(!chakra_nodeapi_test_is_live(fake),
+    Check(!agni_nodeapi_test_is_live(fake),
           "fabricated env not live");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     // Post-destroy env value for napi_*: also invalid_arg, no deref.
     Check(napi_get_instance_data(env, &got) == napi_invalid_arg,
           "get dead env -> invalid_arg (no deref)");
@@ -553,7 +553,7 @@ int main() {
 
   // ===== Phase 9: wrong-thread rejection (R-ENV-11) =====
   {
-    napi_env env = chakra_nodeapi_create_env(
+    napi_env env = agni_nodeapi_create_env(
         FakeRuntime(), FakeContext(), "phase9", nullptr, nullptr);
     Check(env != nullptr, "thread: create");
     bool worker_done = false;
@@ -576,13 +576,13 @@ int main() {
     void* got = nullptr;
     Check(napi_get_instance_data(env, &got) == napi_ok,
           "owner thread still alive after wrong-thread attempt");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
   }
   std::printf("phase9 (thread): done\n");
 
   // ===== Phase 10: detached external ArrayBuffer teardown (A8-1/detach) =====
   {
-    napi_env env = chakra_nodeapi_create_env(
+    napi_env env = agni_nodeapi_create_env(
         FakeRuntime(), FakeContext(), "phase10", nullptr, nullptr);
     Check(env != nullptr, "phase10: create");
     size_t live0 = NodeApiBinary_ExternalLiveCount();
@@ -616,7 +616,7 @@ int main() {
     Check(napi_close_handle_scope(env, s) == napi_ok, "phase10: close scope");
     JsCollectGarbage(FakeRuntime());
     Check(ext_calls == 1, "phase10: GC after detach still once");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     JsCollectGarbage(FakeRuntime());
     Check(ext_calls == 1, "phase10: destroy + GC still once");
     Check(NodeApiBinary_ExternalLiveCount() == live0,
@@ -628,7 +628,7 @@ int main() {
 
   // ===== Phase 11: GR-NA9 bounded async cleanup hook churn (5000 cycles) =====
   {
-    napi_env env = chakra_nodeapi_create_env(
+    napi_env env = agni_nodeapi_create_env(
         FakeRuntime(), FakeContext(), "phase11", nullptr, nullptr);
     Check(env != nullptr, "phase11: create");
     auto noop_hook = [](napi_async_cleanup_hook_handle, void*) {};
@@ -646,7 +646,7 @@ int main() {
       }
     }
     Check(all_ok, "phase11: 5000 add/remove async cleanup hooks succeeded");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
   }
   std::printf("phase11 (gr-na9-churn): done\n");
 

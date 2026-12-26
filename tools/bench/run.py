@@ -16,7 +16,7 @@ for legacy A/B comparisons; use this for smoke matrices and baseline
 receipts (doc/perf-baseline.md).
 
 Usage:
-  tools/bench/run.py --binary out/jit/bin/ch [--tier jit|simplejit|interp]
+  tools/bench/run.py --binary out/jit/bin/agni [--tier jit|simplejit|interp]
       [--flags -ESBigInt-] [--suite SunSpider,Kraken,Octane,JetStream]
       [--iterations 3] [--timeout 60] [--test splay] [-o results.json]
 """
@@ -89,7 +89,7 @@ def exclusion_reason(suite, fname, tier="jit"):
 
 
 def flaglist_supported(binary, timeout=10.0):
-    """Return False for Release builds where ch -? disables [flaglist]."""
+    """Return False for Release builds where agni -? disables [flaglist]."""
     try:
         proc = subprocess.run(
             [str(binary), "-?"],
@@ -140,7 +140,7 @@ def median_mad(values):
 
 
 def normalize_flag_args(argv, flag_options):
-    """Rewrite `--opt -ChFlag` as `--opt=-ChFlag` so argparse keeps leading `-`."""
+    """Rewrite `--opt -AgniFlag` as `--opt=-AgniFlag` so argparse keeps leading `-`."""
     out = []
     i = 0
     while i < len(argv):
@@ -167,10 +167,10 @@ def parse_flag_values(flag_strings):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--binary", required=True, help="path to ch binary")
+    ap.add_argument("--binary", required=True, help="path to agni binary")
     ap.add_argument("--tier", default="jit", choices=sorted(TIER_FLAGS))
     ap.add_argument("--flags", action="append", default=[],
-                    help="extra space-separated ch flags (repeatable)")
+                    help="extra space-separated agni flags (repeatable)")
     ap.add_argument("--suite", default=",".join(SUITES),
                     help="comma-separated suites (default: all)")
     ap.add_argument("--iterations", type=int, default=3)
@@ -190,8 +190,8 @@ def main(argv=None):
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     flags = list(TIER_FLAGS[args.tier]) + parse_flag_values(args.flags)
     if flags and not flaglist_supported(binary):
-        print(f"error: --tier {args.tier} / --flags require a non-Release ch build "
-              f"with flaglist support (e.g. out/jit/bin/ch): {binary}")
+        print(f"error: --tier {args.tier} / --flags require a non-Release agni build "
+              f"with flaglist support (e.g. out/jit/bin/agni): {binary}")
         return 2
     if args.iterations < 1:
         print(f"error: --iterations must be >= 1, got {args.iterations}")

@@ -9,10 +9,10 @@
 //! change and `git diff` the result: drift shows up as a table change.
 //!
 //! Group shape reuses tables.Group; only Linux membership/flags live here.
-//! Reference quirks replicated string-faithfully: Q1 (ChakraCore target's
+//! Reference quirks replicated string-faithfully: Q1 (AgniJS target's
 //! `-fvisibility=hidden` leaked into an -I dir) and Q2 (GCStress absolute
 //! `-I/lib/...` dirs) - both nonexistent, ignored by clang, asserted by
-//! name in the generator. ChakraCore's mid-line -fPIC position is NOT
+//! name in the generator. AgniJS's mid-line -fPIC position is NOT
 //! replicated (order-independent flag; documented in doc/build-contract-linux.md).
 
 const tables = @import("tables.zig");
@@ -39,7 +39,7 @@ pub const engine_defines: []const []const u8 = &.{
     "-DTARGET_64",
     "-DUNICODE",
     "-D_AMD64_",
-    "-D_CHAKRACOREBUILD",
+    "-D_AGNIJSBUILD",
     "-D_M_AMD64",
     "-D_M_X64",
     "-D_SAFECRT_USE_CPP_OVERLOADS=1",
@@ -66,7 +66,7 @@ pub const pal_defines: []const []const u8 = &.{
     "-DTARGET_64",
     "-DUNICODE",
     "-D_AMD64_",
-    "-D_CHAKRACOREBUILD",
+    "-D_AGNIJSBUILD",
     "-D_FILE_OFFSET_BITS=64",
     "-D_M_AMD64",
     "-D_M_X64",
@@ -113,7 +113,7 @@ pub const warnings: []const []const u8 = &.{
 
 pub const pal_group = Group{
     .pal = true,
-    .singular_name = "Chakra.Pal.Singular",
+    .singular_name = "Agni.Pal.Singular",
     .cxx = &.{
         "pal/src/cruntime/file.cpp",
         "pal/src/cruntime/filecrt.cpp",
@@ -216,7 +216,7 @@ pub const pal_group = Group{
 };
 
 pub const codex_group = Group{
-    .singular_name = "Chakra.Common.Codex.Singular",
+    .singular_name = "Agni.Common.Codex.Singular",
     .cxx = &.{
         "lib/Common/Codex/Utf8Codex.cpp",
     },
@@ -954,7 +954,7 @@ pub const rt_math_group = Group{
 };
 
 pub const platformagnostic_group = Group{
-    .singular_name = "Chakra.Runtime.PlatformAgnostic.Singular",
+    .singular_name = "Agni.Runtime.PlatformAgnostic.Singular",
     .cxx = &.{
         "lib/Runtime/PlatformAgnostic/Platform/Common/UnicodeText.Common.cpp",
         "lib/Runtime/PlatformAgnostic/Platform/Common/HiResTimer.cpp",
@@ -1141,20 +1141,20 @@ pub const static_src_group = Group{
 };
 
 pub const dylib_group = Group{
-    .target_define = "-DChakraCore_EXPORTS",
+    .target_define = "-DAgniJS_EXPORTS",
     .cxx = &.{
-        "bin/ChakraCore/ChakraCoreShared.cpp",
-        "bin/ChakraCore/ConfigParserExternals.cpp",
-        "bin/ChakraCore/TestHooks.cpp",
+        "bin/AgniJS/AgniJSShared.cpp",
+        "bin/AgniJS/ConfigParserExternals.cpp",
+        "bin/AgniJS/TestHooks.cpp",
     },
     .extra_includes = &.{
-        "bin/ChakraCore",
+        "bin/AgniJS",
         "lib/Backend",
         "lib/Runtime",
         "lib/Runtime/ByteCode",
         "lib/Parser",
         "lib/Jsrt",
-        "bin/ChakraCore/-fvisibility=hidden",
+        "bin/AgniJS/-fvisibility=hidden",
         "lib",
         "lib/SCACore",
         "lib/WasmReader",
@@ -1164,27 +1164,27 @@ pub const dylib_group = Group{
 
 pub const ch_group = Group{
     .pic = .pie,
-    .target_define = "-Dch_EXPORTS",
+    .target_define = "-Dagni_EXPORTS",
     .cxx = &.{
-        "bin/ch/ch.cpp",
-        "bin/ch/ChakraRtInterface.cpp",
-        "bin/ch/CodexAssert.cpp",
-        "bin/ch/Debugger.cpp",
-        "bin/ch/Helpers.cpp",
-        "bin/ch/HostConfigFlags.cpp",
-        "bin/ch/WScriptJsrt.cpp",
-        "bin/ch/RuntimeThreadData.cpp",
+        "bin/agni/agni.cpp",
+        "bin/agni/AgniRtInterface.cpp",
+        "bin/agni/CodexAssert.cpp",
+        "bin/agni/Debugger.cpp",
+        "bin/agni/Helpers.cpp",
+        "bin/agni/HostConfigFlags.cpp",
+        "bin/agni/WScriptJsrt.cpp",
+        "bin/agni/RuntimeThreadData.cpp",
     },
     .extra_includes = &.{
-        "bin/ch/..",
+        "bin/agni/..",
         "bin/ch",
         "build-xplat/bin/ch",
-        "bin/ch/../ChakraCore",
-        "bin/ch/../../lib/Common",
-        "bin/ch/../../lib/Jsrt",
-        "bin/ch/../../lib/Runtime",
-        "bin/ch/../../lib/Parser",
-        "bin/ch/../../lib/WasmReader",
+        "bin/agni/../AgniJS",
+        "bin/agni/../../lib/Common",
+        "bin/agni/../../lib/Jsrt",
+        "bin/agni/../../lib/Runtime",
+        "bin/agni/../../lib/Parser",
+        "bin/agni/../../lib/WasmReader",
     },
 };
 

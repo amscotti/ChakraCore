@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) AgniJS Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #pragma once
@@ -34,7 +35,7 @@
 
 #include "Types/TypePropertyCache.h"
 #include "Library/JavascriptAsyncFromSyncIterator.h"
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
 #include "Library/CustomExternalWrapperObject.h"
 #endif
 #include "Library/JavascriptProxy.h"

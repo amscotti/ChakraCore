@@ -46,7 +46,7 @@ if (!(exp)) \
 
 #define Assert(exp)             AssertMsg(exp, #exp)
 #define _JSRT_
-#include "ChakraCore.h"
+#include "AgniJS.h"
 #include "Core/CommonTypedefs.h"
 
 #include <FileLoadHelpers.h>

@@ -6,10 +6,10 @@
 // N3.1 binary probes (plan task N3.1, A5 group; §3.4 R4, §3.7).
 //
 // Direct C++ probe: creates a Chakra runtime + context, a real env
-// (chakra_nodeapi_create_env) and exercises every lib/NodeApi/NodeApiBinary.cpp
-// entry in-process (no addon, no ch-nodeapi host). Run via
+// (agni_nodeapi_create_env) and exercises every lib/NodeApi/NodeApiBinary.cpp
+// entry in-process (no addon, no agni-nodeapi host). Run via
 // run_binary_probe.sh, which builds with `zig c++` through
-// the runner script and links the engine libChakraCore.dylib
+// the runner script and links the engine libagnijs.dylib
 // produced by `mise exec -- zig build`.
 //
 // Coverage (each MUST fail on mismatch):
@@ -42,8 +42,8 @@
 #include "NodeApiBinary.h"
 #include "NodeApiEnv.h"
 #include "NodeApiScopes.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -52,8 +52,8 @@
 #include <string>
 #include <vector>
 
-#ifndef CHAKRA_NODEAPI_TEST_HOOKS
-#error "binary_probe requires -DCHAKRA_NODEAPI_TEST_HOOKS (root counter)"
+#ifndef AGNI_NODEAPI_TEST_HOOKS
+#error "binary_probe requires -DAGNI_NODEAPI_TEST_HOOKS (root counter)"
 #endif
 
 namespace {
@@ -239,8 +239,8 @@ napi_handle_scope OpenScope() {
 }
 void CloseScope(napi_handle_scope s) { napi_close_handle_scope(g_env, s); }
 
-size_t RootCount() { return chakra_nodeapi_test_root_count(g_env); }
-size_t Baseline() { return chakra_nodeapi_test_root_baseline(g_env); }
+size_t RootCount() { return agni_nodeapi_test_root_count(g_env); }
+size_t Baseline() { return agni_nodeapi_test_root_baseline(g_env); }
 
 void AtBaseline(const char* where) {
   expect(RootCount() == Baseline(), where);
@@ -323,15 +323,15 @@ int main() {
     JsDisposeRuntime(rt);
     return 2;
   }
-  napi_env env = chakra_nodeapi_create_env(rt, ctx, nullptr, nullptr, nullptr);
+  napi_env env = agni_nodeapi_create_env(rt, ctx, nullptr, nullptr, nullptr);
   if (!env) {
-    std::fprintf(stderr, "FATAL: chakra_nodeapi_create_env failed\n");
+    std::fprintf(stderr, "FATAL: agni_nodeapi_create_env failed\n");
     JsSetCurrentContext(JS_INVALID_REFERENCE);
     JsDisposeRuntime(rt);
     return 2;
   }
   g_env = env;
-  size_t baseline = chakra_nodeapi_test_root_count(env);
+  size_t baseline = agni_nodeapi_test_root_count(env);
   expect(baseline == 0, "baseline root count is zero");
 
   // ---- ArrayBuffer create + get info ----
@@ -1036,7 +1036,7 @@ int main() {
       std::fprintf(stderr, "FATAL: enter ctx2 failed\n");
       return 2;
     }
-    napi_env env2 = chakra_nodeapi_create_env(rt2, ctx2, nullptr, nullptr, nullptr);
+    napi_env env2 = agni_nodeapi_create_env(rt2, ctx2, nullptr, nullptr, nullptr);
     expect(env2 != nullptr, "destroy-drain: env2 created");
     size_t live0 = NodeApiBinary_ExternalLiveCount();
     size_t queued0 = NodeApiBinary_ExternalQueuedCount();
@@ -1061,7 +1061,7 @@ int main() {
       }
     }
     expect(queued, "destroy-drain: record queued, not yet drained");
-    chakra_nodeapi_destroy_env(env2);
+    agni_nodeapi_destroy_env(env2);
     expect(g_ext_finalizer_calls == calls0 + 1,
            "destroy-drain: finalizer ran at destroy");
     expect(g_ext_finalizer_last_data == extData2, "destroy-drain: finalizer data");
@@ -1074,7 +1074,7 @@ int main() {
     // the record without invocation (dead generation); nothing leaks.
     // The poll only proceeds once the post-destroy collect provably ran
     // (live count back at baseline via the enqueue-time drop).
-    napi_env env3 = chakra_nodeapi_create_env(rt2, ctx2, nullptr, nullptr, nullptr);
+    napi_env env3 = agni_nodeapi_create_env(rt2, ctx2, nullptr, nullptr, nullptr);
     expect(env3 != nullptr, "destroy-drain: env3 created");
     int calls1 = g_ext_finalizer_calls;
     char* extData3 = new char[16];
@@ -1085,7 +1085,7 @@ int main() {
     // external ArrayBuffers once during step 6 (preventing native buffer leak)
     // and atomically claims the token so later GC / JsDisposeRuntime does not
     // double-finalize.
-    chakra_nodeapi_destroy_env(env3);
+    agni_nodeapi_destroy_env(env3);
     expect(g_ext_finalizer_calls == calls1 + 1,
            "destroy-drain: live external AB finalized once on destroy_env");
     expect(NodeApiBinary_ExternalLiveCount() == live0,
@@ -1104,7 +1104,7 @@ int main() {
     // immediately AND stay safe across subsequent GC + destroy (both when
     // JsrtExternalArrayBuffer skips detached Finalize and under Stage-3
     // detached Finalize dispatch).
-    napi_env env4 = chakra_nodeapi_create_env(rt2, ctx2, nullptr, nullptr, nullptr);
+    napi_env env4 = agni_nodeapi_create_env(rt2, ctx2, nullptr, nullptr, nullptr);
     expect(env4 != nullptr, "detach-ext: env4 created");
     int calls2 = g_ext_finalizer_calls;
     {
@@ -1146,7 +1146,7 @@ int main() {
            "detach-ext: post-detach GC still once");
     expect(NodeApiBinary_ExternalLiveCount() == live0,
            "detach-ext: post-detach GC live baseline");
-    chakra_nodeapi_destroy_env(env4);
+    agni_nodeapi_destroy_env(env4);
     expect(g_ext_finalizer_calls == calls2 + 1,
            "detach-ext: destroy still once");
     expect(NodeApiBinary_ExternalLiveCount() == live0,
@@ -1257,7 +1257,7 @@ int main() {
     expect(RootCount() == Baseline(), "sab-detached-tamper at baseline");
   }
 
-  chakra_nodeapi_destroy_env(env);
+  agni_nodeapi_destroy_env(env);
   expect(true, "teardown: env destroyed");
   JsSetCurrentContext(JS_INVALID_REFERENCE);
   JsDisposeRuntime(rt);

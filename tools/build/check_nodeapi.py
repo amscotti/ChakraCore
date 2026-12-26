@@ -3,7 +3,7 @@
 # Copyright (c) ChakraCore Project Contributors. All rights reserved.
 # Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 #-------------------------------------------------------------------------------------------------------
-"""Check that libChakraNodeApi exports exactly the allowlist (HIGH-5).
+"""Check that libagni_nodeapi exports exactly the allowlist (HIGH-5).
 
 Compares the dylib's exported PROVIDER text symbols (nm -gU, type
 T, normalized by stripping one leading underscore on Mach-O)
@@ -29,7 +29,7 @@ Visibility: the provider builds with -fvisibility=hidden. The
 NodeApiEnv.cpp, pending-module helpers in NodeApiHost.cpp), so
 exactly those survive. Everything else provider-owned
 (nodeapi::* C++ internals, NodeApi* helpers,
-chakra_nodeapi_test_* hooks) is hidden and must not appear.
+agni_nodeapi_test_* hooks) is hidden and must not appear.
 
 Documented toolchain exception (not provider surface): Zig's static
 libc++ bundles replaceable operator new/delete (__Zdl/__Zda/__Zn/
@@ -44,8 +44,8 @@ NodeApiScopes::*) still fails as extra. Counted separately in the
 report as "runtime T symbols".
 
 Usage:
-  python3 tools/build/check_nodeapi.py --dylib <libChakraNodeApi.dylib>
-  python3 tools/build/check_nodeapi.py --dll <libChakraNodeApi.dll>
+  python3 tools/build/check_nodeapi.py --dylib <libagni_nodeapi.dylib>
+  python3 tools/build/check_nodeapi.py --dll <libagni_nodeapi.dll>
   python3 tools/build/check_nodeapi.py --self-test
 
 Exit 0 iff exact match (plus documented runtime). Wired as
@@ -64,13 +64,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common
 
 HOST_API = {
-    "chakra_nodeapi_create_env",
-    "chakra_nodeapi_destroy_env",
-    "chakra_nodeapi_drain_finalizers",
-    "chakra_nodeapi_get_pending_module",
-    "chakra_nodeapi_pending_module_count",
-    "chakra_nodeapi_run_pending_registrations",
-    "chakra_nodeapi_set_module_api_version",
+    "agni_nodeapi_create_env",
+    "agni_nodeapi_destroy_env",
+    "agni_nodeapi_drain_finalizers",
+    "agni_nodeapi_get_pending_module",
+    "agni_nodeapi_pending_module_count",
+    "agni_nodeapi_run_pending_registrations",
+    "agni_nodeapi_set_module_api_version",
 }
 # Replaceable operator new/delete family bundled by Zig's static
 # libc++ (see module docstring). Only this family is filtered; every
@@ -285,7 +285,7 @@ def self_test() -> int:
         # Minimal valid synthetic PE32+ DLL with .edata exports.
         names_blob = b""
         name_offsets = []
-        for s in (b"chakra_nodeapi_create_env", b"napi_get_version"):
+        for s in (b"agni_nodeapi_create_env", b"napi_get_version"):
             name_offsets.append(len(names_blob))
             names_blob += s + b"\x00"
         sec_va = 0x1000
@@ -324,7 +324,7 @@ def self_test() -> int:
             f.write(bytes(pe))
         got_pe = exported_t_symbols(pe_dll)
         bad += report("synthetic PE32+ DLL parses exports",
-                      got_pe == {"chakra_nodeapi_create_env", "napi_get_version"})
+                      got_pe == {"agni_nodeapi_create_env", "napi_get_version"})
     finally:
         import shutil
         shutil.rmtree(tmp, ignore_errors=True)

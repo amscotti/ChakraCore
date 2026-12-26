@@ -5,7 +5,7 @@
 //-------------------------------------------------------------------------------------------------------
 #pragma once
 
-#include "ChakraCommon.h"
+#include "AgniCommon.h"
 
 #define BEGIN_INTERCEPTOR(scriptContext) \
     BEGIN_LEAVE_SCRIPT(scriptContext) \
@@ -30,24 +30,24 @@ class JsrtExternalType sealed : public Js::DynamicType
 public:
     JsrtExternalType(JsrtExternalType *type) :
         Js::DynamicType(type),
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
         jsTraceCallback(type->jsTraceCallback),
 #endif
         jsFinalizeCallback(type->jsFinalizeCallback) {}
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
     JsrtExternalType(Js::ScriptContext* scriptContext, JsTraceCallback traceCallback, JsFinalizeCallback finalizeCallback, Js::RecyclableObject * prototype);
 #endif
     JsrtExternalType(Js::ScriptContext* scriptContext, JsFinalizeCallback finalizeCallback, Js::RecyclableObject * prototype);
 
     //Js::PropertyId GetNameId() const { return ((Js::PropertyRecord *)typeDescription.className)->GetPropertyId(); }
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
     JsTraceCallback GetJsTraceCallback() const { return this->jsTraceCallback; }
 #endif
     JsFinalizeCallback GetJsFinalizeCallback() const { return this->jsFinalizeCallback; }
 
 private:
     FieldNoBarrier(JsFinalizeCallback const) jsFinalizeCallback;
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
     FieldNoBarrier(JsTraceCallback const) jsTraceCallback;
 #endif
 };
@@ -63,7 +63,7 @@ public:
     JsrtExternalObject(JsrtExternalType * type, void *data, uint inlineSlotSize);
     JsrtExternalObject(JsrtExternalObject* instance, bool deepCopy);
 
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
     static JsrtExternalObject * Create(void *data, uint inlineSlotSize, JsTraceCallback traceCallback, JsFinalizeCallback finalizeCallback, Js::RecyclableObject * prototype, Js::ScriptContext *scriptContext, JsrtExternalType * type);
 #endif
     static JsrtExternalObject * Create(void *data, uint inlineSlotSize, JsFinalizeCallback finalizeCallback, Js::RecyclableObject * prototype, Js::ScriptContext *scriptContext, JsrtExternalType * type);

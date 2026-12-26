@@ -364,12 +364,12 @@ def self_test():
     try:
         src_dir = os.path.join(tmp, "src")
         os.makedirs(src_dir)
-        small_src = os.path.join(src_dir, "ch")
+        small_src = os.path.join(src_dir, "agni")
         with open(small_src, "wb") as f:
-            f.write(b"ch-payload\n")
+            f.write(b"agni-payload\n")
         os.chmod(small_src, 0o755)
 
-        large_src = os.path.join(src_dir, "libChakraCoreStatic.a")
+        large_src = os.path.join(src_dir, "libagnijs_static.a")
         large_size = FAST_STAT_MIN_BYTES + 4096
         with open(large_src, "wb") as f:
             f.seek(large_size - 1)
@@ -381,12 +381,12 @@ def self_test():
             "install_profile.py",
             "--profile", "jit-debug",
             "--dest", "out/jit-debug",
-            "--map=bin/ch=" + small_src,
-            "--map=lib/libChakraCoreStatic.a=" + large_src,
-            "--symlink=lib/libch.dylib=ch",
+            "--map=bin/agni=" + small_src,
+            "--map=lib/libagnijs_static.a=" + large_src,
+            "--symlink=lib/libagnijs.dylib=agni",
         ], root=tmp)
         dest_large = os.path.join(tmp, "out", "jit-debug", "lib",
-                                  "libChakraCoreStatic.a")
+                                  "libagnijs_static.a")
         first_stat = os.lstat(dest_large)
         bad += report("jit-debug fresh install exits 0",
                       rc == 0 and os.path.isfile(dest_large))
@@ -404,16 +404,16 @@ def self_test():
                 "install_profile.py",
                 "--profile", "jit-debug",
                 "--dest", "out/jit-debug",
-                "--map=bin/ch=" + small_src,
-                "--map=lib/libChakraCoreStatic.a=" + large_src,
-                "--symlink=lib/libch.dylib=ch",
+                "--map=bin/agni=" + small_src,
+                "--map=lib/libagnijs_static.a=" + large_src,
+                "--symlink=lib/libagnijs.dylib=agni",
             ], root=tmp)
         finally:
             globals()["md5_of"] = orig_md5
         second_stat = os.lstat(dest_large)
         bad += report("large no-op skips md5_of and keeps inode/mtime",
                       rc2 == 0
-                      and "libChakraCoreStatic.a" not in md5_calls
+                      and "libagnijs_static.a" not in md5_calls
                       and first_stat.st_ino == second_stat.st_ino
                       and first_stat.st_mtime_ns == second_stat.st_mtime_ns)
 
@@ -456,7 +456,7 @@ def self_test():
                 "install_profile.py",
                 "--profile", prof,
                 "--dest", "out/" + prof,
-                "--map=bin/ch=" + small_src,
+                "--map=bin/agni=" + small_src,
             ], root=tmp)
             marker_p = os.path.join(tmp, "out", prof, ".profile")
             got = open(marker_p).read() if os.path.isfile(marker_p) else None
@@ -466,11 +466,11 @@ def self_test():
         # 6. Negative controls: plain 'test' and mismatched --dest rejected.
         bad += report("plain test profile rejected (rc=2)",
                       main(["install_profile.py", "--profile", "test",
-                            "--dest", "out/test", "--map=bin/ch=" + small_src],
+                            "--dest", "out/test", "--map=bin/agni=" + small_src],
                            root=tmp) == 2)
         bad += report("mismatched --dest rejected (rc=2)",
                       main(["install_profile.py", "--profile", "jit",
-                            "--dest", "out/other", "--map=bin/ch=" + small_src],
+                            "--dest", "out/other", "--map=bin/agni=" + small_src],
                            root=tmp) == 2)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -6,7 +6,7 @@
 // Zero heap allocators, zero Recycler pointers, zero exceptions, zero syscalls/I/O.
 // Preserves ChakraCore's exact OS 1713952 + GR-EN1 byte-advancement, IsValidWideChar,
 // doChunkedEncoding truncation rewind, and doThrowOnInvalidWCHARs status-code contracts.
-// Exported symbols use hidden visibility so libChakraCore/ch never leak internal symbols.
+// Exported symbols use hidden visibility so libagnijs/agni never leak internal symbols.
 
 const std = @import("std");
 

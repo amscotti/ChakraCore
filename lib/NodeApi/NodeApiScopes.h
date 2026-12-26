@@ -48,7 +48,7 @@
 // two env accessors plus shim nodeapi::CheckAlive/SetLastError over a
 // probe env struct (owner_thread + live-set by value) for self-contained
 // driver runs that do not link NodeApiEnv.cpp. When the scopes probe
-// migrates to the real env (chakra_nodeapi_create_env), the shim
+// migrates to the real env (agni_nodeapi_create_env), the shim
 // accessors are deleted (see scopes_shim.h); the real NodeApiEnv.cpp
 // implementations take over with identical signatures.
 //
@@ -83,7 +83,7 @@
 //     close both consult the live stack before releasing, so a RootedValue
 //     destroyed after its scope closed is a no-op (no double release).
 //   Accounting: slot count is part of the R-REF-14 TOTAL
-//     (chakra_nodeapi_test_root_count = scope roots + live ref-record
+//     (agni_nodeapi_test_root_count = scope roots + live ref-record
 //     roots; see test-hook comment below). Baseline recorded at state
 //     creation. After HIGH-4 unification, napi_get_reference_value roots
 //     live in this scope stack (not in a refs-owned list), so the total's
@@ -100,11 +100,11 @@
 //     embed NodeApiScopeState* opaquely. If PR-4 lands Zig, this TU ports
 //     mechanically with no ABI change.
 
-#ifndef CHAKRA_NODEAPI_SCOPES_H_
-#define CHAKRA_NODEAPI_SCOPES_H_
+#ifndef AGNI_NODEAPI_SCOPES_H_
+#define AGNI_NODEAPI_SCOPES_H_
 
 #include "js_native_api.h" /* napi_status, napi_handle_scope, ... (NAPI_VERSION=8) */
-#include "ChakraCommon.h" /* JsValueRef, JsRef */
+#include "AgniCommon.h" /* JsValueRef, JsRef */
 
 #ifdef __cplusplus
 extern "C" {
@@ -240,11 +240,11 @@ napi_status NodeApiScopes_EnforceImplicitBalance(napi_env env,
 
 /* Root-counter test hooks (semantics R-REF-14, unified total).
  * Debug/probe builds only: these symbols exist ONLY when the provider
- * is compiled with CHAKRA_NODEAPI_TEST_HOOKS defined (run_probe.sh /
+ * is compiled with AGNI_NODEAPI_TEST_HOOKS defined (run_probe.sh /
  * run_refs_probe.sh define it; N1.6 must keep them out of release
  * exports). Never napi_* symbols.
  *
- * chakra_nodeapi_test_root_count(env): size_t
+ * agni_nodeapi_test_root_count(env): size_t
  *   THE normative R-REF-14 total: every scope root-list entry across
  *   the whole scope stack (default scope included, ref-get results
  *   included via HIGH-4 unification) PLUS every live ref-record root
@@ -256,19 +256,19 @@ napi_status NodeApiScopes_EnforceImplicitBalance(napi_env env,
  *   misuse is visible. Per-TU helper NodeApiRefs_RefRootCount (refs
  *   TU) supplies the ref-record part; the scopes probe shim stubs it
  *   to 0 (no refs in that env). The refs TU's
- *   chakra_nodeapi_test_ref_root_count is debugging-only (refs part);
+ *   agni_nodeapi_test_ref_root_count is debugging-only (refs part);
  *   probes assert against THIS total.
- * chakra_nodeapi_test_root_baseline(env): size_t
+ * agni_nodeapi_test_root_baseline(env): size_t
  *   Total count recorded immediately after env creation (0: default
  *   scope starts empty, no refs yet). Assertions compare an env's total
  *   against its own baseline, not against constants.
- * chakra_nodeapi_test_scope_depth(env): size_t  (extra probe hook)
+ * agni_nodeapi_test_scope_depth(env): size_t  (extra probe hook)
  *   Same as NodeApiScopes_Depth (0 for dead env). */
-#ifdef CHAKRA_NODEAPI_TEST_HOOKS
-size_t chakra_nodeapi_test_root_count(napi_env env);
-size_t chakra_nodeapi_test_root_baseline(napi_env env);
-size_t chakra_nodeapi_test_scope_depth(napi_env env);
-#endif /* CHAKRA_NODEAPI_TEST_HOOKS */
+#ifdef AGNI_NODEAPI_TEST_HOOKS
+size_t agni_nodeapi_test_root_count(napi_env env);
+size_t agni_nodeapi_test_root_baseline(napi_env env);
+size_t agni_nodeapi_test_scope_depth(napi_env env);
+#endif /* AGNI_NODEAPI_TEST_HOOKS */
 
 #ifdef __cplusplus
 } /* extern "C" */
@@ -336,4 +336,4 @@ class RootedValue {
 } /* namespace NodeApiScopes */
 #endif /* __cplusplus */
 
-#endif /* CHAKRA_NODEAPI_SCOPES_H_ */
+#endif /* AGNI_NODEAPI_SCOPES_H_ */

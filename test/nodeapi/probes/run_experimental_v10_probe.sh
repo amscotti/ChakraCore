@@ -4,7 +4,7 @@
 # Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 #-------------------------------------------------------------------------------------------------------
 # N-P1-5 experimental v10 Node-API probe runner (pure C11 against exported
-# libChakraNodeApi + libChakraCore).
+# libagni_nodeapi + libagnijs).
 #
 # Usage (from repo root; builds engines/providers unless SKIP_BUILD=1):
 #   sh test/nodeapi/probes/run_experimental_v10_probe.sh
@@ -83,10 +83,10 @@ run_zig() {
 
 if [ "$(uname -s)" = "Linux" ]; then
   TARGET="x86_64-linux-gnu"
-  ENGINE_NAME="libChakraCore.so"
-  NODEAPI_NAME="libChakraNodeApi.so"
-  ENGINE_TEST="zig-out/bin/libChakraCore.so"
-  NODEAPI_TEST="zig-out/lib/libChakraNodeApi.so"
+  ENGINE_NAME="libagnijs.so"
+  NODEAPI_NAME="libagni_nodeapi.so"
+  ENGINE_TEST="zig-out/bin/libagnijs.so"
+  NODEAPI_TEST="zig-out/lib/libagni_nodeapi.so"
   LINK_SYSTEM="-ldl -lpthread"
   RPATH_FLAG="-Wl,-rpath,\$ORIGIN"
   CFLAGS="-target $TARGET -std=c11 -O2 -g -Wall -Wextra -Werror -DNAPI_VERSION=10 -Iinclude/nodeapi -Ilib/Jsrt -isystem /usr/include"
@@ -97,10 +97,10 @@ else
     echo "run_experimental_v10_probe: cannot locate macOS SDK (xcrun failed)" >&2
     exit 1
   fi
-  ENGINE_NAME="libChakraCore.dylib"
-  NODEAPI_NAME="libChakraNodeApi.dylib"
-  ENGINE_TEST="zig-out/bin/libChakraCore.dylib"
-  NODEAPI_TEST="zig-out/lib/libChakraNodeApi.dylib"
+  ENGINE_NAME="libagnijs.dylib"
+  NODEAPI_NAME="libagni_nodeapi.dylib"
+  ENGINE_TEST="zig-out/bin/libagnijs.dylib"
+  NODEAPI_TEST="zig-out/lib/libagni_nodeapi.dylib"
   LINK_SYSTEM="-framework CoreFoundation -framework Security"
   RPATH_FLAG="-Wl,-rpath,@executable_path"
   CFLAGS="-target $TARGET --sysroot $SDK -std=c11 -O2 -g -mcpu=apple_m1 -Wall -Wextra -Werror -DNAPI_VERSION=10 -Iinclude/nodeapi -Ilib/Jsrt -isystem $SDK/usr/include -F/System/Library/Frameworks"
@@ -128,8 +128,8 @@ run_profile() {
   out_dir=$(dirname "$out_bin")
   cp "$engine_lib" "$out_dir/$ENGINE_NAME"
   if [ "$(uname -s)" = "Darwin" ]; then
-    cp "$engine_lib" "$out_dir/libChakraCore.1.dylib" 2>/dev/null || true
-    cp "$engine_lib" "$out_dir/libChakraCore.1.0.0.dylib" 2>/dev/null || true
+    cp "$engine_lib" "$out_dir/libagnijs.0.dylib" 2>/dev/null || true
+    cp "$engine_lib" "$out_dir/libagnijs.0.1.0.dylib" 2>/dev/null || true
   fi
   cp "$nodeapi_lib" "$out_dir/$NODEAPI_NAME"
   "$out_bin"
@@ -141,15 +141,15 @@ trap 'rm -rf "$WORK"' EXIT
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
   if [ "$(uname -s)" = "Darwin" ]; then
     if want_profile test; then
-      echo "===== building test-profile install + libChakraNodeApi ====="
-      run_zig build install libChakraNodeApi -Dsdk-path="$SDK"
+      echo "===== building test-profile install + libagni_nodeapi ====="
+      run_zig build install libagni_nodeapi -Dsdk-path="$SDK"
     fi
     if want_profile jit; then
-      echo "===== building jit-profile install + libChakraNodeApi ====="
-      run_zig build -Dprofile=jit --prefix out/jit install libChakraNodeApi -Dsdk-path="$SDK"
+      echo "===== building jit-profile install + libagni_nodeapi ====="
+      run_zig build -Dprofile=jit --prefix out/jit install libagni_nodeapi -Dsdk-path="$SDK"
     fi
   else
-    run_zig build install libChakraNodeApi
+    run_zig build install libagni_nodeapi
   fi
 fi
 
@@ -158,7 +158,7 @@ if want_profile test; then
   run_profile "test" "$REPO/$ENGINE_TEST" "$REPO/$NODEAPI_TEST" "$WORK/experimental-v10-probe-test" || rc=$?
 fi
 if [ "$(uname -s)" != "Linux" ] && want_profile jit; then
-  run_profile "jit" "$REPO/out/jit/bin/libChakraCore.dylib" "$REPO/out/jit/lib/libChakraNodeApi.dylib" "$WORK/experimental-v10-probe-jit" || rc=$?
+  run_profile "jit" "$REPO/out/jit/bin/libagnijs.dylib" "$REPO/out/jit/lib/libagni_nodeapi.dylib" "$WORK/experimental-v10-probe-jit" || rc=$?
 fi
 
 if [ $rc -ne 0 ]; then

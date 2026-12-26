@@ -29,12 +29,12 @@
 //        check false, get_and_clear with no pending returns ok+null.
 // Build (repo root, via gate lock — see run_gate_probe.sh):
 //   zig c++ \
-//     -std=gnu++17 -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS \
+//     -std=gnu++17 -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS \
 //     -Iinclude/nodeapi -Ilib/Jsrt -Ilib/NodeApi \
 //     test/nodeapi/probes/gate_probe.cpp \
 //     lib/NodeApi/NodeApiEnv.cpp lib/NodeApi/NodeApiLifetime.cpp \
 //     lib/NodeApi/NodeApiScopes.cpp lib/NodeApi/NodeApiRefs.cpp \
-//     -o /tmp/gate_probe -Lzig-out/lib -lChakraCore \
+//     -o /tmp/gate_probe -Lzig-out/lib -lagnijs \
 //     -Wl,-rpath,... (see runner)
 // Links real engine for ContextGuard / JsHasException / scope rooting.
 // Exit 0 = green; 1 = any mismatch.
@@ -45,8 +45,8 @@
 #include "NodeApiEnv.h"
 #include "NodeApiLifetime.h"
 #include "NodeApiRefs.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -176,7 +176,7 @@ int main() {
   // --- Phase A: self-removing hook passes ---
   {
     ResetLog(); for(int i=0;i<8;i++) g_async_fired[i]=0;
-    env = chakra_nodeapi_create_env(g_runtime,g_context,"gateA",nullptr,nullptr);
+    env = agni_nodeapi_create_env(g_runtime,g_context,"gateA",nullptr,nullptr);
     Check(env!=nullptr,"A create");
     napi_async_cleanup_hook_handle h1=nullptr,h2=nullptr;
     Check(napi_add_async_cleanup_hook(env,AsyncSelfRemove,(void*)(uintptr_t)1,&h1)==napi_ok,"A add1");
@@ -184,9 +184,9 @@ int main() {
     // host injects pump (max 5) even though self-removing needs 0
     g_pump_calls=0;
     nodeapi::Lifetime_SetAsyncPump(reinterpret_cast<nodeapi::NodeEnv*>(env), CountingPump, nullptr, 5);
-    chakra_nodeapi_test_set_teardown_log(env,Sink,nullptr);
+    agni_nodeapi_test_set_teardown_log(env,Sink,nullptr);
     uintptr_t saved=(uintptr_t)env;
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     Check(g_async_fired[1]==1 && g_async_fired[2]==1,"A fired once each");
     Check(!nodeapi::Lifetime_AsyncViolation((void*)saved),"A no violation");
     Check(g_pump_calls==0,"A pump not needed for sync self-remove");
@@ -198,16 +198,16 @@ int main() {
   // --- Phase B: non-self-removing violates bounded ---
   {
     ResetLog(); for(int i=0;i<8;i++) g_async_fired[i]=0;
-    env = chakra_nodeapi_create_env(g_runtime,g_context,"gateB",nullptr,nullptr);
+    env = agni_nodeapi_create_env(g_runtime,g_context,"gateB",nullptr,nullptr);
     Check(env!=nullptr,"B create");
     napi_async_cleanup_hook_handle h1=nullptr;
     Check(napi_add_async_cleanup_hook(env,AsyncNeverRemove,(void*)(uintptr_t)1,&h1)==napi_ok,"B add");
     g_pump_calls=0;
     nodeapi::Lifetime_SetAsyncPump(reinterpret_cast<nodeapi::NodeEnv*>(env), CountingPump, nullptr, 5);
-    chakra_nodeapi_test_set_teardown_log(env,Sink,nullptr);
+    agni_nodeapi_test_set_teardown_log(env,Sink,nullptr);
     uintptr_t saved=(uintptr_t)env;
     // Use a wall-clock guard: if pump hangs, this would hang; bound 5 ensures fail fast (<1s)
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     Check(g_async_fired[1]==1,"B fired once");
     Check(nodeapi::Lifetime_AsyncViolation((void*)saved),"B violation reported");
     Check(LogContains("async_pump_timeout"),"B timeout event emitted");
@@ -222,16 +222,16 @@ int main() {
   {
     ResetLog(); for(int i=0;i<8;i++) g_async_fired[i]=0;
     for(int i=0;i<8;i++) { g_deferred[i].h=nullptr; g_deferred[i].countdown=0; g_deferred[i].scheduled=false; }
-    env = chakra_nodeapi_create_env(g_runtime,g_context,"gateC",nullptr,nullptr);
+    env = agni_nodeapi_create_env(g_runtime,g_context,"gateC",nullptr,nullptr);
     Check(env!=nullptr,"C create");
     napi_async_cleanup_hook_handle h1=nullptr,h2=nullptr;
     Check(napi_add_async_cleanup_hook(env,AsyncDeferred,(void*)(uintptr_t)1,&h1)==napi_ok,"C add1");
     Check(napi_add_async_cleanup_hook(env,AsyncDeferred,(void*)(uintptr_t)2,&h2)==napi_ok,"C add2");
     g_pump_calls=0;
     nodeapi::Lifetime_SetAsyncPump(reinterpret_cast<nodeapi::NodeEnv*>(env), CountingPump, nullptr, 10);
-    chakra_nodeapi_test_set_teardown_log(env,Sink,nullptr);
+    agni_nodeapi_test_set_teardown_log(env,Sink,nullptr);
     uintptr_t saved=(uintptr_t)env;
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     Check(g_async_fired[1]==1 && g_async_fired[2]==1,"C fired once each");
     Check(!nodeapi::Lifetime_AsyncViolation((void*)saved),"C no violation (pump allowed removal)");
     Check(g_pump_calls>0,"C pump was used for deferred removal");
@@ -244,7 +244,7 @@ int main() {
   // --- Phase D: Closing parity ---
   {
     ResetLog();
-    env = chakra_nodeapi_create_env(g_runtime,g_context,"gateD",nullptr,nullptr);
+    env = agni_nodeapi_create_env(g_runtime,g_context,"gateD",nullptr,nullptr);
     Check(env!=nullptr,"D create");
     g_current_env=env;
     JsValueRef jobj=JS_INVALID_REFERENCE; JsCreateObject(&jobj);
@@ -254,8 +254,8 @@ int main() {
     g_parity_ref=ref;
     g_parity_delete_ok=g_parity_get_ok=false;
     Check(napi_add_env_cleanup_hook(env,ClosingParityHook,nullptr)==napi_ok,"D add hook");
-    chakra_nodeapi_test_set_teardown_log(env,Sink,nullptr);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_test_set_teardown_log(env,Sink,nullptr);
+    agni_nodeapi_destroy_env(env);
     g_current_env=nullptr;
     Check(g_parity_get_ok,"D get_reference_value ok in Closing");
     Check(g_parity_delete_ok,"D delete_reference ok in Closing (parity)");
@@ -265,7 +265,7 @@ int main() {
   // --- Phase E: Last-error clearing ---
   {
     ResetLog();
-    env = chakra_nodeapi_create_env(g_runtime,g_context,"gateE",nullptr,nullptr);
+    env = agni_nodeapi_create_env(g_runtime,g_context,"gateE",nullptr,nullptr);
     Check(env!=nullptr,"E create");
     // Fail: get_instance_data with NULL out-param -> invalid_arg, last_error=invalid_arg
     void* got=nullptr;
@@ -283,13 +283,13 @@ int main() {
     // Another failure overwrites
     Check(napi_get_instance_data(env,nullptr)==napi_invalid_arg,"E second fail");
     Check(napi_get_last_error_info(env,&ei)==napi_ok && ei->error_code==napi_invalid_arg,"E second failure recorded");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseE (last-error clearing): done\n");
   }
   // --- Phase F: Missing symbols — is_exception_pending / get_and_clear ---
   {
     ResetLog();
-    env = chakra_nodeapi_create_env(g_runtime,g_context,"gateF",nullptr,nullptr);
+    env = agni_nodeapi_create_env(g_runtime,g_context,"gateF",nullptr,nullptr);
     Check(env!=nullptr,"F create");
     bool is_pending=true;
     Check(napi_is_exception_pending(env,&is_pending)==napi_ok && !is_pending,"F initially not pending");
@@ -335,7 +335,7 @@ int main() {
     // Cleanup pending before destroy (else destroy's ContextGuard + JsHasException in entry guard might observe? Destroy does not check pending)
     Check(napi_get_and_clear_last_exception(env,&cleared)==napi_ok,"F cleanup pending");
     Check(napi_is_exception_pending(env,&is_pending)==napi_ok && !is_pending,"F clean before destroy");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseF (is_exception_pending/get_and_clear): done\n");
   }
 

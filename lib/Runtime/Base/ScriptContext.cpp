@@ -43,7 +43,7 @@
 #include "Core/CRC.h"
 #include "Common/CompressionUtilities.h"
 #ifdef INTL_ICU
-#include "PlatformAgnostic/ChakraICU.h"
+#include "PlatformAgnostic/AgniICU.h"
 #endif
 
 #ifdef _M_IX86

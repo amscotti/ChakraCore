@@ -3,7 +3,7 @@
 # Copyright (c) ChakraCore Project Contributors. All rights reserved.
 # Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 #-------------------------------------------------------------------------------------------------------
-"""Package verification tool for ChakraCore release packages.
+"""Package verification tool for AgniJS release packages.
 
 Verifies a release tarball or extracted staging directory against its MANIFEST.json:
 - Validates manifest schema and required metadata
@@ -26,24 +26,24 @@ import tarfile
 import tempfile
 
 REQUIRED_CHAKRA_HEADERS = (
-    "include/ChakraCore.h",
-    "include/ChakraCommon.h",
-    "include/ChakraCommonWindows.h",
-    "include/ChakraCoreWindows.h",
-    "include/ChakraDebug.h",
-    "include/ChakraCoreVersion.h",
+    "include/AgniJS.h",
+    "include/AgniCommon.h",
+    "include/AgniCommonWindows.h",
+    "include/AgniJSWindows.h",
+    "include/AgniDebug.h",
+    "include/AgniJSVersion.h",
 )
 REQUIRED_NODEAPI_HEADERS = (
     "include/nodeapi/js_native_api.h",
     "include/nodeapi/js_native_api_types.h",
     "include/nodeapi/node_api.h",
     "include/nodeapi/node_api_types.h",
-    "include/nodeapi/chakra_nodeapi_host.h",
+    "include/nodeapi/agni_nodeapi_host.h",
 )
 REQUIRED_SDK_METADATA = (
-    "lib/pkgconfig/chakracore.pc",
-    "lib/pkgconfig/chakracore-nodeapi.pc",
-    "lib/cmake/ChakraCore/ChakraCoreConfig.cmake",
+    "lib/pkgconfig/agnijs.pc",
+    "lib/pkgconfig/agnijs-nodeapi.pc",
+    "lib/cmake/AgniJS/AgniJSConfig.cmake",
 )
 REQUIRED_NOTICES = (
     "LICENSE.txt",
@@ -296,7 +296,7 @@ def verify_extracted_dir(target_dir, expected_profile=None):
 
     # Required layout: headers, notices, binaries, and shared/import libraries
     pkg_target = manifest.get("target") or manifest.get("platform") or ""
-    is_windows = pkg_target.startswith("windows-") or os.path.isfile(os.path.join(target_dir, "bin", "ch.exe"))
+    is_windows = pkg_target.startswith("windows-") or os.path.isfile(os.path.join(target_dir, "bin", "agni.exe"))
     is_darwin = (not is_windows) and (
         pkg_target.startswith("darwin-")
         or (not pkg_target.startswith("linux-") and sys.platform == "darwin")
@@ -324,23 +324,23 @@ def verify_extracted_dir(target_dir, expected_profile=None):
                 errors.append("pkg-config file '{}' missing relocatable ${{prefix}}/${{pcfiledir}} paths".format(rel_meta))
             if "Libs.private:" not in meta_text:
                 errors.append("pkg-config file '{}' missing Libs.private closure".format(rel_meta))
-            if rel_meta.endswith("chakracore-nodeapi.pc") and "-DNAPI_VERSION=10" not in meta_text:
+            if rel_meta.endswith("agnijs-nodeapi.pc") and "-DNAPI_VERSION=10" not in meta_text:
                 errors.append("pkg-config file '{}' missing -DNAPI_VERSION=10".format(rel_meta))
-        elif rel_meta.endswith("ChakraCoreConfig.cmake"):
-            for needle in ("${CMAKE_CURRENT_LIST_DIR}", "ChakraCore::ChakraCore", "ChakraCore::NodeApi", "NAPI_VERSION=10"):
+        elif rel_meta.endswith("AgniJSConfig.cmake"):
+            for needle in ("${CMAKE_CURRENT_LIST_DIR}", "AgniJS::AgniJS", "AgniJS::NodeApi", "NAPI_VERSION=10"):
                 if needle not in meta_text:
                     errors.append("CMake config '{}' missing required token '{}'".format(rel_meta, needle))
     if is_windows:
-        for req_rel in ("bin/ch.exe", "bin/ch-nodeapi.exe", "bin/ChakraCore.dll",
-                        "bin/libChakraNodeApi.dll", "lib/ChakraCore.lib", "lib/libChakraNodeApi.lib"):
+        for req_rel in ("bin/agni.exe", "bin/agni-nodeapi.exe", "bin/agnijs.dll",
+                        "bin/libagni_nodeapi.dll", "lib/agnijs.lib", "lib/libagni_nodeapi.lib"):
             if req_rel not in actual_files:
                 errors.append("Missing required Windows package file: {}".format(req_rel))
     else:
         ext = "dylib" if is_darwin else "so"
-        for req_rel in ("bin/ch", "bin/ch-nodeapi",
-                        "lib/libChakraCore.{}".format(ext),
-                        "lib/libChakraNodeApi.{}".format(ext),
-                        "bin/libChakraCore.{}".format(ext)):
+        for req_rel in ("bin/agni", "bin/agni-nodeapi",
+                        "lib/libagnijs.{}".format(ext),
+                        "lib/libagni_nodeapi.{}".format(ext),
+                        "bin/libagnijs.{}".format(ext)):
             if req_rel not in actual_files:
                 errors.append("Missing required package file: {}".format(req_rel))
 
@@ -463,10 +463,10 @@ def verify_extracted_dir(target_dir, expected_profile=None):
 
 def find_tarball_in_dir(d, expected_profile=None):
     try:
-        # Prefer newest matching chakracore-*.tar.gz (and profile match if requested)
+        # Prefer newest matching agnijs-*.tar.gz (and profile match if requested)
         candidates = []
         for f in os.listdir(d):
-            if f.endswith(".tar.gz") and (f.startswith("chakracore-") or "chakracore" in f):
+            if f.endswith(".tar.gz") and (f.startswith("agnijs-") or "agnijs" in f):
                 full = os.path.join(d, f)
                 if os.path.isfile(full):
                     prof_match = 1 if (expected_profile and "-{}-".format(expected_profile) in f) else 0
@@ -494,7 +494,7 @@ def verify_package(source_path, expected_profile=None):
 
     if os.path.isfile(source_path):
         print("Verifying package tarball: {}".format(source_path))
-        with tempfile.TemporaryDirectory(prefix="chakra-verify-") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="agnijs-verify-") as tmpdir:
             tar_mode_errors = []
             try:
                 with tarfile.open(source_path, "r:*") as tar:
@@ -529,7 +529,7 @@ def verify_package(source_path, expected_profile=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="ChakraCore Package Verification Tool")
+    parser = argparse.ArgumentParser(description="AgniJS Package Verification Tool")
     parser.add_argument("--tarball", default=None,
                         help="Path to release tarball (.tar.gz)")
     parser.add_argument("--dir", default=None,

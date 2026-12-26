@@ -5,15 +5,15 @@
 #-------------------------------------------------------------------------------------------------------
 """B2.3 check gate (4): smoke and flag-output assertions.
 
-Three sub-checks against the zig-built ch, asserting OUTPUT TEXT,
+Three sub-checks against the zig-built agni, asserting OUTPUT TEXT,
 never the exit code alone:
 
-  1. `ch -v` exits 0 and prints a `ch version N.N...` line.
-  2. `ch --this-flag-does-not-exist <snippet>`: Test prints
+  1. `agni -v` exits 0 and prints an `agni version N.N...` line.
+  2. `agni --this-flag-does-not-exist <snippet>`: Test prints
      `Invalid Flag : --this-flag-does-not-exist` plus `Usage:` and
      exits 5; Debug prints the identical text and exits 0. Release
      (no ENABLE_DEBUG_CONFIG_OPTIONS flaglist) treats the unknown
-     flag as a filename (bin/ch/ch.cpp main loop else-branch):
+     flag as a filename (bin/agni/agni.cpp main loop else-branch):
      a missing file runs silent with exit 0 — legacy-verified on
      build-legacy-release/ch (a file literally named
      `--this-flag-does-not-exist` DOES execute). The gate asserts
@@ -29,7 +29,7 @@ Release-shared runs a 4th sub-check, the legacy smoke-check leg
 itself (test/CMakeLists.txt:23-45): `ch test/Basics/hello.js`
 exits 0 with stdout exactly `hello world` + `PASS`.
 
-Usage: check_smoke.py <ch> [--profile test|debug-static|release-shared]
+Usage: check_smoke.py <agni> [--profile test|debug-static|release-shared]
        [--self-test]
 Defaults: --profile test.
 Exit code: 0 iff every sub-check passes.
@@ -44,7 +44,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common
 
-VERSION_RE = re.compile(r"^ch version \d+\.\d+")
+VERSION_RE = re.compile(r"^agni version \d+\.\d+")
 BOGUS_FLAG = "--this-flag-does-not-exist"
 SNIPPET = ('print("zig-smoke-ok " + (1+1) + " " + String(Math.LOG2E)'
            ' + " " + JSON.stringify(Math.LOG2E));\n')
@@ -76,11 +76,11 @@ SHADOWREALM_REJECT_MARKER = (
 def check_version(ch):
     rc, out, err = common.run_capture([ch, "-v"])
     first = out.splitlines()[0] if out.splitlines() else ""
-    print("check_smoke: ch -v -> rc=%d out=%r err=%r" % (rc, first, err))
+    print("check_smoke: agni -v -> rc=%d out=%r err=%r" % (rc, first, err))
     if rc != 0:
-        return "ch -v exited %d, require 0" % rc
+        return "agni -v exited %d, require 0" % rc
     if not VERSION_RE.search(out):
-        return "ch -v output %r lacks a 'ch version N.N' line" % out
+        return "agni -v output %r lacks an 'agni version N.N' line" % out
     return None
 
 
@@ -213,12 +213,12 @@ def self_test():
         decoy_dbg = os.path.join(tmp, "decoy-dbg.sh")
         with open(decoy_dbg, "w") as f:
             f.write("#!/bin/sh\necho 'Invalid Flag : %s'\n"
-                    "echo 'Usage: ch'\nexit 0\n" % BOGUS_FLAG)
+                    "echo 'Usage: agni'\nexit 0\n" % BOGUS_FLAG)
         os.chmod(decoy_dbg, 0o755)
         decoy_tst = os.path.join(tmp, "decoy-tst.sh")
         with open(decoy_tst, "w") as f:
             f.write("#!/bin/sh\necho 'Invalid Flag : %s'\n"
-                    "echo 'Usage: ch'\nexit 5\n" % BOGUS_FLAG)
+                    "echo 'Usage: agni'\nexit 5\n" % BOGUS_FLAG)
         os.chmod(decoy_tst, 0o755)
         bad += report("rc-0 text decoy passes debug invalid-flag",
                       check_invalid_flag(decoy_dbg, snippet,
@@ -306,7 +306,7 @@ def main(argv):
               file=sys.stderr)
         return 2
     if len(rest) != 1:
-        print("usage: check_smoke.py <ch> "
+        print("usage: check_smoke.py <agni> "
               "[--profile test|debug-static|release-shared]",
               file=sys.stderr)
         return 2

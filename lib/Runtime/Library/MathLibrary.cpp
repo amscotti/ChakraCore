@@ -480,7 +480,7 @@ namespace Js
     ///----------------------------------------------------------------------------
 
 #ifdef __linux__
-    // Zig's compiler-rt links a local `exp` into libChakraCore.so on Linux,
+    // Zig's compiler-rt links a local `exp` into libagnijs.so on Linux,
     // shadowing glibc libm. Resolve the dynamic libm `exp` (skipping the DSO's
     // own local symbol via RTLD_NEXT first) so Math.exp keeps glibc precision.
     typedef double (*SystemExpFn)(double);

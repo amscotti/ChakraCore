@@ -43,7 +43,7 @@
 #include "Library/JavascriptAsyncFromSyncIterator.h"
 #include "Library/JavascriptPromise.h"
 #include "Library/JavascriptSymbolObject.h"
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
 #include "Library/CustomExternalWrapperObject.h"
 #endif
 #include "Library/JavascriptProxy.h"

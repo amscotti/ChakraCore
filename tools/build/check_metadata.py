@@ -9,8 +9,8 @@ Sub-checks against the install prefix (zig-out for test,
 out/<profile> for non-test profiles via --profile; B3.4 side
 prefixes, doc/b3-profiles.md section 10):
 
-  1. macOS minimum 26.0 on ch, GCStress and (shared profiles)
-     libChakraCore.dylib (parsed from `otool -l` LC_BUILD_VERSION,
+  1. macOS minimum 26.0 on agni, GCStress and (shared profiles)
+     libagnijs.dylib (parsed from `otool -l` LC_BUILD_VERSION,
      cross-checked with `vtool -show-build`). Legacy stamps minos
      11.0 (Apple ld floor from -mmacosx-version-min=10.9); 26.0 is
      our declared floor (it matches the Homebrew ICU dylib
@@ -30,12 +30,12 @@ prefixes, doc/b3-profiles.md section 10):
      to their lib/ sources in <prefix>/include.
   4. Shared profiles: JsCreateRuntime plus key JsRT exports present
      as dynamic text symbols (`nm -gU`: `T _Js...`) in
-     libChakraCore.dylib, with a sanity floor on the total
-     exported-symbol count. Static profiles: no dylib beside ch or
-     in lib/; libChakraCoreStatic.a present with the expected
+     libagnijs.dylib, with a sanity floor on the total
+     exported-symbol count. Static profiles: no dylib beside agni or
+     in lib/; libagnijs_static.a present with the expected
      member count (default 551 for debug-static; --static-members N for
-     JIT static profiles) and the key JsRT text symbols (`nm -g`); ch links
-     no libChakraCore (self-contained static executable).
+     JIT static profiles) and the key JsRT text symbols (`nm -g`); agni links
+     no libagnijs (self-contained static executable).
   5. The `.profile` marker names this profile (B3.4 isolation pin:
      a prefix holding another profile's artifacts fails here, not
      silently downstream).
@@ -98,17 +98,17 @@ def resolve_profile(profile):
 # B3 baseline; C2-S13 added 2 TUs; I1 added 6 TUs; I2 added 2 TUs; C3.1 added 1 TU;
 # Q3 added 2 TUs; I3.1 added IntlCollator.cpp; I3.2 added IntlPluralRules.cpp; I3.3 added IntlNumberFormat.cpp; I3.4 added IntlDateTimeFormat.cpp; T1 added TemporalShared.cpp + TemporalInstant.cpp; T2 added TemporalDuration.cpp + TemporalPlainTime.cpp; T3 added TemporalCalendar.cpp + TemporalPlainDate.cpp; T4 added TemporalPlainDateTime.cpp; T5 added TemporalZonedDateTime.cpp; Wave 7 ShadowRealm added JavascriptShadowRealm.cpp => 550 C/C++ + 1 Z1 Zig codec object = 551).
 WANT_STATIC_MEMBERS = 551
-STATIC_ARCHIVE = "lib/libChakraCoreStatic.a"
+STATIC_ARCHIVE = "lib/libagnijs_static.a"
 
-EXECUTABLES = ("bin/ch", "bin/GCStress")
-DYLIBS = ("bin/libChakraCore.dylib", "lib/libChakraCore.dylib")
+EXECUTABLES = ("bin/agni", "bin/GCStress")
+DYLIBS = ("bin/libagnijs.dylib", "lib/libagnijs.dylib")
 HEADERS = (
-    ("include/ChakraCore.h", "lib/Jsrt/ChakraCore.h"),
-    ("include/ChakraCommon.h", "lib/Jsrt/ChakraCommon.h"),
-    ("include/ChakraCommonWindows.h", "lib/Jsrt/ChakraCommonWindows.h"),
-    ("include/ChakraCoreWindows.h", "lib/Jsrt/ChakraCoreWindows.h"),
-    ("include/ChakraDebug.h", "lib/Jsrt/ChakraDebug.h"),
-    ("include/ChakraCoreVersion.h", "lib/Common/ChakraCoreVersion.h"),
+    ("include/AgniJS.h", "lib/Jsrt/AgniJS.h"),
+    ("include/AgniCommon.h", "lib/Jsrt/AgniCommon.h"),
+    ("include/AgniCommonWindows.h", "lib/Jsrt/AgniCommonWindows.h"),
+    ("include/AgniJSWindows.h", "lib/Jsrt/AgniJSWindows.h"),
+    ("include/AgniDebug.h", "lib/Jsrt/AgniDebug.h"),
+    ("include/AgniJSVersion.h", "lib/Common/AgniJSVersion.h"),
 )
 REQUIRED_EXPORTS = (
     "_JsCreateRuntime",
@@ -271,7 +271,7 @@ def check_exports(dylib):
 
 
 def check_no_dylib(prefix):
-    """Static profiles must ship no libChakraCore dylib anywhere."""
+    """Static profiles must ship no libagnijs dylib anywhere."""
     failures = []
     for rel in DYLIBS:
         if os.path.exists(os.path.join(prefix, rel)):
@@ -337,7 +337,7 @@ def check_profile_marker(prefix, profile):
 
 
 def check_self_contained(ch_path):
-    """A static ch must not link any libChakraCore (otool -L)."""
+    """A static agni must not link any libagnijs (otool -L)."""
     rc, out, err = common.run_capture(["otool", "-L", ch_path])
     if rc != 0:
         return "otool -L failed on %s (rc=%d err=%r)" % (ch_path, rc, err)
@@ -348,9 +348,9 @@ def check_self_contained(ch_path):
     print("check_metadata: linked libs for %s:\n%s"
           % (ch_path, "\n".join("   " + line for line in out.splitlines())))
     hits = [line.strip() for line in out.splitlines()
-            if "libChakraCore" in line]
+            if "libagnijs" in line]
     if hits:
-        return "%s: links libChakraCore (not self-contained): %r" % (ch_path, hits)
+        return "%s: links libagnijs (not self-contained): %r" % (ch_path, hits)
     return None
 
 
@@ -384,7 +384,7 @@ def self_test():
                           check_self_contained(src) is not None)
         # A prefix containing a dylib fails the static no-dylib gate.
         os.makedirs(os.path.join(tmp, "bin"))
-        with open(os.path.join(tmp, "bin", "libChakraCore.dylib"),
+        with open(os.path.join(tmp, "bin", "libagnijs.dylib"),
                   "wb") as f:
             f.write(b"decoy\n")
         bad += report("dylib present fails static no-dylib gate",
@@ -822,7 +822,7 @@ def main(argv):
     if is_static:
         print("check_metadata: PASS: minos 26.0 (otool+vtool), stacksize 0, "
               "%d headers byte-identical, no dylib, static archive %d "
-              "members + %d JsRT symbols, ch self-contained"
+              "members + %d JsRT symbols, agni self-contained"
               % (len(HEADERS), static_members, len(REQUIRED_EXPORTS)))
     else:
         print("check_metadata: PASS: minos 26.0 (otool+vtool), 8MiB stacks, "

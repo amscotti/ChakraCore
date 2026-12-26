@@ -121,7 +121,7 @@
 //     drained at step 2 and skipped by the backstop.
 //   Memory accounting, capacity/retention bound and exhaustion:
 //     Live records = side-table + external counts (exposed as
-//     chakra_nodeapi_test_wrap_live_count). No task-imposed cap; each
+//     agni_nodeapi_test_wrap_live_count). No task-imposed cap; each
 //     record is O(1) small native memory. The queue is bounded by the
 //     number of collected records awaiting drain. Probe P7-11 asserts
 //     live count returns to baseline after 10k create/collect/drain
@@ -146,8 +146,8 @@
 #include "NodeApiEnv.h"
 #include "NodeApiScopes.h"
 #include "NodeApiRefs.h" /* napi_create_reference for wrap result refs */
-#include "ChakraCommon.h" /* JsValueRef, JsRef, JsFinalizeCallback, GC */
-#include "ChakraCore.h"   /* JsWeakRef, JsCreateWeakReference */
+#include "AgniCommon.h" /* JsValueRef, JsRef, JsFinalizeCallback, GC */
+#include "AgniJS.h"   /* JsWeakRef, JsCreateWeakReference */
 
 #include <atomic>
 #include <cassert>
@@ -1916,13 +1916,13 @@ void nodeapi_wrap_mark_detach_ab_on_teardown(napi_env env, napi_value ab) {
   }
 }
 
-#ifdef CHAKRA_NODEAPI_TEST_HOOKS
+#ifdef AGNI_NODEAPI_TEST_HOOKS
 
-void chakra_nodeapi_test_drain_finalizers(napi_env env) {
-  (void)chakra_nodeapi_drain_finalizers(env);
+void agni_nodeapi_test_drain_finalizers(napi_env env) {
+  (void)agni_nodeapi_drain_finalizers(env);
 }
 
-size_t chakra_nodeapi_test_wrap_live_count(napi_env env) {
+size_t agni_nodeapi_test_wrap_live_count(napi_env env) {
   nodeapi::NodeEnv* nenv = ToNodeEnv(env);
   if (!nenv) return 0;
   WrapState* st = LookupState(nenv, false);
@@ -1930,7 +1930,7 @@ size_t chakra_nodeapi_test_wrap_live_count(napi_env env) {
   return st->wraps.size() + st->externals.size();
 }
 
-size_t chakra_nodeapi_test_wrap_queue_count(napi_env env) {
+size_t agni_nodeapi_test_wrap_queue_count(napi_env env) {
   nodeapi::NodeEnv* nenv = ToNodeEnv(env);
   if (!nenv) return 0;
   WrapState* st = LookupState(nenv, false);
@@ -1938,6 +1938,6 @@ size_t chakra_nodeapi_test_wrap_queue_count(napi_env env) {
   return st->queued_count.load(std::memory_order_relaxed);
 }
 
-#endif /* CHAKRA_NODEAPI_TEST_HOOKS */
+#endif /* AGNI_NODEAPI_TEST_HOOKS */
 
 } /* extern "C" */

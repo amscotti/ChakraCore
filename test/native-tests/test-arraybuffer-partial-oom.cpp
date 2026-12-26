@@ -11,17 +11,17 @@
 //     owned by the live memory object (no UAF or double-free) and must roll
 //     back the Recycler external-memory charge.
 //
-// Build (Linux against zig-out/bin/libChakraCore.so):
+// Build (Linux against zig-out/bin/libagnijs.so):
 //   clang++ -std=c++11 -O2 -Ilib/Jsrt \
 //     test/native-tests/test-arraybuffer-partial-oom.cpp \
-//     zig-out/bin/libChakraCore.so -ldl -lpthread -Wl,-rpath,$PWD/zig-out/bin \
+//     zig-out/bin/libagnijs.so -ldl -lpthread -Wl,-rpath,$PWD/zig-out/bin \
 //     -o /tmp/test-arraybuffer-partial-oom
 
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
 
-#include "ChakraCore.h"
+#include "AgniJS.h"
 
 #include <atomic>
 #include <cstddef>

@@ -49,10 +49,10 @@
 //     a plain object inheriting a foreign Error.prototype but not of Error
 //     type is reported false (documented, not faked).
 
-#ifndef CHAKRA_NODEAPI_ERRORS_IMPL_H_
-#define CHAKRA_NODEAPI_ERRORS_IMPL_H_
+#ifndef AGNI_NODEAPI_ERRORS_IMPL_H_
+#define AGNI_NODEAPI_ERRORS_IMPL_H_
 
 #include "js_native_api.h" /* napi_env, napi_value, NAPI_VERSION=10 */
 #include "node_api.h" /* napi_fatal_error / napi_fatal_exception (B1) */
 
-#endif /* CHAKRA_NODEAPI_ERRORS_IMPL_H_ */
+#endif /* AGNI_NODEAPI_ERRORS_IMPL_H_ */

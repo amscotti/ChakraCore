@@ -8,7 +8,7 @@
 # Builds the three stress probes (each with the full reconciled provider
 # TU set) against EACH profile's engine dylib and runs them REPEATS times
 # per probe per profile (default 10; plan: >=10 repeats). Also builds the
-# provider + ch-nodeapi and runs the gc-hook proof addon/driver REPEATS
+# provider + agni-nodeapi and runs the gc-hook proof addon/driver REPEATS
 # times. Any failure exits nonzero.
 #
 # Zig invocations run directly via mise/zig (optionally serialized if
@@ -41,12 +41,12 @@ REPEATS=${REPEATS:-10}
 if [ "$(uname -s)" = "Linux" ]; then
   TARGET="x86_64-linux-gnu"
   SDK=""
-  ENGINE_NAME="libChakraCore.so"
-  ENGINE_TEST="zig-out/bin/libChakraCore.so"
-  PROVIDER_NAME="libChakraNodeApi.so"
+  ENGINE_NAME="libagnijs.so"
+  ENGINE_TEST="zig-out/bin/libagnijs.so"
+  PROVIDER_NAME="libagni_nodeapi.so"
   LINK_SYSTEM="-ldl -lpthread"
   RPATH_FLAG="-Wl,-rpath,\$ORIGIN"
-  CXXFLAGS="-target $TARGET -std=gnu++17 -O3 -g -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem /usr/include"
+  CXXFLAGS="-target $TARGET -std=gnu++17 -O3 -g -Wno-date-time -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem /usr/include"
   ADDON_FLAGS="-target $TARGET -std=gnu++17 -O3 -g -Wno-date-time -DNAPI_VERSION=10 -fPIC -shared -Iinclude/nodeapi -Ilib/Jsrt -isystem /usr/include"
 else
   TARGET="aarch64-macos.26.0"
@@ -55,12 +55,12 @@ else
     echo "run_stress: cannot locate macOS SDK (xcrun failed)" >&2
     exit 1
   fi
-  ENGINE_NAME="libChakraCore.dylib"
-  ENGINE_TEST="zig-out/bin/libChakraCore.dylib"
-  PROVIDER_NAME="libChakraNodeApi.dylib"
+  ENGINE_NAME="libagnijs.dylib"
+  ENGINE_TEST="zig-out/bin/libagnijs.dylib"
+  PROVIDER_NAME="libagni_nodeapi.dylib"
   LINK_SYSTEM="-framework CoreFoundation -framework Security"
   RPATH_FLAG="-Wl,-rpath,@executable_path"
-  CXXFLAGS="-target $TARGET --sysroot $SDK -std=gnu++17 -O3 -g -mcpu=apple_m1 -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem $SDK/usr/include -F/System/Library/Frameworks"
+  CXXFLAGS="-target $TARGET --sysroot $SDK -std=gnu++17 -O3 -g -mcpu=apple_m1 -Wno-date-time -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem $SDK/usr/include -F/System/Library/Frameworks"
   ADDON_FLAGS="-target $TARGET --sysroot $SDK -std=gnu++17 -O3 -g -mcpu=apple_m1 -Wno-date-time -DNAPI_VERSION=10 -fPIC -shared -Iinclude/nodeapi -Ilib/Jsrt -isystem $SDK/usr/include -F/System/Library/Frameworks -Wl,-undefined,dynamic_lookup"
 fi
 
@@ -109,11 +109,11 @@ trap 'rm -rf "$WORK"' EXIT
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
   echo "===== building test-profile engine + provider ====="
-  run_zig build libChakraNodeApi
-  run_zig build ch-nodeapi
+  run_zig build libagni_nodeapi
+  run_zig build agni-nodeapi
   if [ "$(uname -s)" != "Linux" ]; then
     echo "===== building jit-profile engine + provider ====="
-    run_zig build -Dprofile=jit libChakraNodeApi
+    run_zig build -Dprofile=jit libagni_nodeapi
   else
     echo "===== linux: test leg only ====="
   fi
@@ -125,7 +125,7 @@ echo "############ gc_churn_stress ############"
 if [ "$(uname -s)" = "Linux" ]; then
   PAIRS="test:$REPO/$ENGINE_TEST"
 else
-  PAIRS="test:$REPO/zig-out/bin/libChakraCore.dylib jit:$REPO/out/jit/bin/libChakraCore.dylib"
+  PAIRS="test:$REPO/zig-out/bin/libagnijs.dylib jit:$REPO/out/jit/bin/libagnijs.dylib"
 fi
 for pair in $PAIRS; do
   prof=${pair%%:*}
@@ -144,7 +144,7 @@ echo "############ env_churn_stress ############"
 if [ "$(uname -s)" = "Linux" ]; then
   PAIRS="test:$REPO/$ENGINE_TEST"
 else
-  PAIRS="test:$REPO/zig-out/bin/libChakraCore.dylib jit:$REPO/out/jit/bin/libChakraCore.dylib"
+  PAIRS="test:$REPO/zig-out/bin/libagnijs.dylib jit:$REPO/out/jit/bin/libagnijs.dylib"
 fi
 for pair in $PAIRS; do
   prof=${pair%%:*}
@@ -163,7 +163,7 @@ echo "############ tsfn_teardown_stress ############"
 if [ "$(uname -s)" = "Linux" ]; then
   PAIRS="test:$REPO/$ENGINE_TEST"
 else
-  PAIRS="test:$REPO/zig-out/bin/libChakraCore.dylib jit:$REPO/out/jit/bin/libChakraCore.dylib"
+  PAIRS="test:$REPO/zig-out/bin/libagnijs.dylib jit:$REPO/out/jit/bin/libagnijs.dylib"
 fi
 for pair in $PAIRS; do
   prof=${pair%%:*}
@@ -178,14 +178,14 @@ for pair in $PAIRS; do
   run_repeated "$WORK/tsfn-race-$prof" "tsfn_race[$prof]" || rc=1
 done
 
-echo "############ ch-nodeapi gc-hook proof ############"
-# Reuse the installed ch-nodeapi + provider build outputs. The stress
-# addon is built on demand (not part of `zig build ch-nodeapi`) and
+echo "############ agni-nodeapi gc-hook proof ############"
+# Reuse the installed agni-nodeapi + provider build outputs. The stress
+# addon is built on demand (not part of `zig build agni-nodeapi`) and
 # linked with undefined napi_* (resolved from the provider RTLD_GLOBAL).
-HOST="$REPO/zig-out/bin/ch-nodeapi"
+HOST="$REPO/zig-out/bin/agni-nodeapi"
 PROV="$REPO/zig-out/lib/$PROVIDER_NAME"
 if [ ! -f "$HOST" ] || [ ! -f "$PROV" ]; then
-  echo "run_stress: ch-nodeapi/provider missing (build without SKIP_BUILD)" >&2
+  echo "run_stress: agni-nodeapi/provider missing (build without SKIP_BUILD)" >&2
   rc=1
 else
   run_zig c++ $ADDON_FLAGS \

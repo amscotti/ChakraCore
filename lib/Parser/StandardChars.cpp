@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) AgniJS Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #include "ParserPch.h"
@@ -13,7 +14,7 @@ namespace UnifiedRegex
 
 /*
 To get these two tables run:
-  ch.exe ascii.js
+  agni.exe ascii.js
 where ascii.js is:
 ----------------------------------------------------------------------
 function echo(s) { WScript.Echo(s); }

@@ -50,7 +50,7 @@ Abstract:
 #endif
 
 // On some Linux distros, these system headers and their dependencies
-// (included through unicode headers in ChakraICU.h during ICU-enabled
+// (included through unicode headers in AgniICU.h during ICU-enabled
 // builds in particular) contain macros like `#undef wcslen`, which
 // conflict with our PAL_* macros. As a workaround, include these system
 // headers early in front of our PAL_* definitions, so that when they

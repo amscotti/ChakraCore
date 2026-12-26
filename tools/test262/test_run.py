@@ -16,7 +16,7 @@ import run  # noqa: E402
 
 class TestRunPatterns(unittest.TestCase):
     def test_default_patterns_exclude_intl402_by_default(self):
-        args = run.build_parser().parse_args(["--binary", "zig-out/bin/ch"])
+        args = run.build_parser().parse_args(["--binary", "zig-out/bin/agni"])
         self.assertFalse(args.intl402)
         patterns = run.resolve_patterns(args.patterns, args.intl402)
         self.assertEqual(
@@ -30,7 +30,7 @@ class TestRunPatterns(unittest.TestCase):
         self.assertNotIn("test/intl402/**/*.js", patterns)
 
     def test_intl402_flag_appends_to_default_patterns(self):
-        args = run.build_parser().parse_args(["--binary", "zig-out/bin/ch", "--intl402"])
+        args = run.build_parser().parse_args(["--binary", "zig-out/bin/agni", "--intl402"])
         self.assertTrue(args.intl402)
         patterns = run.resolve_patterns(args.patterns, args.intl402)
         self.assertEqual(
@@ -45,7 +45,7 @@ class TestRunPatterns(unittest.TestCase):
 
     def test_explicit_patterns_override_defaults_without_duplication(self):
         args_plain = run.build_parser().parse_args(
-            ["--binary", "zig-out/bin/ch", "test/intl402/Locale/**/*.js"]
+            ["--binary", "zig-out/bin/agni", "test/intl402/Locale/**/*.js"]
         )
         self.assertEqual(
             run.resolve_patterns(args_plain.patterns, args_plain.intl402),
@@ -53,7 +53,7 @@ class TestRunPatterns(unittest.TestCase):
         )
 
         args_flag = run.build_parser().parse_args(
-            ["--binary", "zig-out/bin/ch", "--intl402", "test/intl402/**/*.js"]
+            ["--binary", "zig-out/bin/agni", "--intl402", "test/intl402/**/*.js"]
         )
         self.assertEqual(
             run.resolve_patterns(args_flag.patterns, args_flag.intl402),
@@ -65,11 +65,11 @@ class TestRunPatterns(unittest.TestCase):
         import tempfile
         import types
 
-        args = run.build_parser().parse_args(["--binary", "zig-out/bin/ch"])
+        args = run.build_parser().parse_args(["--binary", "zig-out/bin/agni"])
         self.assertEqual(args.run_timeout, run.DEFAULT_RUN_TIMEOUT)
 
         args_custom = run.build_parser().parse_args(
-            ["--binary", "zig-out/bin/ch", "--run-timeout", "45"]
+            ["--binary", "zig-out/bin/agni", "--run-timeout", "45"]
         )
         self.assertEqual(args_custom.run_timeout, 45)
 
@@ -101,7 +101,7 @@ class TestRunPatterns(unittest.TestCase):
             subprocess.Popen = lambda *a, **kw: fake
             try:
                 with self.assertRaises(subprocess.TimeoutExpired):
-                    run.harness(out_dir / "ch", out_dir, ["test/**/*.js"], out_dir / "out.json", fake_args)
+                    run.harness(out_dir / "agni", out_dir, ["test/**/*.js"], out_dir / "out.json", fake_args)
             finally:
                 subprocess.Popen = orig_popen
             self.assertTrue(fake.killed)
@@ -193,18 +193,18 @@ class TestRunPatterns(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
-            exe = d / "ch.exe"
+            exe = d / "agni.exe"
             exe.write_bytes(b"")
-            dll = d / "ChakraCore.dll"
+            dll = d / "agnijs.dll"
             dll.write_bytes(b"")
-            dylib = d / "libChakraCore.dylib"
+            dylib = d / "libagnijs.dylib"
             dylib.write_bytes(b"")
-            so = d / "libChakraCore.so"
+            so = d / "libagnijs.so"
             so.write_bytes(b"")
             other = d / "unrelated.dll"
             other.write_bytes(b"")
             found = {p.name for p in run.shared_library_paths(exe)}
-            self.assertEqual(found, {"ChakraCore.dll", "libChakraCore.dylib", "libChakraCore.so"})
+            self.assertEqual(found, {"agnijs.dll", "libagnijs.dylib", "libagnijs.so"})
 
     def test_harness_module_globals_loader(self):
         import shutil

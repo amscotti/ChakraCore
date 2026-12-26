@@ -12,12 +12,12 @@ mismatched ### TIME/SCORE marker) or median regression exceeding tolerance.
 
 Modes:
   1. Interleaved A/B comparison (--binary-a / --binary-b):
-       check_perf_smoke.py --binary-a out/jit/bin/ch --binary-b out/release-jit/bin/ch
+       check_perf_smoke.py --binary-a out/jit/bin/agni --binary-b out/release-jit/bin/agni
   2. Single-binary A/B (-ESBigInt- vs default on flaglist builds, or
      smoke-invariant check on Release builds) (--binary):
-       check_perf_smoke.py --binary out/jit/bin/ch
+       check_perf_smoke.py --binary out/jit/bin/agni
   3. Advisory baseline-JSON comparison (--binary + --baseline-json):
-       check_perf_smoke.py --binary out/jit/bin/ch \\
+       check_perf_smoke.py --binary out/jit/bin/agni \\
            --baseline-json tools/bench/results/head-jit-darwin-arm64.json
 
 Default fast subset (~52 s total at 3 iterations on ARM64 JIT):
@@ -316,7 +316,7 @@ def validate_binary(raw_path, role):
 
 
 def flaglist_supported(binary, timeout=10.0, runner=None):
-    """Return False for Release builds where ch -? disables [flaglist]."""
+    """Return False for Release builds where agni -? disables [flaglist]."""
     runner = runner or common.run_capture
     try:
         rc, out, err = runner([str(binary), "-?"], timeout=timeout, merge_stderr=True)
