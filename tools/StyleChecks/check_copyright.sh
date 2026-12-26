@@ -47,6 +47,7 @@ git diff --name-only "$MERGE_BASE" HEAD |
     grep -v -E '\.json$' |
     grep -v -E '\.(log|time)$' |
     grep -v -E '\.man$' |
+    grep -v -E '\.manifest$' |
     grep -v -E '\.testconfig$' |
     grep -v -E '\.editorconfig$' |
     grep -v -E '\.proj$' |
