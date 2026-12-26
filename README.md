@@ -1,7 +1,15 @@
-# AgniJS
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/agnijs-banner-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/agnijs-banner-light.png">
+    <img alt="AgniJS" src="assets/agnijs-banner-dark.png" width="600">
+  </picture>
+</p>
 
-[![Licensed under the MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.txt)
-[![Version 0.1.0](https://img.shields.io/badge/Version-0.1.0-orange.svg)](doc/REBRAND-AGNIJS.md)
+<p align="center">
+  <a href="LICENSE.txt"><img alt="Licensed under the MIT License" src="https://img.shields.io/badge/License-MIT-blue.svg"></a>
+  <a href="doc/REBRAND-AGNIJS.md"><img alt="Version 0.1.0" src="https://img.shields.io/badge/Version-0.1.0-orange.svg"></a>
+</p>
 
 **AgniJS** is an independent, modernized ES2025/ES2026 + WebAssembly 2.0
 JavaScript JIT engine continued from the retired Microsoft ChakraCore project.
