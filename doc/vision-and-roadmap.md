@@ -1,4 +1,6 @@
-# Project Vision & Phase-4 Roadmap — The Embeddable JIT Sweet Spot
+# Project Vision & Phase-4 Roadmap -- The Embeddable JIT Sweet Spot
+
+> **AgniJS `0.1.0` rebrand note:** The active project brand and version are **AgniJS `0.1.0`** (an independent, modernized ES2025/ES2026 + WebAssembly 2.0 JavaScript JIT engine forked from the retired Microsoft ChakraCore project; not affiliated with or endorsed by Microsoft). Live SDK, header, CLI, and library names are `AgniJS.h`, `AgniCommon.h`, `AgniDebug.h`, `AgniJSVersion.h`, `agni_nodeapi_host.h`, `agni`, `agni-nodeapi`, `libagnijs`, `libagni_nodeapi`, `agnijs.pc`, `agnijs-nodeapi.pc`, `AgniJSConfig.cmake`, and `build.zig.zon` (`.agnijs`, `"0.1.0"`) -- see [REBRAND-AGNIJS.md](REBRAND-AGNIJS.md). Historical dated Phase-4 entries below retain the pre-rebrand `ChakraCore` / `ch` names as recorded at the time.
 
 > **Performance & Waves 5-12 (`2026-12-19`):** See the [Waves 5-12 & Audit certification](open-cards.md#38-waves-5-12--independent-multi-model-audit-certification-2026-12-15-to-2026-12-19), [Waves 1-4 certification](open-cards.md#37-waves-1-4-final-integration--macos-arm64-certification-2026-12-14), and [performance and conformance results](performance-updates.md#integrated-results). Hosted Linux (`9/9` jobs) and Windows (`6/6` jobs) CI are green; deferred native Linux x64 and Windows x64 certification and release packaging remain queued. The earlier `Q3`/`Wave 5b` rows below retain their historical counts where labeled.
 
@@ -51,9 +53,9 @@ JavaScript engines tend to cluster at two extremes:
 
 This fork intentionally occupies the **middle ground ("The Embeddable JIT Sweet Spot")**:
 
-1. **Compact release artifact (~19.1 MB self-contained / ~5.5 MB external ICU):** `zig build package` produces a deterministic archive (`~19.1 MB` ICU-bundled on `modernize/baseline` `darwin-arm64`, `~5.5 MB` with external system ICU; `5,293,501` bytes at `Q1.1`; `5,285,742` bytes pre-Phase-4 at `35f53eae0`) shipping `libChakraCore`, `libChakraNodeApi`, `ch`, `ch-nodeapi`, public headers, legal notices, and a SHA-256 `MANIFEST.json`.
+1. **Compact release artifact (~19.1 MB self-contained / ~5.5 MB external ICU):** `zig build package` produces a deterministic archive (`agnijs-0.1.0-<profile>-<os>-<arch>.tar.gz`, `~19.1 MB` ICU-bundled on `modernize/baseline` `darwin-arm64`, `~5.5 MB` with external system ICU; `5,293,501` bytes at `Q1.1`; `5,285,742` bytes pre-Phase-4 at `35f53eae0`) shipping `libagnijs`, `libagni_nodeapi`, `agni`, `agni-nodeapi`, public headers, legal notices, and a SHA-256 `MANIFEST.json`.
 2. **Sub-minute hermetic source build:** A single `zig build` front end (`Zig 0.17.0` pinned in `mise.toml`) owns macOS ARM64, Linux x64, and Windows x64 profiles (`test`, `debug-static`, `release-shared`, `jit`, `jit-debug`, `release-jit`; `551` macOS / `694` Linux static archive members), explicit `pal-config` checks (`95/95` on macOS), and host-`clang++` `-Dsanitize=address|undefined|thread` lanes (`35/35` default `profile=test` and **`37/37`** `-Dprofile=jit -Dwasm=true` legs clean under both ASan and UBSan with `halt_on_error=1` on `modernize/baseline`).
-3. **Dual stable flat C ABIs:** Embedders talk to **JsRT** (`269 _Js*` / `284` total macOS exports with `-fvisibility=hidden` and strict Phase-3 additive versioning in [modernization-plan.md](modernization-plan.md) §0.1, plus relocatable `pkg-config`/CMake/`build.zig.zon` SDK metadata), while native ecosystem addons talk to **`libChakraNodeApi`** (`168` exports on `modernize/baseline`: all `155` `NAPI_VERSION=10` symbols refreshed to Node `26.5.0` w/ `napi_float16_array`, `6` `NAPI_EXPERIMENTAL` v10 exports, plus `7` host helpers via public `include/nodeapi/chakra_nodeapi_host.h`, plus static `libChakraNodeApi.a`), loading compiled `.node` and `node-addon-api` packages with zero `v8.h` compatibility shims.
+3. **Dual stable flat C ABIs:** Embedders talk to **JsRT** (`269 _Js*` / `284` total macOS exports with `-fvisibility=hidden` and strict Phase-3 additive versioning in [modernization-plan.md](modernization-plan.md) sec. 0.1, plus relocatable `pkg-config`/CMake/`build.zig.zon` SDK metadata), while native ecosystem addons talk to **`libagni_nodeapi`** (`168` exports on `modernize/baseline`: all `155` `NAPI_VERSION=10` symbols refreshed to Node `26.5.0` w/ `napi_float16_array`, `6` `NAPI_EXPERIMENTAL` v10 exports, plus `7` host helpers via public `include/nodeapi/agni_nodeapi_host.h`, plus static `libagni_nodeapi.a`), loading compiled `.node` and `node-addon-api` packages with zero `v8.h` compatibility shims.
 4. **Modern ES2025 + ES2026+ Built-ins + Complete C-ICU4C ECMA-402 + Native `Temporal` + Multi-Tier JIT + WASM 2.0:** **`99.82%`** broad (**`92,974 / 93,141`** Wave 10 JIT; **`80,379 / 80,544`** **`99.80%`** ES2025; `--intl402` **`99,724 / 99,905`** `99.82%`, `intl402` `2,550 / 2,552` `99.92%` ES2025, `0` genuine engine defects; Wave 12 focused **`441/0`**), 3-tier execution (`Interpreter` -> `SimpleJit` -> `FullJit` backed by concurrent `Recycler` GC) across **macOS ARM64** and **Linux x64** (`Windows x64` integration landed, native certification deferred), **`551`** Mac / **`694`** Linux static archive members, **`35/35`** (`test`) & **`37/37`** (`jit -Dwasm=true`) ASan/UBSan legs clean (`check_sanitize.py`), complete C-ICU4C ECMA-402 (`I1`/`I2`/`I3` + `UCURR_ALL`) + native ES2026 **`Temporal`** (`T1`-`T6`) + `ShadowRealm` + `import defer` + `import source` / `%AbstractModuleSource%` + Stage 3 Decorators + `Error.prototype.stack`, **WebAssembly 2.0** (`407/407` P1 / `280/407` JIT), plus the unified Pattern A Zig 0.17.0 codec wedge (`lib/ZigCodec/zig_codec.zig`: `u8a_codec`, `strtod`, `utf8_codec`, `uri_codec`).
 
 ### Explicit Non-Goals (Protecting the Sweet Spot)
@@ -229,17 +231,17 @@ Because both macOS (`icu4c` 79.1 via Homebrew) and Linux (`icu4c` 74.2+) already
 
 ---
 
-### Track `H1` — Standalone Zig Runtime Host (Separate Downstream Repo, `4–8 Weeks`)
+### Track `H1` -- Standalone Zig Runtime Host (Separate Downstream Repo, `4-8 Weeks`)
 
-**Architectural boundary:** `H1` lives in a **separate downstream repository** rather than inside `ChakraCore`. It consumes ChakraCore's published `zig build package` artifact (or a local `-Dchakracore-prefix=` / sibling checkout override during lockstep engine iteration) via relocatable `pkg-config` (`chakracore.pc`, `chakracore-nodeapi.pc`), `ChakraCoreConfig.cmake`, or root `build.zig.zon` and links **only public `JsRT` (`ChakraCore.h` / `ChakraCommon.h` / `ChakraDebug.h`) + `include/nodeapi/chakra_nodeapi_host.h` (`libChakraNodeApi`) + `libuv`**, keeping `ChakraCore` focused strictly on the engine. Engine-side readiness remediation (Wave H1-A & Wave H1-B) is completed on `modernize/baseline`.
+**Architectural boundary:** `H1` lives in a **separate downstream repository** rather than inside `AgniJS`. It consumes AgniJS's published `zig build package` artifact (or a local `-Dagnijs-prefix=` / sibling checkout override during lockstep engine iteration) via relocatable `pkg-config` (`agnijs.pc`, `agnijs-nodeapi.pc`), `AgniJSConfig.cmake`, or root `build.zig.zon` (`.agnijs`, `"0.1.0"`) and links **only public `JsRT` (`AgniJS.h` / `AgniCommon.h` / `AgniDebug.h`) + `include/nodeapi/agni_nodeapi_host.h` (`libagni_nodeapi`) + `libuv`**, keeping `AgniJS` focused strictly on the engine. Engine-side readiness remediation (Wave H1-A & Wave H1-B) is completed on `modernize/baseline`.
 
-#### `H1.1` Hermetic `libuv` + Event Loop & `HostServices` (`~1.5k–2.5k` LOC Zig, ~1–2 Weeks)
+#### `H1.1` Hermetic `libuv` + Event Loop & `HostServices` (`~1.5k-2.5k` LOC Zig, ~1-2 Weeks)
 - Compile `libuv` directly in `build.zig` / `tools/build/linux.zig` (~45 C sources on Darwin/Linux; zero system package-manager prerequisite beyond OS libc).
-- Implement `chakra_nodeapi_host_services` ([chakra_nodeapi_host.h](../include/nodeapi/chakra_nodeapi_host.h#L76-L140)) in Zig:
+- Implement `agni_nodeapi_host_services` (`include/nodeapi/agni_nodeapi_host.h`) in Zig:
   - Inject real `uv_loop_t*` so `napi_get_uv_event_loop` succeeds cleanly for real `.node` addons.
   - Wire `post_task` via a mutex-guarded FIFO queue + `uv_async_t`; wire `post_work`/`cancel_work` via `uv_queue_work` / `uv_cancel`; wire `ref_loop`/`unref_loop` to `uv_ref`/`uv_unref`.
-  - Run the unified Node tick cycle: `process.nextTick` queue -> Chakra promise microtasks (`JsSetPromiseContinuationCallback`) -> `uv_run` timers (`setTimeout`/`setInterval` + `JsSetTimerContinuationCallback` hook) / I/O / `setImmediate`, draining microtasks after every host callback.
-  - Deterministic shutdown: drain async cleanup hooks -> `chakra_nodeapi_destroy_env` -> `JsSetCurrentContext(null)` -> `JsDisposeRuntime`.
+  - Run the unified Node tick cycle: `process.nextTick` queue -> AgniJS promise microtasks (`JsSetPromiseContinuationCallback`) -> `uv_run` timers (`setTimeout`/`setInterval` + `JsSetTimerContinuationCallback` hook) / I/O / `setImmediate`, draining microtasks after every host callback.
+  - Deterministic shutdown: drain async cleanup hooks -> `agni_nodeapi_destroy_env` -> `JsSetCurrentContext(null)` -> `JsDisposeRuntime`.
 
 #### `H1.2` Node ESM + CommonJS Module & Multi-Addon Loader (`~1.5k–2k` LOC Zig, ~1 Week)
 - Implement Node module resolution in Zig: `node:*` built-in specifier handling, relative/file extensions (`.mjs`, `.cjs`, `.js`, `.json`, `.node`), `node_modules` directory walk, and `package.json` (`type`, `main`, `exports`, `imports`, conditional `"node"`/`"import"`/`"default"`).
@@ -253,7 +255,7 @@ Following the pattern proven in modern minimal runtimes: keep **low-level syscal
 
 #### `H1.4` Optional Runtime Extensions (`2–3 Weeks` Later)
 - **`node:worker_threads`:** Dedicated OS thread per worker owning an independent `JsRuntimeHandle` + `napi_env` (per ChakraCore's thread-affinity rules in [memory-management.md](memory-management.md) §2), exchanging messages via `postMessage` and sharing memory cleanly through `ESSharedArrayBuffer` / `Atomics`.
-- **CDP Inspector Bridge:** Small (~1.5k LOC) Zig WebSocket + JSON-RPC adapter translating Chrome DevTools Protocol (`Debugger.*`, `Runtime.*`) calls to ChakraCore's `JsDiag*` C API (`lib/Jsrt/ChakraDebug.h`).
+- **CDP Inspector Bridge:** Small (~1.5k LOC) Zig WebSocket + JSON-RPC adapter translating Chrome DevTools Protocol (`Debugger.*`, `Runtime.*`) calls to AgniJS's `JsDiag*` C API (`lib/Jsrt/AgniDebug.h`).
 
 ---
 
