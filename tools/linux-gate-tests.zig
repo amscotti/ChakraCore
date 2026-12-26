@@ -246,7 +246,7 @@ test "Phase-4 TUs present in tables_linux.zig / linux.zig with zero duplicates a
     // mmap'd JIT code do not fault reading [callee - 8] for the 0xc105cafe sentinel.
     try std.testing.expect(std.mem.indexOf(u8, linux_src, "-fno-sanitize=enum,alignment,vptr,pointer-overflow,function") != null);
 
-    // RV-04d: ch-nodeapi host must NOT directly link prov_so or depend on prov_link (uses dlopen/dlsym).
+    // RV-04d: agni-nodeapi host must NOT directly link prov_so or depend on prov_link (uses dlopen/dlsym).
     const host_idx = std.mem.indexOf(u8, linux_src, "const nodeapi_host_obj =") orelse return error.MissingNodeapiHost;
     const stub_idx = std.mem.indexOfPos(u8, linux_src, host_idx, "const nodeapi_stub_obj =") orelse return error.MissingNodeapiStub;
     const host_block = linux_src[host_idx..stub_idx];
@@ -264,12 +264,12 @@ test "Phase-4 TUs present in tables_linux.zig / linux.zig with zero duplicates a
 
     // Wave H1-A/B SDK header & pkg-config/CMake metadata staging.
     for ([_][]const u8{
-        "ChakraCommonWindows.h",
-        "ChakraCoreWindows.h",
-        "chakra_nodeapi_host.h",
-        "lib/pkgconfig/chakracore.pc",
-        "lib/pkgconfig/chakracore-nodeapi.pc",
-        "lib/cmake/ChakraCore/ChakraCoreConfig.cmake",
+        "AgniCommonWindows.h",
+        "AgniJSWindows.h",
+        "agni_nodeapi_host.h",
+        "lib/pkgconfig/agnijs.pc",
+        "lib/pkgconfig/agnijs-nodeapi.pc",
+        "lib/cmake/AgniJS/AgniJSConfig.cmake",
     }) |item| {
         try std.testing.expect(std.mem.indexOf(u8, linux_src, item) != null);
     }

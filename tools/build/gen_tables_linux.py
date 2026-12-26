@@ -15,8 +15,8 @@ Zig tables. The emission is VERIFIED, not trusted:
 * every rule must carry exactly ONE distinct triple (the reference is uniform
   per target; any second triple fails loudly);
 * every target's DEFINES must equal the engine or PAL base set plus only the
-  known per-target extras (``ch_EXPORTS``/``GCStress_EXPORTS``/
-  ``ChakraCore_EXPORTS``/``_ENABLE_DYNAMIC_THUNKS``);
+  known per-target extras (``agni_EXPORTS``/``GCStress_EXPORTS``/
+  ``AgniJS_EXPORTS``/``_ENABLE_DYNAMIC_THUNKS``);
 * every target's FLAGS must equal its class template (engine/PAL x C++/C/ASM,
   ch PIE, GCStress non-PIC) modulo the cosmetic color flags;
 * every INCLUDES list must start with the global or PAL prefix; the remainder
@@ -42,7 +42,7 @@ ENGINE_BASE_DEFINES = (
     "-DENABLE_DEBUG_CONFIG_OPTIONS=1 -DFEATURE_PAL -DHAS_ICU -DHAS_REAL_ICU=1 "
     "-DINTL_ICU=1 -DLINUX64 -DNO_PAL_MINMAX -DPAL_STDCPP_COMPAT "
     "-DPLATFORM_UNIX=1 -DSTACK_ALIGN=16 -DTARGET_64 -DUNICODE -D_AMD64_ "
-    "-D_CHAKRACOREBUILD -D_M_AMD64 -D_M_X64 -D_SAFECRT_USE_CPP_OVERLOADS=1 "
+    "-D_AGNIJSBUILD -D_M_AMD64 -D_M_X64 -D_SAFECRT_USE_CPP_OVERLOADS=1 "
     "-D__LINUX__=1 -D__STDC_WANT_LIB_EXT1__=1"
 ).split()
 
@@ -51,15 +51,15 @@ PAL_BASE_DEFINES = (
     "-DENABLE_DEBUG_CONFIG_OPTIONS=1 -DFEATURE_PAL -DFEATURE_PAL=1 -DHAS_ICU "
     "-DHAS_REAL_ICU=1 -DINTL_ICU=1 -DLINUX64 -DLP64COMPATIBLE=1 -DPIC=1 "
     "-DPLATFORM_UNIX=1 -DSTACK_ALIGN=16 -DTARGET_64 -DUNICODE -D_AMD64_ "
-    "-D_CHAKRACOREBUILD -D_FILE_OFFSET_BITS=64 -D_M_AMD64 -D_M_X64 "
+    "-D_AGNIJSBUILD -D_FILE_OFFSET_BITS=64 -D_M_AMD64 -D_M_X64 "
     "-D_SAFECRT_USE_CPP_OVERLOADS=1 -D_WIN64=1 -D__LINUX__=1 "
     "-D__STDC_WANT_LIB_EXT1__=1"
 ).split()
 
 KNOWN_EXTRA_DEFINES = {
-    "-Dch_EXPORTS",
+    "-Dagni_EXPORTS",
     "-DGCStress_EXPORTS",
-    "-DChakraCore_EXPORTS",
+    "-DAgniJS_EXPORTS",
     "-D_ENABLE_DYNAMIC_THUNKS=1",
 }
 
@@ -77,7 +77,7 @@ PAL_INCLUDES = ["pal/src"] + GLOBAL_INCLUDES
 # Reference include quirks, asserted by name (replicated string-faithfully):
 # Q1: ChakraCore target carries a -fvisibility=hidden flag leaked into an -I.
 # Q2: GCStress carries absolute -I/lib/... dirs (nonexistent, ignored by clang).
-QUIRK_VISIBILITY = "bin/ChakraCore/-fvisibility=hidden"
+QUIRK_VISIBILITY = "bin/AgniJS/-fvisibility=hidden"
 QUIRK_ABS_1 = "/lib/Common"
 QUIRK_ABS_2 = "/lib/Common/Memory"
 
@@ -133,10 +133,10 @@ def class_templates():
 
 # (target, lang) -> (cls, group_name, singular_name or None)
 TARGETS = {
-    ("Chakra.Pal", "CXX"): ("pal", "pal_group", "Chakra.Pal.Singular"),
-    ("Chakra.Pal", "C"): ("pal", "pal_group", "Chakra.Pal.Singular"),
-    ("Chakra.Pal", "ASM"): ("pal", "pal_group", "Chakra.Pal.Singular"),
-    ("Chakra.Common.Codex", "CXX"): ("engine", "codex_group", "Chakra.Common.Codex.Singular"),
+    ("Chakra.Pal", "CXX"): ("pal", "pal_group", "Agni.Pal.Singular"),
+    ("Chakra.Pal", "C"): ("pal", "pal_group", "Agni.Pal.Singular"),
+    ("Chakra.Pal", "ASM"): ("pal", "pal_group", "Agni.Pal.Singular"),
+    ("Chakra.Common.Codex", "CXX"): ("engine", "codex_group", "Agni.Common.Codex.Singular"),
     ("Chakra.Common.Common", "CXX"): ("engine", "common_group", None),
     ("Chakra.Common.Core", "CXX"): ("engine", "core_group", None),
     ("Chakra.Common.DataStructures", "CXX"): ("engine", "datastructures_group", None),
@@ -160,7 +160,7 @@ TARGETS = {
     ("Chakra.Runtime.PlatformAgnostic", "CXX"): (
         "engine",
         "platformagnostic_group",
-        "Chakra.Runtime.PlatformAgnostic.Singular",
+        "Agni.Runtime.PlatformAgnostic.Singular",
     ),
     ("Chakra.Runtime.Types", "CXX"): ("engine", "rt_types_group", None),
     ("Chakra.Jsrt", "CXX"): ("engine", "jsrt_group", None),
@@ -323,12 +323,12 @@ def main():
         if "_COMPILER__" in rule:
             out2src[outs[0]] = strip_src(ins.split()[0])
     archive_edges = {
-        "static": "lib/libChakraCoreStatic.a",
-        "pal": "pal/src/libChakra.Pal.Singular.a",
-        "codex": "lib/Common/Codex/libChakra.Common.Codex.Singular.a",
+        "static": "lib/libagnijs_static.a",
+        "pal": "pal/src/libAgni.Pal.Singular.a",
+        "codex": "lib/Common/Codex/libAgni.Common.Codex.Singular.a",
         "platformagnostic": (
             "lib/Runtime/PlatformAgnostic/Platform/"
-            "libChakra.Runtime.PlatformAgnostic.Singular.a"
+            "libAgni.Runtime.PlatformAgnostic.Singular.a"
         ),
     }
     orders = {}
@@ -371,10 +371,10 @@ def main():
 //! change and `git diff` the result: drift shows up as a table change.
 //!
 //! Group shape reuses tables.Group; only Linux membership/flags live here.
-//! Reference quirks replicated string-faithfully: Q1 (ChakraCore target's
+//! Reference quirks replicated string-faithfully: Q1 (AgniJS target's
 //! `-fvisibility=hidden` leaked into an -I dir) and Q2 (GCStress absolute
 //! `-I/lib/...` dirs) - both nonexistent, ignored by clang, asserted by
-//! name in the generator. ChakraCore's mid-line -fPIC position is NOT
+//! name in the generator. AgniJS's mid-line -fPIC position is NOT
 //! replicated (order-independent flag; documented in doc/build-contract-linux.md).
 
 const tables = @import("tables.zig");

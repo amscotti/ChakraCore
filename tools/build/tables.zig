@@ -9,9 +9,9 @@
 //! reference compile DB (including `..` segments — string-faithful, so the
 //! generated command lines diff cleanly against the reference).
 //!
-//! String-fidelity caveat: `-DChakraCore_EXPORTS`/`-DGCStress_EXPORTS` are
+//! String-fidelity caveat: `-DAgniJS_EXPORTS`/`-DGCStress_EXPORTS` are
 //! emitted last (via `target_define`) while the reference DEFINES lists
-//! them 3rd/6th (alphabetical among the defines, build.ninja); `-Dch_EXPORTS`
+//! them 3rd/6th (alphabetical among the defines, build.ninja); `-Dagni_EXPORTS`
 //! is last on both sides. Position is semantically nil (independent -D flags).
 
 pub const Pic = enum { pic, pie, none };
@@ -68,7 +68,7 @@ pub const engine_defines: []const []const u8 = &.{
     "-DUNICODE",
     "-D_ARM64_",
     "-D_ARM64_=1",
-    "-D_CHAKRACOREBUILD",
+    "-D_AGNIJSBUILD",
     "-D_M_ARM32_OR_ARM64",
     "-D_M_ARM64",
     "-D_SAFECRT_USE_CPP_OVERLOADS=1",
@@ -98,7 +98,7 @@ pub const pal_defines: []const []const u8 = &.{
     "-DUNICODE",
     "-D_ARM64_",
     "-D_ARM64_=1",
-    "-D_CHAKRACOREBUILD",
+    "-D_AGNIJSBUILD",
     "-D_FILE_OFFSET_BITS=64",
     "-D_M_ARM32_OR_ARM64",
     "-D_M_ARM64",
@@ -134,7 +134,7 @@ pub const engine_defines_debug_static: []const []const u8 = &.{
     "-DUNICODE",
     "-D_ARM64_",
     "-D_ARM64_=1",
-    "-D_CHAKRACOREBUILD",
+    "-D_AGNIJSBUILD",
     "-D_DEBUG=1",
     "-D_M_ARM32_OR_ARM64",
     "-D_M_ARM64",
@@ -166,7 +166,7 @@ pub const pal_defines_debug_static: []const []const u8 = &.{
     "-DUNICODE",
     "-D_ARM64_",
     "-D_ARM64_=1",
-    "-D_CHAKRACOREBUILD",
+    "-D_AGNIJSBUILD",
     "-D_DEBUG=1",
     "-D_FILE_OFFSET_BITS=64",
     "-D_M_ARM32_OR_ARM64",
@@ -198,7 +198,7 @@ pub const engine_defines_release: []const []const u8 = &.{
     "-DUNICODE",
     "-D_ARM64_",
     "-D_ARM64_=1",
-    "-D_CHAKRACOREBUILD",
+    "-D_AGNIJSBUILD",
     "-D_M_ARM32_OR_ARM64",
     "-D_M_ARM64",
     "-D_SAFECRT_USE_CPP_OVERLOADS=1",
@@ -225,7 +225,7 @@ pub const pal_defines_release: []const []const u8 = &.{
     "-DUNICODE",
     "-D_ARM64_",
     "-D_ARM64_=1",
-    "-D_CHAKRACOREBUILD",
+    "-D_AGNIJSBUILD",
     "-D_FILE_OFFSET_BITS=64",
     "-D_M_ARM32_OR_ARM64",
     "-D_M_ARM64",
@@ -288,7 +288,7 @@ pub const pal_includes_rel: []const []const u8 = &.{
 
 pub const pal_group = Group{
     .pal = true,
-    .singular_name = "Chakra.Pal.Singular",
+    .singular_name = "Agni.Pal.Singular",
     .cxx = &.{
         "pal/src/exception/machexception.cpp",
         "pal/src/exception/machmessage.cpp",
@@ -389,7 +389,7 @@ pub const pal_group = Group{
 };
 
 pub const codex_group = Group{
-    .singular_name = "Chakra.Common.Codex.Singular",
+    .singular_name = "Agni.Common.Codex.Singular",
     .cxx = &.{
         "lib/Common/Codex/Utf8Codex.cpp",
     },
@@ -866,7 +866,7 @@ pub const types_group = Group{
 };
 
 pub const platformagnostic_group = Group{
-    .singular_name = "Chakra.Runtime.PlatformAgnostic.Singular",
+    .singular_name = "Agni.Runtime.PlatformAgnostic.Singular",
     .cxx = &.{
         "lib/Runtime/PlatformAgnostic/Platform/Common/UnicodeText.Common.cpp",
         "lib/Runtime/PlatformAgnostic/Platform/Common/HiResTimer.cpp",
@@ -1037,51 +1037,51 @@ pub const static_src_group = Group{
     },
 };
 
-// ch (contract section 4.22). The generated DbgController.js.h dir is
+// agni (contract section 4.22). The generated DbgController.js.h dir is
 // spliced into extra_includes by build.zig at gen_include_index, matching
-// the observed position (after bin/ch, before ../ChakraCore).
+// the observed position (after bin/agni, before ../AgniJS).
 pub const gen_include_index: usize = 2;
 pub const ch_group = Group{
     .cxx = &.{
-        "bin/ch/ch.cpp",
-        "bin/ch/ChakraRtInterface.cpp",
-        "bin/ch/CodexAssert.cpp",
-        "bin/ch/Debugger.cpp",
-        "bin/ch/Helpers.cpp",
-        "bin/ch/HostConfigFlags.cpp",
-        "bin/ch/WScriptJsrt.cpp",
-        "bin/ch/RuntimeThreadData.cpp",
+        "bin/agni/agni.cpp",
+        "bin/agni/AgniRtInterface.cpp",
+        "bin/agni/CodexAssert.cpp",
+        "bin/agni/Debugger.cpp",
+        "bin/agni/Helpers.cpp",
+        "bin/agni/HostConfigFlags.cpp",
+        "bin/agni/WScriptJsrt.cpp",
+        "bin/agni/RuntimeThreadData.cpp",
     },
     .extra_includes = &.{
-        "bin/ch/..",
-        "bin/ch",
-        "bin/ch/../ChakraCore",
-        "bin/ch/../../lib/Common",
-        "bin/ch/../../lib/Jsrt",
-        "bin/ch/../../lib/Runtime",
-        "bin/ch/../../lib/Parser",
+        "bin/agni/..",
+        "bin/agni",
+        "bin/agni/../AgniJS",
+        "bin/agni/../../lib/Common",
+        "bin/agni/../../lib/Jsrt",
+        "bin/agni/../../lib/Runtime",
+        "bin/agni/../../lib/Parser",
     },
-    .target_define = "-Dch_EXPORTS",
+    .target_define = "-Dagni_EXPORTS",
     .pic = .pie,
 };
 
-// B3.1: static builds compile TestHooks.cpp into ch as a 9th TU
-// (bin/ch/CMakeLists.txt:19-23); shared builds get it via the dylib.
+// B3.1: static builds compile TestHooks.cpp into agni as a 9th TU
+// (bin/agni/CMakeLists.txt:19-23); shared builds get it via the dylib.
 pub const ch_static_extra_cxx: []const []const u8 = &.{
-    "bin/ChakraCore/TestHooks.cpp",
+    "bin/AgniJS/TestHooks.cpp",
 };
 
-// ChakraCore dynamic library sources (contract section 4.23). The Q1 bogus
+// AgniJS dynamic library sources (contract section 4.23). The Q1 bogus
 // `-fvisibility=hidden` include dir is dropped (it is a no-op include, not
 // a flag); lib/Common is omitted as a global duplicate, as observed.
 pub const dylib_group = Group{
     .cxx = &.{
-        "bin/ChakraCore/ChakraCoreShared.cpp",
-        "bin/ChakraCore/ConfigParserExternals.cpp",
-        "bin/ChakraCore/TestHooks.cpp",
+        "bin/AgniJS/AgniJSShared.cpp",
+        "bin/AgniJS/ConfigParserExternals.cpp",
+        "bin/AgniJS/TestHooks.cpp",
     },
     .extra_includes = &.{
-        "bin/ChakraCore",
+        "bin/AgniJS",
         "lib/Backend",
         "lib/Runtime",
         "lib/Runtime/ByteCode",
@@ -1090,7 +1090,7 @@ pub const dylib_group = Group{
         "lib",
         "lib/SCACore",
     },
-    .target_define = "-DChakraCore_EXPORTS",
+    .target_define = "-DAgniJS_EXPORTS",
 };
 
 // GCStress (contract section 4.24). The Q2 bogus -I/lib/Common* dirs are
@@ -1360,7 +1360,7 @@ pub const nodeapi_provider_tus: []const []const u8 = &.{
     "lib/NodeApi/NodeApiHost.cpp",
 };
 
-// The 20 OBJECT groups in ChakraCoreStatic link order
+// The 20 OBJECT groups in agnijs_static link order
 // (lib/CMakeLists.txt:21-47).
 pub const object_groups: []const *const Group = &.{
     &pal_group,

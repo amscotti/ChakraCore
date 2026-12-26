@@ -26,7 +26,7 @@
 //!   per-flag accounting, incl. the two LLD-parity spellings).
 //! * C++ standard library: `zig c++` 0.17 uses its bundled libc++
 //!   headers and links libc++ statically (-stdlib=libstdc++ is ignored;
-//!   probed). The engine/ICU boundary is C-only (ChakraICU.h includes
+//!   probed). The engine/ICU boundary is C-only (AgniICU.h includes
 //!   ucal/ucol/udat/uloc/ustring/unorm2 et al, no C++ API), so no C++
 //!   ABI crosses into the libstdc++-built ICU. Behavior parity is proven
 //!   by the checks, not assumed.
@@ -767,7 +767,7 @@ fn compileTu(ctx: *const Ctx, g: *const tables.Group, src: []const u8, lang: Lan
     // promotes. The reference has no such suppression because its
     // compiler never fires the warning. Scoped to the sole using TU
     // (verified by repo grep: the only other user,
-    // bin/ChakraCore/ChakraCoreDllFunc.cpp, is not in the Linux
+    // bin/AgniJS/AgniJSDllFunc.cpp, is not in the Linux
     // compile set); -Werror itself is untouched.
     if (lang == .cxx and (ctx.sanitize != .none or std.mem.eql(u8, src, "lib/Jsrt/JsrtHelper.cpp")))
         run.addArg("-Wno-date-time");
@@ -878,7 +878,7 @@ fn addBinArg(b: *std.Build, cmd: *std.Build.Step.Run, side_name: ?[]const u8, pr
 
 fn addSideCopy(b: *std.Build, python: []const u8, dest_rel: []const u8, src: std.Build.LazyPath, prereq: *std.Build.Step) *std.Build.Step.Run {
     // Copy into out/<profile>/ atomically without disturbing install_profile.py's
-    // .manifest (so base rebuilds do not purge ch-nodeapi outputs).
+    // .manifest (so base rebuilds do not purge agni-nodeapi outputs).
     const cp = b.addSystemCommand(&.{
         python,
         "-c",
@@ -903,7 +903,7 @@ pub fn build(b: *std.Build) void {
     const icu = gateIcu(b);
     const jit = b.option(bool, "jit", "Enable JIT backend (default: true unsanitized, false when -Dsanitize!=none)") orelse defaultJitForSanitize(sanitize);
     const python = b.findProgram(.{ .names = &.{ "python3", "python" } }) orelse
-        fail("cannot find python3 or python on PATH; needed to run bin/ch/jstoc.py for DbgController.js.h", .{});
+        fail("cannot find python3 or python on PATH; needed to run bin/agni/jstoc.py for DbgController.js.h", .{});
     const host_compilers = if (sanitize != .none) gateHostCompilers(b) else HostCompilers{ .cc = "", .cxx = "" };
 
     const arena = b.graph.arena;
@@ -958,8 +958,8 @@ pub fn build(b: *std.Build) void {
     // jstoc.py generator (same edge as the Mac build).
     const jstoc = b.addSystemCommand(&.{python});
     jstoc.addFileArg(b.path("tools/build/jstoc_run.py"));
-    jstoc.addFileArg(b.path("bin/ch/jstoc.py"));
-    jstoc.addFileArg(b.path("bin/ch/DbgController.js"));
+    jstoc.addFileArg(b.path("bin/agni/jstoc.py"));
+    jstoc.addFileArg(b.path("bin/agni/DbgController.js"));
     jstoc.addArg("controllerScript");
     const dbg_header = jstoc.addOutputFileArg("DbgController.js.h");
     const gen_dir = dbg_header.dirname();
@@ -1041,20 +1041,20 @@ pub fn build(b: *std.Build) void {
     var archives: std.StringHashMap(std.Build.LazyPath) = .init(arena);
     {
         const ar = b.addSystemCommand(&.{ ctx.zig_exe, "ar", "rcs" });
-        const out = ar.addOutputFileArg("libChakraCoreStatic.a");
+        const out = ar.addOutputFileArg("libagnijs_static.a");
         for (tables.static_order) |src| {
             if (isExcludedStaticObj(src, profile, jit)) continue;
-            const o = objs.get(src) orelse fail("archive ChakraCoreStatic: no object for {s}", .{src});
+            const o = objs.get(src) orelse fail("archive agnijs_static: no object for {s}", .{src});
             ar.addFileArg(o);
         }
         ar.addFileArg(zig_codec_obj.getEmittedBin());
-        archives.put("ChakraCoreStatic", out) catch @panic("OOM");
+        archives.put("agnijs_static", out) catch @panic("OOM");
     }
     if (!is_static) {
         const singular_specs = [_]struct { name: []const u8, file: []const u8, order: []const []const u8 }{
-            .{ .name = "pal", .file = "libChakra.Pal.Singular.a", .order = &tables.singular_orders.pal },
-            .{ .name = "codex", .file = "libChakra.Common.Codex.Singular.a", .order = &tables.singular_orders.codex },
-            .{ .name = "platformagnostic", .file = "libChakra.Runtime.PlatformAgnostic.Singular.a", .order = &tables.singular_orders.platformagnostic },
+            .{ .name = "pal", .file = "libAgni.Pal.Singular.a", .order = &tables.singular_orders.pal },
+            .{ .name = "codex", .file = "libAgni.Common.Codex.Singular.a", .order = &tables.singular_orders.codex },
+            .{ .name = "platformagnostic", .file = "libAgni.Runtime.PlatformAgnostic.Singular.a", .order = &tables.singular_orders.platformagnostic },
         };
         // `inline for` on both loops: `&tables.singular_orders.*` are
         // pointers to fields of a const anonymous struct, which have no
@@ -1087,10 +1087,10 @@ pub fn build(b: *std.Build) void {
         for (mac_tables.ch_static_extra_cxx) |src| ch_link.addFileArg(objs.get(src).?);
     }
     ch_link.addArg("-o");
-    const ch_bin = ch_link.addOutputFileArg("ch");
+    const ch_bin = ch_link.addOutputFileArg("agni");
     if (is_static) {
         ch_link.addArg("-Wl,--start-group");
-        ch_link.addFileArg(archives.get("ChakraCoreStatic").?);
+        ch_link.addFileArg(archives.get("agnijs_static").?);
         ch_link.addArg("-Wl,--end-group");
     } else {
         for ([_][]const u8{ "pal", "codex", "platformagnostic" }) |a| ch_link.addFileArg(archives.get(a).?);
@@ -1101,7 +1101,7 @@ pub fn build(b: *std.Build) void {
     for ([_][]const u8{ "-licuuc", "-licui18n" }) |f| ch_link.addArg(f);
     ch_link.addArg("-Wl,--as-needed");
     if (sanitize == .none) {
-        ch_link.addPrefixedFileArg("-Wl,--version-script=", b.path("bin/ch/ch.version"));
+        ch_link.addPrefixedFileArg("-Wl,--version-script=", b.path("bin/agni/agni.version"));
     }
     for ([_][]const u8{ "-lpthread", "-ldl" }) |f| ch_link.addArg(f);
     ch_link.step.dependOn(&jstoc.step);
@@ -1117,7 +1117,7 @@ pub fn build(b: *std.Build) void {
             l.addArg(target_triple);
             break :cmd_blk l;
         };
-        for ([_][]const u8{ "-fPIC", "-shared", "-Wl,-soname,libChakraCore.so" }) |f| so_link.addArg(f);
+        for ([_][]const u8{ "-fPIC", "-shared", "-Wl,-soname,libagnijs.so" }) |f| so_link.addArg(f);
         for (tables.dylib_group.cxx) |src| so_link.addFileArg(objs.get(src).?);
         for (tables.static_order) |src| {
             if (isExcludedStaticObj(src, profile, jit)) continue;
@@ -1125,13 +1125,13 @@ pub fn build(b: *std.Build) void {
         }
         so_link.addFileArg(zig_codec_obj.getEmittedBin());
         so_link.addArg("-o");
-        const so_bin = so_link.addOutputFileArg("libChakraCore.so");
+        const so_bin = so_link.addOutputFileArg("libagnijs.so");
         so_link.addArg(b.fmt("-L{s}", .{ctx.icu_libdir}));
         so_link.addArg("-Wl,--no-as-needed");
         for ([_][]const u8{ "-licuuc", "-licui18n" }) |f| so_link.addArg(f);
         so_link.addArg("-Wl,--as-needed");
         for ([_][]const u8{ "-lpthread", "-ldl" }) |f| so_link.addArg(f);
-        so_link.addPrefixedFileArg("-Wl,--version-script=", b.path("bin/ChakraCore/libChakraCoreLib.version"));
+        so_link.addPrefixedFileArg("-Wl,--version-script=", b.path("bin/AgniJS/libagnijs.version"));
         // Sanitizer shared libs resolve __asan_*/__ubsan_* from the host executable's runtime.
         if (sanitize == .none) so_link.addArg("-Wl,--no-undefined");
         break :blk .{ .bin = so_bin, .link = so_link };
@@ -1153,7 +1153,7 @@ pub fn build(b: *std.Build) void {
     const gs_bin = gs_link.addOutputFileArg("GCStress");
     gs_link.addArg("-pie");
     gs_link.addArg("-Wl,--start-group");
-    gs_link.addFileArg(archives.get("ChakraCoreStatic").?);
+    gs_link.addFileArg(archives.get("agnijs_static").?);
     gs_link.addArg("-Wl,--end-group");
     for ([_][]const u8{ "-ldl", "-lpthread" }) |f| gs_link.addArg(f);
 
@@ -1163,30 +1163,30 @@ pub fn build(b: *std.Build) void {
     const install = b.getInstallStep();
     var copy_out: ?*std.Build.Step.Run = null;
     if (side_name == null) {
-        install.dependOn(&b.addInstallFile(ch_bin, "bin/ch").step);
+        install.dependOn(&b.addInstallFile(ch_bin, "bin/agni").step);
         install.dependOn(&b.addInstallFile(gs_bin, "bin/GCStress").step);
         if (so_res) |sr| {
-            install.dependOn(&b.addInstallFile(sr.bin, "bin/libChakraCore.so").step);
-            install.dependOn(&b.addInstallFile(sr.bin, "lib/libChakraCore.so").step);
+            install.dependOn(&b.addInstallFile(sr.bin, "bin/libagnijs.so").step);
+            install.dependOn(&b.addInstallFile(sr.bin, "lib/libagnijs.so").step);
         }
-        install.dependOn(&b.addInstallFile(archives.get("ChakraCoreStatic").?, "lib/libChakraCoreStatic.a").step);
+        install.dependOn(&b.addInstallFile(archives.get("agnijs_static").?, "lib/libagnijs_static.a").step);
         if (!is_static) {
-            install.dependOn(&b.addInstallFile(archives.get("pal").?, "lib/libChakra.Pal.Singular.a").step);
-            install.dependOn(&b.addInstallFile(archives.get("codex").?, "lib/libChakra.Common.Codex.Singular.a").step);
-            install.dependOn(&b.addInstallFile(archives.get("platformagnostic").?, "lib/libChakra.Runtime.PlatformAgnostic.Singular.a").step);
+            install.dependOn(&b.addInstallFile(archives.get("pal").?, "lib/libAgni.Pal.Singular.a").step);
+            install.dependOn(&b.addInstallFile(archives.get("codex").?, "lib/libAgni.Common.Codex.Singular.a").step);
+            install.dependOn(&b.addInstallFile(archives.get("platformagnostic").?, "lib/libAgni.Runtime.PlatformAgnostic.Singular.a").step);
         }
         install.dependOn(&b.addInstallFile(config_h, "pal/src/config.h").step);
         if (ctx.wabt_h) |wh| install.dependOn(&b.addInstallFile(wh, "lib/wabt/config.h").step);
-        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCore.h"), "include/ChakraCore.h").step);
-        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCommon.h"), "include/ChakraCommon.h").step);
-        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCommonWindows.h"), "include/ChakraCommonWindows.h").step);
-        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraCoreWindows.h"), "include/ChakraCoreWindows.h").step);
-        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/ChakraDebug.h"), "include/ChakraDebug.h").step);
-        install.dependOn(&b.addInstallFile(b.path("lib/Common/ChakraCoreVersion.h"), "include/ChakraCoreVersion.h").step);
+        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/AgniJS.h"), "include/AgniJS.h").step);
+        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/AgniCommon.h"), "include/AgniCommon.h").step);
+        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/AgniCommonWindows.h"), "include/AgniCommonWindows.h").step);
+        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/AgniJSWindows.h"), "include/AgniJSWindows.h").step);
+        install.dependOn(&b.addInstallFile(b.path("lib/Jsrt/AgniDebug.h"), "include/AgniDebug.h").step);
+        install.dependOn(&b.addInstallFile(b.path("lib/Common/AgniJSVersion.h"), "include/AgniJSVersion.h").step);
         const sdk_files = sdk_metadata.addToWriteFiles(wf, .linux);
-        install.dependOn(&b.addInstallFile(sdk_files.chakracore_pc, "lib/pkgconfig/chakracore.pc").step);
-        install.dependOn(&b.addInstallFile(sdk_files.nodeapi_pc, "lib/pkgconfig/chakracore-nodeapi.pc").step);
-        install.dependOn(&b.addInstallFile(sdk_files.cmake_config, "lib/cmake/ChakraCore/ChakraCoreConfig.cmake").step);
+        install.dependOn(&b.addInstallFile(sdk_files.agnijs_pc, "lib/pkgconfig/agnijs.pc").step);
+        install.dependOn(&b.addInstallFile(sdk_files.nodeapi_pc, "lib/pkgconfig/agnijs-nodeapi.pc").step);
+        install.dependOn(&b.addInstallFile(sdk_files.cmake_config, "lib/cmake/AgniJS/AgniJSConfig.cmake").step);
         const marker = wf.add(".profile", arena.dupe(u8, "test\n") catch @panic("OOM"));
         install.dependOn(&b.addInstallFile(marker, ".profile").step);
     } else {
@@ -1197,30 +1197,30 @@ pub fn build(b: *std.Build) void {
         cp.addArg(sname);
         cp.addArg("--dest");
         cp.addArg(prefix_dir);
-        cp.addPrefixedFileArg("--map=bin/ch=", ch_bin);
+        cp.addPrefixedFileArg("--map=bin/agni=", ch_bin);
         cp.addPrefixedFileArg("--map=bin/GCStress=", gs_bin);
         if (so_res) |sr| {
-            cp.addPrefixedFileArg("--map=bin/libChakraCore.so=", sr.bin);
-            cp.addPrefixedFileArg("--map=lib/libChakraCore.so=", sr.bin);
+            cp.addPrefixedFileArg("--map=bin/libagnijs.so=", sr.bin);
+            cp.addPrefixedFileArg("--map=lib/libagnijs.so=", sr.bin);
         }
-        cp.addPrefixedFileArg("--map=lib/libChakraCoreStatic.a=", archives.get("ChakraCoreStatic").?);
+        cp.addPrefixedFileArg("--map=lib/libagnijs_static.a=", archives.get("agnijs_static").?);
         if (!is_static) {
-            cp.addPrefixedFileArg("--map=lib/libChakra.Pal.Singular.a=", archives.get("pal").?);
-            cp.addPrefixedFileArg("--map=lib/libChakra.Common.Codex.Singular.a=", archives.get("codex").?);
-            cp.addPrefixedFileArg("--map=lib/libChakra.Runtime.PlatformAgnostic.Singular.a=", archives.get("platformagnostic").?);
+            cp.addPrefixedFileArg("--map=lib/libAgni.Pal.Singular.a=", archives.get("pal").?);
+            cp.addPrefixedFileArg("--map=lib/libAgni.Common.Codex.Singular.a=", archives.get("codex").?);
+            cp.addPrefixedFileArg("--map=lib/libAgni.Runtime.PlatformAgnostic.Singular.a=", archives.get("platformagnostic").?);
         }
         cp.addPrefixedFileArg("--map=pal/src/config.h=", config_h);
         if (ctx.wabt_h) |wh| cp.addPrefixedFileArg("--map=lib/wabt/config.h=", wh);
-        cp.addPrefixedFileArg("--map=include/ChakraCore.h=", b.path("lib/Jsrt/ChakraCore.h"));
-        cp.addPrefixedFileArg("--map=include/ChakraCommon.h=", b.path("lib/Jsrt/ChakraCommon.h"));
-        cp.addPrefixedFileArg("--map=include/ChakraCommonWindows.h=", b.path("lib/Jsrt/ChakraCommonWindows.h"));
-        cp.addPrefixedFileArg("--map=include/ChakraCoreWindows.h=", b.path("lib/Jsrt/ChakraCoreWindows.h"));
-        cp.addPrefixedFileArg("--map=include/ChakraDebug.h=", b.path("lib/Jsrt/ChakraDebug.h"));
-        cp.addPrefixedFileArg("--map=include/ChakraCoreVersion.h=", b.path("lib/Common/ChakraCoreVersion.h"));
+        cp.addPrefixedFileArg("--map=include/AgniJS.h=", b.path("lib/Jsrt/AgniJS.h"));
+        cp.addPrefixedFileArg("--map=include/AgniCommon.h=", b.path("lib/Jsrt/AgniCommon.h"));
+        cp.addPrefixedFileArg("--map=include/AgniCommonWindows.h=", b.path("lib/Jsrt/AgniCommonWindows.h"));
+        cp.addPrefixedFileArg("--map=include/AgniJSWindows.h=", b.path("lib/Jsrt/AgniJSWindows.h"));
+        cp.addPrefixedFileArg("--map=include/AgniDebug.h=", b.path("lib/Jsrt/AgniDebug.h"));
+        cp.addPrefixedFileArg("--map=include/AgniJSVersion.h=", b.path("lib/Common/AgniJSVersion.h"));
         const sdk_files = sdk_metadata.addToWriteFiles(wf, .linux);
-        cp.addPrefixedFileArg("--map=lib/pkgconfig/chakracore.pc=", sdk_files.chakracore_pc);
-        cp.addPrefixedFileArg("--map=lib/pkgconfig/chakracore-nodeapi.pc=", sdk_files.nodeapi_pc);
-        cp.addPrefixedFileArg("--map=lib/cmake/ChakraCore/ChakraCoreConfig.cmake=", sdk_files.cmake_config);
+        cp.addPrefixedFileArg("--map=lib/pkgconfig/agnijs.pc=", sdk_files.agnijs_pc);
+        cp.addPrefixedFileArg("--map=lib/pkgconfig/agnijs-nodeapi.pc=", sdk_files.nodeapi_pc);
+        cp.addPrefixedFileArg("--map=lib/cmake/AgniJS/AgniJSConfig.cmake=", sdk_files.cmake_config);
         cp.has_side_effects = true;
         cp.stdio = .inherit;
         install.dependOn(&cp.step);
@@ -1237,7 +1237,7 @@ pub fn build(b: *std.Build) void {
 
     const artifacts_ready: *std.Build.Step = if (copy_out) |cp| &cp.step else install;
 
-    // Node-API provider, check-nodeapi, and ch-nodeapi (shared profiles only).
+    // Node-API provider, check-nodeapi, and agni-nodeapi (shared profiles only).
     var prov_step_opt: ?*std.Build.Step = null;
     var nodeapi_step_opt: ?*std.Build.Step = null;
     if (so_res) |sr| {
@@ -1296,7 +1296,7 @@ pub fn build(b: *std.Build) void {
                 src,
                 b.fmt("{s}.o", .{base}),
                 b.fmt("nodeapi-prov-{s}.d", .{base}),
-                &.{ "-fPIC", "-fvisibility=hidden", "-DCHAKRA_NODEAPI_BUILDING_PROVIDER=1" },
+                &.{ "-fPIC", "-fvisibility=hidden", "-DAGNI_NODEAPI_BUILDING_PROVIDER=1" },
                 true,
             );
             prov_objs.append(arena, out) catch @panic("OOM");
@@ -1311,23 +1311,23 @@ pub fn build(b: *std.Build) void {
             l.addArg(target_triple);
             break :cmd_blk l;
         };
-        for ([_][]const u8{ "-fPIC", "-shared", "-Wl,-soname,libChakraNodeApi.so" }) |f| prov_link.addArg(f);
+        for ([_][]const u8{ "-fPIC", "-shared", "-Wl,-soname,libagni_nodeapi.so" }) |f| prov_link.addArg(f);
         prov_link.addArg("-Wl,-rpath,$ORIGIN");
         prov_link.addArg("-Wl,-rpath,$ORIGIN/../lib");
         for (prov_objs.items) |o| prov_link.addFileArg(o);
         prov_link.addFileArg(so_bin);
         prov_link.addArg("-o");
-        const prov_so = prov_link.addOutputFileArg("libChakraNodeApi.so");
+        const prov_so = prov_link.addOutputFileArg("libagni_nodeapi.so");
         for ([_][]const u8{ "-lpthread", "-ldl" }) |f| prov_link.addArg(f);
         if (sanitize == .none) prov_link.addArg("-Wl,--no-undefined");
         prov_link.step.dependOn(&sr.link.step);
 
-        const prov_step = b.step("libChakraNodeApi", "Build libChakraNodeApi (N1.1 provider) linked against libChakraCore (not part of the default build)");
+        const prov_step = b.step("libagni_nodeapi", "Build libagni_nodeapi (N1.1 provider) linked against libagnijs (not part of the default build)");
         prov_step_opt = prov_step;
         if (side_name == null) {
-            install.dependOn(&b.addInstallFile(prov_so, "lib/libChakraNodeApi.so").step);
-            prov_step.dependOn(&b.addInstallFile(prov_so, "lib/libChakraNodeApi.so").step);
-            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h" }) |hdr| {
+            install.dependOn(&b.addInstallFile(prov_so, "lib/libagni_nodeapi.so").step);
+            prov_step.dependOn(&b.addInstallFile(prov_so, "lib/libagni_nodeapi.so").step);
+            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "agni_nodeapi_host.h" }) |hdr| {
                 const inst_h = b.addInstallFile(
                     b.path(b.fmt("include/nodeapi/{s}", .{hdr})),
                     b.fmt("include/nodeapi/{s}", .{hdr}),
@@ -1336,8 +1336,8 @@ pub fn build(b: *std.Build) void {
                 prov_step.dependOn(&inst_h.step);
             }
         } else {
-            prov_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/lib/libChakraNodeApi.so", .{prefix_dir}), prov_so, artifacts_ready).step);
-            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h" }) |hdr| {
+            prov_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/lib/libagni_nodeapi.so", .{prefix_dir}), prov_so, artifacts_ready).step);
+            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "agni_nodeapi_host.h" }) |hdr| {
                 prov_step.dependOn(&addSideCopy(
                     b,
                     python,
@@ -1360,7 +1360,7 @@ pub fn build(b: *std.Build) void {
         exports_check.step.dependOn(&prov_link.step);
         exports_check.step.dependOn(&exports_gen_check.step);
         exports_check.stdio = .inherit;
-        const check_nodeapi_top = b.step("check-nodeapi", "Verify libChakraNodeApi exports exactly tools/build/nodeapi_exports.txt (full 161 + 7 = 168; not part of the default build or check)");
+        const check_nodeapi_top = b.step("check-nodeapi", "Verify libagni_nodeapi exports exactly tools/build/nodeapi_exports.txt (full 161 + 7 = 168; not part of the default build or check)");
         check_nodeapi_top.dependOn(&exports_gen_check.step);
         check_nodeapi_top.dependOn(&exports_check.step);
 
@@ -1379,8 +1379,8 @@ pub fn build(b: *std.Build) void {
 
         const nodeapi_host_obj = compileNodeapiObj(
             &ctx,
-            "tools/nodeapi/ch-nodeapi.cpp",
-            "ch-nodeapi.cpp.o",
+            "tools/nodeapi/agni-nodeapi.cpp",
+            "agni-nodeapi.cpp.o",
             "nodeapi-host.d",
             &.{"-fPIE"},
             true,
@@ -1392,7 +1392,7 @@ pub fn build(b: *std.Build) void {
             nodeapi_host.addArg("-rdynamic");
         }
         nodeapi_host.addArg("-o");
-        const nodeapi_host_bin = nodeapi_host.addOutputFileArg("ch-nodeapi");
+        const nodeapi_host_bin = nodeapi_host.addOutputFileArg("agni-nodeapi");
         nodeapi_host.addFileArg(nodeapi_host_obj);
         nodeapi_host.addFileArg(so_bin);
         nodeapi_host.addArg("-Wl,-rpath,$ORIGIN");
@@ -1411,20 +1411,20 @@ pub fn build(b: *std.Build) void {
         const nodeapi_stub = if (sanitize != .none) b.addSystemCommand(&.{ctx.host_cxx}) else b.addSystemCommand(&.{ ctx.zig_exe, "c++" });
         addNodeapiLinkPrefix(&ctx, nodeapi_stub, &.{"-shared"});
         nodeapi_stub.addArg("-o");
-        const nodeapi_stub_bin = nodeapi_stub.addOutputFileArg("libChakraNodeApiStub.so");
+        const nodeapi_stub_bin = nodeapi_stub.addOutputFileArg("libagni_nodeapi_stub.so");
         nodeapi_stub.addFileArg(nodeapi_stub_obj);
 
-        const nodeapi_step = b.step("ch-nodeapi", "Build the Node-API test host (N0.3): ch-nodeapi + test-only stub provider + hello/negative addons (shared profiles only; not part of the default build)");
+        const nodeapi_step = b.step("agni-nodeapi", "Build the Node-API test host (N0.3): agni-nodeapi + test-only stub provider + hello/negative addons (shared profiles only; not part of the default build)");
         nodeapi_step_opt = nodeapi_step;
         if (side_name == null) {
-            nodeapi_step.dependOn(&b.addInstallFile(nodeapi_host_bin, "bin/ch-nodeapi").step);
-            nodeapi_step.dependOn(&b.addInstallFile(prov_so, "lib/libChakraNodeApi.so").step);
-            nodeapi_step.dependOn(&b.addInstallFile(nodeapi_stub_bin, "lib/libChakraNodeApiStub.so").step);
+            nodeapi_step.dependOn(&b.addInstallFile(nodeapi_host_bin, "bin/agni-nodeapi").step);
+            nodeapi_step.dependOn(&b.addInstallFile(prov_so, "lib/libagni_nodeapi.so").step);
+            nodeapi_step.dependOn(&b.addInstallFile(nodeapi_stub_bin, "lib/libagni_nodeapi_stub.so").step);
         } else {
-            nodeapi_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/bin/ch-nodeapi", .{prefix_dir}), nodeapi_host_bin, artifacts_ready).step);
-            nodeapi_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/lib/libChakraNodeApi.so", .{prefix_dir}), prov_so, artifacts_ready).step);
-            nodeapi_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/lib/libChakraNodeApiStub.so", .{prefix_dir}), nodeapi_stub_bin, artifacts_ready).step);
-            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "chakra_nodeapi_host.h" }) |hdr| {
+            nodeapi_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/bin/agni-nodeapi", .{prefix_dir}), nodeapi_host_bin, artifacts_ready).step);
+            nodeapi_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/lib/libagni_nodeapi.so", .{prefix_dir}), prov_so, artifacts_ready).step);
+            nodeapi_step.dependOn(&addSideCopy(b, python, b.fmt("{s}/lib/libagni_nodeapi_stub.so", .{prefix_dir}), nodeapi_stub_bin, artifacts_ready).step);
+            for ([_][]const u8{ "js_native_api.h", "js_native_api_types.h", "node_api.h", "node_api_types.h", "agni_nodeapi_host.h" }) |hdr| {
                 nodeapi_step.dependOn(&addSideCopy(
                     b,
                     python,
@@ -1463,9 +1463,9 @@ pub fn build(b: *std.Build) void {
             }
         }
     } else {
-        registerFailStep(b, python, "libChakraNodeApi", "Not applicable on debug-static (requires a shared profile)", "-Dprofile=debug-static has no shared libChakraCore.so; Node-API provider requires a shared profile (test or release-shared)");
-        registerFailStep(b, python, "check-nodeapi", "Not applicable on debug-static (requires a shared profile)", "-Dprofile=debug-static has no shared libChakraCore.so; check-nodeapi requires a shared profile (test or release-shared)");
-        registerFailStep(b, python, "ch-nodeapi", "Not applicable on debug-static (requires a shared profile)", "-Dprofile=debug-static has no shared libChakraCore.so; ch-nodeapi requires a shared profile (test or release-shared)");
+        registerFailStep(b, python, "libagni_nodeapi", "Not applicable on debug-static (requires a shared profile)", "-Dprofile=debug-static has no shared libagnijs.so; Node-API provider requires a shared profile (test or release-shared)");
+        registerFailStep(b, python, "check-nodeapi", "Not applicable on debug-static (requires a shared profile)", "-Dprofile=debug-static has no shared libagnijs.so; check-nodeapi requires a shared profile (test or release-shared)");
+        registerFailStep(b, python, "agni-nodeapi", "Not applicable on debug-static (requires a shared profile)", "-Dprofile=debug-static has no shared libagnijs.so; agni-nodeapi requires a shared profile (test or release-shared)");
     }
 
     // Negative controls for the Linux gates (mirrors check-selftest).
@@ -1520,7 +1520,7 @@ pub fn build(b: *std.Build) void {
         verify_bc.addFileArg(b.path("tools/regenByteCode.py"));
         verify_bc.addArg(if (jit) "--jit" else "--noJit");
         verify_bc.addArg("--verify");
-        addBinArg(b, verify_bc, side_name, prefix_dir, "bin/ch", ch_bin, artifacts_ready, "--binary=");
+        addBinArg(b, verify_bc, side_name, prefix_dir, "bin/agni", ch_bin, artifacts_ready, "--binary=");
         verify_bc.stdio = .inherit;
         const verify_bc_top = b.step("verify-bytecode", "Verify checked-in built-in bytecode with the just-built ch (not part of the default build)");
         verify_bc_top.dependOn(&verify_bc.step);
@@ -1530,11 +1530,11 @@ pub fn build(b: *std.Build) void {
         if (profile == .@"test" and jit) {
             regression.addFileArg(b.path("tools/build/check_regression_linux.py"));
             regression.addFileArg(b.path("test/runtests.py"));
-            addBinArg(b, regression, side_name, prefix_dir, "bin/ch", ch_bin, artifacts_ready, null);
+            addBinArg(b, regression, side_name, prefix_dir, "bin/agni", ch_bin, artifacts_ready, null);
         } else {
             regression.addFileArg(b.path("tools/build/check_regression.py"));
             regression.addFileArg(b.path("test/runtests.py"));
-            addBinArg(b, regression, side_name, prefix_dir, "bin/ch", ch_bin, artifacts_ready, null);
+            addBinArg(b, regression, side_name, prefix_dir, "bin/agni", ch_bin, artifacts_ready, null);
             regression.addArg("--select");
             regression.addArg(if (is_static) "debug" else "test");
         }
@@ -1550,14 +1550,14 @@ pub fn build(b: *std.Build) void {
     const native = b.addSystemCommand(&.{python});
     native.addFileArg(b.path("tools/build/check_native.py"));
     native.addFileArg(b.path("test/native-tests/test_native.sh"));
-    addBinArg(b, native, side_name, prefix_dir, "bin/ch", ch_bin, artifacts_ready, null);
+    addBinArg(b, native, side_name, prefix_dir, "bin/agni", ch_bin, artifacts_ready, null);
     native.addArg(if (is_static) b.fmt("{s} c++", .{ctx.zig_exe}) else cc);
     native.addArg(cxx);
     if (is_static) {
         native.addArg("--static");
         native.addArg("--archive");
-        native.addArg(b.fmt("{s}/lib/libChakraCoreStatic.a", .{prefix_dir}));
-        native.addFileInput(archives.get("ChakraCoreStatic").?);
+        native.addArg(b.fmt("{s}/lib/libagnijs_static.a", .{prefix_dir}));
+        native.addFileInput(archives.get("agnijs_static").?);
     } else {
         native.addArg("--build-type");
         native.addArg(if (is_release) "Release" else "RelWithDebInfo");
@@ -1570,10 +1570,10 @@ pub fn build(b: *std.Build) void {
     const smoke = b.addSystemCommand(&.{python});
     if (profile == .@"test") {
         smoke.addFileArg(b.path("tools/build/check_smoke_linux.py"));
-        addBinArg(b, smoke, side_name, prefix_dir, "bin/ch", ch_bin, artifacts_ready, null);
+        addBinArg(b, smoke, side_name, prefix_dir, "bin/agni", ch_bin, artifacts_ready, null);
     } else {
         smoke.addFileArg(b.path("tools/build/check_smoke.py"));
-        addBinArg(b, smoke, side_name, prefix_dir, "bin/ch", ch_bin, artifacts_ready, null);
+        addBinArg(b, smoke, side_name, prefix_dir, "bin/agni", ch_bin, artifacts_ready, null);
         smoke.addArg("--profile");
         smoke.addArg(profile.name());
     }
@@ -1586,7 +1586,7 @@ pub fn build(b: *std.Build) void {
     if (jit) {
         const jit_smoke = b.addSystemCommand(&.{python});
         jit_smoke.addFileArg(b.path("tools/build/check_jit.py"));
-        addBinArg(b, jit_smoke, side_name, prefix_dir, "bin/ch", ch_bin, artifacts_ready, null);
+        addBinArg(b, jit_smoke, side_name, prefix_dir, "bin/agni", ch_bin, artifacts_ready, null);
         jit_smoke.stdio = .inherit;
         const jit_top = b.step("check-jit", "JIT smoke: NativeCodeGenerator present; -mic and dynapogo class/helper checks (not part of the default build)");
         jit_top.dependOn(&jit_smoke.step);
@@ -1600,7 +1600,7 @@ pub fn build(b: *std.Build) void {
         const wasm_gate = b.addSystemCommand(&.{python});
         wasm_gate.addFileArg(b.path("tools/build/check_wasm_p1.py"));
         wasm_gate.addFileArg(b.path("test/runtests.py"));
-        addBinArg(b, wasm_gate, side_name, prefix_dir, "bin/ch", ch_bin, artifacts_ready, null);
+        addBinArg(b, wasm_gate, side_name, prefix_dir, "bin/agni", ch_bin, artifacts_ready, null);
         wasm_gate.stdio = .inherit;
         const wasm_top = b.step("check-wasm", "Verify Wasm P1 suite against test/wasm-arm64-manifest.json (not part of the default build)");
         wasm_top.dependOn(&wasm_gate.step);
@@ -1609,7 +1609,7 @@ pub fn build(b: *std.Build) void {
         wasm_jit_gate.addFileArg(b.path("tools/build/check_wasm_p1.py"));
         wasm_jit_gate.addArg("--jit");
         wasm_jit_gate.addFileArg(b.path("test/runtests.py"));
-        addBinArg(b, wasm_jit_gate, side_name, prefix_dir, "bin/ch", ch_bin, artifacts_ready, null);
+        addBinArg(b, wasm_jit_gate, side_name, prefix_dir, "bin/agni", ch_bin, artifacts_ready, null);
         wasm_jit_gate.stdio = .inherit;
         const wasm_jit_top = b.step("check-wasm-jit", "Verify Wasm P1 suite with native JIT tier-up (--jit dynapogo; not part of the default build)");
         wasm_jit_top.dependOn(&wasm_jit_gate.step);
@@ -1633,7 +1633,7 @@ pub fn build(b: *std.Build) void {
         const fj_step = b.addSystemCommand(&.{python});
         fj_step.addFileArg(b.path("tools/build/check_fulljit.py"));
         fj_step.addFileArg(b.path("test/runtests.py"));
-        addBinArg(b, fj_step, side_name, prefix_dir, "bin/ch", ch_bin, artifacts_ready, null);
+        addBinArg(b, fj_step, side_name, prefix_dir, "bin/agni", ch_bin, artifacts_ready, null);
         fj_step.addArg("--select");
         fj_step.addArg(if (is_static) "debug" else "test");
         fj_step.stdio = .inherit;
@@ -1669,7 +1669,7 @@ pub fn build(b: *std.Build) void {
     // (4g) Standalone feature suites (Temporal, ZigCodec, and WASM review when enabled).
     const feature_suites = b.addSystemCommand(&.{python});
     feature_suites.addFileArg(b.path("tools/build/check_feature_suites.py"));
-    addBinArg(b, feature_suites, side_name, prefix_dir, "bin/ch", ch_bin, artifacts_ready, null);
+    addBinArg(b, feature_suites, side_name, prefix_dir, "bin/agni", ch_bin, artifacts_ready, null);
     if (jit) feature_suites.addArg("--jit");
     if (supportsWasmGate(profile, jit)) feature_suites.addArg("--wasm");
     if (is_release) feature_suites.addArg("--release");
@@ -1750,8 +1750,8 @@ pub fn build(b: *std.Build) void {
         const check_pkg_top = b.step("check-package", "Verify package creation, manifest integrity, and end-to-end execution of packaged binaries (not part of the default build)");
         check_pkg_top.dependOn(&test_cmd.step);
     } else {
-        registerFailStep(b, python, "package", "Not applicable on debug-static", "-Dprofile=debug-static has no shared libChakraCore.so; package requires a shared profile (test or release-shared)");
-        registerFailStep(b, python, "check-package", "Not applicable on debug-static", "-Dprofile=debug-static has no shared libChakraCore.so; check-package requires a shared profile (test or release-shared)");
+        registerFailStep(b, python, "package", "Not applicable on debug-static", "-Dprofile=debug-static has no shared libagnijs.so; package requires a shared profile (test or release-shared)");
+        registerFailStep(b, python, "check-package", "Not applicable on debug-static", "-Dprofile=debug-static has no shared libagnijs.so; check-package requires a shared profile (test or release-shared)");
     }
 }
 

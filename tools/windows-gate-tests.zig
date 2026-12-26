@@ -143,12 +143,12 @@ test "all Phase-4 TUs, zig_codec, 7 MASM files, 16 NodeApi TUs, and bin targets 
         "lib/Runtime/Library/amd64/JavascriptFunctionA.asm",
         "lib/Backend/amd64/LinearScanMdA.asm",
         "lib/Backend/amd64/Thunks.asm",
-        // bin/ChakraCore, bin/ch, bin/GCStress
-        "bin/ChakraCore/ChakraCoreDllFunc.cpp",
-        "bin/ChakraCore/ConfigParserExternals.cpp",
-        "bin/ChakraCore/TestHooks.cpp",
-        "bin/ch/ch.cpp",
-        "bin/ch/JITProcessManager.cpp",
+        // bin/AgniJS, bin/agni, bin/GCStress
+        "bin/AgniJS/AgniJSDllFunc.cpp",
+        "bin/AgniJS/ConfigParserExternals.cpp",
+        "bin/AgniJS/TestHooks.cpp",
+        "bin/agni/agni.cpp",
+        "bin/agni/JITProcessManager.cpp",
         "bin/GCStress/GCStress.cpp",
         "bin/GCStress/StubExternalApi.cpp",
     };
@@ -369,12 +369,12 @@ test "Windows B6 first-contact compile fixes: unused-command-line-argument and N
     try expectBlockContains(win_src, "const test_cmd =", "const check_pkg_top =", "\"--profile\"");
     try expectBlockContains(win_src, "const test_cmd =", "const check_pkg_top =", "profile.name()");
     for ([_][]const u8{
-        "ChakraCommonWindows.h",
-        "ChakraCoreWindows.h",
-        "chakra_nodeapi_host.h",
-        "lib/pkgconfig/chakracore.pc",
-        "lib/pkgconfig/chakracore-nodeapi.pc",
-        "lib/cmake/ChakraCore/ChakraCoreConfig.cmake",
+        "AgniCommonWindows.h",
+        "AgniJSWindows.h",
+        "agni_nodeapi_host.h",
+        "lib/pkgconfig/agnijs.pc",
+        "lib/pkgconfig/agnijs-nodeapi.pc",
+        "lib/cmake/AgniJS/AgniJSConfig.cmake",
     }) |item| {
         try std.testing.expect(std.mem.indexOf(u8, win_src, item) != null);
     }
@@ -383,10 +383,10 @@ test "Windows B6 first-contact compile fixes: unused-command-line-argument and N
     try std.testing.expect(std.mem.indexOf(u8, win_src[pkg_block_start..pkg_block_end], "addIcuRuntimePath") == null);
 }
 
-test "libChakraNodeApiStub links ChakraCore.lib without full 168-export .def" {
+test "libagni_nodeapi_stub links agnijs.lib without full 168-export .def" {
     const win_src = @embedFile("build/windows.zig");
     const stub_idx = std.mem.indexOf(u8, win_src, "\"tools/nodeapi/stub/stub_provider.cpp\",") orelse return error.MissingStubLink;
-    const out_idx = std.mem.indexOfPos(u8, win_src, stub_idx, "libChakraNodeApiStub.dll") orelse return error.MissingStubOutput;
+    const out_idx = std.mem.indexOfPos(u8, win_src, stub_idx, "libagni_nodeapi_stub.dll") orelse return error.MissingStubOutput;
     const stub_block = win_src[stub_idx..out_idx];
     try std.testing.expect(std.mem.indexOf(u8, stub_block, "dr.implib") != null);
     try std.testing.expect(std.mem.indexOf(u8, stub_block, "nodeapi_def") == null);
@@ -483,14 +483,14 @@ test "Windows B6 root-cause helpers: renderVersionRc and debugStaticLinkFlags" {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const dll_rc = windows.renderVersionRc(arena, .@"test", "chakracore.dll", "ChakraCore.dll", "ChakraCore", true, true);
+    const dll_rc = windows.renderVersionRc(arena, .@"test", "agnijs.dll", "agnijs.dll", "AgniJS", true, true);
     try std.testing.expect(std.mem.indexOf(u8, dll_rc, "1 VERSIONINFO") != null);
     try std.testing.expect(std.mem.indexOf(u8, dll_rc, "FILETYPE 0x2L") != null);
     try std.testing.expect(std.mem.indexOf(u8, dll_rc, "FILEFLAGS (0x0L | _CC_REL_FLAGS)") != null);
     try std.testing.expect(std.mem.indexOf(u8, dll_rc, "#include \"jserr.gen\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, dll_rc, "VALUE \"InternalName\", \"chakracore.dll\\0\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, dll_rc, "VALUE \"InternalName\", \"agnijs.dll\\0\"") != null);
 
-    const exe_dbg_rc = windows.renderVersionRc(arena, .debug_static, "ch.exe", "ch.exe", "ChakraCore Host", false, false);
+    const exe_dbg_rc = windows.renderVersionRc(arena, .debug_static, "agni.exe", "agni.exe", "AgniJS Host", false, false);
     try std.testing.expect(std.mem.indexOf(u8, exe_dbg_rc, "FILETYPE 0x1L") != null);
     try std.testing.expect(std.mem.indexOf(u8, exe_dbg_rc, "FILEFLAGS (0x1L | _CC_REL_FLAGS)") != null);
     try std.testing.expect(std.mem.indexOf(u8, exe_dbg_rc, "#include \"jserr.gen\"") == null);
