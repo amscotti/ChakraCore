@@ -15,7 +15,7 @@
 //       napi_unref_threadsafe_function
 //
 // Host contract (plan SS3.2, PR-7): execution goes through the injected
-// chakra_nodeapi_host_services (post_work / post_task / cancel_work /
+// agni_nodeapi_host_services (post_work / post_task / cancel_work /
 // ref_loop / unref_loop / uv_loop). The provider keeps no internal thread
 // pool in v1. Without scheduling services (post_task == NULL or
 // post_work == NULL) every env-taking entry in this card returns
@@ -313,8 +313,8 @@
 // the extern "C" napi_* surface (PR-4 decision record: C++ through
 // provider v1). No C++ exception crosses the extern "C" surface.
 
-#ifndef CHAKRA_NODEAPI_ASYNC_H_
-#define CHAKRA_NODEAPI_ASYNC_H_
+#ifndef AGNI_NODEAPI_ASYNC_H_
+#define AGNI_NODEAPI_ASYNC_H_
 
 #include "js_native_api.h" /* napi_env, napi_value, NAPI_VERSION=8 */
 #include "node_api.h" /* napi_async_work, napi_threadsafe_function, ... */
@@ -349,7 +349,7 @@ void NodeApiAsync_DestroyForEnv(napi_env env);
  * Must be called on the env thread (map erase path calls it after hook). */
 void NodeApiAsync_FreeState(NodeApiAsyncState* state);
 
-/* Hidden probe helpers (never exported from release libChakraNodeApi:
+/* Hidden probe helpers (never exported from release libagni_nodeapi:
  * the build uses -fvisibility=hidden and these carry no default
  * attribute, so they stay hidden; the N1.6 exports check forbids
  * extras). All consult by env/handle VALUE and never dereference
@@ -373,4 +373,4 @@ size_t NodeApiAsync_LoopRefCount(napi_env env);
 } /* extern "C" */
 #endif
 
-#endif /* CHAKRA_NODEAPI_ASYNC_H_ */
+#endif /* AGNI_NODEAPI_ASYNC_H_ */

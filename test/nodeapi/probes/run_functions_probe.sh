@@ -11,8 +11,8 @@
 # NodeApiValues.cpp, NodeApiObjects.cpp, NodeApiFunctions.cpp,
 # NodeApiErrorsImpl.cpp) against EACH profile's engine dylib and
 # runs it. Both profiles must pass:
-#   test  (default)   -> zig-out/bin/libChakraCore.dylib
-#   jit               -> out/jit/bin/libChakraCore.dylib
+#   test  (default)   -> zig-out/bin/libagnijs.dylib
+#   jit               -> out/jit/bin/libagnijs.dylib
 #
 # Zig invocations run directly via mise/zig (optionally serialized if
 # CC_GATE_LOCK points to an executable gate-lock wrapper script).
@@ -43,17 +43,17 @@ run_zig() {
 }
 
 # Platform branch (Linux x86_64 mirror of the macOS ARM64 shape).
-# Linux: run the default test profile leg (`zig-out/bin/libChakraCore.so`);
+# Linux: run the default test profile leg (`zig-out/bin/libagnijs.so`);
 # the macOS-only jit leg below is skipped on Linux. Flags mirror linux.zig's
 # provider/host compiles (ELF spellings: no sysroot/mcpu/frameworks).
 if [ "$(uname -s)" = "Linux" ]; then
   TARGET="x86_64-linux-gnu"
   SDK=""
-  ENGINE_NAME="libChakraCore.so"
-  ENGINE_TEST="zig-out/bin/libChakraCore.so"
+  ENGINE_NAME="libagnijs.so"
+  ENGINE_TEST="zig-out/bin/libagnijs.so"
   LINK_SYSTEM="-ldl -lpthread"
   RPATH_FLAG="-Wl,-rpath,\$ORIGIN"
-  CXXFLAGS="-target $TARGET -std=gnu++17 -O3 -g -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem /usr/include"
+  CXXFLAGS="-target $TARGET -std=gnu++17 -O3 -g -Wno-date-time -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem /usr/include"
 else
   TARGET="aarch64-macos.26.0"
   SDK=$(xcrun --show-sdk-path 2>/dev/null || true)
@@ -61,11 +61,11 @@ else
     echo "run_functions_probe: cannot locate macOS SDK (xcrun failed)" >&2
     exit 1
   fi
-  ENGINE_NAME="libChakraCore.dylib"
-  ENGINE_TEST="zig-out/bin/libChakraCore.dylib"
+  ENGINE_NAME="libagnijs.dylib"
+  ENGINE_TEST="zig-out/bin/libagnijs.dylib"
   LINK_SYSTEM="-framework CoreFoundation -framework Security"
   RPATH_FLAG="-Wl,-rpath,@executable_path"
-  CXXFLAGS="-target $TARGET --sysroot $SDK -std=gnu++17 -O3 -g -mcpu=apple_m1 -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem $SDK/usr/include -F/System/Library/Frameworks"
+  CXXFLAGS="-target $TARGET --sysroot $SDK -std=gnu++17 -O3 -g -mcpu=apple_m1 -Wno-date-time -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem $SDK/usr/include -F/System/Library/Frameworks"
 fi
 
 run_profile() {
@@ -76,7 +76,7 @@ run_profile() {
   echo "===== profile: $profile (engine: $engine_lib) ====="
   if [ ! -f "$engine_lib" ]; then
     echo "run_functions_probe: engine dylib missing for $profile: $engine_lib" >&2
-    echo "hint: run it via: zig build libChakraNodeApi" >&2
+    echo "hint: run it via: zig build libagni_nodeapi" >&2
     return 1
   fi
   # shellcheck disable=SC2086
@@ -109,11 +109,11 @@ trap 'rm -rf "$WORK"' EXIT
 
 # --- Engine builds (serialized via the gate lock) ---
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
-  echo "===== building test-profile engine (zig build libChakraNodeApi) ====="
-  run_zig build libChakraNodeApi
+  echo "===== building test-profile engine (zig build libagni_nodeapi) ====="
+  run_zig build libagni_nodeapi
   if [ "$(uname -s)" != "Linux" ]; then
-    echo "===== building jit-profile engine (zig build -Dprofile=jit libChakraNodeApi) ====="
-    run_zig build -Dprofile=jit libChakraNodeApi
+    echo "===== building jit-profile engine (zig build -Dprofile=jit libagni_nodeapi) ====="
+    run_zig build -Dprofile=jit libagni_nodeapi
   else
     echo "===== linux: test leg only ====="
   fi
@@ -122,7 +122,7 @@ fi
 rc=0
 run_profile "test" "$REPO/$ENGINE_TEST" "$WORK/functions-probe-test" || rc=$?
 if [ "$(uname -s)" != "Linux" ]; then
-  run_profile "jit" "$REPO/out/jit/bin/libChakraCore.dylib" "$WORK/functions-probe-jit" || rc=$?
+  run_profile "jit" "$REPO/out/jit/bin/libagnijs.dylib" "$WORK/functions-probe-jit" || rc=$?
 fi
 
 if [ $rc -ne 0 ]; then

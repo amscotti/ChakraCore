@@ -26,7 +26,7 @@
 //          --fatal-exception-no-service and --fatal-error must abort.
 //
 // Deprecated-path addon note: a real NAPI_MODULE_X .node that self-registers
-// via a dlopen static constructor requires ch-nodeapi host fallback (symbol
+// via a dlopen static constructor requires agni-nodeapi host fallback (symbol
 // missing => use pending). The host change is out of scope for this slice
 // (lib/NodeApi/NodeApiHost + NodeEnv only per task), so this probe is the
 // task's allowed fallback: direct napi_module_register + host callback
@@ -35,11 +35,11 @@
 //
 // Build (repo root, via gate lock — see run_host_probe.sh):
 //   zig c++ \
-//     -std=gnu++17 -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS \
+//     -std=gnu++17 -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS \
 //     -Iinclude/nodeapi -Ilib/Jsrt -Ilib/NodeApi \
 //     test/nodeapi/probes/host_probe.cpp \
 //     lib/NodeApi/NodeApiEnv.cpp ... lib/NodeApi/NodeApiHost.cpp \
-//     -o /tmp/host_probe -Lzig-out/lib -lChakraCore ...
+//     -o /tmp/host_probe -Lzig-out/lib -lagnijs ...
 // Exit 0 = green; 1 = any mismatch. Fatal abort modes exit via SIGABRT.
 
 #include "NodeApiHostApi.h"
@@ -48,8 +48,8 @@
 #include "node_api.h"
 #include "NodeApiEnv.h"
 #include "NodeApiScopes.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -235,7 +235,7 @@ void ClosingProbeHook(void* arg) {
   s->ran = true;
   napi_value result = nullptr;
   s->run_status =
-      chakra_nodeapi_run_pending_registrations(s->env, s->exports, &result);
+      agni_nodeapi_run_pending_registrations(s->env, s->exports, &result);
   s->fatal_status = napi_fatal_exception(s->env, s->errval);
 }
 
@@ -244,7 +244,7 @@ void ClosingProbeHook(void* arg) {
 int main(int argc, char** argv) {
   if (argc >= 2 && std::strcmp(argv[1], "--fatal-exception-no-service") == 0) {
     if (!InitEngine()) return 2;
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "fatal-no-svc",
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "fatal-no-svc",
                                             nullptr, nullptr);
     if (env == nullptr) return 2;
     JsValueRef m = JS_INVALID_REFERENCE;
@@ -264,7 +264,7 @@ int main(int argc, char** argv) {
 
   if (!InitEngine()) return 2;
 
-  size_t baseline = chakra_nodeapi_pending_module_count();
+  size_t baseline = agni_nodeapi_pending_module_count();
 
   /* ========== R1: basic deprecated registration ========== */
   {
@@ -280,10 +280,10 @@ int main(int argc, char** argv) {
     mod.nm_priv = (void*)0xDEADBEEF;
     mod.reserved[0] = mod.reserved[1] = mod.reserved[2] = mod.reserved[3] = nullptr;
     napi_module_register(&mod);
-    Check(chakra_nodeapi_pending_module_count() == baseline + 1,
+    Check(agni_nodeapi_pending_module_count() == baseline + 1,
           "R1 count +1");
-    chakra_nodeapi_pending_module_info info{};
-    CheckStatus(chakra_nodeapi_get_pending_module(baseline, &info), napi_ok,
+    agni_nodeapi_pending_module_info info{};
+    CheckStatus(agni_nodeapi_get_pending_module(baseline, &info), napi_ok,
                 "R1 get info ok");
     Check(info.nm_version == 1, "R1 version 1");
     Check(info.nm_flags == 0, "R1 flags 0");
@@ -294,27 +294,27 @@ int main(int argc, char** argv) {
     Check(info.nm_register_func == RegBasic, "R1 func pointer");
     Check(info.nm_priv == (void*)0xDEADBEEF, "R1 priv borrowed");
     /* OOB + NULL out. */
-    CheckStatus(chakra_nodeapi_get_pending_module(baseline + 100, &info),
+    CheckStatus(agni_nodeapi_get_pending_module(baseline + 100, &info),
                 napi_invalid_arg, "R1 OOB invalid_arg");
-    CheckStatus(chakra_nodeapi_get_pending_module(baseline, nullptr),
+    CheckStatus(agni_nodeapi_get_pending_module(baseline, nullptr),
                 napi_invalid_arg, "R1 NULL out invalid_arg");
     /* NULL / null-func record is dropped. */
-    size_t c0 = chakra_nodeapi_pending_module_count();
+    size_t c0 = agni_nodeapi_pending_module_count();
     napi_module_register(nullptr);
-    Check(chakra_nodeapi_pending_module_count() == c0, "R1 null mod dropped");
+    Check(agni_nodeapi_pending_module_count() == c0, "R1 null mod dropped");
     napi_module bad{};
     bad.nm_version = 1; bad.nm_flags = 0; bad.nm_filename = "x.node";
     bad.nm_register_func = nullptr; bad.nm_modname = "x"; bad.nm_priv = nullptr;
     napi_module_register(&bad);
-    Check(chakra_nodeapi_pending_module_count() == c0, "R1 null func dropped");
+    Check(agni_nodeapi_pending_module_count() == c0, "R1 null func dropped");
 
     /* Invoke for a fresh env. */
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "r1", nullptr, nullptr);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "r1", nullptr, nullptr);
     Check(env != nullptr, "R1 create env");
     napi_value exports = nullptr;
     CheckStatus(napi_create_object(env, &exports), napi_ok, "R1 create exports");
     napi_value result = nullptr;
-    CheckStatus(chakra_nodeapi_run_pending_registrations(env, exports, &result),
+    CheckStatus(agni_nodeapi_run_pending_registrations(env, exports, &result),
                 napi_ok, "R1 run_pending ok");
     Check(g_reg1_calls == 1, "R1 register called once");
     Check(g_seen_env == env, "R1 register saw env");
@@ -333,14 +333,14 @@ int main(int argc, char** argv) {
       (void)JsGetValueType(v, &t);
       Check(t == JsBoolean, "R1 marker is boolean true");
     }
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseR1: done\n");
   }
 
   /* ========== R2: string copies ========== */
   {
     std::printf("phaseR2 string copies: ...\n");
-    size_t b = chakra_nodeapi_pending_module_count();
+    size_t b = agni_nodeapi_pending_module_count();
     char* fn = strdup("/tmp/orig_filename_abc");
     char* mn = strdup("orig_mod_xyz");
     Check(fn != nullptr && mn != nullptr, "R2 strdup");
@@ -358,8 +358,8 @@ int main(int argc, char** argv) {
     free(mn);
     /* Overwrite the freed heap words (best effort; copy independence is
      * proven by the stored bytes still matching, not by UAF read). */
-    chakra_nodeapi_pending_module_info info{};
-    CheckStatus(chakra_nodeapi_get_pending_module(b, &info), napi_ok, "R2 get ok");
+    agni_nodeapi_pending_module_info info{};
+    CheckStatus(agni_nodeapi_get_pending_module(b, &info), napi_ok, "R2 get ok");
     Check(info.nm_filename != nullptr &&
           std::strcmp(info.nm_filename, "/tmp/orig_filename_abc") == 0,
           "R2 filename copy survives free");
@@ -370,7 +370,7 @@ int main(int argc, char** argv) {
     Check(info.nm_priv == (void*)0x1234, "R2 priv");
 
     /* NULL strings stored as "". */
-    size_t b2 = chakra_nodeapi_pending_module_count();
+    size_t b2 = agni_nodeapi_pending_module_count();
     napi_module mod2{};
     mod2.nm_version = 1; mod2.nm_flags = 0;
     mod2.nm_filename = nullptr;
@@ -378,7 +378,7 @@ int main(int argc, char** argv) {
     mod2.nm_modname = nullptr;
     mod2.nm_priv = nullptr;
     napi_module_register(&mod2);
-    CheckStatus(chakra_nodeapi_get_pending_module(b2, &info), napi_ok, "R2 null get ok");
+    CheckStatus(agni_nodeapi_get_pending_module(b2, &info), napi_ok, "R2 null get ok");
     Check(info.nm_filename != nullptr && std::strcmp(info.nm_filename, "") == 0,
           "R2 null filename => \"\"");
     Check(info.nm_modname != nullptr && std::strcmp(info.nm_modname, "") == 0,
@@ -389,50 +389,50 @@ int main(int argc, char** argv) {
   /* ========== R3: double-registration rejection ========== */
   {
     std::printf("phaseR3 double rejection: ...\n");
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "r3", nullptr, nullptr);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "r3", nullptr, nullptr);
     Check(env != nullptr, "R3 create env");
     napi_value exports = nullptr;
     (void)napi_create_object(env, &exports);
     napi_value result = nullptr;
     int before = g_reg1_calls;
-    CheckStatus(chakra_nodeapi_run_pending_registrations(env, exports, &result),
+    CheckStatus(agni_nodeapi_run_pending_registrations(env, exports, &result),
                 napi_ok, "R3 first run ok");
     int after_first = g_reg1_calls;
     Check(after_first > before, "R3 first run invoked");
     /* Second call on SAME env => invalid_arg, no re-invoke. */
-    CheckStatus(chakra_nodeapi_run_pending_registrations(env, exports, &result),
+    CheckStatus(agni_nodeapi_run_pending_registrations(env, exports, &result),
                 napi_invalid_arg, "R3 double => invalid_arg");
     Check(g_reg1_calls == after_first, "R3 double did not re-invoke");
     const napi_extended_error_info* ei = nullptr;
     (void)napi_get_last_error_info(env, &ei);
     Check(ei != nullptr && ei->error_code == napi_invalid_arg, "R3 last_error invalid_arg");
     /* NULL args => invalid_arg (no crash, no consume on fresh env). */
-    napi_env env2 = chakra_nodeapi_create_env(g_runtime, g_context, "r3b", nullptr, nullptr);
-    CheckStatus(chakra_nodeapi_run_pending_registrations(nullptr, exports, &result),
+    napi_env env2 = agni_nodeapi_create_env(g_runtime, g_context, "r3b", nullptr, nullptr);
+    CheckStatus(agni_nodeapi_run_pending_registrations(nullptr, exports, &result),
                 napi_invalid_arg, "R3 null env invalid_arg");
-    CheckStatus(chakra_nodeapi_run_pending_registrations(env2, nullptr, &result),
+    CheckStatus(agni_nodeapi_run_pending_registrations(env2, nullptr, &result),
                 napi_invalid_arg, "R3 null exports invalid_arg");
-    CheckStatus(chakra_nodeapi_run_pending_registrations(env2, exports, nullptr),
+    CheckStatus(agni_nodeapi_run_pending_registrations(env2, exports, nullptr),
                 napi_invalid_arg, "R3 null result invalid_arg");
     /* Dead env value (after destroy) => invalid_arg, no dereference crash. */
     napi_env dead_val = env2;
-    chakra_nodeapi_destroy_env(env2);
-    CheckStatus(chakra_nodeapi_run_pending_registrations(dead_val, exports, &result),
+    agni_nodeapi_destroy_env(env2);
+    CheckStatus(agni_nodeapi_run_pending_registrations(dead_val, exports, &result),
                 napi_invalid_arg, "R3 dead env invalid_arg");
     /* Fresh env after consumption sees empty thread-local queue (no stale
      * historical module replay!), whereas a newly registered module runs once. */
-    Check(chakra_nodeapi_pending_module_count() == 0,
+    Check(agni_nodeapi_pending_module_count() == 0,
           "R3 queue drained after run_pending");
-    napi_env env3 = chakra_nodeapi_create_env(g_runtime, g_context, "r3c", nullptr, nullptr);
+    napi_env env3 = agni_nodeapi_create_env(g_runtime, g_context, "r3c", nullptr, nullptr);
     napi_value exports3 = nullptr;
     (void)napi_create_object(env3, &exports3);
     napi_value result3 = nullptr;
     int before3 = g_reg1_calls;
-    CheckStatus(chakra_nodeapi_run_pending_registrations(env3, exports3, &result3),
+    CheckStatus(agni_nodeapi_run_pending_registrations(env3, exports3, &result3),
                 napi_ok, "R3 fresh env ok (empty)");
     Check(g_reg1_calls == before3, "R3 fresh env did NOT replay stale modules");
     Check(result3 == exports3, "R3 empty run preserves exports");
-    chakra_nodeapi_destroy_env(env3);
+    agni_nodeapi_destroy_env(env3);
 
     napi_module mod_fresh{};
     mod_fresh.nm_version = 1; mod_fresh.nm_flags = 0;
@@ -441,16 +441,16 @@ int main(int argc, char** argv) {
     mod_fresh.nm_modname = "fresh";
     mod_fresh.nm_priv = nullptr;
     napi_module_register(&mod_fresh);
-    napi_env env4 = chakra_nodeapi_create_env(g_runtime, g_context, "r3d", nullptr, nullptr);
+    napi_env env4 = agni_nodeapi_create_env(g_runtime, g_context, "r3d", nullptr, nullptr);
     napi_value exports4 = nullptr;
     (void)napi_create_object(env4, &exports4);
     napi_value result4 = nullptr;
     int before4 = g_reg1_calls;
-    CheckStatus(chakra_nodeapi_run_pending_registrations(env4, exports4, &result4),
+    CheckStatus(agni_nodeapi_run_pending_registrations(env4, exports4, &result4),
                 napi_ok, "R3d fresh module ok");
     Check(g_reg1_calls == before4 + 1, "R3d fresh env invoked only new module");
-    chakra_nodeapi_destroy_env(env4);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env4);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseR3: done\n");
   }
 
@@ -460,7 +460,7 @@ int main(int argc, char** argv) {
     /* Replacement: register a replacing module; fresh env sees full
      * snapshot (all earlier + this one run in order). Use g_reg_replace
      * delta to prove the new module ran. */
-    size_t base = chakra_nodeapi_pending_module_count();
+    size_t base = agni_nodeapi_pending_module_count();
     napi_module mod{};
     mod.nm_version = 1; mod.nm_flags = 0;
     mod.nm_filename = "replacer.node";
@@ -468,13 +468,13 @@ int main(int argc, char** argv) {
     mod.nm_modname = "replacer";
     mod.nm_priv = nullptr;
     napi_module_register(&mod);
-    Check(chakra_nodeapi_pending_module_count() == base + 1, "R4 count +1 replacer");
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "r4", nullptr, nullptr);
+    Check(agni_nodeapi_pending_module_count() == base + 1, "R4 count +1 replacer");
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "r4", nullptr, nullptr);
     napi_value exports = nullptr;
     (void)napi_create_object(env, &exports);
     napi_value result = nullptr;
     int replace_before = g_reg_replace_calls;
-    CheckStatus(chakra_nodeapi_run_pending_registrations(env, exports, &result),
+    CheckStatus(agni_nodeapi_run_pending_registrations(env, exports, &result),
                 napi_ok, "R4 run ok");
     Check(g_reg_replace_calls == replace_before + 1, "R4 replacer invoked");
     Check(result != nullptr && result != exports, "R4 result is replacement");
@@ -489,15 +489,15 @@ int main(int argc, char** argv) {
     modnull.nm_modname = "nullret";
     modnull.nm_priv = nullptr;
     napi_module_register(&modnull);
-    napi_env envb = chakra_nodeapi_create_env(g_runtime, g_context, "r4b", nullptr, nullptr);
+    napi_env envb = agni_nodeapi_create_env(g_runtime, g_context, "r4b", nullptr, nullptr);
     napi_value exportsb = nullptr;
     (void)napi_create_object(envb, &exportsb);
     napi_value resultb = nullptr;
-    CheckStatus(chakra_nodeapi_run_pending_registrations(envb, exportsb, &resultb),
+    CheckStatus(agni_nodeapi_run_pending_registrations(envb, exportsb, &resultb),
                 napi_ok, "R4b run ok (null keeps)");
     Check(resultb != nullptr && resultb != exportsb, "R4b result is replacer object");
     Check(GetStrProp(resultb, "who") == "replaced-by-deprecated", "R4b who preserved");
-    chakra_nodeapi_destroy_env(envb);
+    agni_nodeapi_destroy_env(envb);
 
     /* Pending-at-entry: gated without invoking/consuming (retryable). */
     {
@@ -508,7 +508,7 @@ int main(int argc, char** argv) {
       mod_retry.nm_modname = "retry";
       mod_retry.nm_priv = nullptr;
       napi_module_register(&mod_retry);
-      napi_env envp = chakra_nodeapi_create_env(g_runtime, g_context, "r4p", nullptr, nullptr);
+      napi_env envp = agni_nodeapi_create_env(g_runtime, g_context, "r4p", nullptr, nullptr);
       JsValueRef marker = JS_INVALID_REFERENCE;
       (void)JsCreateObject(&marker);
       (void)NodeApiScopes_RootIntoInnermost(envp, reinterpret_cast<napi_value>(marker));
@@ -518,18 +518,18 @@ int main(int argc, char** argv) {
       (void)napi_create_object(envp, &exportsp);
       napi_value resultp = nullptr;
       int calls_before = g_reg1_calls;
-      CheckStatus(chakra_nodeapi_run_pending_registrations(envp, exportsp, &resultp),
+      CheckStatus(agni_nodeapi_run_pending_registrations(envp, exportsp, &resultp),
                   napi_pending_exception, "R4p gated => pending");
       Check(g_reg1_calls == calls_before, "R4p no invoke when pending");
-      Check(chakra_nodeapi_pending_module_count() == 1,
+      Check(agni_nodeapi_pending_module_count() == 1,
             "R4p pending queue NOT consumed on gated failure");
       napi_value cl = ClearEx(envp);
       Check(cl == reinterpret_cast<napi_value>(marker), "R4p original preserved");
       /* Retry after clear must succeed (not consumed). */
-      CheckStatus(chakra_nodeapi_run_pending_registrations(envp, exportsp, &resultp),
+      CheckStatus(agni_nodeapi_run_pending_registrations(envp, exportsp, &resultp),
                   napi_ok, "R4p retry ok after clear");
       Check(g_reg1_calls == calls_before + 1, "R4p retry invoked");
-      chakra_nodeapi_destroy_env(envp);
+      agni_nodeapi_destroy_env(envp);
     }
     /* Throwing: last registered throws => pending_exception, stops. */
     napi_module modthrow{};
@@ -539,11 +539,11 @@ int main(int argc, char** argv) {
     modthrow.nm_modname = "thrower";
     modthrow.nm_priv = nullptr;
     napi_module_register(&modthrow);
-    napi_env envc = chakra_nodeapi_create_env(g_runtime, g_context, "r4c", nullptr, nullptr);
+    napi_env envc = agni_nodeapi_create_env(g_runtime, g_context, "r4c", nullptr, nullptr);
     napi_value exportsc = nullptr;
     (void)napi_create_object(envc, &exportsc);
     napi_value resultc = nullptr;
-    CheckStatus(chakra_nodeapi_run_pending_registrations(envc, exportsc, &resultc),
+    CheckStatus(agni_nodeapi_run_pending_registrations(envc, exportsc, &resultc),
                 napi_pending_exception, "R4c throw => pending");
     Check(HasPending(envc), "R4c pending still set");
     Check(g_reg_throw_calls == 1, "R4c thrower called");
@@ -552,10 +552,10 @@ int main(int argc, char** argv) {
     Check(GetStrProp(cleared, "message") == "deprecated threw", "R4c message");
     Check(!HasPending(envc), "R4c cleared");
     /* Throw env stays consumed: second call => invalid_arg (not pending). */
-    CheckStatus(chakra_nodeapi_run_pending_registrations(envc, exportsc, &resultc),
+    CheckStatus(agni_nodeapi_run_pending_registrations(envc, exportsc, &resultc),
                 napi_invalid_arg, "R4c throw env consumed => invalid_arg");
-    chakra_nodeapi_destroy_env(envc);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(envc);
+    agni_nodeapi_destroy_env(env);
 
     std::printf("phaseR4: done\n");
   }
@@ -563,13 +563,13 @@ int main(int argc, char** argv) {
   /* ========== R5: multi-worker thread-local isolation ========== */
   {
     std::printf("phaseR5 parallel thread-local register: ...\n");
-    size_t main_before = chakra_nodeapi_pending_module_count();
+    size_t main_before = agni_nodeapi_pending_module_count();
     const int kThreads = 4, kPer = 25;
     std::vector<int> thread_ok(kThreads, 0);
     std::vector<std::thread> th;
     for (int t = 0; t < kThreads; ++t) {
       th.emplace_back([t, kPer, &thread_ok] {
-        bool ok = (chakra_nodeapi_pending_module_count() == 0);
+        bool ok = (agni_nodeapi_pending_module_count() == 0);
         for (int i = 0; i < kPer; ++i) {
           char fnbuf[64], mnbuf[64];
           std::snprintf(fnbuf, sizeof fnbuf, "par_%d_%d.node", t, i);
@@ -581,7 +581,7 @@ int main(int argc, char** argv) {
           m.nm_modname = mnbuf;
           m.nm_priv = nullptr;
           napi_module_register(&m);
-          if (chakra_nodeapi_pending_module_count() != static_cast<size_t>(i + 1)) {
+          if (agni_nodeapi_pending_module_count() != static_cast<size_t>(i + 1)) {
             ok = false;
           }
         }
@@ -591,8 +591,8 @@ int main(int argc, char** argv) {
         std::snprintf(prefix, sizeof prefix, "par_%d_", t);
         size_t plen = std::strlen(prefix);
         for (int i = 0; i < kPer; ++i) {
-          chakra_nodeapi_pending_module_info info{};
-          if (chakra_nodeapi_get_pending_module(static_cast<size_t>(i), &info) != napi_ok ||
+          agni_nodeapi_pending_module_info info{};
+          if (agni_nodeapi_get_pending_module(static_cast<size_t>(i), &info) != napi_ok ||
               info.nm_filename == nullptr ||
               std::strncmp(info.nm_filename, prefix, plen) != 0) {
             ok = false;
@@ -605,7 +605,7 @@ int main(int argc, char** argv) {
     for (int t = 0; t < kThreads; ++t) {
       Check(thread_ok[t] == 1, "R5 worker thread saw exact own isolated registrations");
     }
-    Check(chakra_nodeapi_pending_module_count() == main_before,
+    Check(agni_nodeapi_pending_module_count() == main_before,
           "R5 main thread pending count untouched by workers");
     std::printf("phaseR5: done\n");
   }
@@ -613,9 +613,9 @@ int main(int argc, char** argv) {
   /* ========== F: fatal_exception routing ========== */
   {
     std::printf("phaseF fatal routing: ...\n");
-    chakra_nodeapi_host_services svc{};
+    agni_nodeapi_host_services svc{};
     svc.fatal_exception = FatalRecorder;
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "f1", &svc, nullptr);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "f1", &svc, nullptr);
     Check(env != nullptr, "F1 create env with service");
     g_fatal_calls = 0;
     g_fatal_seen = nullptr;
@@ -631,10 +631,10 @@ int main(int argc, char** argv) {
     Check(!HasPending(env), "F1 does not set pending");
     CheckStatus(napi_fatal_exception(env, nullptr), napi_invalid_arg, "F1 NULL err => invalid_arg");
     Check(g_fatal_calls == 1, "F1 service not called on NULL");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
 
     /* F3: gated by pending. */
-    napi_env env2 = chakra_nodeapi_create_env(g_runtime, g_context, "f2", &svc, nullptr);
+    napi_env env2 = agni_nodeapi_create_env(g_runtime, g_context, "f2", &svc, nullptr);
     Check(env2 != nullptr, "F2 create env");
     g_fatal_calls = 0;
     JsValueRef a = JS_INVALID_REFERENCE;
@@ -646,7 +646,7 @@ int main(int argc, char** argv) {
     Check(g_fatal_calls == 0, "F2 service not called when pending");
     napi_value cleared = ClearEx(env2);
     Check(cleared == aval, "F2 original preserved");
-    chakra_nodeapi_destroy_env(env2);
+    agni_nodeapi_destroy_env(env2);
     std::printf("phaseF: done\n");
   }
 
@@ -664,9 +664,9 @@ int main(int argc, char** argv) {
    note). Closing is the non-asserting state check and is probed. */
   {
     std::printf("phaseR6 closing rejection: ...\n");
-    chakra_nodeapi_host_services svc{};
+    agni_nodeapi_host_services svc{};
     svc.fatal_exception = FatalRecorder;
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "r6",
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "r6",
                                              &svc, nullptr);
     Check(env != nullptr, "R6 create env");
     napi_value exports = nullptr;
@@ -685,7 +685,7 @@ int main(int argc, char** argv) {
                 napi_ok, "R6 add cleanup hook");
     int reg_before = g_reg1_calls;
     g_fatal_calls = 0;
-    chakra_nodeapi_destroy_env(env); /* hook fires here (Closing) */
+    agni_nodeapi_destroy_env(env); /* hook fires here (Closing) */
     Check(st.ran, "R6 hook ran");
     CheckStatus(st.run_status, napi_generic_failure,
                 "R6 run_pending Closing => generic_failure");

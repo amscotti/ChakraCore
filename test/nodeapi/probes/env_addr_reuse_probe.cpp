@@ -27,7 +27,7 @@
 //     lib/NodeApi/NodeApiEnv.cpp lib/NodeApi/NodeApiLifetime.cpp \
 //     lib/NodeApi/NodeApiScopes.cpp lib/NodeApi/NodeApiRefs.cpp \
 //     -o /tmp/env_addr_reuse_probe \
-//     -Lzig-out/lib -lChakraCore \
+//     -Lzig-out/lib -lagnijs \
 //     -Wl,-rpath,<repo>
 //   /tmp/env_addr_reuse_probe
 //
@@ -40,8 +40,8 @@
 #include "js_native_api.h"
 #include "node_api.h"
 #include "NodeApiEnv.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -101,11 +101,11 @@ int main() {
   if (!InitEngine()) return 1;
 
   // --- Phase 1: create -> generation issued, live lookup ---
-  napi_env envA = chakra_nodeapi_create_env(g_runtime, g_context, "probeA", nullptr, nullptr);
+  napi_env envA = agni_nodeapi_create_env(g_runtime, g_context, "probeA", nullptr, nullptr);
   Check(envA != nullptr, "A: create");
-  std::uint64_t genA = chakra_nodeapi_test_env_generation(envA);
+  std::uint64_t genA = agni_nodeapi_test_env_generation(envA);
   Check(genA != 0, "A: generation nonzero");
-  Check(chakra_nodeapi_test_is_live(envA), "A: is_live true");
+  Check(agni_nodeapi_test_is_live(envA), "A: is_live true");
   {
     nodeapi::NodeEnv* out = nullptr;
     Check(nodeapi::LookupLiveEnv(static_cast<void*>(envA), &out) && out != nullptr,
@@ -118,19 +118,19 @@ int main() {
     nodeapi::NodeEnv* out3 = nullptr;
     Check(!nodeapi::LookupLiveEnvWithGeneration(static_cast<void*>(envA), genA + 1000000, &out3),
           "A: generation-aware lookup with wrong gen fails");
-    Check(chakra_nodeapi_test_dead_count() == 0, "A: dead map empty while live");
+    Check(agni_nodeapi_test_dead_count() == 0, "A: dead map empty while live");
   }
   std::uintptr_t ptrA = reinterpret_cast<std::uintptr_t>(envA);
   std::printf("phase1: A ptr=%p gen=%llu\n", static_cast<void*>(envA),
               static_cast<unsigned long long>(genA));
 
   // --- Phase 2: destroy -> tombstone recorded, lookups fail ---
-  chakra_nodeapi_destroy_env(envA);
-  Check(!chakra_nodeapi_test_is_live(envA), "A destroyed: not live");
-  Check(chakra_nodeapi_test_env_generation(envA) == 0,
+  agni_nodeapi_destroy_env(envA);
+  Check(!agni_nodeapi_test_is_live(envA), "A destroyed: not live");
+  Check(agni_nodeapi_test_env_generation(envA) == 0,
         "A destroyed: generation query 0 (no deref)");
-  Check(chakra_nodeapi_test_dead_count() == 1, "A destroyed: one tombstone");
-  Check(chakra_nodeapi_test_dead_generation(envA) == genA,
+  Check(agni_nodeapi_test_dead_count() == 1, "A destroyed: one tombstone");
+  Check(agni_nodeapi_test_dead_generation(envA) == genA,
         "A destroyed: tombstone has last generation");
   {
     nodeapi::NodeEnv* out = nullptr;
@@ -143,7 +143,7 @@ int main() {
     napi_env fake = reinterpret_cast<napi_env>(static_cast<std::uintptr_t>(0xDEAD));
     Check(!nodeapi::LookupLiveEnv(static_cast<void*>(fake), &out),
           "fabricated: lookup fails no crash");
-    Check(chakra_nodeapi_test_env_generation(fake) == 0,
+    Check(agni_nodeapi_test_env_generation(fake) == 0,
           "fabricated: generation 0");
   }
   std::printf("phase2: destroy tombstone ok\n");
@@ -159,9 +159,9 @@ int main() {
   std::uintptr_t ptrB = 0;
   bool reused = false;
   for (int attempt = 0; attempt < 200; attempt++) {
-    envB = chakra_nodeapi_create_env(g_runtime, g_context, "probeB", nullptr, nullptr);
+    envB = agni_nodeapi_create_env(g_runtime, g_context, "probeB", nullptr, nullptr);
     Check(envB != nullptr, "B: create");
-    genB = chakra_nodeapi_test_env_generation(envB);
+    genB = agni_nodeapi_test_env_generation(envB);
     Check(genB != 0, "B: generation nonzero");
     Check(genB > genA, "B: generation strictly greater than A");
     ptrB = reinterpret_cast<std::uintptr_t>(envB);
@@ -171,7 +171,7 @@ int main() {
     }
     // No reuse this round: destroy and retry (B's tombstones evict
     // as needed; A was already displaced only on reuse).
-    chakra_nodeapi_destroy_env(envB);
+    agni_nodeapi_destroy_env(envB);
     genA = genB;
     ptrA = ptrB;
     envB = nullptr;
@@ -184,7 +184,7 @@ int main() {
     // Reuse: create displaced the old tombstone; new generation
     // superseded it. Stale-generation lookup must fail WITHOUT
     // touching the new env; pointer-only lookup aliases the new env.
-    Check(chakra_nodeapi_test_dead_count() == 0 || chakra_nodeapi_test_dead_generation(envB) != genA,
+    Check(agni_nodeapi_test_dead_count() == 0 || agni_nodeapi_test_dead_generation(envB) != genA,
           "reuse: old tombstone displaced (not still GEN_A)");
     nodeapi::NodeEnv* out = nullptr;
     Check(nodeapi::LookupLiveEnv(static_cast<void*>(envB), &out) && out != nullptr,
@@ -195,7 +195,7 @@ int main() {
     Check(!stale_ok, "reuse: stale-generation lookup FAILS (detectable)");
     Check(stale == nullptr, "reuse: stale lookup returned no env");
     // New env must be unharmed by the failed stale lookup.
-    Check(chakra_nodeapi_test_is_live(envB), "reuse: new env still live after stale lookup");
+    Check(agni_nodeapi_test_is_live(envB), "reuse: new env still live after stale lookup");
     nodeapi::NodeEnv* cur = nullptr;
     Check(nodeapi::LookupLiveEnvWithGeneration(static_cast<void*>(envB), genB, &cur) && cur != nullptr,
           "reuse: current-generation lookup succeeds");
@@ -213,22 +213,22 @@ int main() {
     Check(nodeapi::LookupLiveEnv(static_cast<void*>(envB), &out) && out != nullptr,
           "non-reuse: B live");
   }
-  chakra_nodeapi_destroy_env(envB);
-  Check(!chakra_nodeapi_test_is_live(envB), "B destroyed: not live");
-  Check(chakra_nodeapi_test_dead_generation(envB) == genB,
+  agni_nodeapi_destroy_env(envB);
+  Check(!agni_nodeapi_test_is_live(envB), "B destroyed: not live");
+  Check(agni_nodeapi_test_dead_generation(envB) == genB,
         "B destroyed: tombstone has B generation");
 
   // --- Phase 4: double destroy (no reuse) fails without deref ---
-  napi_env envC = chakra_nodeapi_create_env(g_runtime, g_context, "probeC", nullptr, nullptr);
+  napi_env envC = agni_nodeapi_create_env(g_runtime, g_context, "probeC", nullptr, nullptr);
   Check(envC != nullptr, "C: create");
   std::uintptr_t ptrC = reinterpret_cast<std::uintptr_t>(envC);
-  chakra_nodeapi_destroy_env(envC);
-  size_t dead_after_c = chakra_nodeapi_test_dead_count();
+  agni_nodeapi_destroy_env(envC);
+  size_t dead_after_c = agni_nodeapi_test_dead_count();
   // Second destroy with saved value: clean no-op (NDEBUG release).
-  chakra_nodeapi_destroy_env(reinterpret_cast<napi_env>(ptrC));
-  Check(chakra_nodeapi_test_dead_count() == dead_after_c,
+  agni_nodeapi_destroy_env(reinterpret_cast<napi_env>(ptrC));
+  Check(agni_nodeapi_test_dead_count() == dead_after_c,
         "C: second destroy adds no tombstone (no double free)");
-  Check(!chakra_nodeapi_test_is_live(reinterpret_cast<napi_env>(ptrC)),
+  Check(!agni_nodeapi_test_is_live(reinterpret_cast<napi_env>(ptrC)),
         "C: still dead after second destroy");
   std::printf("phase4: double-destroy ok\n");
 
@@ -237,16 +237,16 @@ int main() {
   // Sequential single-env churn reuses one address, so displacement
   // (not eviction) bounds the count: assert it never exceeds cap.
   for (size_t i = 0; i < cap + 32; i++) {
-    napi_env e = chakra_nodeapi_create_env(g_runtime, g_context, "probeCap", nullptr, nullptr);
+    napi_env e = agni_nodeapi_create_env(g_runtime, g_context, "probeCap", nullptr, nullptr);
     Check(e != nullptr, "cap churn: create");
-    chakra_nodeapi_destroy_env(e);
-    size_t c = chakra_nodeapi_test_dead_count();
+    agni_nodeapi_destroy_env(e);
+    size_t c = agni_nodeapi_test_dead_count();
     if (c > cap) {
       Check(false, "cap churn: dead count exceeds cap");
       break;
     }
   }
-  Check(chakra_nodeapi_test_dead_count() <= cap,
+  Check(agni_nodeapi_test_dead_count() <= cap,
         "cap churn: bounded (displacement, not growth)");
   // Distinct-address batch proves FIFO eviction: create cap+32 live
   // simultaneously (distinct addresses), destroy all; dead count
@@ -255,7 +255,7 @@ int main() {
     std::vector<napi_env> batch;
     batch.reserve(cap + 32);
     for (size_t i = 0; i < cap + 32; i++) {
-      napi_env e = chakra_nodeapi_create_env(g_runtime, g_context, "probeCapBatch", nullptr, nullptr);
+      napi_env e = agni_nodeapi_create_env(g_runtime, g_context, "probeCapBatch", nullptr, nullptr);
       Check(e != nullptr, "cap batch: create");
       batch.push_back(e);
     }
@@ -267,22 +267,22 @@ int main() {
       }
     }
     Check(distinct, "cap batch: distinct addresses while live");
-    std::uint64_t first_gen = chakra_nodeapi_test_env_generation(batch[0]);
-    std::uint64_t last_gen = chakra_nodeapi_test_env_generation(batch.back());
+    std::uint64_t first_gen = agni_nodeapi_test_env_generation(batch[0]);
+    std::uint64_t last_gen = agni_nodeapi_test_env_generation(batch.back());
     Check(first_gen != 0 && last_gen != 0 && last_gen > first_gen,
           "cap batch: generations monotonic across batch");
     napi_env first_ptr = batch[0];
     napi_env last_ptr = batch.back();
-    for (auto e : batch) chakra_nodeapi_destroy_env(e);
-    Check(chakra_nodeapi_test_dead_count() == cap,
+    for (auto e : batch) agni_nodeapi_destroy_env(e);
+    Check(agni_nodeapi_test_dead_count() == cap,
           "cap batch: bounded at cap after distinct destroys");
-    Check(chakra_nodeapi_test_dead_generation(last_ptr) == last_gen,
+    Check(agni_nodeapi_test_dead_generation(last_ptr) == last_gen,
           "cap batch: newest tombstone retained");
-    Check(chakra_nodeapi_test_dead_generation(first_ptr) != first_gen,
+    Check(agni_nodeapi_test_dead_generation(first_ptr) != first_gen,
           "cap batch: oldest evicted (FIFO)");
     // Evicted double-destroy still fails safely (live-map miss).
-    chakra_nodeapi_destroy_env(first_ptr);
-    Check(chakra_nodeapi_test_dead_count() == cap,
+    agni_nodeapi_destroy_env(first_ptr);
+    Check(agni_nodeapi_test_dead_count() == cap,
           "cap batch: evicted double-destroy adds no tombstone");
     std::printf("phase5: bound cap=%zu ok (churn <= cap, batch == cap, FIFO)\n", cap);
   }

@@ -32,7 +32,7 @@
 //     first or stub-jointly"): NodeApiObjects.cpp DEFINES a temporary
 //     napi_create_function (plain JsCreateFunction, thunk invokes the
 //     napi_callback with NULL info, one process-lifetime record per
-//     function) so libChakraNodeApi links while N2.4 is in flight.
+//     function) so libagni_nodeapi links while N2.4 is in flight.
 //     When NodeApiFunctions.* lands, the stub block is DELETED from
 //     NodeApiObjects.cpp and that TU becomes the sole definition.
 //     Callbacks created through the stub must not call napi_get_cb_info
@@ -129,8 +129,8 @@
 //     returns napi_invalid_arg (the documented S3.10 exception).
 //     Freeze-on-proxy traps still map via S3.10 (pending).
 
-#ifndef CHAKRA_NODEAPI_OBJECTS_H_
-#define CHAKRA_NODEAPI_OBJECTS_H_
+#ifndef AGNI_NODEAPI_OBJECTS_H_
+#define AGNI_NODEAPI_OBJECTS_H_
 
 #include "js_native_api.h"
 
@@ -145,7 +145,7 @@ extern "C" {
  * inventory; later lanes (e.g. class/wrap prototype surgery) call
  * this instead of inventing a public symbol. Hidden visibility in
  * the provider dylib (the build uses -fvisibility=hidden and only
- * napi_* + chakra_nodeapi_* symbols are exported). */
+ * napi_* + agni_nodeapi_* symbols are exported). */
 napi_status NAPI_CDECL NodeApiObjects_SetPrototype(napi_env env,
                                                    napi_value object,
                                                    napi_value prototype);
@@ -154,4 +154,4 @@ napi_status NAPI_CDECL NodeApiObjects_SetPrototype(napi_env env,
 } /* extern "C" */
 #endif
 
-#endif /* CHAKRA_NODEAPI_OBJECTS_H_ */
+#endif /* AGNI_NODEAPI_OBJECTS_H_ */

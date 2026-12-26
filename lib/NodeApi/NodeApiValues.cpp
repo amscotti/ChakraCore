@@ -49,8 +49,8 @@
 
 #include "NodeApiEnv.h"
 #include "NodeApiScopes.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <climits>
 #include <cmath>

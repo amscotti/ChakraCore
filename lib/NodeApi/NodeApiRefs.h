@@ -30,7 +30,7 @@
 //   N1.2 (NodeApiScopes) already established: an opaque
 //   `NodeApiRefsState` heap object stored in `NodeEnv::refs_state`,
 //   created by `NodeApiRefs_CreateState()` inside
-//   `chakra_nodeapi_create_env`, destroyed by
+//   `agni_nodeapi_create_env`, destroyed by
 //   `NodeApiRefs_DestroyForEnv()` (inside `nodeapi_refs_teardown_all`)
 //   + `NodeApiRefs_FreeState()` at destroy step 6a
 //   (`nodeapi::TeardownRefs` in NodeApiEnv.cpp). The napi_* functions
@@ -87,7 +87,7 @@
 //   Resource / creation call / source location:
 //     1) NodeApiRefsState (the refs_state heap object, one per env).
 //        NodeApiRefs.cpp NodeApiRefs_CreateState, called from
-//        chakra_nodeapi_create_env (NodeApiEnv.cpp).
+//        agni_nodeapi_create_env (NodeApiEnv.cpp).
 //     2) napi_ref (NodeApiRefRecord, one per napi_create_reference).
 //        lib/NodeApi/NodeApiRefs.cpp napi_create_reference.
 //     3) Strong root: single JsAddRef on the referent, held while the
@@ -173,7 +173,7 @@
 //     This TU's ref-record contribution is live strong roots (1 per
 //     strong ref) + live weak handles (1 per weak ref, the R6 handle
 //     root); dead refs contribute 0. The normative R-REF-14 total
-//     (scope roots + this contribution) is chakra_nodeapi_test_root_count
+//     (scope roots + this contribution) is agni_nodeapi_test_root_count
 //     in NodeApiScopes.h (scope part) + NodeApiRefs_RefRootCount below
 //     (this TU's part). Probes assert against the total. OOM during
 //     create returns napi_generic_failure with last-error recorded,
@@ -188,11 +188,11 @@
 //     lane, semantics section 6.4); silent arena non-root (AMB-REF-2)
 //     observable only by GC churn, covered by the 10x GC-stress arm.
 
-#ifndef CHAKRA_NODEAPI_REFS_H_
-#define CHAKRA_NODEAPI_REFS_H_
+#ifndef AGNI_NODEAPI_REFS_H_
+#define AGNI_NODEAPI_REFS_H_
 
 #include "js_native_api.h" /* napi_env, napi_value, napi_ref, NAPI_VERSION=10 */
-#include "ChakraCommon.h"  /* JsRuntimeHandle, JsContextRef */
+#include "AgniCommon.h"  /* JsRuntimeHandle, JsContextRef */
 
 #include <cstddef>
 
@@ -210,7 +210,7 @@ struct NodeApiRefsState;
 /* Creates fresh (empty) refs state. Provider-owned; see
  * NodeApiRefs_FreeState. Never returns null on success (aborts via
  * bad_alloc only if the provider cannot allocate env state at all;
- * chakra_nodeapi_create_env treats that as fatal OOM rollback). */
+ * agni_nodeapi_create_env treats that as fatal OOM rollback). */
 NodeApiRefsState* NodeApiRefs_CreateState(void);
 
 /* Destroy step 6a (plan 3.6, R-REF-8, R6): releases every strong root
@@ -253,7 +253,7 @@ void nodeapi_refs_teardown_all(napi_env env);
 
 /* Create a refs-enabled env for (runtime, context) on the calling
  * thread. Probe-only factory: implemented as a thin adapter over the
- * real private host API (chakra_nodeapi_create_env with NULL
+ * real private host API (agni_nodeapi_create_env with NULL
  * filename/services/host_ctx) so probes exercise the reconciled
  * env + destroy-step-6a wiring end to end. Returns NULL on null
  * runtime/context or OOM. The runtime/context must outlive the env;
@@ -262,7 +262,7 @@ napi_env nodeapi_refs_test_create_env(JsRuntimeHandle runtime,
                                        JsContextRef context);
 
 /* Destroy an env created by nodeapi_refs_test_create_env. Thin
- * adapter over the real provider (chakra_nodeapi_destroy_env):
+ * adapter over the real provider (agni_nodeapi_destroy_env):
  * runs the full plan 3.6 sequence (including refs teardown at step
  * 6a and scopes teardown at step 6b) then frees the env. Must run on
  * the env thread before JsDisposeRuntime. Null is a no-op (test helper). */
@@ -270,33 +270,33 @@ void nodeapi_refs_test_destroy_env(napi_env env);
 
 /* Test-hook helpers (semantics R-REF-14, unified total).
  * Debug/probe builds only: declared only when
- * CHAKRA_NODEAPI_TEST_HOOKS is defined (run_refs_probe.sh defines
- * it), mirroring the scopes root counter so release libChakraNodeApi
+ * AGNI_NODEAPI_TEST_HOOKS is defined (run_refs_probe.sh defines
+ * it), mirroring the scopes root counter so release libagni_nodeapi
  * never exports them (checked by the N1.6 exports inventory). */
 /* NodeApiRefs_RefRootCount: this TU's ref-record contribution to the
  * R-REF-14 total (live strong roots + live weak handles; dead refs
- * contribute 0). Consumed by chakra_nodeapi_test_root_count
+ * contribute 0). Consumed by agni_nodeapi_test_root_count
  * (NodeApiScopes.h) to form the normative total (scope roots +
  * this). The scopes probe shim stubs it to 0 (no refs there). */
-#ifdef CHAKRA_NODEAPI_TEST_HOOKS
+#ifdef AGNI_NODEAPI_TEST_HOOKS
 size_t NodeApiRefs_RefRootCount(napi_env env);
 
-/* chakra_nodeapi_test_ref_root_count: DEBUG-ONLY per-TU counter
+/* agni_nodeapi_test_ref_root_count: DEBUG-ONLY per-TU counter
  * (refs part only, same value as NodeApiRefs_RefRootCount). Kept for
  * debugging; probes assert against the total
- * (chakra_nodeapi_test_root_count in NodeApiScopes.h), not this.
+ * (agni_nodeapi_test_root_count in NodeApiScopes.h), not this.
  * Null/dead env returns 0. */
-size_t chakra_nodeapi_test_ref_root_count(napi_env env);
+size_t agni_nodeapi_test_ref_root_count(napi_env env);
 
 /* Root count recorded at env creation for the refs part (0).
  * Assertions compare total equality to the total baseline
- * (chakra_nodeapi_test_root_baseline in NodeApiScopes.h, also 0);
+ * (agni_nodeapi_test_root_baseline in NodeApiScopes.h, also 0);
  * this is retained for symmetry with the scopes baseline. */
-size_t chakra_nodeapi_test_ref_root_baseline(napi_env env);
-#endif /* CHAKRA_NODEAPI_TEST_HOOKS */
+size_t agni_nodeapi_test_ref_root_baseline(napi_env env);
+#endif /* AGNI_NODEAPI_TEST_HOOKS */
 
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
 
-#endif /* CHAKRA_NODEAPI_REFS_H_ */
+#endif /* AGNI_NODEAPI_REFS_H_ */

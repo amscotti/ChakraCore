@@ -3,11 +3,11 @@
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 //
-// Public C11 host-embedder API for libChakraNodeApi.
+// Public C11 host-embedder API for libagni_nodeapi.
 //
 // This header exposes the embedder-facing environment factory, host service
 // vtable, pending-module registration helpers, and finalizer drain entry point
-// needed by standalone runtimes embedding ChakraCore + libChakraNodeApi.
+// needed by standalone runtimes embedding AgniJS + libagni_nodeapi.
 //
 // Compile with:
 //   -DNAPI_VERSION=10 -I<include>/nodeapi -I<include>
@@ -15,8 +15,8 @@
 // Compatible with strict C11 (-Wall -Wextra -Wstrict-prototypes), C++17, and
 // `zig translate-c`. <uv.h> is never included; struct uv_loop_s is opaque.
 
-#ifndef CHAKRA_NODEAPI_HOST_H_
-#define CHAKRA_NODEAPI_HOST_H_
+#ifndef AGNI_NODEAPI_HOST_H_
+#define AGNI_NODEAPI_HOST_H_
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -24,18 +24,18 @@
 
 #include "js_native_api.h"
 #include "node_api_types.h"
-#include "ChakraCommon.h"
+#include "AgniCommon.h"
 
 /* Opaque libuv loop forward declaration (host-injected, <uv.h> not included). */
 struct uv_loop_s;
 
-#define CHAKRA_NODEAPI_HOST_ABI_VERSION 1u
+#define AGNI_NODEAPI_HOST_ABI_VERSION 1u
 
-#ifndef CHAKRA_NODEAPI_HOST_EXPORT
-#if defined(_WIN32) && defined(CHAKRA_NODEAPI_BUILDING_PROVIDER)
-#define CHAKRA_NODEAPI_HOST_EXPORT __declspec(dllexport)
+#ifndef AGNI_NODEAPI_HOST_EXPORT
+#if defined(_WIN32) && defined(AGNI_NODEAPI_BUILDING_PROVIDER)
+#define AGNI_NODEAPI_HOST_EXPORT __declspec(dllexport)
 #else
-#define CHAKRA_NODEAPI_HOST_EXPORT
+#define AGNI_NODEAPI_HOST_EXPORT
 #endif
 #endif
 
@@ -44,8 +44,8 @@ extern "C" {
 #endif
 
 /* Optional host Buffer interoperability hooks.
- * Passed by value inside chakra_nodeapi_host_services (copied at env create). */
-typedef struct chakra_nodeapi_buffer_ops {
+ * Passed by value inside agni_nodeapi_host_services (copied at env create). */
+typedef struct agni_nodeapi_buffer_ops {
   /* Return the host's Buffer.prototype JsValueRef to install on buffers created
    * by napi_create_buffer*, or JS_INVALID_REFERENCE / NULL to keep the default
    * Uint8Array.prototype. Called on the env thread with env->context current. */
@@ -56,31 +56,31 @@ typedef struct chakra_nodeapi_buffer_ops {
    * Node.js Buffer::HasInstance / napi_is_buffer interop applies (any
    * Uint8Array and any provider-marked Buffer returns true). */
   bool (*is_buffer)(void* host_ctx, JsContextRef context, JsValueRef value);
-} chakra_nodeapi_buffer_ops;
+} agni_nodeapi_buffer_ops;
 
-/* Optional host service table supplied to chakra_nodeapi_create_env.
+/* Optional host service table supplied to agni_nodeapi_create_env.
  * Every callback/pointer field is optional (NULL/false = service absent).
  *
  * Versioning & compatibility:
  *   Callers SHOULD zero-initialize this struct and set:
- *     services.struct_size = (uint32_t)sizeof(chakra_nodeapi_host_services);
- *     services.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
- *   Backwards-compatible copy rules in chakra_nodeapi_create_env:
+ *     services.struct_size = (uint32_t)sizeof(agni_nodeapi_host_services);
+ *     services.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
+ *   Backwards-compatible copy rules in agni_nodeapi_create_env:
  *     - struct_size == 0: copies the full current struct (supports callers
  *       that zero-initialized the current struct without setting struct_size).
- *     - 0 < struct_size < sizeof(chakra_nodeapi_host_services): copies
+ *     - 0 < struct_size < sizeof(agni_nodeapi_host_services): copies
  *       struct_size bytes and zero-initializes the remaining tail fields.
- *     - struct_size > sizeof(chakra_nodeapi_host_services): copies
- *       sizeof(chakra_nodeapi_host_services) bytes.
- *     - abi_version > CHAKRA_NODEAPI_HOST_ABI_VERSION: rejected (returns NULL). */
-typedef struct chakra_nodeapi_host_services {
+ *     - struct_size > sizeof(agni_nodeapi_host_services): copies
+ *       sizeof(agni_nodeapi_host_services) bytes.
+ *     - abi_version > AGNI_NODEAPI_HOST_ABI_VERSION: rejected (returns NULL). */
+typedef struct agni_nodeapi_host_services {
   uint32_t struct_size;
   uint32_t abi_version;
 
   /* Async work / TSFN / GC-finalizer scheduling.
    * post_task queues fn(arg) on the env thread in FIFO posting order. May be
    * called from worker threads or GC finalizer trampolines (lease-synchronized
-   * against chakra_nodeapi_destroy_env via active_host_dispatches).
+   * against agni_nodeapi_destroy_env via active_host_dispatches).
    * post_work runs execute(arg) off-thread and then posts complete(arg) on the
    * env thread. Return false if the host cannot accept the task/work. */
   bool (*post_task)(void* host_ctx, void (*fn)(void*), void* arg);
@@ -100,7 +100,7 @@ typedef struct chakra_nodeapi_host_services {
    * and the provider will not overwrite or clear it. */
   bool host_manages_promise_queue;
 
-  /* Optional event-loop turn pump invoked during chakra_nodeapi_destroy_env
+  /* Optional event-loop turn pump invoked during agni_nodeapi_destroy_env
    * step 4 until every registered async cleanup hook self-removes via
    * napi_remove_async_cleanup_hook (bounded by an iteration cap). Called on
    * the env thread with env->context current. */
@@ -112,7 +112,7 @@ typedef struct chakra_nodeapi_host_services {
   void (*drain_microtasks)(void* host_ctx);
 
   /* Optional host Buffer prototype + recognizer hooks (copied by value). */
-  chakra_nodeapi_buffer_ops buffer_ops;
+  agni_nodeapi_buffer_ops buffer_ops;
 
   /* Optional host version struct returned by napi_get_node_version. Copied
    * (including its release string) into env-owned storage at create time so
@@ -127,7 +127,7 @@ typedef struct chakra_nodeapi_host_services {
    * current and no provider mutex held. Opaque tokens returned by async_init
    * and open_callback_scope are passed back to async_destroy and
    * close_callback_scope (including teardown cleanup of any remaining live
-   * scopes/contexts during chakra_nodeapi_destroy_env). */
+   * scopes/contexts during agni_nodeapi_destroy_env). */
   void* (*async_init)(void* host_ctx, napi_env env,
                       napi_value async_resource,
                       napi_value async_resource_name);
@@ -137,69 +137,69 @@ typedef struct chakra_nodeapi_host_services {
                                void* async_token);
   void (*close_callback_scope)(void* host_ctx, napi_env env,
                                void* scope_token);
-} chakra_nodeapi_host_services;
+} agni_nodeapi_host_services;
 
 /* Snapshot of one thread-local pending-module record captured from
  * napi_module_register(). nm_filename and nm_modname borrow provider-owned
  * copies valid until the calling thread consumes pending registrations via
- * chakra_nodeapi_run_pending_registrations() or exits. Host must NOT free. */
-typedef struct chakra_nodeapi_pending_module_info {
+ * agni_nodeapi_run_pending_registrations() or exits. Host must NOT free. */
+typedef struct agni_nodeapi_pending_module_info {
   int nm_version;
   unsigned int nm_flags;
   const char* nm_filename;
   napi_addon_register_func nm_register_func;
   const char* nm_modname;
   void* nm_priv;
-} chakra_nodeapi_pending_module_info;
+} agni_nodeapi_pending_module_info;
 
 /* Create an env for (runtime, context) owned by the calling thread.
  * `module_filename` may be NULL (copied by the provider).
  * `services` may be NULL (equivalent to all-zero fields).
- * Default `module_api_version` is 8; call chakra_nodeapi_set_module_api_version
+ * Default `module_api_version` is 8; call agni_nodeapi_set_module_api_version
  * after creation when the addon exports node_api_module_get_api_version_v1.
  * Returns NULL on failure. The runtime/context must outlive the env. */
-CHAKRA_NODEAPI_HOST_EXPORT
-napi_env chakra_nodeapi_create_env(JsRuntimeHandle runtime,
+AGNI_NODEAPI_HOST_EXPORT
+napi_env agni_nodeapi_create_env(JsRuntimeHandle runtime,
                                    JsContextRef context,
                                    const char* module_filename,
-                                   const chakra_nodeapi_host_services* services,
+                                   const agni_nodeapi_host_services* services,
                                    void* host_ctx);
 
 /* Record the negotiated Node-API module API version (1 <= version <= 10) on a
  * live Alive env on the owner thread. */
-CHAKRA_NODEAPI_HOST_EXPORT
-napi_status chakra_nodeapi_set_module_api_version(napi_env env,
+AGNI_NODEAPI_HOST_EXPORT
+napi_status agni_nodeapi_set_module_api_version(napi_env env,
                                                    int32_t version);
 
 /* Destroy an env on its owner thread before JsDisposeRuntime, running finalizer
  * drains, sync/async cleanup hooks, live wrap/external-ArrayBuffer backstops,
  * ref/scope/promise/script teardown, instance-data finalizer, and waiting for
  * any in-flight host post_task dispatches before freeing the env. */
-CHAKRA_NODEAPI_HOST_EXPORT
-void chakra_nodeapi_destroy_env(napi_env env);
+AGNI_NODEAPI_HOST_EXPORT
+void agni_nodeapi_destroy_env(napi_env env);
 
 /* Drain all GC-enqueued wrap/external/Buffer AND external-ArrayBuffer
  * finalizers for `env` on the owner thread (entering env->context as needed).
  * Safe in Alive or Closing state; loops until both queues are empty. */
-CHAKRA_NODEAPI_HOST_EXPORT
-napi_status chakra_nodeapi_drain_finalizers(napi_env env);
+AGNI_NODEAPI_HOST_EXPORT
+napi_status agni_nodeapi_drain_finalizers(napi_env env);
 
 /* Count of unconsumed deprecated napi_module_register() records captured on
  * the calling thread. */
-CHAKRA_NODEAPI_HOST_EXPORT
-size_t chakra_nodeapi_pending_module_count(void);
+AGNI_NODEAPI_HOST_EXPORT
+size_t agni_nodeapi_pending_module_count(void);
 
 /* Inspect thread-local pending record `index` (0-based, registration order on
  * the calling thread). Pure read; does not consume registrations. */
-CHAKRA_NODEAPI_HOST_EXPORT
-napi_status chakra_nodeapi_get_pending_module(
-    size_t index, chakra_nodeapi_pending_module_info* out);
+AGNI_NODEAPI_HOST_EXPORT
+napi_status agni_nodeapi_get_pending_module(
+    size_t index, agni_nodeapi_pending_module_info* out);
 
 /* Consume and invoke all pending deprecated napi_module_register() records
  * captured on the calling thread for `env`, chaining non-NULL replacement
  * return values onto *result. Each env may call this at most once. */
-CHAKRA_NODEAPI_HOST_EXPORT
-napi_status chakra_nodeapi_run_pending_registrations(napi_env env,
+AGNI_NODEAPI_HOST_EXPORT
+napi_status agni_nodeapi_run_pending_registrations(napi_env env,
                                                      napi_value exports,
                                                      napi_value* result);
 
@@ -207,4 +207,4 @@ napi_status chakra_nodeapi_run_pending_registrations(napi_env env,
 } /* extern "C" */
 #endif
 
-#endif /* CHAKRA_NODEAPI_HOST_H_ */
+#endif /* AGNI_NODEAPI_HOST_H_ */

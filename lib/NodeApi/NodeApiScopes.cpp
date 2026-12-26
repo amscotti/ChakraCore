@@ -28,7 +28,7 @@
  * the scopes probe links this TU without the refs TU (plus the shim stub).
  * The symbol is test-hook only (see the total-counter comment in
  * NodeApiScopes.h); release builds never reference it. */
-#ifdef CHAKRA_NODEAPI_TEST_HOOKS
+#ifdef AGNI_NODEAPI_TEST_HOOKS
 extern "C" size_t NodeApiRefs_RefRootCount(napi_env env);
 #endif
 
@@ -464,8 +464,8 @@ napi_status NodeApiScopes_EnforceImplicitBalance(napi_env env, size_t entry_dept
   return napi_handle_scope_mismatch;
 }
 
-#ifdef CHAKRA_NODEAPI_TEST_HOOKS
-size_t chakra_nodeapi_test_root_count(napi_env env) {
+#ifdef AGNI_NODEAPI_TEST_HOOKS
+size_t agni_nodeapi_test_root_count(napi_env env) {
   if (env == nullptr) return static_cast<size_t>(-1);
   ScopeState* st = NodeApiEnv_ScopeState(env);
   if (st == nullptr) return static_cast<size_t>(-1);
@@ -476,17 +476,17 @@ size_t chakra_nodeapi_test_root_count(napi_env env) {
   return scope_n + refs_n;
 }
 
-size_t chakra_nodeapi_test_root_baseline(napi_env env) {
+size_t agni_nodeapi_test_root_baseline(napi_env env) {
   if (env == nullptr) return static_cast<size_t>(-1);
   ScopeState* st = NodeApiEnv_ScopeState(env);
   if (st == nullptr) return static_cast<size_t>(-1);
   return st->baseline;
 }
 
-size_t chakra_nodeapi_test_scope_depth(napi_env env) {
+size_t agni_nodeapi_test_scope_depth(napi_env env) {
   return NodeApiScopes_Depth(env);
 }
-#endif /* CHAKRA_NODEAPI_TEST_HOOKS */
+#endif /* AGNI_NODEAPI_TEST_HOOKS */
 
 } /* extern "C" */
 

@@ -137,7 +137,7 @@ int /*bool*/ NodeApiEnv_IsAlive(napi_env env) {
   return e->alive ? 1 : 0;
 }
 
-#ifdef CHAKRA_NODEAPI_TEST_HOOKS
+#ifdef AGNI_NODEAPI_TEST_HOOKS
 /* R-REF-14 total's refs part: the shim env has no refs state. */
 size_t NodeApiRefs_RefRootCount(napi_env env) {
   (void)env;

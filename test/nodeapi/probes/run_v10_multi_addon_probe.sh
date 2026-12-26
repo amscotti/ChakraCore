@@ -12,14 +12,14 @@
 #      - Addon A: v9 via NAPI_MODULE_INIT()
 #      - Addon B: v10 via NAPI_MODULE_INIT()
 #      - Addon C: deprecated napi_module_register (no get_api_version symbol)
-#    and executes ch-nodeapi --driver ... dynamically requiring all 3 addons,
+#    and executes agni-nodeapi --driver ... dynamically requiring all 3 addons,
 #    verifying cross-addon Buffer sharing, distinct node_api_get_module_file_name
 #    URLs, isolated instance_data, and LIFO cleanup hooks across both test and
-#    jit ch-nodeapi binaries.
+#    jit agni-nodeapi binaries.
 #
 # Env overrides:
 #   CC_GATE_LOCK=path  Optional gate-lock wrapper script (disabled by default)
-#   SKIP_BUILD=1       reuse already-built engine dylibs + ch-nodeapi
+#   SKIP_BUILD=1       reuse already-built engine dylibs + agni-nodeapi
 
 set -eu
 
@@ -41,12 +41,12 @@ run_zig() {
 if [ "$(uname -s)" = "Linux" ]; then
   TARGET="x86_64-linux-gnu"
   SDK=""
-  ENGINE_NAME="libChakraCore.so"
-  PROVIDER_NAME="libChakraNodeApi.so"
-  ENGINE_TEST="zig-out/bin/libChakraCore.so"
+  ENGINE_NAME="libagnijs.so"
+  PROVIDER_NAME="libagni_nodeapi.so"
+  ENGINE_TEST="zig-out/bin/libagnijs.so"
   LINK_SYSTEM="-ldl -lpthread"
   RPATH_FLAG="-Wl,-rpath,\$ORIGIN"
-  CXXFLAGS="-target $TARGET -std=gnu++17 -O3 -g -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem /usr/include"
+  CXXFLAGS="-target $TARGET -std=gnu++17 -O3 -g -Wno-date-time -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem /usr/include"
   ADDON_BASE="-target $TARGET -std=gnu++17 -O2 -g -fPIC -shared -Iinclude/nodeapi -isystem /usr/include"
 else
   TARGET="aarch64-macos.26.0"
@@ -55,12 +55,12 @@ else
     echo "run_v10_multi_addon_probe: cannot locate macOS SDK (xcrun failed)" >&2
     exit 1
   fi
-  ENGINE_NAME="libChakraCore.dylib"
-  PROVIDER_NAME="libChakraNodeApi.dylib"
-  ENGINE_TEST="zig-out/bin/libChakraCore.dylib"
+  ENGINE_NAME="libagnijs.dylib"
+  PROVIDER_NAME="libagni_nodeapi.dylib"
+  ENGINE_TEST="zig-out/bin/libagnijs.dylib"
   LINK_SYSTEM="-framework CoreFoundation -framework Security"
   RPATH_FLAG="-Wl,-rpath,@executable_path"
-  CXXFLAGS="-target $TARGET --sysroot $SDK -std=gnu++17 -O3 -g -mcpu=apple_m1 -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem $SDK/usr/include -F/System/Library/Frameworks"
+  CXXFLAGS="-target $TARGET --sysroot $SDK -std=gnu++17 -O3 -g -mcpu=apple_m1 -Wno-date-time -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem $SDK/usr/include -F/System/Library/Frameworks"
   ADDON_BASE="-target $TARGET --sysroot $SDK -std=gnu++17 -O2 -g -mcpu=apple_m1 -fPIC -shared -Iinclude/nodeapi -isystem $SDK/usr/include -F/System/Library/Frameworks -Wl,-undefined,dynamic_lookup"
 fi
 
@@ -107,7 +107,7 @@ run_host_profile() {
   provider_lib="$3"
   driver_js="$4"
 
-  echo "===== ch-nodeapi multi-addon profile: $profile ====="
+  echo "===== agni-nodeapi multi-addon profile: $profile ====="
   if [ ! -x "$host_bin" ] || [ ! -f "$provider_lib" ]; then
     echo "run_v10_multi_addon_probe: missing host ($host_bin) or provider ($provider_lib)" >&2
     return 1
@@ -131,11 +131,11 @@ mkdir -p "$WORK_TEST" "$WORK_JIT" "$ADDONS_DIR"
 trap 'rm -rf "$WORK"' EXIT
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
-  echo "===== building test-profile stack (zig build ch-nodeapi libChakraNodeApi) ====="
-  run_zig build ch-nodeapi libChakraNodeApi
+  echo "===== building test-profile stack (zig build agni-nodeapi libagni_nodeapi) ====="
+  run_zig build agni-nodeapi libagni_nodeapi
   if [ "$(uname -s)" != "Linux" ]; then
-    echo "===== building jit-profile stack (zig build -Dprofile=jit ch-nodeapi libChakraNodeApi) ====="
-    run_zig build -Dprofile=jit ch-nodeapi libChakraNodeApi
+    echo "===== building jit-profile stack (zig build -Dprofile=jit agni-nodeapi libagni_nodeapi) ====="
+    run_zig build -Dprofile=jit agni-nodeapi libagni_nodeapi
   else
     echo "===== linux: test leg only ====="
   fi
@@ -706,10 +706,10 @@ run_zig c++ $ADDON_BASE -DNAPI_VERSION=10 "$ADDONS_DIR/addon_c.cpp" -o "$ADDONS_
 
 rc=0
 run_cpp_profile "test" "$REPO/$ENGINE_TEST" "$WORK_TEST/v10-multi-addon-probe-test" || rc=$?
-run_host_profile "test" "$REPO/zig-out/bin/ch-nodeapi" "$REPO/zig-out/lib/$PROVIDER_NAME" "$ADDONS_DIR/driver.js" || rc=$?
+run_host_profile "test" "$REPO/zig-out/bin/agni-nodeapi" "$REPO/zig-out/lib/$PROVIDER_NAME" "$ADDONS_DIR/driver.js" || rc=$?
 if [ "$(uname -s)" != "Linux" ]; then
-  run_cpp_profile "jit" "$REPO/out/jit/bin/libChakraCore.dylib" "$WORK_JIT/v10-multi-addon-probe-jit" || rc=$?
-  run_host_profile "jit" "$REPO/out/jit/bin/ch-nodeapi" "$REPO/out/jit/lib/$PROVIDER_NAME" "$ADDONS_DIR/driver.js" || rc=$?
+  run_cpp_profile "jit" "$REPO/out/jit/bin/libagnijs.dylib" "$WORK_JIT/v10-multi-addon-probe-jit" || rc=$?
+  run_host_profile "jit" "$REPO/out/jit/bin/agni-nodeapi" "$REPO/out/jit/lib/$PROVIDER_NAME" "$ADDONS_DIR/driver.js" || rc=$?
 fi
 
 if [ "$rc" -ne 0 ]; then

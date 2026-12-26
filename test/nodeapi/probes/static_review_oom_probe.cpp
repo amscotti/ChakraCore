@@ -6,18 +6,18 @@
 // scope-open failure cleanup ordering, and env teardown under OOM:
 //   - External ArrayBuffer finalizer record must queue while OOM is active,
 //     fire once on explicit drain, and not fire again at destroy.
-//   - No std::bad_alloc may escape chakra_nodeapi_create_env,
-//     chakra_nodeapi_destroy_env, or napi_release_threadsafe_function
+//   - No std::bad_alloc may escape agni_nodeapi_create_env,
+//     agni_nodeapi_destroy_env, or napi_release_threadsafe_function
 //     (especially under libstdc++, where empty std::deque allocates).
 //   - If an accepted TSFN payload cannot open its implicit delivery scope,
 //     call_js_cb(NULL, NULL, context, data) runs before thread_finalize_cb.
 //   - Env teardown finalizes remaining live TSFNs even when allocations fail.
 //
-// Build (Linux, system clang++/libstdc++ against zig-out/bin/libChakraCore.so):
-//   clang++ -std=gnu++17 -O2 -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS \
+// Build (Linux, system clang++/libstdc++ against zig-out/bin/libagnijs.so):
+//   clang++ -std=gnu++17 -O2 -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS \
 //     -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi \
 //     lib/NodeApi/NodeApi*.cpp test/nodeapi/probes/static_review_oom_probe.cpp \
-//     zig-out/bin/libChakraCore.so -ldl -lpthread -Wl,-rpath,$PWD/zig-out/bin \
+//     zig-out/bin/libagnijs.so -ldl -lpthread -Wl,-rpath,$PWD/zig-out/bin \
 //     -o /tmp/static_review_oom_probe
 
 #include "NodeApiAsync.h"
@@ -25,8 +25,8 @@
 #include "NodeApiEnv.h"
 #include "NodeApiHostApi.h"
 #include "NodeApiPromise.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 #include "js_native_api.h"
 #include "node_api.h"
 
@@ -116,7 +116,7 @@ void MiniPump(MiniHost* h) {
 
 void TestExternalAbQueueOom(JsRuntimeHandle rt, JsContextRef ctx) {
   (void)JsSetCurrentContext(ctx);
-  napi_env env = chakra_nodeapi_create_env(rt, ctx, "d3", nullptr, nullptr);
+  napi_env env = agni_nodeapi_create_env(rt, ctx, "d3", nullptr, nullptr);
   Check(env != nullptr, "d3: create_env");
   if (!env) return;
 
@@ -139,11 +139,11 @@ void TestExternalAbQueueOom(JsRuntimeHandle rt, JsContextRef ctx) {
   Check(queued_before_disarm == 1, "d3: external record queued while OOM active");
   Check(st.calls == 0, "d3: callback not yet invoked before drain");
 
-  (void)chakra_nodeapi_drain_finalizers(env);
+  (void)agni_nodeapi_drain_finalizers(env);
   Check(st.calls == 1, "d3: finalizer fired once after explicit drain");
   Check(NodeApiBinary_ExternalQueuedCount() == 0, "d3: queue empty after drain");
 
-  chakra_nodeapi_destroy_env(env);
+  agni_nodeapi_destroy_env(env);
   Check(st.calls == 1, "d3: no extra callback at destroy");
   Check(NodeApiBinary_ExternalLiveCount() == live0, "d3: no leaked live record");
   Check(NodeApiBinary_ExternalQueuedCount() == 0, "d3: no stranded queued record");
@@ -158,7 +158,7 @@ void TestEnvBoundaryNoThrow(JsRuntimeHandle rt, JsContextRef ctx) {
     g_fail_new_countdown = n;
     napi_env env = nullptr;
     try {
-      env = chakra_nodeapi_create_env(rt, ctx, "d4-create", nullptr, nullptr);
+      env = agni_nodeapi_create_env(rt, ctx, "d4-create", nullptr, nullptr);
     } catch (...) {
       create_escaped = true;
       g_fail_new_countdown = -1;
@@ -166,19 +166,19 @@ void TestEnvBoundaryNoThrow(JsRuntimeHandle rt, JsContextRef ctx) {
     }
     g_fail_new_countdown = -1;
     if (env != nullptr) {
-      chakra_nodeapi_destroy_env(env);
+      agni_nodeapi_destroy_env(env);
     }
   }
-  Check(!create_escaped, "d4: no exception escaped chakra_nodeapi_create_env");
+  Check(!create_escaped, "d4: no exception escaped agni_nodeapi_create_env");
 
   bool destroy_escaped = false;
   for (int n = 0; n < 32; ++n) {
-    napi_env env = chakra_nodeapi_create_env(rt, ctx, "d4-destroy", nullptr, nullptr);
+    napi_env env = agni_nodeapi_create_env(rt, ctx, "d4-destroy", nullptr, nullptr);
     if (env == nullptr) continue;
     g_injected_count = 0;
     g_fail_new_countdown = n;
     try {
-      chakra_nodeapi_destroy_env(env);
+      agni_nodeapi_destroy_env(env);
     } catch (...) {
       destroy_escaped = true;
       g_fail_new_countdown = -1;
@@ -186,20 +186,20 @@ void TestEnvBoundaryNoThrow(JsRuntimeHandle rt, JsContextRef ctx) {
     }
     g_fail_new_countdown = -1;
   }
-  Check(!destroy_escaped, "d4: no exception escaped chakra_nodeapi_destroy_env");
+  Check(!destroy_escaped, "d4: no exception escaped agni_nodeapi_destroy_env");
 }
 
 void TestTsfnReleaseNoThrow(JsRuntimeHandle rt, JsContextRef ctx) {
   (void)JsSetCurrentContext(ctx);
-  chakra_nodeapi_host_services svc{};
+  agni_nodeapi_host_services svc{};
   svc.struct_size = sizeof(svc);
-  svc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+  svc.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
   svc.post_task = &RefusingPostTask;
   svc.post_work = &RefusingPostWork;
 
   bool release_escaped = false;
   for (int n = 0; n < 16; ++n) {
-    napi_env env = chakra_nodeapi_create_env(rt, ctx, "tsfn-oom", &svc, nullptr);
+    napi_env env = agni_nodeapi_create_env(rt, ctx, "tsfn-oom", &svc, nullptr);
     Check(env != nullptr, "tsfn-oom: create_env");
     if (env == nullptr) continue;
     napi_handle_scope sc = nullptr;
@@ -230,13 +230,13 @@ void TestTsfnReleaseNoThrow(JsRuntimeHandle rt, JsContextRef ctx) {
     } catch (...) {
       release_escaped = true;
       g_fail_new_countdown = -1;
-      chakra_nodeapi_destroy_env(env);
+      agni_nodeapi_destroy_env(env);
       break;
     }
     g_fail_new_countdown = -1;
     Check(rel == napi_generic_failure,
           "tsfn-oom: refused finalize post returns generic_failure");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
   }
   Check(!release_escaped, "tsfn-oom: no exception escaped napi_release_threadsafe_function");
 }
@@ -261,15 +261,15 @@ void OrderFinalize(napi_env, void*, void* hint) {
 void TestTsfnScopeFailureOrdersAbortBeforeFinalize(JsRuntimeHandle rt, JsContextRef ctx) {
   (void)JsSetCurrentContext(ctx);
   MiniHost host;
-  chakra_nodeapi_host_services svc{};
+  agni_nodeapi_host_services svc{};
   svc.struct_size = sizeof(svc);
-  svc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+  svc.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
   svc.post_task = &MiniPostTask;
   svc.post_work = &RefusingPostWork;
   svc.ref_loop = &MiniRefLoop;
   svc.unref_loop = &MiniUnrefLoop;
 
-  napi_env env = chakra_nodeapi_create_env(rt, ctx, "tsfn-scope-oom", &svc, &host);
+  napi_env env = agni_nodeapi_create_env(rt, ctx, "tsfn-scope-oom", &svc, &host);
   Check(env != nullptr, "scope-oom: create_env");
   if (!env) return;
 
@@ -314,22 +314,22 @@ void TestTsfnScopeFailureOrdersAbortBeforeFinalize(JsRuntimeHandle rt, JsContext
   Check(ord.count == 2 && ord.events[0] == 2 && ord.events[1] == 3,
         "scope-oom: null-env abort runs before finalize when scope open fails");
   Check(host.ref_calls == host.unref_calls, "scope-oom: balanced loop refs");
-  chakra_nodeapi_destroy_env(env);
+  agni_nodeapi_destroy_env(env);
   Check(ord.count == 2, "scope-oom: no duplicate callbacks at destroy");
 }
 
 void TestDestroyEnvWithLiveTsfnUnderOom(JsRuntimeHandle rt, JsContextRef ctx) {
   (void)JsSetCurrentContext(ctx);
   MiniHost host;
-  chakra_nodeapi_host_services svc{};
+  agni_nodeapi_host_services svc{};
   svc.struct_size = sizeof(svc);
-  svc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+  svc.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
   svc.post_task = &MiniPostTask;
   svc.post_work = &RefusingPostWork;
   svc.ref_loop = &MiniRefLoop;
   svc.unref_loop = &MiniUnrefLoop;
 
-  napi_env env = chakra_nodeapi_create_env(rt, ctx, "tsfn-destroy-oom", &svc, &host);
+  napi_env env = agni_nodeapi_create_env(rt, ctx, "tsfn-destroy-oom", &svc, &host);
   Check(env != nullptr, "destroy-oom: create_env");
   if (!env) return;
 
@@ -364,7 +364,7 @@ void TestDestroyEnvWithLiveTsfnUnderOom(JsRuntimeHandle rt, JsContextRef ctx) {
   g_injected_count = 0;
   g_inject_throw_new = true;
   try {
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
   } catch (...) {
     escaped = true;
   }

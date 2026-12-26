@@ -17,16 +17,16 @@
 //     napi_module_register appends to a thread_local std::deque<PendingModule>
 //     on the calling (dlopen/LoadLibrary) thread, so concurrent worker threads
 //     loading addons never interleave or cross-contaminate registrations.
-//   - Bounded consumption: chakra_nodeapi_run_pending_registrations atomically
+//   - Bounded consumption: agni_nodeapi_run_pending_registrations atomically
 //     swaps out (drains) the calling thread's pending queue BEFORE invoking
 //     user register callbacks, so new envs never re-run stale historical
 //     modules and memory never grows unboundedly across addon loads.
 //   - deque (not vector) for address stability while unconsumed: inspection
-//     via chakra_nodeapi_get_pending_module returns c_str() pointers valid
+//     via agni_nodeapi_get_pending_module returns c_str() pointers valid
 //     until the calling thread consumes registrations or exits.
 
-#ifndef CHAKRA_NODEAPI_BUILDING_PROVIDER
-#define CHAKRA_NODEAPI_BUILDING_PROVIDER 1
+#ifndef AGNI_NODEAPI_BUILDING_PROVIDER
+#define AGNI_NODEAPI_BUILDING_PROVIDER 1
 #endif
 
 #include "NodeApiHost.h"
@@ -35,8 +35,8 @@
 #include "NodeApiHostApi.h"
 #include "NodeApiScopes.h"
 #include "node_api.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -55,7 +55,7 @@ struct PendingModule {
 };
 
 /* Thread-local pending list (zero cross-thread contention/interleaving;
- * drained on chakra_nodeapi_run_pending_registrations and freed on thread
+ * drained on agni_nodeapi_run_pending_registrations and freed on thread
  * exit). Bounded to prevent unbounded growth from pathological callers. */
 constexpr size_t kMaxPendingPerThread = 65536;
 
@@ -100,14 +100,14 @@ NAPI_EXTERN void NAPI_CDECL napi_module_register(napi_module* mod) {
   }
 }
 
-CHAKRA_NODEAPI_EXPORT
-size_t chakra_nodeapi_pending_module_count(void) {
+AGNI_NODEAPI_EXPORT
+size_t agni_nodeapi_pending_module_count(void) {
   return GetThreadPending().size();
 }
 
-CHAKRA_NODEAPI_EXPORT
-napi_status chakra_nodeapi_get_pending_module(
-    size_t index, chakra_nodeapi_pending_module_info* out) {
+AGNI_NODEAPI_EXPORT
+napi_status agni_nodeapi_get_pending_module(
+    size_t index, agni_nodeapi_pending_module_info* out) {
   if (out == nullptr) {
     return napi_invalid_arg;
   }
@@ -125,8 +125,8 @@ napi_status chakra_nodeapi_get_pending_module(
   return napi_ok;
 }
 
-CHAKRA_NODEAPI_EXPORT
-napi_status chakra_nodeapi_run_pending_registrations(napi_env env,
+AGNI_NODEAPI_EXPORT
+napi_status agni_nodeapi_run_pending_registrations(napi_env env,
                                                      napi_value exports,
                                                      napi_value* result) {
   /* Validate-first (section 3.10): NULL exports/result are invalid_arg even if
@@ -134,7 +134,7 @@ napi_status chakra_nodeapi_run_pending_registrations(napi_env env,
   if (exports == nullptr || result == nullptr) {
     if (env != nullptr) {
       nodeapi::SetLastError(env, napi_invalid_arg,
-                            "chakra_nodeapi_run_pending_registrations: "
+                            "agni_nodeapi_run_pending_registrations: "
                             "exports/result is NULL");
     }
     return napi_invalid_arg;
@@ -253,7 +253,7 @@ napi_status NAPI_CDECL napi_fatal_exception(napi_env env, napi_value err) {
                           "napi_fatal_exception: unknown env");
     return napi_invalid_arg;
   }
-  chakra_nodeapi_host_services services{};
+  agni_nodeapi_host_services services{};
   void* host_ctx = nullptr;
   if (!nodeapi::FetchLiveEnvServices(env, &services, &host_ctx)) {
     nodeapi::SetLastError(env, napi_invalid_arg,

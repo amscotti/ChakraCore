@@ -34,8 +34,8 @@
 
 #include "js_native_api.h"
 #include "node_api.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -190,11 +190,11 @@ int main() {
 
   for (int i = 0; i < kCycles; i++) {
     napi_env env =
-        chakra_nodeapi_create_env(g_rt, g_ctx, "churn", nullptr, nullptr);
+        agni_nodeapi_create_env(g_rt, g_ctx, "churn", nullptr, nullptr);
     std::uintptr_t ptr = reinterpret_cast<std::uintptr_t>(env);
     bool cycle_ok = (env != nullptr);
     std::uint64_t gen =
-        env ? chakra_nodeapi_test_env_generation(env) : 0;
+        env ? agni_nodeapi_test_env_generation(env) : 0;
     /* Generations monotonic + nonzero. */
     cycle_ok = cycle_ok && (gen != 0) && (gen > prev_gen);
     /* Address-reuse bookkeeping + stale-generation safety. */
@@ -206,7 +206,7 @@ int main() {
       bool stale_ok = nodeapi::LookupLiveEnvWithGeneration(
           static_cast<void*>(env), prev_gen, &stale);
       cycle_ok = cycle_ok && !stale_ok && stale == nullptr &&
-                 chakra_nodeapi_test_is_live(env);
+                 agni_nodeapi_test_is_live(env);
       {
         uint32_t ver = 0;
         if (napi_get_version(env, &ver) != napi_ok || ver != 10)
@@ -214,7 +214,7 @@ int main() {
       }
       if (!stale_ok && stale == nullptr) stale_checks_passed++;
     }
-    size_t base = env ? chakra_nodeapi_test_root_count(env) : 0;
+    size_t base = env ? agni_nodeapi_test_root_count(env) : 0;
     cycle_ok = cycle_ok && (base == 0);
 
     int wrap_drop0 = g_cnt.wrap_droppable_finalizers;
@@ -254,9 +254,9 @@ int main() {
     /* Root total before the burn: wrap/deferred roots are
      * provider-held (not in the R-REF-14 total); only the strong ref
      * (+1) and the promise's default-scope root (+1) count. */
-    size_t before = chakra_nodeapi_test_root_count(env);
+    size_t before = agni_nodeapi_test_root_count(env);
     cycle_ok = cycle_ok && (before == base + 2) &&
-               (chakra_nodeapi_test_wrap_live_count(env) == 3) &&
+               (agni_nodeapi_test_wrap_live_count(env) == 3) &&
                (NodeApiPromise_DeferredCount(env) == 1);
     /* GC burn LAST: droppables collect + enqueue (pending), the live
      * wrap survives via its strong ref, the deferred promise via its
@@ -264,8 +264,8 @@ int main() {
     ClearStack();
     Collect3x(g_rt);
     /* No finalizer may run during GC; both must be queued. */
-    size_t q_after_gc = chakra_nodeapi_test_wrap_queue_count(env);
-    size_t l_after_gc = chakra_nodeapi_test_wrap_live_count(env);
+    size_t q_after_gc = agni_nodeapi_test_wrap_queue_count(env);
+    size_t l_after_gc = agni_nodeapi_test_wrap_live_count(env);
     cycle_ok = cycle_ok && (g_cnt.wrap_droppable_finalizers == wrap_drop0) &&
                (g_cnt.ext_droppable_finalizers == ext_drop0) &&
                (q_after_gc == 2) && (l_after_gc == 3);
@@ -277,7 +277,7 @@ int main() {
     ClearStack();
     /* Destroy with pending finalizers + live wrap + live ref +
      * unsettled deferred. */
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     total_wrap_drop += g_cnt.wrap_droppable_finalizers - wrap_drop0;
     total_ext_drop += g_cnt.ext_droppable_finalizers - ext_drop0;
     total_live_wrap += g_cnt.wrap_live_finalizers - live0;
@@ -289,10 +289,10 @@ int main() {
                       (g_cnt.wrap_live_finalizers - live0 == 1) &&
                       (g_cnt.instance_finalizers - inst0 == 1) &&
                       (g_cnt.sync_hooks - sync0 == 1) &&
-                      !chakra_nodeapi_test_is_live(env) &&
-                      (chakra_nodeapi_test_wrap_live_count(env) == 0);
-    if (chakra_nodeapi_test_dead_count() > max_dead)
-      max_dead = chakra_nodeapi_test_dead_count();
+                      !agni_nodeapi_test_is_live(env) &&
+                      (agni_nodeapi_test_wrap_live_count(env) == 0);
+    if (agni_nodeapi_test_dead_count() > max_dead)
+      max_dead = agni_nodeapi_test_dead_count();
     if (!cycle_done) {
       if (i < 5 || i % 100 == 0) {
         std::fprintf(stderr,
@@ -310,7 +310,7 @@ int main() {
                      g_cnt.wrap_live_finalizers - live0,
                      g_cnt.instance_finalizers - inst0,
                      g_cnt.sync_hooks - sync0, (int)cycle_ok,
-                     chakra_nodeapi_test_wrap_live_count(env));
+                     agni_nodeapi_test_wrap_live_count(env));
       }
       all_ok = false;
     }
@@ -323,12 +323,12 @@ int main() {
     /* Dead-value probes (no dereference). Double-destroy is covered by
      * teardown_probe/env_addr_reuse_probe (asserts in debug builds abort
      * by design, R-ENV-9), so it is not re-exercised here. */
-    cycle_ok = cycle_ok && !chakra_nodeapi_test_is_live(env) &&
-               chakra_nodeapi_test_env_generation(env) == 0;
+    cycle_ok = cycle_ok && !agni_nodeapi_test_is_live(env) &&
+               agni_nodeapi_test_env_generation(env) == 0;
     if (cycle_ok && ptr != 0) {
       napi_env dead = reinterpret_cast<napi_env>(ptr);
-      cycle_ok = cycle_ok && !chakra_nodeapi_test_is_live(dead) &&
-                 chakra_nodeapi_test_env_generation(dead) == 0;
+      cycle_ok = cycle_ok && !agni_nodeapi_test_is_live(dead) &&
+                 agni_nodeapi_test_env_generation(dead) == 0;
     }
     prev_gen = gen;
     prev_ptr = ptr;

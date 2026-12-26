@@ -88,7 +88,7 @@
 #include "NodeApiHostApi.h"
 #include "NodeApiScopes.h" /* HIGH-4: RootIntoInnermost for get values */
 #include "NodeApiWrap.h"   /* Q1.1: cancel optional wrap/finalizer on delete */
-#include "ChakraCore.h" /* JsWeakRef, JsCreateWeakReference */
+#include "AgniJS.h" /* JsWeakRef, JsCreateWeakReference */
 
 #include <cassert>
 #include <cstdint>
@@ -383,15 +383,15 @@ napi_env nodeapi_refs_test_create_env(JsRuntimeHandle runtime,
   /* Adapter over the real private host API: the probe then exercises
    * the reconciled env + step-6a wiring (refs_state creation in
    * create, refs teardown in TeardownRefs / destroy). */
-  return chakra_nodeapi_create_env(runtime, context, nullptr, nullptr, nullptr);
+  return agni_nodeapi_create_env(runtime, context, nullptr, nullptr, nullptr);
 }
 
 void nodeapi_refs_test_destroy_env(napi_env env) {
   if (!env) return;
-  chakra_nodeapi_destroy_env(env);
+  agni_nodeapi_destroy_env(env);
 }
 
-#ifdef CHAKRA_NODEAPI_TEST_HOOKS
+#ifdef AGNI_NODEAPI_TEST_HOOKS
 size_t NodeApiRefs_RefRootCount(napi_env env) {
   if (!env) return 0;
   NodeApiRefsState* raw = NodeApiEnv_RefsState(env);
@@ -407,20 +407,20 @@ size_t NodeApiRefs_RefRootCount(napi_env env) {
   return n;
 }
 
-size_t chakra_nodeapi_test_ref_root_count(napi_env env) {
+size_t agni_nodeapi_test_ref_root_count(napi_env env) {
   /* Debugging-only per-TU counter (refs part). Probes assert
-   * against the unified total (chakra_nodeapi_test_root_count). */
+   * against the unified total (agni_nodeapi_test_root_count). */
   return NodeApiRefs_RefRootCount(env);
 }
 
-size_t chakra_nodeapi_test_ref_root_baseline(napi_env env) {
+size_t agni_nodeapi_test_ref_root_baseline(napi_env env) {
   if (!env) return 0;
   NodeApiRefsState* raw = NodeApiEnv_RefsState(env);
   RefsState* st = AsState(raw);
   if (!st) return 0;
   return st->baseline;
 }
-#endif /* CHAKRA_NODEAPI_TEST_HOOKS */
+#endif /* AGNI_NODEAPI_TEST_HOOKS */
 
 /* ---------------------------------------------------------------- */
 /* napi_* reference functions (exact header signatures)             */

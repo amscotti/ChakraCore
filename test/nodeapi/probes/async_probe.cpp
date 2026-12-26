@@ -47,10 +47,10 @@
 //
 // Build (repo root, via gate lock — see run_async_probe.sh):
 //   zig c++ \
-//     -std=gnu++17 -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS \
+//     -std=gnu++17 -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS \
 //     -Iinclude/nodeapi -Ilib/Jsrt -Ilib/NodeApi \
 //     test/nodeapi/probes/async_probe.cpp + provider TUs \
-//     -o /tmp/async_probe -Lzig-out/lib -lChakraCore ...
+//     -o /tmp/async_probe -Lzig-out/lib -lagnijs ...
 // Exit 0 = green; 1 = any mismatch.
 
 #include "NodeApiHostApi.h"
@@ -59,8 +59,8 @@
 #include "NodeApiAsync.h"
 #include "NodeApiEnv.h"
 #include "NodeApiScopes.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <atomic>
 #include <chrono>
@@ -217,8 +217,8 @@ void HostUnrefLoop(void* ctx) {
   if (h->on_unref_loop) h->on_unref_loop();
 }
 
-chakra_nodeapi_host_services ServicesFor(FakeHost* h, bool with_uv) {
-  chakra_nodeapi_host_services s{};
+agni_nodeapi_host_services ServicesFor(FakeHost* h, bool with_uv) {
+  agni_nodeapi_host_services s{};
   s.post_task = &HostPostTask;
   s.post_work = &HostPostWork;
   s.cancel_work = &HostCancelWork;
@@ -460,8 +460,8 @@ int main() {
   {
     std::printf("phaseW1 work round-trip: ...\n");
     FakeHost host;
-    chakra_nodeapi_host_services svc = ServicesFor(&host, true);
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "w1",
+    agni_nodeapi_host_services svc = ServicesFor(&host, true);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "w1",
                                              &svc, &host);
     Check(env != nullptr, "W1 create env");
     napi_value res = NapiObj(env);
@@ -524,7 +524,7 @@ int main() {
       CheckStatus(napi_delete_async_work(env, iw), napi_ok,
                   "W1 delete NULL-complete work ok");
     }
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     Check(WaitWorkers(&host), "W1 workers exited");
     std::printf("phaseW1: done\n");
   }
@@ -534,8 +534,8 @@ int main() {
     std::printf("phaseW2 cancel: ...\n");
     FakeHost host;
     host.hold = true;
-    chakra_nodeapi_host_services svc = ServicesFor(&host, false);
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "w2",
+    agni_nodeapi_host_services svc = ServicesFor(&host, false);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "w2",
                                              &svc, &host);
     Check(env != nullptr, "W2 create env");
     napi_value res = NapiObj(env);
@@ -601,7 +601,7 @@ int main() {
       CheckStatus(napi_delete_async_work(env, w2), napi_ok,
                   "W2 delete slow ok");
     }
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     Check(WaitWorkers(&host), "W2 workers exited");
     std::printf("phaseW2: done\n");
   }
@@ -610,8 +610,8 @@ int main() {
   {
     std::printf("phaseU1 uv loop: ...\n");
     FakeHost host;
-    chakra_nodeapi_host_services svc = ServicesFor(&host, true);
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "u1",
+    agni_nodeapi_host_services svc = ServicesFor(&host, true);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "u1",
                                              &svc, &host);
     Check(env != nullptr, "U1 create env");
     struct uv_loop_s* loop = nullptr;
@@ -622,16 +622,16 @@ int main() {
     CheckStatus(napi_get_uv_event_loop(env, nullptr), napi_invalid_arg,
                 "U1 NULL loop out => invalid_arg");
     /* Scheduling present but uv NULL => generic_failure. */
-    chakra_nodeapi_host_services svc_nouv = ServicesFor(&host, false);
-    napi_env env2 = chakra_nodeapi_create_env(g_runtime, g_context, "u1b",
+    agni_nodeapi_host_services svc_nouv = ServicesFor(&host, false);
+    napi_env env2 = agni_nodeapi_create_env(g_runtime, g_context, "u1b",
                                               &svc_nouv, &host);
     Check(env2 != nullptr, "U1 second env");
     loop = bad;
     CheckStatus(napi_get_uv_event_loop(env2, &loop), napi_generic_failure,
                 "U1 uv NULL => generic_failure");
     Check(loop == bad, "U1 loop untouched on failure");
-    chakra_nodeapi_destroy_env(env2);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env2);
+    agni_nodeapi_destroy_env(env);
     Check(WaitWorkers(&host), "U1 workers exited");
     std::printf("phaseU1: done\n");
   }
@@ -640,8 +640,8 @@ int main() {
   {
     std::printf("phaseT1 TSFN forms: ...\n");
     FakeHost host;
-    chakra_nodeapi_host_services svc = ServicesFor(&host, true);
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "t1",
+    agni_nodeapi_host_services svc = ServicesFor(&host, true);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "t1",
                                              &svc, &host);
     Check(env != nullptr, "T1 create env");
     napi_value res = NapiObj(env);
@@ -838,7 +838,7 @@ int main() {
       });
       Check(NodeApiAsync_TsfnCount(env) == 0, "T1 count 0 after finalize");
     }
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     Check(WaitWorkers(&host), "T1 workers exited");
     std::printf("phaseT1: done\n");
   }
@@ -847,8 +847,8 @@ int main() {
   {
     std::printf("phaseQ1 queue-full: ...\n");
     FakeHost host;
-    chakra_nodeapi_host_services svc = ServicesFor(&host, false);
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "q1",
+    agni_nodeapi_host_services svc = ServicesFor(&host, false);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "q1",
                                              &svc, &host);
     Check(env != nullptr, "Q1 create env");
     napi_value res = NapiObj(env);
@@ -899,7 +899,7 @@ int main() {
     WaitFor(&host, [&]() {
       return NodeApiAsync_TsfnCount(env) == 0;
     });
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     Check(WaitWorkers(&host), "Q1 workers exited");
     std::printf("phaseQ1: done\n");
   }
@@ -908,8 +908,8 @@ int main() {
   {
     std::printf("phaseS1 4-producer stress x12: ...\n");
     FakeHost host;
-    chakra_nodeapi_host_services svc = ServicesFor(&host, false);
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "s1",
+    agni_nodeapi_host_services svc = ServicesFor(&host, false);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "s1",
                                              &svc, &host);
     Check(env != nullptr, "S1 create env");
     napi_value res = NapiObj(env);
@@ -967,7 +967,7 @@ int main() {
       std::snprintf(msg, sizeof(msg), "S1 repeat %d count 0", r);
       Check(NodeApiAsync_TsfnCount(env) == 0, msg);
     }
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     Check(WaitWorkers(&host), "S1 workers exited");
     std::printf("phaseS1: done\n");
   }
@@ -977,8 +977,8 @@ int main() {
     std::printf("phaseD1 teardown in-flight: ...\n");
     FakeHost host;
     host.hold = true; /* work stays queued (not started) */
-    chakra_nodeapi_host_services svc = ServicesFor(&host, false);
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "d1",
+    agni_nodeapi_host_services svc = ServicesFor(&host, false);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "d1",
                                              &svc, &host);
     Check(env != nullptr, "D1 create env");
     napi_value res = NapiObj(env);
@@ -1013,7 +1013,7 @@ int main() {
     CheckStatus(napi_queue_async_work(env, w), napi_ok, "D1 queue work ok");
     Check(NodeApiAsync_WorkState(env, w) == 1, "D1 work Queued at destroy");
     /* Do NOT pump: destroy with in-flight items + queued drain tasks. */
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     Check(g_finalize_calls.load() == 1, "D1 finalize exactly once at destroy");
     Check(g_finalize_last_hint == &d1_ctx, "D1 teardown finalize hint == context");
     Check(g_finalize_thread == g_main_thread, "D1 finalize on env thread");
@@ -1042,12 +1042,12 @@ int main() {
     std::printf("phaseN1 no-services matrix: ...\n");
     /* Valid handles created WITH services (for handle-taking entries). */
     FakeHost host_with;
-    chakra_nodeapi_host_services svc_with = ServicesFor(&host_with, true);
-    napi_env env_with = chakra_nodeapi_create_env(g_runtime, g_context, "n1w",
+    agni_nodeapi_host_services svc_with = ServicesFor(&host_with, true);
+    napi_env env_with = agni_nodeapi_create_env(g_runtime, g_context, "n1w",
                                                   &svc_with, &host_with);
     Check(env_with != nullptr, "N1 env_with");
     FakeHost host_without;
-    napi_env env_without = chakra_nodeapi_create_env(
+    napi_env env_without = agni_nodeapi_create_env(
         g_runtime, g_context, "n1o", nullptr, nullptr);
     Check(env_without != nullptr, "N1 env_without");
     napi_value res = NapiObj(env_with);
@@ -1150,8 +1150,8 @@ int main() {
     WaitFor(&host_with, [&]() {
       return NodeApiAsync_TsfnCount(env_with) == 0;
     });
-    chakra_nodeapi_destroy_env(env_without);
-    chakra_nodeapi_destroy_env(env_with);
+    agni_nodeapi_destroy_env(env_without);
+    agni_nodeapi_destroy_env(env_with);
     Check(WaitWorkers(&host_with), "N1 workers exited (with)");
     Check(WaitWorkers(&host_without), "N1 workers exited (without)");
     std::printf("phaseN1: done\n");
@@ -1161,8 +1161,8 @@ int main() {
   {
     std::printf("phaseN2 TSFN concurrent finalize & reentrant loop hooks: ...\n");
     FakeHost host;
-    chakra_nodeapi_host_services svc = ServicesFor(&host, false);
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "n2",
+    agni_nodeapi_host_services svc = ServicesFor(&host, false);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "n2",
                                              &svc, &host);
     Check(env != nullptr, "N2 create env");
     napi_value name = NapiStr(env, "n2-tsfn");
@@ -1204,7 +1204,7 @@ int main() {
     /* (b) Reentrant loop hooks (CX-10): ref_loop/unref_loop call back into
      * TSFN API on the same handle without deadlocking on st->mutex. */
     FakeHost rhost;
-    chakra_nodeapi_host_services rsvc = ServicesFor(&rhost, false);
+    agni_nodeapi_host_services rsvc = ServicesFor(&rhost, false);
     napi_threadsafe_function rtsfn = nullptr;
     int ref_hook_calls = 0;
     int unref_hook_calls = 0;
@@ -1222,7 +1222,7 @@ int main() {
                                             napi_tsfn_nonblocking);
       }
     };
-    napi_env renv = chakra_nodeapi_create_env(g_runtime, g_context, "n2r",
+    napi_env renv = agni_nodeapi_create_env(g_runtime, g_context, "n2r",
                                               &rsvc, &rhost);
     Check(renv != nullptr, "N2 create reentrant env");
     napi_value rname = NapiStr(renv, "n2r-tsfn");
@@ -1247,8 +1247,8 @@ int main() {
                 napi_ok, "N2 release reentrant tsfn");
     WaitFor(&rhost, [&]() { return NodeApiAsync_TsfnCount(renv) == 0; });
 
-    chakra_nodeapi_destroy_env(renv);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(renv);
+    agni_nodeapi_destroy_env(env);
     Check(WaitWorkers(&host), "N2 workers exited");
     Check(WaitWorkers(&rhost), "N2 reentrant workers exited");
     std::printf("phaseN2: done\n");
@@ -1261,8 +1261,8 @@ int main() {
   {
     /* R1a: failed drain post must not deadlock a blocking producer. */
     FakeHost host;
-    chakra_nodeapi_host_services svc = ServicesFor(&host, false);
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "r1a",
+    agni_nodeapi_host_services svc = ServicesFor(&host, false);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "r1a",
                                              &svc, &host);
     Check(env != nullptr, "R1a create env");
     napi_value name = NapiStr(env, "r1a-tsfn");
@@ -1374,7 +1374,7 @@ int main() {
     WaitFor(&host, [&]() { return st.fin.load() == 1; });
     Check(st.fin.load() == 1 && NodeApiAsync_TsfnCount(env) == 0,
           "R1a finalized cleanly");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
   }
 
   {
@@ -1383,8 +1383,8 @@ int main() {
      * retryable; mid-post drain_scheduled (not yet drain_posted) must
      * NOT cause last release to falsely report napi_ok (Finding 3). */
     FakeHost host;
-    chakra_nodeapi_host_services svc = ServicesFor(&host, false);
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "r1b",
+    agni_nodeapi_host_services svc = ServicesFor(&host, false);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "r1b",
                                              &svc, &host);
     Check(env != nullptr, "R1b create env");
     napi_value name = NapiStr(env, "r1b-tsfn");
@@ -1635,15 +1635,15 @@ int main() {
     test_stuck_queue_recovery("R1a-nonblocking reposts stuck drain", false);
     test_stuck_queue_recovery("R1a-owner-blocking reposts stuck drain", true);
 
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
   }
 
   {
     /* R1c: non-last napi_tsfn_abort is sticky, wakes blocked producers,
      * rejects acquire/call, and aborts queued items instead of running JS. */
     FakeHost host;
-    chakra_nodeapi_host_services svc = ServicesFor(&host, false);
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "r1c",
+    agni_nodeapi_host_services svc = ServicesFor(&host, false);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "r1c",
                                              &svc, &host);
     Check(env != nullptr, "R1c create env");
     napi_value name = NapiStr(env, "r1c-tsfn");
@@ -1703,7 +1703,7 @@ int main() {
           "R1c queued item aborted instead of invoking JS");
     Check(st.fin_calls.load() == 1 && NodeApiAsync_TsfnCount(env) == 0,
           "R1c finalized cleanly");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
   }
 
   {
@@ -1712,8 +1712,8 @@ int main() {
      * post is then refused, napi_call_threadsafe_function MUST return napi_ok
      * so caller and abort callback do not both free the payload. */
     FakeHost host;
-    chakra_nodeapi_host_services svc = ServicesFor(&host, false);
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "r1d",
+    agni_nodeapi_host_services svc = ServicesFor(&host, false);
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "r1d",
                                              &svc, &host);
     Check(env != nullptr, "R1d create env");
     napi_value name = NapiStr(env, "r1d-tsfn");
@@ -1789,7 +1789,7 @@ int main() {
       }
       allow_refuse.store(true, std::memory_order_release);
     });
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     unblocker.join();
     producer.join();
     host.custom_post_task = nullptr;
@@ -1810,8 +1810,8 @@ int main() {
     /* Symmetric check: refused post before teardown -> rollback succeeds,
      * returns napi_generic_failure, caller cleans up once, abort runs 0x. */
     FakeHost host2;
-    chakra_nodeapi_host_services svc2 = ServicesFor(&host2, false);
-    napi_env env2 = chakra_nodeapi_create_env(g_runtime, g_context, "r1d-sym",
+    agni_nodeapi_host_services svc2 = ServicesFor(&host2, false);
+    napi_env env2 = agni_nodeapi_create_env(g_runtime, g_context, "r1d-sym",
                                               &svc2, &host2);
     Check(env2 != nullptr, "R1d-sym create env");
     napi_value name2 = NapiStr(env2, "r1d-sym-tsfn");
@@ -1829,7 +1829,7 @@ int main() {
         tsfn2, &payload2, napi_tsfn_nonblocking);
     int caller_cleanup2 = (s2 != napi_ok) ? 1 : 0;
     host2.custom_post_task = nullptr;
-    chakra_nodeapi_destroy_env(env2);
+    agni_nodeapi_destroy_env(env2);
     CheckStatus(s2, napi_generic_failure,
                 "R1d-sym call fails when rollback succeeds");
     Check(caller_cleanup2 == 1 &&

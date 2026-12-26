@@ -5,16 +5,16 @@
 //
 // Wave H1-A1 Node-API Host-Readiness P0 Verification Probe.
 //
-// Directly includes the public C11 embedder header `chakra_nodeapi_host.h`
+// Directly includes the public C11 embedder header `agni_nodeapi_host.h`
 // and verifies EVERY P0 fix from Wave H1-A1:
-//   1. chakra_nodeapi_host_services struct_size / abi_version compatibility
+//   1. agni_nodeapi_host_services struct_size / abi_version compatibility
 //      (full size, zeroed legacy, smaller prefix, invalid size/version reject)
 //      and services.node_version owned copy override.
 //   2. services.pump_async_cleanup driving deferred async cleanup hooks
 //      during destroy_env + cancel_work invoked even when host_ctx == NULL.
 //   3. services.drain_microtasks invoked inside napi_make_callback when
 //      host_manages_promise_queue == true (normal + throwing microtask).
-//   4. chakra_nodeapi_drain_finalizers(env) + deduped lease-safe GC post_task
+//   4. agni_nodeapi_drain_finalizers(env) + deduped lease-safe GC post_task
 //      wakeup for BOTH NodeApiWrap AND NodeApiBinary (external ArrayBuffer).
 //   5. services.buffer_ops (prototype + recognizer) + standard Uint8Array
 //      Buffer interop.
@@ -33,14 +33,14 @@
 //      ObjectBeforeCollectCallback non-clobber across remove_wrap,
 //      napi_delete_reference, and destroy_env.
 
-#include "chakra_nodeapi_host.h"
+#include "agni_nodeapi_host.h"
 #include "NodeApiAsync.h"
 #include "NodeApiBinary.h"
 #include "NodeApiEnv.h"
 #include "NodeApiScopes.h"
 #include "node_api.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <atomic>
 #include <chrono>
@@ -303,7 +303,7 @@ int main() {
   if (JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &rt) != JsNoError ||
       JsCreateContext(rt, &ctx) != JsNoError ||
       JsSetCurrentContext(ctx) != JsNoError) {
-    std::fprintf(stderr, "FATAL: failed to initialize ChakraCore runtime\n");
+    std::fprintf(stderr, "FATAL: failed to initialize AgniJS runtime\n");
     return 2;
   }
 
@@ -312,48 +312,48 @@ int main() {
   /* ================================================================== */
   {
     /* 1a. Invalid tiny struct_size and unsupported future abi_version */
-    chakra_nodeapi_host_services bad_sz{};
+    agni_nodeapi_host_services bad_sz{};
     bad_sz.struct_size = 2;
-    Check(chakra_nodeapi_create_env(rt, ctx, "bad_sz", &bad_sz, nullptr) ==
+    Check(agni_nodeapi_create_env(rt, ctx, "bad_sz", &bad_sz, nullptr) ==
               nullptr,
           "1: tiny struct_size rejected");
 
-    chakra_nodeapi_host_services bad_abi{};
+    agni_nodeapi_host_services bad_abi{};
     bad_abi.struct_size = static_cast<uint32_t>(sizeof(bad_abi));
-    bad_abi.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION + 1;
-    Check(chakra_nodeapi_create_env(rt, ctx, "bad_abi", &bad_abi, nullptr) ==
+    bad_abi.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION + 1;
+    Check(agni_nodeapi_create_env(rt, ctx, "bad_abi", &bad_abi, nullptr) ==
               nullptr,
           "1: future abi_version rejected");
 
     /* 1b. Smaller prefix struct_size safely zero-fills tail fields */
-    chakra_nodeapi_host_services prefix_svc{};
+    agni_nodeapi_host_services prefix_svc{};
     prefix_svc.struct_size =
-        static_cast<uint32_t>(offsetof(chakra_nodeapi_host_services,
+        static_cast<uint32_t>(offsetof(agni_nodeapi_host_services,
                                        pump_async_cleanup));
-    prefix_svc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    prefix_svc.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
     napi_node_version ignored_ver{99, 9, 9, "should-be-ignored"};
     prefix_svc.node_version = &ignored_ver; /* lies past struct_size */
     napi_env env_prefix =
-        chakra_nodeapi_create_env(rt, ctx, "prefix", &prefix_svc, nullptr);
+        agni_nodeapi_create_env(rt, ctx, "prefix", &prefix_svc, nullptr);
     Check(env_prefix != nullptr, "1: smaller prefix struct_size accepted");
     const napi_node_version* got_ver = nullptr;
     CheckStatus(napi_get_node_version(env_prefix, &got_ver), napi_ok,
                 "1: get_node_version on prefix env ok");
-    Check(got_ver != nullptr && got_ver->major == 1 &&
-              std::strcmp(got_ver->release, "libChakraNodeApi/1.0.0") == 0,
+    Check(got_ver != nullptr && got_ver->major == 0 && got_ver->minor == 1 &&
+              std::strcmp(got_ver->release, "libagni_nodeapi/0.1.0") == 0,
           "1: prefix struct_size ignored tail node_version field");
-    chakra_nodeapi_destroy_env(env_prefix);
+    agni_nodeapi_destroy_env(env_prefix);
 
     /* 1c. Full struct_size + stack-local node_version override (copied!) */
     char rel_buf[32];
     std::strcpy(rel_buf, "h1-runtime");
     napi_node_version custom_ver{26, 5, 0, rel_buf};
-    chakra_nodeapi_host_services ver_svc{};
+    agni_nodeapi_host_services ver_svc{};
     ver_svc.struct_size = static_cast<uint32_t>(sizeof(ver_svc));
-    ver_svc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    ver_svc.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
     ver_svc.node_version = &custom_ver;
     napi_env env_ver =
-        chakra_nodeapi_create_env(rt, ctx, "ver", &ver_svc, nullptr);
+        agni_nodeapi_create_env(rt, ctx, "ver", &ver_svc, nullptr);
     Check(env_ver != nullptr, "1: full struct_size env created");
     /* Overwrite stack buffers to prove provider made an owned copy. */
     std::strcpy(rel_buf, "SMASHED!!!");
@@ -365,7 +365,7 @@ int main() {
               got_custom->minor == 5 && got_custom->patch == 0 &&
               std::strcmp(got_custom->release, "h1-runtime") == 0,
           "1: custom node_version owned copy preserved");
-    chakra_nodeapi_destroy_env(env_ver);
+    agni_nodeapi_destroy_env(env_ver);
   }
 
   /* ================================================================== */
@@ -401,30 +401,30 @@ int main() {
       }
     };
 
-    chakra_nodeapi_host_services svc{};
+    agni_nodeapi_host_services svc{};
     svc.struct_size = static_cast<uint32_t>(sizeof(svc));
-    svc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    svc.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
     svc.pump_async_cleanup = host_pump;
-    napi_env env = chakra_nodeapi_create_env(rt, ctx, "pump_cleanup", &svc, &cctx);
+    napi_env env = agni_nodeapi_create_env(rt, ctx, "pump_cleanup", &svc, &cctx);
     Check(env != nullptr, "2: create env with pump_async_cleanup");
     napi_async_cleanup_hook_handle h = nullptr;
     CheckStatus(napi_add_async_cleanup_hook(env, async_hook, &cctx, &h),
                 napi_ok, "2: add async cleanup hook");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     Check(cctx.hook_fired == 1, "2: async cleanup hook fired once");
     Check(cctx.pump_calls == 3, "2: services.pump_async_cleanup called 3 times");
     Check(cctx.removed_ok == 1, "2: deferred hook self-removed via host pump");
 
     /* #676 P1 #10: cancel_work invoked during destroy even if host_ctx == NULL */
     g_null_ctx_cancel_calls.store(0);
-    chakra_nodeapi_host_services null_ctx_svc{};
+    agni_nodeapi_host_services null_ctx_svc{};
     null_ctx_svc.struct_size = static_cast<uint32_t>(sizeof(null_ctx_svc));
-    null_ctx_svc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    null_ctx_svc.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
     null_ctx_svc.post_task = NullCtxPostTask;
     null_ctx_svc.post_work = NullCtxPostWork;
     null_ctx_svc.cancel_work = NullCtxCancelWork;
     napi_env env_nc =
-        chakra_nodeapi_create_env(rt, ctx, "null_ctx_cancel", &null_ctx_svc,
+        agni_nodeapi_create_env(rt, ctx, "null_ctx_cancel", &null_ctx_svc,
                                   nullptr);
     Check(env_nc != nullptr, "2: create env with null host_ctx");
     napi_handle_scope sc = nullptr;
@@ -441,7 +441,7 @@ int main() {
     CheckStatus(napi_queue_async_work(env_nc, work), napi_ok,
                 "2: queue async work");
     CheckStatus(napi_close_handle_scope(env_nc, sc), napi_ok, "2: close scope");
-    chakra_nodeapi_destroy_env(env_nc);
+    agni_nodeapi_destroy_env(env_nc);
     Check(g_null_ctx_cancel_calls.load() == 1,
           "2: AsyncCleanupHook called cancel_work with host_ctx == NULL");
   }
@@ -454,13 +454,13 @@ int main() {
     Check(JsSetPromiseContinuationCallback(MiniHost::PromiseCont, &host) ==
               JsNoError,
           "3: install host promise continuation");
-    chakra_nodeapi_host_services svc{};
+    agni_nodeapi_host_services svc{};
     svc.struct_size = static_cast<uint32_t>(sizeof(svc));
-    svc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    svc.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
     svc.host_manages_promise_queue = true;
     svc.drain_microtasks = MiniHost::DrainMicrotasks;
 
-    napi_env env = chakra_nodeapi_create_env(rt, ctx, "microtasks", &svc, &host);
+    napi_env env = agni_nodeapi_create_env(rt, ctx, "microtasks", &svc, &host);
     Check(env != nullptr, "3: create env with drain_microtasks");
     napi_handle_scope sc = nullptr;
     CheckStatus(napi_open_handle_scope(env, &sc), napi_ok, "3: open scope");
@@ -508,22 +508,22 @@ int main() {
                 "3: clear pending exception");
     (void)fn_throw;
     CheckStatus(napi_close_handle_scope(env, sc), napi_ok, "3: close scope");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     host.ReleaseMicrotasks();
     (void)JsSetPromiseContinuationCallback(nullptr, nullptr);
   }
 
   /* ================================================================== */
-  /* Phase 4: chakra_nodeapi_drain_finalizers + GC post_task wakeup      */
+  /* Phase 4: agni_nodeapi_drain_finalizers + GC post_task wakeup      */
   /* ================================================================== */
   {
     MiniHost host;
-    chakra_nodeapi_host_services svc{};
+    agni_nodeapi_host_services svc{};
     svc.struct_size = static_cast<uint32_t>(sizeof(svc));
-    svc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    svc.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
     svc.post_task = MiniHost::PostTask;
 
-    napi_env env = chakra_nodeapi_create_env(rt, ctx, "gc_wakeup", &svc, &host);
+    napi_env env = agni_nodeapi_create_env(rt, ctx, "gc_wakeup", &svc, &host);
     Check(env != nullptr, "4: create env with post_task");
 
     struct WakeupCounters {
@@ -573,9 +573,9 @@ int main() {
     Check(wc.ab_fins == 2,
           "4: both external-AB finalizers drained via wakeup");
 
-    /* Direct chakra_nodeapi_drain_finalizers on env with no post_task */
+    /* Direct agni_nodeapi_drain_finalizers on env with no post_task */
     napi_env env_direct =
-        chakra_nodeapi_create_env(rt, ctx, "direct_drain", nullptr, nullptr);
+        agni_nodeapi_create_env(rt, ctx, "direct_drain", nullptr, nullptr);
     Check(env_direct != nullptr, "4: create direct_drain env");
     WakeupCounters wc2{};
     auto alloc_direct = [&]() H1_NOINLINE_OPTNONE {
@@ -598,17 +598,17 @@ int main() {
     };
     alloc_direct();
     ForceCollect(rt);
-    CheckStatus(chakra_nodeapi_drain_finalizers(env_direct), napi_ok,
-                "4d: explicit chakra_nodeapi_drain_finalizers ok");
+    CheckStatus(agni_nodeapi_drain_finalizers(env_direct), napi_ok,
+                "4d: explicit agni_nodeapi_drain_finalizers ok");
     Check(wc2.wrap_fins == 1 && wc2.ab_fins == 1,
           "4d: explicit drain flushed both wrap and external-AB queues");
-    CheckStatus(chakra_nodeapi_drain_finalizers(nullptr), napi_invalid_arg,
+    CheckStatus(agni_nodeapi_drain_finalizers(nullptr), napi_invalid_arg,
                 "4d: NULL env => napi_invalid_arg");
     napi_env dead_env = env_direct;
-    chakra_nodeapi_destroy_env(env_direct);
-    CheckStatus(chakra_nodeapi_drain_finalizers(dead_env), napi_invalid_arg,
+    agni_nodeapi_destroy_env(env_direct);
+    CheckStatus(agni_nodeapi_drain_finalizers(dead_env), napi_invalid_arg,
                 "4d: dead env => napi_invalid_arg");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
   }
 
   /* ================================================================== */
@@ -630,13 +630,13 @@ int main() {
     Check(JsCreatePropertyId("__isHostBuf", 11, &hbs.brand_pid) == JsNoError,
           "5: create brand property id");
 
-    chakra_nodeapi_host_services svc{};
+    agni_nodeapi_host_services svc{};
     svc.struct_size = static_cast<uint32_t>(sizeof(svc));
-    svc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    svc.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
     svc.buffer_ops.get_buffer_prototype = HostBufferState::GetProto;
     svc.buffer_ops.is_buffer = HostBufferState::IsBuf;
 
-    napi_env env = chakra_nodeapi_create_env(rt, ctx, "buf_ops", &svc, &hbs);
+    napi_env env = agni_nodeapi_create_env(rt, ctx, "buf_ops", &svc, &hbs);
     Check(env != nullptr, "5: create env with buffer_ops");
     napi_handle_scope sc = nullptr;
     CheckStatus(napi_open_handle_scope(env, &sc), napi_ok, "5: open scope");
@@ -711,7 +711,7 @@ int main() {
     Check(!plain_with_custom, "5: custom buffer_ops.is_buffer authoritative");
 
     napi_env env_def =
-        chakra_nodeapi_create_env(rt, ctx, "buf_default", nullptr, nullptr);
+        agni_nodeapi_create_env(rt, ctx, "buf_default", nullptr, nullptr);
     bool plain_def = false;
     CheckStatus(napi_is_buffer(env_def, reinterpret_cast<napi_value>(plain_u8),
                                &plain_def),
@@ -728,8 +728,8 @@ int main() {
           "5: get_buffer_info plain Uint8Array bytes match");
 
     CheckStatus(napi_close_handle_scope(env, sc), napi_ok, "5: close scope");
-    chakra_nodeapi_destroy_env(env_def);
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env_def);
+    agni_nodeapi_destroy_env(env);
     (void)JsRelease(host_proto, nullptr);
   }
 
@@ -738,13 +738,13 @@ int main() {
   /* ================================================================== */
   {
     MiniHost host;
-    chakra_nodeapi_host_services svc{};
+    agni_nodeapi_host_services svc{};
     svc.struct_size = static_cast<uint32_t>(sizeof(svc));
-    svc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    svc.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
     svc.post_task = MiniHost::PostTask;
     svc.post_work = MiniHost::PostWork;
 
-    napi_env env = chakra_nodeapi_create_env(rt, ctx, "tsfn_p0", &svc, &host);
+    napi_env env = agni_nodeapi_create_env(rt, ctx, "tsfn_p0", &svc, &host);
     Check(env != nullptr, "6: create tsfn env");
     napi_handle_scope sc = nullptr;
     CheckStatus(napi_open_handle_scope(env, &sc), napi_ok, "6: open scope");
@@ -877,7 +877,7 @@ int main() {
 
     /* 6c (env teardown): FinalizeTsfnSync drains queued item + passes context */
     CheckStatus(napi_close_handle_scope(env, sc), napi_ok, "6: close scope");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     Check(wctx.aborted == 1 && wctx.sum == 1 && wctx.finalized == 1 &&
               wctx.seen_fin_hint == &wctx && wctx.aborted_before_finalize,
           "6c+6a: env teardown drained queued item via call_js_cb(NULL,NULL) "
@@ -913,7 +913,7 @@ int main() {
     };
 
     size_t live0 = NodeApiBinary_ExternalLiveCount();
-    napi_env env2 = chakra_nodeapi_create_env(rt2, ctx2, "ext_live", nullptr, nullptr);
+    napi_env env2 = agni_nodeapi_create_env(rt2, ctx2, "ext_live", nullptr, nullptr);
     Check(env2 != nullptr, "7: create env2");
     CheckStatus(napi_set_instance_data(env2, &es.inst_marker, nullptr, nullptr),
                 napi_ok, "7: set instance data");
@@ -934,7 +934,7 @@ int main() {
                             false) == JsNoError,
           "7: root external AB on global");
     CheckStatus(napi_close_handle_scope(env2, sc2), napi_ok, "7: close scope");
-    chakra_nodeapi_destroy_env(env2);
+    agni_nodeapi_destroy_env(env2);
     Check(es.fin_calls == 1, "7: live external AB finalized once on destroy_env");
     Check(es.saw_instance_data,
           "7: external AB finalizer ran while env Closing with instance data");
@@ -976,7 +976,7 @@ int main() {
         while (!go.load(std::memory_order_acquire)) {
           std::this_thread::yield();
         }
-        bool ok = (chakra_nodeapi_pending_module_count() == 0);
+        bool ok = (agni_nodeapi_pending_module_count() == 0);
         char name[32];
         std::snprintf(name, sizeof(name), "worker_mod_%d", w);
         napi_module mod{};
@@ -986,17 +986,17 @@ int main() {
         mod.nm_register_func = kWorkerRegFns[w];
         mod.nm_modname = name;
         napi_module_register(&mod);
-        ok = ok && (chakra_nodeapi_pending_module_count() == 1);
+        ok = ok && (agni_nodeapi_pending_module_count() == 1);
 
         napi_env wenv =
-            chakra_nodeapi_create_env(wrt, wctx, name, nullptr, nullptr);
+            agni_nodeapi_create_env(wrt, wctx, name, nullptr, nullptr);
         ok = ok && (wenv != nullptr);
         if (wenv != nullptr) {
           napi_handle_scope sc = nullptr;
           napi_value exp = nullptr, res = nullptr;
           if (napi_open_handle_scope(wenv, &sc) == napi_ok &&
               napi_create_object(wenv, &exp) == napi_ok &&
-              chakra_nodeapi_run_pending_registrations(wenv, exp, &res) ==
+              agni_nodeapi_run_pending_registrations(wenv, exp, &res) ==
                   napi_ok) {
             napi_value wid = nullptr;
             int32_t v = -1;
@@ -1010,24 +1010,24 @@ int main() {
             ok = false;
           }
           (void)napi_close_handle_scope(wenv, sc);
-          chakra_nodeapi_destroy_env(wenv);
+          agni_nodeapi_destroy_env(wenv);
         }
         /* Queue must now be empty so a second fresh env runs 0 stale modules */
-        ok = ok && (chakra_nodeapi_pending_module_count() == 0);
+        ok = ok && (agni_nodeapi_pending_module_count() == 0);
         napi_env wenv2 =
-            chakra_nodeapi_create_env(wrt, wctx, "second", nullptr, nullptr);
+            agni_nodeapi_create_env(wrt, wctx, "second", nullptr, nullptr);
         if (wenv2 != nullptr) {
           napi_handle_scope sc2 = nullptr;
           napi_value exp2 = nullptr, res2 = nullptr;
           if (napi_open_handle_scope(wenv2, &sc2) != napi_ok ||
               napi_create_object(wenv2, &exp2) != napi_ok ||
-              chakra_nodeapi_run_pending_registrations(wenv2, exp2, &res2) !=
+              agni_nodeapi_run_pending_registrations(wenv2, exp2, &res2) !=
                   napi_ok ||
               res2 != exp2) {
             ok = false;
           }
           (void)napi_close_handle_scope(wenv2, sc2);
-          chakra_nodeapi_destroy_env(wenv2);
+          agni_nodeapi_destroy_env(wenv2);
         } else {
           ok = false;
         }
@@ -1048,7 +1048,7 @@ int main() {
       Check(g_worker_reg_hits[w].load() == 1,
             "8: each worker's register func ran exactly once");
     }
-    Check(chakra_nodeapi_pending_module_count() == 0,
+    Check(agni_nodeapi_pending_module_count() == 0,
           "8: main thread pending count remained 0");
   }
 
@@ -1073,8 +1073,8 @@ int main() {
       static_cast<PairCounts*>(d)->finB++;
     };
 
-    napi_env envA = chakra_nodeapi_create_env(rt, ctx, "clobberA", nullptr, nullptr);
-    napi_env envB = chakra_nodeapi_create_env(rt, ctx, "clobberB", nullptr, nullptr);
+    napi_env envA = agni_nodeapi_create_env(rt, ctx, "clobberA", nullptr, nullptr);
+    napi_env envB = agni_nodeapi_create_env(rt, ctx, "clobberB", nullptr, nullptr);
     Check(envA != nullptr && envB != nullptr, "9: create envA+envB");
 
     auto run_ref_cancel_case = [&]() H1_NOINLINE_OPTNONE {
@@ -1101,14 +1101,14 @@ int main() {
     };
     run_ref_cancel_case();
     ForceCollect(rt);
-    CheckStatus(chakra_nodeapi_drain_finalizers(envB), napi_ok, "9: drain envB");
+    CheckStatus(agni_nodeapi_drain_finalizers(envB), napi_ok, "9: drain envB");
     Check(pc.finA == 0, "9: cancelled envA finalizer did not fire");
     Check(pc.finB == 1, "9: sibling envB finalizer fired once");
     Check(g_null_host_cb_hits == 1,
           "9: host callback with NULL state survived envA unregister");
 
-    chakra_nodeapi_destroy_env(envA);
-    chakra_nodeapi_destroy_env(envB);
+    agni_nodeapi_destroy_env(envA);
+    agni_nodeapi_destroy_env(envB);
   }
 
   /* ================================================================== */
@@ -1123,7 +1123,7 @@ int main() {
     Check(JsCreateContext(rt10, &ctx10) == JsNoError, "10: create context");
     Check(JsSetCurrentContext(ctx10) == JsNoError, "10: set context");
 
-    napi_env env10 = chakra_nodeapi_create_env(rt10, ctx10, "h1b-bigint", nullptr, nullptr);
+    napi_env env10 = agni_nodeapi_create_env(rt10, ctx10, "h1b-bigint", nullptr, nullptr);
     Check(env10 != nullptr, "10: create env10");
 
     /* Tamper globalThis.BigInt, Object.prototype.toString, Object.freeze/seal */
@@ -1175,7 +1175,7 @@ int main() {
     napi_ref biRef = nullptr;
     CheckStatus(napi_create_reference(env10, biI64, 1, &biRef), napi_invalid_arg,
                 "10: v8 rejects BigInt reference");
-    CheckStatus(chakra_nodeapi_set_module_api_version(env10, 10), napi_ok,
+    CheckStatus(agni_nodeapi_set_module_api_version(env10, 10), napi_ok,
                 "10: set api v10");
     CheckStatus(napi_create_reference(env10, biI64, 1, &biRef), napi_ok,
                 "10: v10 accepts BigInt reference");
@@ -1209,7 +1209,7 @@ int main() {
     JsSetRuntimeBeforeCollectCallback(rt10, nullptr, nullptr);
 
     CheckStatus(napi_close_handle_scope(env10, sc), napi_ok, "10: close scope");
-    chakra_nodeapi_destroy_env(env10);
+    agni_nodeapi_destroy_env(env10);
 
     /* Confirm runtime disposes cleanly after env10 unwinds external accounting */
     (void)JsSetCurrentContext(ctx);
@@ -1228,9 +1228,9 @@ int main() {
       uintptr_t next_scope_tok = 500;
     } log;
 
-    chakra_nodeapi_host_services svc{};
+    agni_nodeapi_host_services svc{};
     svc.struct_size = static_cast<uint32_t>(sizeof(svc));
-    svc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    svc.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
     svc.async_init = [](void* hctx, napi_env, napi_value res, napi_value name) -> void* {
       auto* l = static_cast<AsyncHookLog*>(hctx);
       std::string nameStr;
@@ -1263,7 +1263,7 @@ int main() {
       l->events.push_back("close:" + std::to_string(reinterpret_cast<uintptr_t>(scope_tok)));
     };
 
-    napi_env env11 = chakra_nodeapi_create_env(rt, ctx, "async-hooks", &svc, &log);
+    napi_env env11 = agni_nodeapi_create_env(rt, ctx, "async-hooks", &svc, &log);
     Check(env11 != nullptr, "11: create env11 with async_context hooks");
 
     napi_handle_scope sc = nullptr;
@@ -1302,7 +1302,7 @@ int main() {
                 "11: open csLeaked");
 
     CheckStatus(napi_close_handle_scope(env11, sc), napi_ok, "11: close handle scope");
-    chakra_nodeapi_destroy_env(env11);
+    agni_nodeapi_destroy_env(env11);
 
     const std::vector<std::string> want = {
       "init:MyTimer:101:res",
@@ -1322,11 +1322,11 @@ int main() {
 
     /* Backward-compatibility: smaller struct_size prefix omits the 4 tail hooks */
     AsyncHookLog legacyLog;
-    chakra_nodeapi_host_services legacySvc = svc;
+    agni_nodeapi_host_services legacySvc = svc;
     legacySvc.struct_size = static_cast<uint32_t>(
-        offsetof(chakra_nodeapi_host_services, async_init));
+        offsetof(agni_nodeapi_host_services, async_init));
     napi_env envLegacy =
-        chakra_nodeapi_create_env(rt, ctx, "async-legacy", &legacySvc, &legacyLog);
+        agni_nodeapi_create_env(rt, ctx, "async-legacy", &legacySvc, &legacyLog);
     Check(envLegacy != nullptr, "11: create legacy-sized env");
     napi_handle_scope lsc = nullptr;
     CheckStatus(napi_open_handle_scope(envLegacy, &lsc), napi_ok, "11: legacy scope");
@@ -1338,7 +1338,7 @@ int main() {
     CheckStatus(napi_async_init(envLegacy, lRes, lName, &lAc), napi_ok, "11: legacy async_init");
     CheckStatus(napi_async_destroy(envLegacy, lAc), napi_ok, "11: legacy async_destroy");
     CheckStatus(napi_close_handle_scope(envLegacy, lsc), napi_ok, "11: legacy close scope");
-    chakra_nodeapi_destroy_env(envLegacy);
+    agni_nodeapi_destroy_env(envLegacy);
     Check(legacyLog.events.empty(),
           "11: smaller struct_size zero-fills tail async_context hooks");
   }
@@ -1364,7 +1364,7 @@ int main() {
       static_cast<FreeCounter*>(hint)->buf_freed++;
     };
 
-    napi_env envA = chakra_nodeapi_create_env(rt, ctx, "r1-ext-detach", nullptr, nullptr);
+    napi_env envA = agni_nodeapi_create_env(rt, ctx, "r1-ext-detach", nullptr, nullptr);
     Check(envA != nullptr, "12a: create envA");
     napi_handle_scope sc = nullptr;
     CheckStatus(napi_open_handle_scope(envA, &sc), napi_ok, "12a: open scope");
@@ -1389,7 +1389,7 @@ int main() {
                 napi_ok, "12a: publish extBuf on shared ctx");
     CheckStatus(napi_close_handle_scope(envA, sc), napi_ok, "12a: close scope");
 
-    chakra_nodeapi_destroy_env(envA);
+    agni_nodeapi_destroy_env(envA);
     Check(fc.ab_freed == 1, "12a: external AB finalizer ran once on teardown");
     Check(fc.buf_freed == 1, "12a: external Buffer finalizer ran once on teardown");
 
@@ -1406,7 +1406,7 @@ int main() {
     Check(GetGlobalDouble("__r1BufBackingLen", &bufBackingLen) && bufBackingLen == 0.0,
           "12a: surviving external Buffer backing AB detached (byteLength == 0)");
 
-    napi_env envB = chakra_nodeapi_create_env(rt, ctx, "r1-ext-verify", nullptr, nullptr);
+    napi_env envB = agni_nodeapi_create_env(rt, ctx, "r1-ext-verify", nullptr, nullptr);
     Check(envB != nullptr, "12a: create envB");
     napi_handle_scope scB = nullptr;
     CheckStatus(napi_open_handle_scope(envB, &scB), napi_ok, "12a: open scB");
@@ -1449,7 +1449,7 @@ int main() {
     Check(!hasPending, "12b: OOB get_dataview_info leaves no pending exception");
 
     CheckStatus(napi_close_handle_scope(envB, scB), napi_ok, "12a/b: close scB");
-    chakra_nodeapi_destroy_env(envB);
+    agni_nodeapi_destroy_env(envB);
 
     /* 12c: Instance finalizer calling napi_adjust_external_memory(-N) during Closing
      * must NOT be double-subtracted by TeardownPromiseScript! */
@@ -1467,7 +1467,7 @@ int main() {
       mi->finalized++;
     };
 
-    napi_env envMem = chakra_nodeapi_create_env(rt, ctx, "r1-inst-extmem", nullptr, nullptr);
+    napi_env envMem = agni_nodeapi_create_env(rt, ctx, "r1-inst-extmem", nullptr, nullptr);
     Check(envMem != nullptr, "12c: create envMem");
     int64_t afterAdd = 0;
     CheckStatus(napi_adjust_external_memory(envMem, memInst.bytes, &afterAdd),
@@ -1475,7 +1475,7 @@ int main() {
     Check(afterAdd == baseExt + memInst.bytes, "12c: runtime reflects +4096");
     CheckStatus(napi_set_instance_data(envMem, &memInst, mem_inst_fin, nullptr),
                 napi_ok, "12c: set_instance_data");
-    chakra_nodeapi_destroy_env(envMem);
+    agni_nodeapi_destroy_env(envMem);
     Check(memInst.finalized == 1, "12c: instance finalizer ran once");
 
     int64_t afterDestroy = 0;
@@ -1493,8 +1493,8 @@ int main() {
      * from a second JsContextRef). */
     const napi_type_tag kP1Tag1{0x1122334455667788ull, 0x8877665544332211ull};
     const napi_type_tag kP1Tag2{0xAABBCCDDEEFF0011ull, 0x1100FFEEDDCCBBAAull};
-    napi_env envA = chakra_nodeapi_create_env(rt, ctx, "p1-tagA", nullptr, nullptr);
-    napi_env envB = chakra_nodeapi_create_env(rt, ctx, "p1-tagB", nullptr, nullptr);
+    napi_env envA = agni_nodeapi_create_env(rt, ctx, "p1-tagA", nullptr, nullptr);
+    napi_env envB = agni_nodeapi_create_env(rt, ctx, "p1-tagB", nullptr, nullptr);
     Check(envA != nullptr && envB != nullptr, "13a: create envA+envB");
     napi_handle_scope scA = nullptr, scB = nullptr;
     CheckStatus(napi_open_handle_scope(envA, &scA), napi_ok, "13a: open scA");
@@ -1529,7 +1529,7 @@ int main() {
                             false) == JsNoError,
           "13a: pin sharedObj on global");
     CheckStatus(napi_close_handle_scope(envA, scA), napi_ok, "13a: close scA");
-    chakra_nodeapi_destroy_env(envA);
+    agni_nodeapi_destroy_env(envA);
 
     napi_value pinnedObj = nullptr;
     CheckStatus(napi_get_named_property(envB, reinterpret_cast<napi_value>(glob),
@@ -1543,14 +1543,14 @@ int main() {
     JsValueRef undef = JS_INVALID_REFERENCE;
     (void)JsGetUndefinedValue(&undef);
     (void)JsSetProperty(glob, tagPid, undef, false);
-    chakra_nodeapi_destroy_env(envB);
+    agni_nodeapi_destroy_env(envB);
 
     /* Separate JsContextRef is isolated from ctx's tags */
     JsContextRef ctx2 = JS_INVALID_REFERENCE;
     Check(JsCreateContext(rt, &ctx2) == JsNoError && ctx2 != JS_INVALID_REFERENCE,
           "13a: create ctx2");
     Check(JsSetCurrentContext(ctx2) == JsNoError, "13a: enter ctx2");
-    napi_env envC = chakra_nodeapi_create_env(rt, ctx2, "p1-tagC", nullptr, nullptr);
+    napi_env envC = agni_nodeapi_create_env(rt, ctx2, "p1-tagC", nullptr, nullptr);
     Check(envC != nullptr, "13a: create envC on ctx2");
     napi_handle_scope scC = nullptr;
     CheckStatus(napi_open_handle_scope(envC, &scC), napi_ok, "13a: open scC");
@@ -1563,27 +1563,27 @@ int main() {
                 napi_ok, "13a: check mismatch on ctx2");
     Check(!hasTag, "13a: mismatch false on ctx2");
     CheckStatus(napi_close_handle_scope(envC, scC), napi_ok, "13a: close scC");
-    chakra_nodeapi_destroy_env(envC);
+    agni_nodeapi_destroy_env(envC);
     Check(JsSetCurrentContext(ctx) == JsNoError, "13a: restore ctx");
 
     /* 13b (N-P1-3): napi_get_uv_event_loop succeeds with non-null uv_loop
      * even when post_task == NULL && post_work == NULL. */
     int dummyLoopStorage = 42;
     auto* dummyLoop = reinterpret_cast<struct uv_loop_s*>(&dummyLoopStorage);
-    chakra_nodeapi_host_services uvOnlySvc{};
+    agni_nodeapi_host_services uvOnlySvc{};
     uvOnlySvc.struct_size = sizeof(uvOnlySvc);
-    uvOnlySvc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    uvOnlySvc.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
     uvOnlySvc.uv_loop = dummyLoop;
     uvOnlySvc.post_task = nullptr;
     uvOnlySvc.post_work = nullptr;
-    napi_env envUvOnly = chakra_nodeapi_create_env(rt, ctx, "p1-uv-only",
+    napi_env envUvOnly = agni_nodeapi_create_env(rt, ctx, "p1-uv-only",
                                                    &uvOnlySvc, nullptr);
     Check(envUvOnly != nullptr, "13b: create envUvOnly");
     struct uv_loop_s* gotLoop = nullptr;
     CheckStatus(napi_get_uv_event_loop(envUvOnly, &gotLoop), napi_ok,
                 "13b: napi_get_uv_event_loop without post_task/post_work ok");
     Check(gotLoop == dummyLoop, "13b: returned injected uv_loop");
-    chakra_nodeapi_destroy_env(envUvOnly);
+    agni_nodeapi_destroy_env(envUvOnly);
 
     /* 13c (N-P1-4): Implicit handle scope around TsfnFinalizeTramp,
      * Wrap::RunFinalizer, and DrainExternalFinalizers; plus loop_ref_count
@@ -1605,9 +1605,9 @@ int main() {
       bool ext_created_val_ok = false;
     } p14;
 
-    chakra_nodeapi_host_services p14Svc{};
+    agni_nodeapi_host_services p14Svc{};
     p14Svc.struct_size = sizeof(p14Svc);
-    p14Svc.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
+    p14Svc.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
     p14Svc.uv_loop = dummyLoop;
     p14Svc.post_task = [](void* hctx, void (*cb)(void*), void* arg) -> bool {
       static_cast<P14Host*>(hctx)->tasks.emplace_back(cb, arg);
@@ -1619,10 +1619,10 @@ int main() {
     p14Svc.ref_loop = [](void* hctx) { static_cast<P14Host*>(hctx)->ref_calls++; };
     p14Svc.unref_loop = [](void* hctx) { static_cast<P14Host*>(hctx)->unref_calls++; };
 
-    napi_env envP14 = chakra_nodeapi_create_env(rt, ctx, "p1-4", &p14Svc, &p14);
+    napi_env envP14 = agni_nodeapi_create_env(rt, ctx, "p1-4", &p14Svc, &p14);
     Check(envP14 != nullptr, "13c: create envP14");
-    size_t baseDepth = chakra_nodeapi_test_scope_depth(envP14);
-    size_t baseRoots = chakra_nodeapi_test_root_count(envP14);
+    size_t baseDepth = agni_nodeapi_test_scope_depth(envP14);
+    size_t baseRoots = agni_nodeapi_test_root_count(envP14);
 
     /* TSFN implicit scope + loop_ref_count decremented before finalize_cb */
     auto tsfn_fin = [](napi_env env, void* data, void* /*hint*/) {
@@ -1630,7 +1630,7 @@ int main() {
       st->tsfn_fin_calls++;
       st->tsfn_loop_refs_in_fin = NodeApiAsync_LoopRefCount(env);
       st->tsfn_unref_calls_in_fin = st->unref_calls;
-      st->tsfn_depth_in_fin = chakra_nodeapi_test_scope_depth(env);
+      st->tsfn_depth_in_fin = agni_nodeapi_test_scope_depth(env);
       napi_value s = nullptr;
       st->tsfn_created_val_ok =
           (napi_create_string_utf8(env, "tsfn-fin-val", NAPI_AUTO_LENGTH, &s) ==
@@ -1664,15 +1664,15 @@ int main() {
           "13c: loop_ref_count decremented and unref_loop called BEFORE finalize_cb");
     Check(p14.tsfn_depth_in_fin == baseDepth + 1 && p14.tsfn_created_val_ok,
           "13c: tsfn finalize_cb ran inside implicit handle scope");
-    Check(chakra_nodeapi_test_root_count(envP14) == baseRoots &&
-              chakra_nodeapi_test_scope_depth(envP14) == baseDepth,
+    Check(agni_nodeapi_test_root_count(envP14) == baseRoots &&
+              agni_nodeapi_test_scope_depth(envP14) == baseDepth,
           "13c: tsfn finalize implicit scope released created roots");
 
     /* Wrap::RunFinalizer implicit scope */
     auto wrap_fin = [](napi_env env, void* data, void*) {
       auto* st = static_cast<P14Host*>(data);
       st->wrap_fin_calls++;
-      st->wrap_depth_in_fin = chakra_nodeapi_test_scope_depth(env);
+      st->wrap_depth_in_fin = agni_nodeapi_test_scope_depth(env);
       napi_value s = nullptr;
       st->wrap_created_val_ok =
           (napi_create_string_utf8(env, "wrap-fin-val", NAPI_AUTO_LENGTH, &s) ==
@@ -1689,21 +1689,21 @@ int main() {
     };
     create_wrap_and_drop();
     ForceCollect(rt);
-    CheckStatus(chakra_nodeapi_drain_finalizers(envP14), napi_ok,
+    CheckStatus(agni_nodeapi_drain_finalizers(envP14), napi_ok,
                 "13c: drain wrap finalizer");
     Check(p14.wrap_fin_calls == 1 &&
               p14.wrap_depth_in_fin == baseDepth + 1 &&
               p14.wrap_created_val_ok,
           "13c: wrap finalizer ran inside implicit handle scope");
-    Check(chakra_nodeapi_test_root_count(envP14) == baseRoots &&
-              chakra_nodeapi_test_scope_depth(envP14) == baseDepth,
+    Check(agni_nodeapi_test_root_count(envP14) == baseRoots &&
+              agni_nodeapi_test_scope_depth(envP14) == baseDepth,
           "13c: wrap finalizer implicit scope released created roots");
 
     /* DrainExternalFinalizers implicit scope (triggered by napi_detach_arraybuffer) */
     auto ext_fin = [](napi_env env, void* data, void* hint) {
       auto* st = static_cast<P14Host*>(hint);
       st->ext_fin_calls++;
-      st->ext_depth_in_fin = chakra_nodeapi_test_scope_depth(env);
+      st->ext_depth_in_fin = agni_nodeapi_test_scope_depth(env);
       napi_value s = nullptr;
       st->ext_created_val_ok =
           (napi_create_string_utf8(env, "ext-fin-val", NAPI_AUTO_LENGTH, &s) ==
@@ -1727,11 +1727,11 @@ int main() {
               p14.ext_depth_in_fin == baseDepth + 2 && /* sc + implicit */
               p14.ext_created_val_ok,
           "13c: external AB finalizer ran inside implicit handle scope");
-    Check(chakra_nodeapi_test_root_count(envP14) == baseRoots &&
-              chakra_nodeapi_test_scope_depth(envP14) == baseDepth,
+    Check(agni_nodeapi_test_root_count(envP14) == baseRoots &&
+              agni_nodeapi_test_scope_depth(envP14) == baseDepth,
           "13c: external AB finalizer implicit scope released created roots");
 
-    chakra_nodeapi_destroy_env(envP14);
+    agni_nodeapi_destroy_env(envP14);
   }
 
   std::fprintf(stdout, "H1_HOST_READINESS_PROBE: %s (%d/%d)\n",

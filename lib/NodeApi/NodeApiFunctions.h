@@ -171,9 +171,9 @@
 // user-callback invocation is guarded (catch (...) =>
 // napi_generic_failure recorded, pending preserved).
 
-#ifndef CHAKRA_NODEAPI_FUNCTIONS_H_
-#define CHAKRA_NODEAPI_FUNCTIONS_H_
+#ifndef AGNI_NODEAPI_FUNCTIONS_H_
+#define AGNI_NODEAPI_FUNCTIONS_H_
 
 #include "js_native_api.h" /* napi_status, napi_value, NAPI_VERSION=8 */
 
-#endif /* CHAKRA_NODEAPI_FUNCTIONS_H_ */
+#endif /* AGNI_NODEAPI_FUNCTIONS_H_ */

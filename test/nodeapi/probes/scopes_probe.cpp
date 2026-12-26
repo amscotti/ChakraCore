@@ -5,14 +5,14 @@
 //
 // Self-contained N1.2 scope probe driver (plan task N1.2, semantics §2 P2-*).
 //
-// Why a driver and not an addon + ch-nodeapi run: the real provider
-// (libChakraNodeApi) does not exist yet -- N1.1 has not landed, so there is
-// no chakra_nodeapi_create_env to drive an addon through. Per the task card,
+// Why a driver and not an addon + agni-nodeapi run: the real provider
+// (libagni_nodeapi) does not exist yet -- N1.1 has not landed, so there is
+// no agni_nodeapi_create_env to drive an addon through. Per the task card,
 // the probe is therefore a self-contained C++ driver using the private host
 // API shape (ScopesProbe_CreateEnv/DestroyEnv in scopes_shim.cpp, which
 // implements the Assumed N1.1 Interface from NodeApiScopes.h). It links
 // lib/NodeApi/NodeApiScopes.cpp directly against the engine dylib. When N1.1
-// lands, the same cases run through ch-nodeapi + a scopes addon unchanged.
+// lands, the same cases run through agni-nodeapi + a scopes addon unchanged.
 //
 // Each case prints [PASS]/[FAIL] + root-counter checkpoints (R-REF-14) and
 // the process exits nonzero on any failure. GC probes null their value
@@ -25,16 +25,16 @@
 
 #include "NodeApiScopes.h"
 #include "scopes_shim.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <utility>
 
-#ifndef CHAKRA_NODEAPI_TEST_HOOKS
-#error "scopes_probe requires -DCHAKRA_NODEAPI_TEST_HOOKS (root counter)"
+#ifndef AGNI_NODEAPI_TEST_HOOKS
+#error "scopes_probe requires -DAGNI_NODEAPI_TEST_HOOKS (root counter)"
 #endif
 
 namespace {
@@ -44,8 +44,8 @@ JsRuntimeHandle g_runtime = JS_INVALID_RUNTIME_HANDLE;
 JsContextRef g_ctx = JS_INVALID_REFERENCE;
 napi_env g_env = nullptr;
 
-size_t Cnt() { return chakra_nodeapi_test_root_count(g_env); }
-size_t Base() { return chakra_nodeapi_test_root_baseline(g_env); }
+size_t Cnt() { return agni_nodeapi_test_root_count(g_env); }
+size_t Base() { return agni_nodeapi_test_root_baseline(g_env); }
 size_t Depth() { return NodeApiScopes_Depth(g_env); }
 
 void Check(bool ok, const char* id, const char* what) {

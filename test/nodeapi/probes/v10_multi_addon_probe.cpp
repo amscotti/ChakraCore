@@ -9,8 +9,8 @@
 // style optional-ref cancellation, Closing versioned return codes, and
 // multi-env cross-addon Buffer marker sharing on one (runtime, context).
 //
-// Must compile standalone against lib/NodeApi/*.cpp + libChakraCore at
-// -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS (also wired into
+// Must compile standalone against lib/NodeApi/*.cpp + libagnijs at
+// -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS (also wired into
 // tools/build/check_sanitize.py).
 //
 // Output: one line per check, then "V10_MULTI_ADDON_PROBE: PASS (n/n)" exit 0
@@ -24,8 +24,8 @@
 
 #include "js_native_api.h"
 #include "node_api.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <climits>
 #include <cstdint>
@@ -206,7 +206,7 @@ void ClosingCheckHook(void* arg) {
   auto* st = static_cast<ClosingHookState*>(arg);
   if (!st || !st->env) return;
   st->ran++;
-  st->set_ver_status = chakra_nodeapi_set_module_api_version(st->env, 9);
+  st->set_ver_status = agni_nodeapi_set_module_api_version(st->env, 9);
   const char* url = nullptr;
   st->get_file_status = node_api_get_module_file_name(st->env, &url);
   if (st->get_file_status == napi_ok && url != nullptr) {
@@ -308,7 +308,7 @@ int main() {
   /* ---- 1. napi_get_version == 10 + set_module_api_version ---- */
   {
     std::fprintf(stdout, "-- case 1: version + set_module_api_version --\n");
-    napi_env env = chakra_nodeapi_create_env(rt, ctx, "/tmp/ver.node", nullptr, nullptr);
+    napi_env env = agni_nodeapi_create_env(rt, ctx, "/tmp/ver.node", nullptr, nullptr);
     Check(env != nullptr, "1: create env");
     uint32_t ver = 0;
     CheckStatus(napi_get_version(env, &ver), napi_ok, "1: get_version ok");
@@ -317,59 +317,59 @@ int main() {
                 "1: get_version NULL result invalid_arg");
 
     for (int32_t v = 1; v <= 10; ++v) {
-      napi_status s = chakra_nodeapi_set_module_api_version(env, v);
+      napi_status s = agni_nodeapi_set_module_api_version(env, v);
       char msg[64];
       std::snprintf(msg, sizeof(msg), "1: set_module_api_version(%d) ok", v);
       CheckStatus(s, napi_ok, msg);
     }
-    CheckStatus(chakra_nodeapi_set_module_api_version(env, 0), napi_invalid_arg,
+    CheckStatus(agni_nodeapi_set_module_api_version(env, 0), napi_invalid_arg,
                 "1: set_module_api_version(0) invalid_arg");
-    CheckStatus(chakra_nodeapi_set_module_api_version(env, 11), napi_invalid_arg,
+    CheckStatus(agni_nodeapi_set_module_api_version(env, 11), napi_invalid_arg,
                 "1: set_module_api_version(11) invalid_arg");
-    CheckStatus(chakra_nodeapi_set_module_api_version(env, -1), napi_invalid_arg,
+    CheckStatus(agni_nodeapi_set_module_api_version(env, -1), napi_invalid_arg,
                 "1: set_module_api_version(-1) invalid_arg");
-    CheckStatus(chakra_nodeapi_set_module_api_version(nullptr, 10),
+    CheckStatus(agni_nodeapi_set_module_api_version(nullptr, 10),
                 napi_invalid_arg, "1: set_module_api_version(NULL) invalid_arg");
 
     ClosingHookState chs{};
     chs.env = env;
     CheckStatus(napi_add_env_cleanup_hook(env, ClosingCheckHook, &chs), napi_ok,
                 "1: add Closing hook");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     Check(chs.ran == 1, "1: Closing hook ran once");
     CheckStatus(chs.set_ver_status, napi_invalid_arg,
                 "1: set_module_api_version in Closing invalid_arg");
-    CheckStatus(chakra_nodeapi_set_module_api_version(env, 8), napi_invalid_arg,
+    CheckStatus(agni_nodeapi_set_module_api_version(env, 8), napi_invalid_arg,
                 "1: set_module_api_version on dead env invalid_arg");
   }
 
   /* ---- 2. node_api_symbol_for ---- */
   {
     std::fprintf(stdout, "-- case 2: node_api_symbol_for --\n");
-    napi_env env = chakra_nodeapi_create_env(rt, ctx, "/tmp/sym.node", nullptr, nullptr);
+    napi_env env = agni_nodeapi_create_env(rt, ctx, "/tmp/sym.node", nullptr, nullptr);
     Check(env != nullptr, "2: create env");
     napi_handle_scope sc = nullptr;
     CheckStatus(napi_open_handle_scope(env, &sc), napi_ok, "2: open scope");
 
     napi_value s1 = nullptr;
     napi_value s2 = nullptr;
-    CheckStatus(node_api_symbol_for(env, "chakra.q1.sym", NAPI_AUTO_LENGTH, &s1),
+    CheckStatus(node_api_symbol_for(env, "agni.q1.sym", NAPI_AUTO_LENGTH, &s1),
                 napi_ok, "2: symbol_for auto len");
-    CheckStatus(node_api_symbol_for(env, "chakra.q1.sym", 13, &s2),
+    CheckStatus(node_api_symbol_for(env, "agni.q1.sym", 13, &s2),
                 napi_ok, "2: symbol_for explicit len");
-    napi_value js_sym = RunJs(env, "Symbol.for('chakra.q1.sym')");
+    napi_value js_sym = RunJs(env, "Symbol.for('agni.q1.sym')");
     Check(js_sym != nullptr, "2: JS Symbol.for");
     bool eq = false;
     CheckStatus(napi_strict_equals(env, s1, s2, &eq), napi_ok, "2: eq s1/s2 ok");
     Check(eq, "2: s1 === s2");
     eq = false;
     CheckStatus(napi_strict_equals(env, s1, js_sym, &eq), napi_ok, "2: eq js ok");
-    Check(eq, "2: s1 === Symbol.for('chakra.q1.sym')");
+    Check(eq, "2: s1 === Symbol.for('agni.q1.sym')");
 
     /* Non-global napi_create_symbol is distinct from Symbol.for. */
     napi_value desc = nullptr;
     napi_value priv_sym = nullptr;
-    CheckStatus(napi_create_string_utf8(env, "chakra.q1.sym", NAPI_AUTO_LENGTH, &desc),
+    CheckStatus(napi_create_string_utf8(env, "agni.q1.sym", NAPI_AUTO_LENGTH, &desc),
                 napi_ok, "2: desc str");
     CheckStatus(napi_create_symbol(env, desc, &priv_sym), napi_ok, "2: create_symbol");
     eq = true;
@@ -419,13 +419,13 @@ int main() {
     Check(eq, "2: s_pend === Symbol.for('pend.key')");
 
     CheckStatus(napi_close_handle_scope(env, sc), napi_ok, "2: close scope");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
   }
 
   /* ---- 3. node_api_create_syntax_error & node_api_throw_syntax_error ---- */
   {
     std::fprintf(stdout, "-- case 3: syntax error create & throw --\n");
-    napi_env env = chakra_nodeapi_create_env(rt, ctx, "/tmp/syn.node", nullptr, nullptr);
+    napi_env env = agni_nodeapi_create_env(rt, ctx, "/tmp/syn.node", nullptr, nullptr);
     Check(env != nullptr, "3: create env");
     napi_handle_scope sc = nullptr;
     CheckStatus(napi_open_handle_scope(env, &sc), napi_ok, "3: open scope");
@@ -511,17 +511,17 @@ int main() {
                 napi_invalid_arg, "3: throw_syntax_error NULL env invalid_arg");
 
     CheckStatus(napi_close_handle_scope(env, sc), napi_ok, "3: close scope");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
   }
 
   /* ---- 4. node_api_get_module_file_name ---- */
   {
     std::fprintf(stdout, "-- case 4: node_api_get_module_file_name --\n");
-    napi_env envA = chakra_nodeapi_create_env(
+    napi_env envA = agni_nodeapi_create_env(
         rt, ctx, "/tmp/dir with spaces/addon#1.node", nullptr, nullptr);
-    napi_env envB = chakra_nodeapi_create_env(
+    napi_env envB = agni_nodeapi_create_env(
         rt, ctx, "/tmp/other/mod.node", nullptr, nullptr);
-    napi_env envNull = chakra_nodeapi_create_env(rt, ctx, nullptr, nullptr, nullptr);
+    napi_env envNull = agni_nodeapi_create_env(rt, ctx, nullptr, nullptr, nullptr);
     Check(envA && envB && envNull, "4: create three envs");
 
     const char* uA = nullptr;
@@ -549,9 +549,9 @@ int main() {
     CheckStatus(napi_add_env_cleanup_hook(envA, ClosingCheckHook, &chs), napi_ok,
                 "4: add Closing hook on envA");
 
-    chakra_nodeapi_destroy_env(envNull);
-    chakra_nodeapi_destroy_env(envB);
-    chakra_nodeapi_destroy_env(envA);
+    agni_nodeapi_destroy_env(envNull);
+    agni_nodeapi_destroy_env(envB);
+    agni_nodeapi_destroy_env(envA);
     CheckStatus(chs.get_file_status, napi_ok,
                 "4: get_module_file_name succeeds in Closing");
     Check(chs.file_url == "file:///tmp/dir%20with%20spaces/addon%231.node",
@@ -563,7 +563,7 @@ int main() {
   /* ---- 5. node_api_create_external_string_{latin1,utf16} ---- */
   {
     std::fprintf(stdout, "-- case 5: external strings latin1 & utf16 --\n");
-    napi_env env = chakra_nodeapi_create_env(rt, ctx, "/tmp/extstr.node", nullptr, nullptr);
+    napi_env env = agni_nodeapi_create_env(rt, ctx, "/tmp/extstr.node", nullptr, nullptr);
     Check(env != nullptr, "5: create env");
     napi_handle_scope sc = nullptr;
     CheckStatus(napi_open_handle_scope(env, &sc), napi_ok, "5: open scope");
@@ -669,13 +669,13 @@ int main() {
           "5: invalid args invoke finalize_callback 0 times");
 
     CheckStatus(napi_close_handle_scope(env, sc), napi_ok, "5: close scope");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
   }
 
   /* ---- 6. node_api_create_property_key_{latin1,utf8,utf16} ---- */
   {
     std::fprintf(stdout, "-- case 6: property keys latin1/utf8/utf16 --\n");
-    napi_env env = chakra_nodeapi_create_env(rt, ctx, "/tmp/pkey.node", nullptr, nullptr);
+    napi_env env = agni_nodeapi_create_env(rt, ctx, "/tmp/pkey.node", nullptr, nullptr);
     Check(env != nullptr, "6: create env");
     napi_handle_scope sc = nullptr;
     CheckStatus(napi_open_handle_scope(env, &sc), napi_ok, "6: open scope");
@@ -737,13 +737,13 @@ int main() {
                 napi_invalid_arg, "6: utf16 > INT_MAX invalid_arg");
 
     CheckStatus(napi_close_handle_scope(env, sc), napi_ok, "6: close scope");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
   }
 
   /* ---- 7. node_api_create_buffer_from_arraybuffer ---- */
   {
     std::fprintf(stdout, "-- case 7: buffer_from_arraybuffer --\n");
-    napi_env env = chakra_nodeapi_create_env(rt, ctx, "/tmp/abbuf.node", nullptr, nullptr);
+    napi_env env = agni_nodeapi_create_env(rt, ctx, "/tmp/abbuf.node", nullptr, nullptr);
     Check(env != nullptr, "7: create env");
     napi_handle_scope sc = nullptr;
     CheckStatus(napi_open_handle_scope(env, &sc), napi_ok, "7: open scope");
@@ -849,13 +849,13 @@ int main() {
           "7: detached AB throws RangeError");
 
     CheckStatus(napi_close_handle_scope(env, sc), napi_ok, "7: close scope");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
   }
 
   /* ---- 8. NestedWrap ref cancellation + Closing versioned return codes ---- */
   {
     std::fprintf(stdout, "-- case 8: NestedWrap + Closing version codes --\n");
-    napi_env env = chakra_nodeapi_create_env(rt, ctx, "/tmp/nested.node", nullptr, nullptr);
+    napi_env env = agni_nodeapi_create_env(rt, ctx, "/tmp/nested.node", nullptr, nullptr);
     Check(env != nullptr, "8: create env");
     NestedWrapState nst;
     nst.env = env;
@@ -877,12 +877,12 @@ int main() {
       CheckStatus(napi_delete_reference(env, witness), napi_ok, "8: delete witness");
     }
     Check(nst.total_calls == 0, "8: zero finalizers during GC");
-    chakra_nodeapi_test_drain_finalizers(env);
+    agni_nodeapi_test_drain_finalizers(env);
     Check(nst.head_calls == 1, "8: head finalizer ran once");
     Check(nst.rider_calls == 0, "8: rider suppressed by delete_reference in head");
     Check(nst.total_calls == 1, "8: total finalizer calls == 1 (not 2)");
-    Check(chakra_nodeapi_test_wrap_live_count(env) == 0, "8: wrap live 0 after drain");
-    chakra_nodeapi_destroy_env(env);
+    Check(agni_nodeapi_test_wrap_live_count(env) == 0, "8: wrap live 0 after drain");
+    agni_nodeapi_destroy_env(env);
 
     /* Closing versioned status: v10 -> cannot_run_js, v9 -> pending_exception, v8 -> generic_failure */
     const struct {
@@ -895,15 +895,15 @@ int main() {
         {8, napi_generic_failure, "8: Closing v8 => napi_generic_failure"},
     };
     for (const auto& tc : kCases) {
-      napi_env ce = chakra_nodeapi_create_env(rt, ctx, "/tmp/close.node", nullptr, nullptr);
+      napi_env ce = agni_nodeapi_create_env(rt, ctx, "/tmp/close.node", nullptr, nullptr);
       Check(ce != nullptr, "8: create closing-test env");
-      CheckStatus(chakra_nodeapi_set_module_api_version(ce, tc.ver), napi_ok,
+      CheckStatus(agni_nodeapi_set_module_api_version(ce, tc.ver), napi_ok,
                   "8: set_module_api_version for closing test");
       ClosingHookState chs{};
       chs.env = ce;
       CheckStatus(napi_add_env_cleanup_hook(ce, ClosingCheckHook, &chs), napi_ok,
                   "8: add closing hook");
-      chakra_nodeapi_destroy_env(ce);
+      agni_nodeapi_destroy_env(ce);
       Check(chs.ran == 1, "8: closing hook ran once");
       CheckStatus(chs.get_global_status, napi_ok,
                   "8: napi_get_global ok in Closing");
@@ -914,11 +914,11 @@ int main() {
   /* ---- 9. Multi-env cross-addon Buffer sharing ---- */
   {
     std::fprintf(stdout, "-- case 9: multi-env cross-addon Buffer sharing --\n");
-    napi_env envA = chakra_nodeapi_create_env(rt, ctx, "/tmp/addonA.node", nullptr, nullptr);
-    napi_env envB = chakra_nodeapi_create_env(rt, ctx, "/tmp/addonB.node", nullptr, nullptr);
+    napi_env envA = agni_nodeapi_create_env(rt, ctx, "/tmp/addonA.node", nullptr, nullptr);
+    napi_env envB = agni_nodeapi_create_env(rt, ctx, "/tmp/addonB.node", nullptr, nullptr);
     Check(envA != nullptr && envB != nullptr, "9: create envA & envB");
-    CheckStatus(chakra_nodeapi_set_module_api_version(envA, 9), napi_ok, "9: envA v9");
-    CheckStatus(chakra_nodeapi_set_module_api_version(envB, 10), napi_ok, "9: envB v10");
+    CheckStatus(agni_nodeapi_set_module_api_version(envA, 9), napi_ok, "9: envA v9");
+    CheckStatus(agni_nodeapi_set_module_api_version(envB, 10), napi_ok, "9: envB v10");
 
     napi_handle_scope scB = nullptr;
     CheckStatus(napi_open_handle_scope(envB, &scB), napi_ok, "9: open scB");
@@ -996,7 +996,7 @@ int main() {
 
     /* Destroy envA while envB stays alive! Shared marker Symbol must stay alive. */
     CheckStatus(napi_close_handle_scope(envA, scA), napi_ok, "9: close scA");
-    chakra_nodeapi_destroy_env(envA);
+    agni_nodeapi_destroy_env(envA);
 
     napi_value bufA_from_B = nullptr;
     napi_value sliceB_from_B = nullptr;
@@ -1032,10 +1032,10 @@ int main() {
     CheckStatus(napi_delete_reference(envB, bufA_refB), napi_ok, "9: delete bufA_refB");
     CheckStatus(napi_delete_reference(envB, sliceB_refB), napi_ok, "9: delete sliceB_refB");
     CheckStatus(napi_close_handle_scope(envB, scB), napi_ok, "9: close scB");
-    chakra_nodeapi_destroy_env(envB);
+    agni_nodeapi_destroy_env(envB);
 
     /* Create envC on same (rt, ctx) after all prior Buffer leases closed */
-    napi_env envC = chakra_nodeapi_create_env(rt, ctx, "/tmp/addonC.node", nullptr, nullptr);
+    napi_env envC = agni_nodeapi_create_env(rt, ctx, "/tmp/addonC.node", nullptr, nullptr);
     Check(envC != nullptr, "9: create envC after envA+envB destroyed");
     napi_handle_scope scC = nullptr;
     CheckStatus(napi_open_handle_scope(envC, &scC), napi_ok, "9: open scC");
@@ -1047,7 +1047,7 @@ int main() {
     CheckStatus(napi_is_buffer(envC, bufC, &is_c), napi_ok, "9: envC is_buffer");
     Check(is_c == true, "9: envC fresh Buffer symbol works after full release");
     CheckStatus(napi_close_handle_scope(envC, scC), napi_ok, "9: close scC");
-    chakra_nodeapi_destroy_env(envC);
+    agni_nodeapi_destroy_env(envC);
   }
 
   /* ------------------------------------------------------------------ */
@@ -1075,8 +1075,8 @@ int main() {
     /* Case A: napi_remove_wrap(envA) must NOT clobber envB or host callback */
     {
       SharedObjCounters cnt{};
-      napi_env envA = chakra_nodeapi_create_env(rt, ctx, "/tmp/shA.node", nullptr, nullptr);
-      napi_env envB = chakra_nodeapi_create_env(rt, ctx, "/tmp/shB.node", nullptr, nullptr);
+      napi_env envA = agni_nodeapi_create_env(rt, ctx, "/tmp/shA.node", nullptr, nullptr);
+      napi_env envB = agni_nodeapi_create_env(rt, ctx, "/tmp/shB.node", nullptr, nullptr);
       Check(envA != nullptr && envB != nullptr, "10A: create envA+envB");
 
       auto create_and_remove_A = [&]() PROBE_NOINLINE_OPTNONE {
@@ -1102,20 +1102,20 @@ int main() {
       create_and_remove_A();
       ClearStack();
       Collect10x(rt);
-      CheckStatus(chakra_nodeapi_drain_finalizers(envB), napi_ok,
+      CheckStatus(agni_nodeapi_drain_finalizers(envB), napi_ok,
                   "10A: drain envB");
       Check(cnt.envA_fin == 0, "10A: removed envA finalizer did NOT fire");
       Check(cnt.envB_fin == 1, "10A: sibling envB finalizer fired once");
       Check(cnt.host_cb == 1, "10A: host before-collect callback fired once");
-      chakra_nodeapi_destroy_env(envA);
-      chakra_nodeapi_destroy_env(envB);
+      agni_nodeapi_destroy_env(envA);
+      agni_nodeapi_destroy_env(envB);
     }
 
     /* Case B: destroy_env(envA) while obj lives must NOT clobber envB or host */
     {
       SharedObjCounters cnt{};
-      napi_env envA = chakra_nodeapi_create_env(rt, ctx, "/tmp/shA2.node", nullptr, nullptr);
-      napi_env envB = chakra_nodeapi_create_env(rt, ctx, "/tmp/shB2.node", nullptr, nullptr);
+      napi_env envA = agni_nodeapi_create_env(rt, ctx, "/tmp/shA2.node", nullptr, nullptr);
+      napi_env envB = agni_nodeapi_create_env(rt, ctx, "/tmp/shB2.node", nullptr, nullptr);
       Check(envA != nullptr && envB != nullptr, "10B: create envA+envB");
 
       napi_ref keep_in_B = nullptr;
@@ -1139,7 +1139,7 @@ int main() {
       };
       setup_shared();
 
-      chakra_nodeapi_destroy_env(envA);
+      agni_nodeapi_destroy_env(envA);
       Check(cnt.envA_fin == 1, "10B: envA backstop fired once on destroy");
       Check(cnt.envB_fin == 0 && cnt.host_cb == 0,
             "10B: envB and host not fired while obj alive");
@@ -1147,11 +1147,11 @@ int main() {
                   "10B: delete strong ref in envB");
       ClearStack();
       Collect10x(rt);
-      CheckStatus(chakra_nodeapi_drain_finalizers(envB), napi_ok,
+      CheckStatus(agni_nodeapi_drain_finalizers(envB), napi_ok,
                   "10B: drain envB after GC");
       Check(cnt.envB_fin == 1, "10B: sibling envB finalizer fired after envA destroy");
       Check(cnt.host_cb == 1, "10B: host callback fired after envA destroy");
-      chakra_nodeapi_destroy_env(envB);
+      agni_nodeapi_destroy_env(envB);
     }
 
     /* Case C: live external ArrayBuffer finalized once on destroy_env (no leak / no double-free) */
@@ -1162,7 +1162,7 @@ int main() {
         delete[] static_cast<char*>(data);
       };
       size_t live0 = NodeApiBinary_ExternalLiveCount();
-      napi_env envE = chakra_nodeapi_create_env(rt, ctx, "/tmp/extE.node", nullptr, nullptr);
+      napi_env envE = agni_nodeapi_create_env(rt, ctx, "/tmp/extE.node", nullptr, nullptr);
       Check(envE != nullptr, "10C: create envE");
       napi_handle_scope scE = nullptr;
       CheckStatus(napi_open_handle_scope(envE, &scE), napi_ok, "10C: open scE");
@@ -1182,7 +1182,7 @@ int main() {
                               false) == JsNoError,
             "10C: pin live external AB on global");
       CheckStatus(napi_close_handle_scope(envE, scE), napi_ok, "10C: close scE");
-      chakra_nodeapi_destroy_env(envE);
+      agni_nodeapi_destroy_env(envE);
       Check(ext_calls == 1, "10C: live external AB finalized once on destroy_env");
       Check(NodeApiBinary_ExternalLiveCount() == live0, "10C: live count baseline");
       /* Drop global pin and run GC -> no double-free */

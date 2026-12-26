@@ -8,7 +8,7 @@
 //
 // This is the canonical node-addon-examples shape: NAPI_MODULE boilerplate
 // emits node_api_module_get_api_version_v1 (=8) and napi_register_module_v1.
-// The host (tools/nodeapi/ch-nodeapi) resolves both, negotiates the
+// The host (tools/nodeapi/agni-nodeapi) resolves both, negotiates the
 // version, and calls the register function with a fresh exports object.
 
 #include <node_api.h>

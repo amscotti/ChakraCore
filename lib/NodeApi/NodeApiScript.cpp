@@ -14,7 +14,7 @@
 //     napi_string_expected (impl explicit IsString check; no
 //     coercion). Compile/runtime throw => napi_pending_exception with
 //     the exception left pending (try-catch equivalent). Single JsRun
-//     (ChakraCore.h:733) with provider sourceUrl "nodeapi" and a
+//     (AgniJS.h:733) with provider sourceUrl "nodeapi" and a
 //     fixed NAPI-tagged source-context cookie (not
 //     JS_SOURCE_CONTEXT_NONE, which the host uses for drivers).
 //     The script sees globals (global-scope evaluation, not module
@@ -32,8 +32,8 @@
 #include "NodeApiEnv.h"
 #include "NodeApiHostApi.h"
 #include "NodeApiScopes.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <climits>
 #include <cstdint>

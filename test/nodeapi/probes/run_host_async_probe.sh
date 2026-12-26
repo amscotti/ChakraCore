@@ -5,7 +5,7 @@
 #-------------------------------------------------------------------------------------------------------
 # JS-driven async_work + threadsafe_function + --pump-timeout-ms probe runner.
 # Builds host_async_addon.cpp as a .node module and executes host_async_driver.js
-# via ch-nodeapi (provider libChakraNodeApi + host loop services).
+# via agni-nodeapi (provider libagni_nodeapi + host loop services).
 
 set -eu
 
@@ -27,8 +27,8 @@ run_zig() {
 if [ "$(uname -s)" = "Linux" ]; then
   TARGET="x86_64-linux-gnu"
   CXXFLAGS="-target $TARGET -std=gnu++17 -O2 -fPIC -shared -DNAPI_VERSION=10 -Iinclude/nodeapi -isystem /usr/include"
-  PROVIDER="$REPO/zig-out/lib/libChakraNodeApi.so"
-  HOST="$REPO/zig-out/bin/ch-nodeapi"
+  PROVIDER="$REPO/zig-out/lib/libagni_nodeapi.so"
+  HOST="$REPO/zig-out/bin/agni-nodeapi"
 else
   TARGET="aarch64-macos.26.0"
   SDK=$(xcrun --show-sdk-path 2>/dev/null || true)
@@ -37,17 +37,17 @@ else
     exit 1
   fi
   CXXFLAGS="-target $TARGET --sysroot $SDK -std=gnu++17 -O2 -fPIC -shared -DNAPI_VERSION=10 -Iinclude/nodeapi -undefined dynamic_lookup"
-  PROVIDER="$REPO/zig-out/lib/libChakraNodeApi.dylib"
-  HOST="$REPO/zig-out/bin/ch-nodeapi"
+  PROVIDER="$REPO/zig-out/lib/libagni_nodeapi.dylib"
+  HOST="$REPO/zig-out/bin/agni-nodeapi"
 fi
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
-  echo "===== building libChakraNodeApi + ch-nodeapi ====="
-  run_zig build ch-nodeapi libChakraNodeApi
+  echo "===== building libagni_nodeapi + agni-nodeapi ====="
+  run_zig build agni-nodeapi libagni_nodeapi
 fi
 
 if [ ! -x "$HOST" ] || [ ! -f "$PROVIDER" ]; then
-  echo "run_host_async_probe: ch-nodeapi or libChakraNodeApi missing" >&2
+  echo "run_host_async_probe: agni-nodeapi or libagni_nodeapi missing" >&2
   exit 1
 fi
 

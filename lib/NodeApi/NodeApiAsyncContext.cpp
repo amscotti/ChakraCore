@@ -44,8 +44,8 @@
 #include "NodeApiPromise.h"
 #include "NodeApiScopes.h"
 #include "node_api.h" /* NAPI_EXTERN default-visibility decls for B3 */
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdint>
 #include <memory>
@@ -310,7 +310,7 @@ void NodeApiAsyncContext_DestroyForEnv(napi_env env) {
   // Notify host teardown callbacks outside g_state_mutex while env is still
   // Closing on its owner thread (step 6). Close any leaked callback scopes
   // in LIFO order before destroying any leaked async contexts.
-  chakra_nodeapi_host_services svc{};
+  agni_nodeapi_host_services svc{};
   void* host_ctx = nullptr;
   if (nodeapi::FetchLiveEnvServices(env, &svc, &host_ctx)) {
     if (svc.close_callback_scope != nullptr) {
@@ -424,7 +424,7 @@ napi_status NAPI_CDECL napi_async_init(napi_env env,
     rec->id = st->next_context_id++;
     rec->destroyed = false;
 
-    chakra_nodeapi_host_services svc{};
+    agni_nodeapi_host_services svc{};
     void* host_ctx = nullptr;
     if (nodeapi::FetchLiveEnvServices(env, &svc, &host_ctx) &&
         svc.async_init != nullptr) {
@@ -514,7 +514,7 @@ napi_status NAPI_CDECL napi_async_destroy(napi_env env,
       }
     }
     if (call_host_destroy) {
-      chakra_nodeapi_host_services svc{};
+      agni_nodeapi_host_services svc{};
       void* host_ctx = nullptr;
       if (nodeapi::FetchLiveEnvServices(env, &svc, &host_ctx) &&
           svc.async_destroy != nullptr) {
@@ -586,7 +586,7 @@ napi_status NAPI_CDECL napi_open_callback_scope(
     rec->async_context = context; // snapshot value only
     rec->id = st->next_scope_id++;
 
-    chakra_nodeapi_host_services svc{};
+    agni_nodeapi_host_services svc{};
     void* host_ctx = nullptr;
     if (nodeapi::FetchLiveEnvServices(env, &svc, &host_ctx) &&
         svc.open_callback_scope != nullptr) {
@@ -677,7 +677,7 @@ napi_status NAPI_CDECL napi_close_callback_scope(napi_env env,
       delete rec; // retire-cache OOM (see destroy path)
     }
     if (call_host_close) {
-      chakra_nodeapi_host_services svc{};
+      agni_nodeapi_host_services svc{};
       void* host_ctx = nullptr;
       if (nodeapi::FetchLiveEnvServices(env, &svc, &host_ctx) &&
           svc.close_callback_scope != nullptr) {
@@ -803,7 +803,7 @@ napi_status NAPI_CDECL napi_make_callback(napi_env env,
       }
     } host_scope_guard;
     {
-      chakra_nodeapi_host_services svc{};
+      agni_nodeapi_host_services svc{};
       void* host_ctx = nullptr;
       if (nodeapi::FetchLiveEnvServices(env, &svc, &host_ctx) &&
           svc.open_callback_scope != nullptr) {

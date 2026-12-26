@@ -32,7 +32,7 @@
 //     (R-WRAP-8). Drain points: entry to every wrap napi_* entry in
 //     this TU (cheap atomic empty check first), destroy step 2
 //     (NodeApiEnv.cpp) and destroy step 6 backstop (TeardownWraps),
-//     plus the test hook chakra_nodeapi_test_drain_finalizers.
+//     plus the test hook agni_nodeapi_test_drain_finalizers.
 //     Drained records remove their side-table/external entry, then
 //     invoke napi_finalize(env, data, hint) with a live env (during
 //     Closing the env is still valid; JS-calling APIs from the
@@ -49,7 +49,7 @@
 //     This mirrors the NodeApiLifetime async-pump map pattern.
 //
 // Before-collect reliability evidence (AMB-WRAP-2, plan section 3.7/section 4.3):
-//   JsSetObjectBeforeCollectCallback (lib/Jsrt/ChakraCommon.h,
+//   JsSetObjectBeforeCollectCallback (lib/Jsrt/AgniCommon.h,
 //   implemented in lib/Jsrt/Jsrt.cpp + lib/Common/Memory/Recycler.cpp)
 //   registers a per-object callback that Recycler invokes during the
 //   mark phase iff the object is unmarked (IsObjectMarked == false),
@@ -81,15 +81,15 @@
 //
 // Visibility: napi_* declarations carry NAPI_EXTERN default
 // visibility from the vendored headers; helpers below are C-linkage
-// but NOT exported from release libChakraNodeApi (the build uses
+// but NOT exported from release libagni_nodeapi (the build uses
 // -fvisibility=hidden and these helpers carry no default attribute,
 // so they stay hidden; the N1.6 exports check forbids extras).
 
-#ifndef CHAKRA_NODEAPI_WRAP_H_
-#define CHAKRA_NODEAPI_WRAP_H_
+#ifndef AGNI_NODEAPI_WRAP_H_
+#define AGNI_NODEAPI_WRAP_H_
 
 #include "js_native_api.h" /* napi_env, napi_value, napi_ref, NAPI_VERSION=10 */
-#include "ChakraCommon.h"  /* JsRuntimeHandle, JsContextRef */
+#include "AgniCommon.h"  /* JsRuntimeHandle, JsContextRef */
 
 #ifdef __cplusplus
 extern "C" {
@@ -141,22 +141,22 @@ bool nodeapi_object_has_class_brand(napi_env env, napi_value value,
                                     uint64_t brand_id);
 
 /* Test-hook helpers (semantics P7-*). Declared only when
- * CHAKRA_NODEAPI_TEST_HOOKS is defined (probe runners define it),
- * mirroring NodeApiScopes/Refs so release libChakraNodeApi never
+ * AGNI_NODEAPI_TEST_HOOKS is defined (probe runners define it),
+ * mirroring NodeApiScopes/Refs so release libagni_nodeapi never
  * exports them. All consult the wrap state by env pointer value and
  * never dereference dead/fabricated values (null/dead => 0). */
-#ifdef CHAKRA_NODEAPI_TEST_HOOKS
+#ifdef AGNI_NODEAPI_TEST_HOOKS
 /* Drain on demand (explicit host-pump drain for P7-2/P7-5/P7-11). */
-void chakra_nodeapi_test_drain_finalizers(napi_env env);
+void agni_nodeapi_test_drain_finalizers(napi_env env);
 /* Live wrap/drop records still owned (side-table + external records;
  * queued-but-undrained records still count as live). 0 for null/dead. */
-size_t chakra_nodeapi_test_wrap_live_count(napi_env env);
+size_t agni_nodeapi_test_wrap_live_count(napi_env env);
 /* Records currently queued for drain. 0 for null/dead. */
-size_t chakra_nodeapi_test_wrap_queue_count(napi_env env);
-#endif /* CHAKRA_NODEAPI_TEST_HOOKS */
+size_t agni_nodeapi_test_wrap_queue_count(napi_env env);
+#endif /* AGNI_NODEAPI_TEST_HOOKS */
 
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
 
-#endif /* CHAKRA_NODEAPI_WRAP_H_ */
+#endif /* AGNI_NODEAPI_WRAP_H_ */

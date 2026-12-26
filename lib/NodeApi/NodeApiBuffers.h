@@ -17,7 +17,7 @@
 //   (GC'd for create/copy, external for create_external, caller-supplied
 //   for create_buffer_from_arraybuffer) carrying a provider-private
 //   hidden Symbol property set to `true`. The Symbol is created once per
-//   JsContextRef via JsCreateSymbol (description "chakra-nodeapi-buffer"),
+//   JsContextRef via JsCreateSymbol (description "agni-nodeapi-buffer"),
 //   never exposed, and refcount-shared across sibling napi_env instances
 //   bound to the same JsContextRef (see .cpp), so Buffers created by one
 //   addon are recognized by sibling addons in the same context. The
@@ -63,7 +63,7 @@
 //   reachable, and still survives JsDetachArrayBuffer (unlike N3.1's
 //   external ArrayBuffer detached-leak residual; see .cpp). Drain points are
 //   the same as N3.2: entry to every Buffer napi_* entry (cheap via
-//   nodeapi_wrap_drain), host pump via chakra_nodeapi_test_drain_finalizers,
+//   nodeapi_wrap_drain), host pump via agni_nodeapi_test_drain_finalizers,
 //   and destroy steps 2/6 (via nodeapi_wrap_drain / nodeapi_wrap_teardown).
 //   The trampoline only enqueues; user finalizers run on the env thread with
 //   a live env (D4). If finalize_cb == NULL, no WrapRecord is created (no
@@ -81,8 +81,8 @@
 //   the entry guard. Success clears last_error; failure sets it.
 //   Out-params are written only on success.
 
-#ifndef CHAKRA_NODEAPI_BUFFERS_H_
-#define CHAKRA_NODEAPI_BUFFERS_H_
+#ifndef AGNI_NODEAPI_BUFFERS_H_
+#define AGNI_NODEAPI_BUFFERS_H_
 
 #include "node_api.h" /* napi_status, napi_value, NAPI_VERSION=10 */
 
@@ -101,7 +101,7 @@ extern "C" {
  * after the hook already ran, and explicit call unregisters the hook). No-op for NULL/dead envs (registry
  * lookup by value). The caller/hook must hold the env context
  * (destroy's ContextGuard does). Hidden visibility: not exported from
- * release libChakraNodeApi (the build uses -fvisibility=hidden and
+ * release libagni_nodeapi (the build uses -fvisibility=hidden and
  * this helper carries no NAPI_EXTERN default attribute, so it stays
  * hidden; the N1.6 exports check forbids extras). */
 void nodeapi_buffers_teardown(napi_env env);
@@ -110,4 +110,4 @@ void nodeapi_buffers_teardown(napi_env env);
 } /* extern "C" */
 #endif
 
-#endif /* CHAKRA_NODEAPI_BUFFERS_H_ */
+#endif /* AGNI_NODEAPI_BUFFERS_H_ */

@@ -9,7 +9,7 @@
 // napi_env handles via the private API (lib/NodeApi/NodeApiHostApi.h),
 // dlopens one or more .node addons (CLI --addon preloads and/or dynamic
 // CommonJS require('./foo.node')), negotiates each addon's API version
-// (v1..v10 via chakra_nodeapi_set_module_api_version when exported), runs
+// (v1..v10 via agni_nodeapi_set_module_api_version when exported), runs
 // napi_register_module_v1 (or deprecated napi_module_register pending
 // entries captured around dlopen) inside a registration handle scope, binds
 // the first CLI addon's exports to globalThis.__exports, runs an optional .js
@@ -25,11 +25,11 @@
 // `module`/`exports`/`__filename`/`__dirname`.
 //
 // Usage:
-//   ch-nodeapi [--provider PATH] [--exports NAME] [--pump-limit N]
+//   agni-nodeapi [--provider PATH] [--exports NAME] [--pump-limit N]
 //              [--pump-timeout-ms N] [--addon PATH.node]... [--driver PATH.js]
 //              [addon.node] [driver.js]
-//   Provider path: --provider, else $CHAKRA_NODEAPI_PROVIDER, else beside
-//   the host binary (libChakraNodeApi, then the test-only stub). --addon is
+//   Provider path: --provider, else $AGNI_NODEAPI_PROVIDER, else beside
+//   the host binary (libagni_nodeapi, then the test-only stub). --addon is
 //   repeatable; --driver alone (zero --addon flags) is valid for drivers that
 //   dynamically require('./foo.node'). Driver omitted: registration only
 //   (still pumps, then tears down).
@@ -48,7 +48,7 @@
 //     * Resource / creation call: AddonRecord heap objects owned via
 //       std::vector<std::unique_ptr<AddonRecord>> addon_order and indexed by
 //       canonical path in std::map<std::string, AddonRecord*> registry_by_path
-//       in tools/nodeapi/ch-nodeapi.cpp (load_and_register_addon).
+//       in tools/nodeapi/agni-nodeapi.cpp (load_and_register_addon).
 //     * Domain and allocator: host C++ heap (new (std::nothrow) AddonRecord
 //       + std::string/vector/map using default host C++ allocator; backing
 //       lifetime == host process). Never Recycler memory.
@@ -118,8 +118,8 @@
 
 #include "NodeApiHostApi.h"
 #include "node_api.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cctype>
 #include <chrono>
@@ -189,7 +189,7 @@ void clear_exception(const char* what) {
     if (JsGetAndClearException(&ex) == JsNoError) {
       const bool ex_rooted = (JsAddRef(ex, nullptr) == JsNoError);
       std::string msg = js_to_utf8(ex);
-      std::fprintf(stderr, "ch-nodeapi: %s: %s\n", what, msg.c_str());
+      std::fprintf(stderr, "agni-nodeapi: %s: %s\n", what, msg.c_str());
       // Best-effort stack for triage (Node prints stacks; Chakra may
       // not populate stack strings for host-thrown errors).
       JsPropertyIdRef sid = JS_INVALID_REFERENCE;
@@ -205,10 +205,10 @@ void clear_exception(const char* what) {
       }
       if (ex_rooted) JsRelease(ex, nullptr);
     } else {
-      std::fprintf(stderr, "ch-nodeapi: %s (exception; get failed)\n", what);
+      std::fprintf(stderr, "agni-nodeapi: %s (exception; get failed)\n", what);
     }
   } else {
-    std::fprintf(stderr, "ch-nodeapi: %s\n", what);
+    std::fprintf(stderr, "agni-nodeapi: %s\n", what);
   }
 }
 
@@ -232,7 +232,7 @@ JsValueRef host_print_cb(JsValueRef, bool, JsValueRef* args,
 // `globalThis.gc` runs a synchronous full GC (JsCollectGarbage).
 // TEST-HOST ONLY: this hook exists so JS drivers and the N5.1 `common/gc`
 // shim can drive collection deterministically. It is never part of the
-// provider (libChakraNodeApi) and never part of any embedder contract.
+// provider (libagni_nodeapi) and never part of any embedder contract.
 // callbackState carries the host-owned JsRuntimeHandle (borrowed for the
 // process lifetime; the host exits immediately after disposal, so no
 // dangling-state window exists). Arguments are ignored (gcOptions in the
@@ -254,7 +254,7 @@ JsValueRef host_gc_cb(JsValueRef, bool, JsValueRef*, unsigned short,
 // ---- Host console / process / require / multi-addon registry ----
 //
 // Minimal CommonJS + Node-ish globals so vendored drivers run through
-// ch-nodeapi without a Node runtime (offline, no npm). Require resolves
+// agni-nodeapi without a Node runtime (offline, no npm). Require resolves
 // assert/bindings via NODE_PATH (runner-injected shims dir), relative .js
 // via active_module_dir, concrete .node files via load_and_register_addon
 // (cached by canonical path), and falls back to addon_order[0] for
@@ -536,7 +536,7 @@ void host_dlclose(void* handle) {
 }
 #endif
 
-struct chakra_nodeapi_pending_module_info_compat {
+struct agni_nodeapi_pending_module_info_compat {
   int nm_version;
   unsigned int nm_flags;
   const char* nm_filename;
@@ -546,12 +546,12 @@ struct chakra_nodeapi_pending_module_info_compat {
 };
 
 typedef napi_env (*CreateEnvFn)(JsRuntimeHandle, JsContextRef, const char*,
-                                const chakra_nodeapi_host_services*, void*);
+                                const agni_nodeapi_host_services*, void*);
 typedef void (*DestroyEnvFn)(napi_env);
 typedef napi_status (*SetModuleApiVersionFn)(napi_env, int32_t);
 typedef size_t (*PendingModuleCountFn)(void);
 typedef napi_status (*GetPendingModuleFn)(
-    size_t, chakra_nodeapi_pending_module_info_compat*);
+    size_t, agni_nodeapi_pending_module_info_compat*);
 typedef napi_value (NAPI_CDECL *RegisterFn)(napi_env, napi_value);
 typedef int32_t (NAPI_CDECL *GetVersionFn)(void);
 typedef napi_status (NAPI_CDECL *OpenHandleScopeFn)(napi_env,
@@ -577,7 +577,7 @@ struct AddonRegistry {
   std::string cwd_dir;
   JsRuntimeHandle runtime = JS_INVALID_RUNTIME_HANDLE;
   JsContextRef context = JS_INVALID_REFERENCE;
-  chakra_nodeapi_host_services services{};
+  agni_nodeapi_host_services services{};
   HostLoopState* host_loop = nullptr;
 
   CreateEnvFn create_env = nullptr;
@@ -709,7 +709,7 @@ bool load_and_register_addon(AddonRegistry* reg, const std::string& raw_path,
   napi_env env = reg->create_env(reg->runtime, reg->context, canon.c_str(),
                                  &reg->services, reg->host_loop);
   if (!env) {
-    if (err_out) *err_out = "chakra_nodeapi_create_env failed for " + raw_path;
+    if (err_out) *err_out = "agni_nodeapi_create_env failed for " + raw_path;
     retire_handle();
     return false;
   }
@@ -724,7 +724,7 @@ bool load_and_register_addon(AddonRegistry* reg, const std::string& raw_path,
     napi_status vs = reg->set_ver_fn(env, version);
     if (vs != napi_ok) {
       if (err_out) {
-        *err_out = "chakra_nodeapi_set_module_api_version failed for " +
+        *err_out = "agni_nodeapi_set_module_api_version failed for " +
                    raw_path;
       }
       reg->destroy_env(env);
@@ -798,7 +798,7 @@ bool load_and_register_addon(AddonRegistry* reg, const std::string& raw_path,
     (void)capture_pending_reg_error();
   } else {
     for (size_t i = pending_before; i < pending_after; ++i) {
-      chakra_nodeapi_pending_module_info_compat info{};
+      agni_nodeapi_pending_module_info_compat info{};
       if (reg->get_pending_fn(i, &info) != napi_ok ||
           info.nm_register_func == nullptr) {
         continue;
@@ -920,7 +920,7 @@ JsValueRef load_commonjs_module(RequireState* rs,
   if (it != rs->cache.end()) return get_module_exports(it->second);
   std::string source;
   if (!read_file(abs_path, &source)) {
-    std::fprintf(stderr, "ch-nodeapi: require: cannot read %s\n",
+    std::fprintf(stderr, "agni-nodeapi: require: cannot read %s\n",
                  abs_path.c_str());
     return JS_INVALID_REFERENCE;
   }
@@ -945,7 +945,7 @@ JsValueRef load_commonjs_module(RequireState* rs,
   JsValueRef exports_obj = JS_INVALID_REFERENCE;
   if (JsCreateObject(&module_obj) != JsNoError ||
       JsCreateObject(&exports_obj) != JsNoError) {
-    std::fprintf(stderr, "ch-nodeapi: require: cannot create module\n");
+    std::fprintf(stderr, "agni-nodeapi: require: cannot create module\n");
     return JS_INVALID_REFERENCE;
   }
   // Root module_obj, exports_obj, and the saved host globals across JsRun:
@@ -971,7 +971,7 @@ JsValueRef load_commonjs_module(RequireState* rs,
       cached = true;
     } catch (...) {
       JsRelease(module_obj, nullptr);
-      std::fprintf(stderr, "ch-nodeapi: require: out of memory caching %s\n",
+      std::fprintf(stderr, "agni-nodeapi: require: out of memory caching %s\n",
                    abs_path.c_str());
       return JS_INVALID_REFERENCE;
     }
@@ -1084,11 +1084,11 @@ JsValueRef host_require_cb(JsValueRef, bool, JsValueRef* args,
         if (m != JS_INVALID_REFERENCE) return m;
         return undef;
       }
-      std::fprintf(stderr, "ch-nodeapi: require: cannot load shim %s\n",
+      std::fprintf(stderr, "agni-nodeapi: require: cannot load shim %s\n",
                    shim.c_str());
       return undef;
     }
-    std::fprintf(stderr, "ch-nodeapi: require('%s') needs NODE_PATH (shims dir)\n", req.c_str());
+    std::fprintf(stderr, "agni-nodeapi: require('%s') needs NODE_PATH (shims dir)\n", req.c_str());
     return undef;
   }
 
@@ -1106,7 +1106,7 @@ JsValueRef host_require_cb(JsValueRef, bool, JsValueRef* args,
     AddonRecord* rec = nullptr;
     std::string err;
     if (!load_and_register_addon(rs->registry, node_path, &rec, &err)) {
-      host_throw_error("ch-nodeapi: " + err);
+      host_throw_error("agni-nodeapi: " + err);
       return undef;
     }
     return return_addon_record(rec);
@@ -1179,7 +1179,7 @@ JsValueRef host_require_cb(JsValueRef, bool, JsValueRef* args,
         (has_build || (!is_abs && !is_rel))) {
       return return_addon_record(rs->registry->addon_order[0].get());
     }
-    host_throw_error("ch-nodeapi: cannot load addon '" + req + "'");
+    host_throw_error("agni-nodeapi: cannot load addon '" + req + "'");
     return undef;
   }
 
@@ -1199,7 +1199,7 @@ JsValueRef host_require_cb(JsValueRef, bool, JsValueRef* args,
   } else {
     std::vector<std::string> dirs = split_node_path(npath);
     if (dirs.empty()) {
-      std::fprintf(stderr, "ch-nodeapi: require('%s'): unsupported (no ./ or NODE_PATH)\n", req.c_str());
+      std::fprintf(stderr, "agni-nodeapi: require('%s'): unsupported (no ./ or NODE_PATH)\n", req.c_str());
       return undef;
     }
     for (const std::string& dir : dirs) {
@@ -1219,7 +1219,7 @@ JsValueRef host_require_cb(JsValueRef, bool, JsValueRef* args,
     if (m != JS_INVALID_REFERENCE) return m;
     return undef;
   }
-  std::fprintf(stderr, "ch-nodeapi: require('%s'): cannot resolve (tried %s)\n", req.c_str(), abs.c_str());
+  std::fprintf(stderr, "agni-nodeapi: require('%s'): cannot resolve (tried %s)\n", req.c_str(), abs.c_str());
   return undef;
 }
 
@@ -1389,7 +1389,7 @@ void host_unref_loop(void* host_ctx) {
 
 // Ownership record (doc/memory-management.md sec 3):
 // - Unstarted `WorkItem`s in `work_queue` and pending `PendingTask`s in
-//   `task_queue` own libChakraNodeApi heap state (e.g., `AsyncWork*`,
+//   `task_queue` own libagni_nodeapi heap state (e.g., `AsyncWork*`,
 //   `TsfnTaskArg*`) until their `complete`/`fn` trampoline runs once.
 // - `shutdown_all` calls `destroy_env` on every addon env before calling
 //   `shutdown_host_loop`. When exiting via `--pump-timeout-ms` or error while
@@ -1459,7 +1459,7 @@ void promise_continuation(JsValueRef task, void* state) {
   }
 }
 
-void CHAKRA_CALLBACK promise_rejection_tracker(JsValueRef promise,
+void AGNI_CALLBACK promise_rejection_tracker(JsValueRef promise,
                                                 JsValueRef reason,
                                                 bool handled,
                                                 void* callback_state) {
@@ -1526,7 +1526,7 @@ int pump_until_quiet(PumpState* pump, HostLoopState* loop, long limit,
       any = true;
       if (++iter > limit) {
         std::fprintf(stderr,
-                     "ch-nodeapi: pump exceeded limit %ld tasks (hang?)\n",
+                     "agni-nodeapi: pump exceeded limit %ld tasks (hang?)\n",
                      limit);
         return 1;
       }
@@ -1556,7 +1556,7 @@ int pump_until_quiet(PumpState* pump, HostLoopState* loop, long limit,
         any = true;
         if (++iter > limit) {
           std::fprintf(stderr,
-                       "ch-nodeapi: pump exceeded limit %ld tasks (hang?)\n",
+                       "agni-nodeapi: pump exceeded limit %ld tasks (hang?)\n",
                        limit);
           return 1;
         }
@@ -1591,7 +1591,7 @@ int pump_until_quiet(PumpState* pump, HostLoopState* loop, long limit,
         if (!ready && loop->task_queue.empty() &&
             (loop->active_works > 0 || loop->loop_refs > 0)) {
           std::fprintf(stderr,
-                       "ch-nodeapi: pump timed out after %ldms "
+                       "agni-nodeapi: pump timed out after %ldms "
                        "(active_works=%zu, loop_refs=%zu)\n",
                        timeout_ms, loop->active_works, loop->loop_refs);
           return 1;
@@ -1609,7 +1609,7 @@ int pump_until_quiet(PumpState* pump, HostLoopState* loop, long limit,
   }
   if (remaining) {
     std::fprintf(stderr,
-                 "ch-nodeapi: pump exceeded limit %ld tasks (hang?)\n", limit);
+                 "agni-nodeapi: pump exceeded limit %ld tasks (hang?)\n", limit);
     return 1;
   }
   return 0;
@@ -1626,7 +1626,7 @@ int main(int argc, char** argv) {
     std::string a = argv[i];
     auto need = [&](const char* opt) -> std::string {
       if (i + 1 >= argc) {
-        std::fprintf(stderr, "ch-nodeapi: %s requires a value\n", opt);
+        std::fprintf(stderr, "agni-nodeapi: %s requires a value\n", opt);
         std::exit(1);
       }
       return argv[++i];
@@ -1639,21 +1639,21 @@ int main(int argc, char** argv) {
     else if (a == "--pump-timeout-ms")
       cfg.pump_timeout_ms = std::atol(need(a.c_str()).c_str());
     else if (a == "-v" || a == "--version") {
-      std::printf("ch-nodeapi 1.0.0\n");
+      std::printf("agni-nodeapi 0.1.0\n");
       return 0;
     } else if (a == "-h" || a == "--help") {
-      std::printf("usage: ch-nodeapi [--provider PATH] [--exports NAME] [--pump-limit N] [--pump-timeout-ms N] [--addon PATH.node]... [--driver PATH.js] [addon.node] [driver.js]\n");
-      std::printf("  provider: --provider, else $CHAKRA_NODEAPI_PROVIDER, else beside the host\n");
+      std::printf("usage: agni-nodeapi [--provider PATH] [--exports NAME] [--pump-limit N] [--pump-timeout-ms N] [--addon PATH.node]... [--driver PATH.js] [addon.node] [driver.js]\n");
+      std::printf("  provider: --provider, else $AGNI_NODEAPI_PROVIDER, else beside the host\n");
       return 0;
     } else if (!a.empty() && a[0] == '-') {
-      std::fprintf(stderr, "ch-nodeapi: unknown option %s\n", a.c_str());
+      std::fprintf(stderr, "agni-nodeapi: unknown option %s\n", a.c_str());
       return 1;
     } else {
       positional.push_back(a);
     }
   }
   if (cfg.provider_path.empty()) {
-    const char* env = std::getenv("CHAKRA_NODEAPI_PROVIDER");
+    const char* env = std::getenv("AGNI_NODEAPI_PROVIDER");
     if (env && env[0]) cfg.provider_path = env;
   }
   // Default provider: beside the host binary (same dir, then ../lib).
@@ -1676,8 +1676,8 @@ int main(int argc, char** argv) {
       if (slash != std::string::npos) {
         std::string dir = exe.substr(0, slash);
         static const char* cands[] = {
-            "libChakraNodeApi.dll", "ChakraNodeApi.dll",
-            "libChakraNodeApiStub.dll", "ChakraNodeApiStub.dll", nullptr};
+            "libagni_nodeapi.dll",
+            "libagni_nodeapi_stub.dll", nullptr};
         static const char* subdirs[] = {"\\", "\\..\\lib\\", "\\..\\bin\\", nullptr};
         for (int s = 0; subdirs[s] && cfg.provider_path.empty(); s++) {
           for (int k = 0; cands[k]; k++) {
@@ -1698,8 +1698,8 @@ int main(int argc, char** argv) {
       if (slash != std::string::npos) {
         std::string dir = exe.substr(0, slash);
         static const char* cands[] = {
-            "libChakraNodeApi.dylib", "libChakraNodeApi.so",
-            "libChakraNodeApiStub.dylib", "libChakraNodeApiStub.so", nullptr};
+            "libagni_nodeapi.dylib", "libagni_nodeapi.so",
+            "libagni_nodeapi_stub.dylib", "libagni_nodeapi_stub.so", nullptr};
         for (int k = 0; cands[k]; k++) {
           std::string p = dir + "/" + cands[k];
           std::FILE* f = std::fopen(p.c_str(), "rb");
@@ -1722,7 +1722,7 @@ int main(int argc, char** argv) {
     if (positional.size() >= 1) cfg.addon_paths.push_back(positional[0]);
     if (positional.size() >= 2) cfg.driver_path = positional[1];
     if (positional.size() > 2) {
-      std::fprintf(stderr, "ch-nodeapi: unexpected positional argument %s\n",
+      std::fprintf(stderr, "agni-nodeapi: unexpected positional argument %s\n",
                    positional[2].c_str());
       return 1;
     }
@@ -1737,8 +1737,8 @@ int main(int argc, char** argv) {
   }
   if (cfg.addon_paths.empty() && cfg.driver_path.empty()) {
     std::fprintf(stderr,
-                 "usage: ch-nodeapi [--provider PATH] [--addon PATH.node]... [--driver PATH.js] [addon.node] [driver.js]\n"
-                 "  provider: --provider or $CHAKRA_NODEAPI_PROVIDER\n");
+                 "usage: agni-nodeapi [--provider PATH] [--addon PATH.node]... [--driver PATH.js] [addon.node] [driver.js]\n"
+                 "  provider: --provider or $AGNI_NODEAPI_PROVIDER\n");
     return 1;
   }
 
@@ -1764,7 +1764,7 @@ int main(int argc, char** argv) {
   // --- Runtime + context (host-owned) ---
   JsRuntimeHandle runtime = JS_INVALID_RUNTIME_HANDLE;
   if (JsCreateRuntime(JsRuntimeAttributeNone, nullptr, &runtime) != JsNoError) {
-    std::fprintf(stderr, "ch-nodeapi: JsCreateRuntime failed\n");
+    std::fprintf(stderr, "agni-nodeapi: JsCreateRuntime failed\n");
     return 1;
   }
   auto dispose_runtime = [&]() {
@@ -1774,12 +1774,12 @@ int main(int argc, char** argv) {
 
   JsContextRef context = JS_INVALID_REFERENCE;
   if (JsCreateContext(runtime, &context) != JsNoError) {
-    std::fprintf(stderr, "ch-nodeapi: JsCreateContext failed\n");
+    std::fprintf(stderr, "agni-nodeapi: JsCreateContext failed\n");
     dispose_runtime();
     return 1;
   }
   if (JsSetCurrentContext(context) != JsNoError) {
-    std::fprintf(stderr, "ch-nodeapi: JsSetCurrentContext failed\n");
+    std::fprintf(stderr, "agni-nodeapi: JsSetCurrentContext failed\n");
     dispose_runtime();
     return 1;
   }
@@ -1806,7 +1806,7 @@ int main(int argc, char** argv) {
     }
   }
 
-  // Host promise-pump queue (PR-8). Installed BEFORE chakra_nodeapi_create_env
+  // Host promise-pump queue (PR-8). Installed BEFORE agni_nodeapi_create_env
   // with `services.host_manages_promise_queue = true` so the provider knows
   // the host owns the JsSetPromiseContinuationCallback slot and does not
   // overwrite it with its own continuation trampoline. Host drains `pump`
@@ -1818,27 +1818,27 @@ int main(int argc, char** argv) {
   // --- Load provider RTLD_GLOBAL (PR-3) ---
   if (cfg.provider_path.empty()) {
     std::fprintf(stderr,
-                 "ch-nodeapi: no provider path (--provider or "
-                 "$CHAKRA_NODEAPI_PROVIDER)\n");
+                 "agni-nodeapi: no provider path (--provider or "
+                 "$AGNI_NODEAPI_PROVIDER)\n");
     dispose_runtime();
     return 1;
   }
   std::string prov_err;
   void* provider = host_dlopen(cfg.provider_path, true, &prov_err);
   if (!provider) {
-    std::fprintf(stderr, "ch-nodeapi: dlopen provider %s: %s\n",
+    std::fprintf(stderr, "agni-nodeapi: dlopen provider %s: %s\n",
                  cfg.provider_path.c_str(), prov_err.c_str());
     dispose_runtime();
     return 1;
   }
   std::string sym_err;
   auto create_env = reinterpret_cast<CreateEnvFn>(
-      host_dlsym(provider, "chakra_nodeapi_create_env", &sym_err));
+      host_dlsym(provider, "agni_nodeapi_create_env", &sym_err));
   auto destroy_env = reinterpret_cast<DestroyEnvFn>(
-      host_dlsym(provider, "chakra_nodeapi_destroy_env", &sym_err));
+      host_dlsym(provider, "agni_nodeapi_destroy_env", &sym_err));
   if (!create_env || !destroy_env) {
     std::fprintf(stderr,
-                 "ch-nodeapi: provider %s lacks private host API: %s\n",
+                 "agni-nodeapi: provider %s lacks private host API: %s\n",
                  cfg.provider_path.c_str(),
                  sym_err.empty() ? "(unknown)" : sym_err.c_str());
     host_dlclose(provider);
@@ -1847,11 +1847,11 @@ int main(int argc, char** argv) {
   }
   // Optional provider symbols (NULL-tolerated for minimal stubs).
   auto set_ver_fn = reinterpret_cast<SetModuleApiVersionFn>(
-      host_dlsym(provider, "chakra_nodeapi_set_module_api_version", nullptr));
+      host_dlsym(provider, "agni_nodeapi_set_module_api_version", nullptr));
   auto pending_count_fn = reinterpret_cast<PendingModuleCountFn>(
-      host_dlsym(provider, "chakra_nodeapi_pending_module_count", nullptr));
+      host_dlsym(provider, "agni_nodeapi_pending_module_count", nullptr));
   auto get_pending_fn = reinterpret_cast<GetPendingModuleFn>(
-      host_dlsym(provider, "chakra_nodeapi_get_pending_module", nullptr));
+      host_dlsym(provider, "agni_nodeapi_get_pending_module", nullptr));
   auto open_scope_fn = reinterpret_cast<OpenHandleScopeFn>(
       host_dlsym(provider, "napi_open_handle_scope", &sym_err));
   auto close_scope_fn = reinterpret_cast<CloseHandleScopeFn>(
@@ -1860,7 +1860,7 @@ int main(int argc, char** argv) {
       host_dlsym(provider, "napi_create_object", &sym_err));
   if (!open_scope_fn || !close_scope_fn || !create_object_fn) {
     std::fprintf(stderr,
-                 "ch-nodeapi: provider %s lacks Node-API scope/object API: %s\n",
+                 "agni-nodeapi: provider %s lacks Node-API scope/object API: %s\n",
                  cfg.provider_path.c_str(),
                  sym_err.empty() ? "(unknown)" : sym_err.c_str());
     host_dlclose(provider);
@@ -1870,7 +1870,7 @@ int main(int argc, char** argv) {
 
   HostLoopState* host_loop = new (std::nothrow) HostLoopState();
   if (!host_loop) {
-    std::fprintf(stderr, "ch-nodeapi: out of memory allocating HostLoopState\n");
+    std::fprintf(stderr, "agni-nodeapi: out of memory allocating HostLoopState\n");
     host_dlclose(provider);
     dispose_runtime();
     return 1;
@@ -1883,7 +1883,7 @@ int main(int argc, char** argv) {
   JsSetPromiseContinuationCallback(promise_continuation, &pump);
   JsSetHostPromiseRejectionTracker(promise_rejection_tracker, &unhandled);
 
-  chakra_nodeapi_host_services services = {};
+  agni_nodeapi_host_services services = {};
   services.post_task = host_post_task;
   services.post_work = host_post_work;
   services.cancel_work = host_cancel_work;
@@ -1988,7 +1988,7 @@ int main(int argc, char** argv) {
     AddonRecord* rec = nullptr;
     std::string err;
     if (!load_and_register_addon(&registry, apath, &rec, &err)) {
-      std::fprintf(stderr, "ch-nodeapi: %s\n", err.c_str());
+      std::fprintf(stderr, "agni-nodeapi: %s\n", err.c_str());
       return shutdown_all(1);
     }
   }
@@ -2073,7 +2073,7 @@ int main(int argc, char** argv) {
         JsValueRef arr = JS_INVALID_REFERENCE;
         JsCreateArray(2, &arr);
         JsValueRef a0 = JS_INVALID_REFERENCE, a1 = JS_INVALID_REFERENCE;
-        const char* argv0 = "ch-nodeapi";
+        const char* argv0 = "agni-nodeapi";
         JsCreateString(argv0, std::strlen(argv0), &a0);
         JsCreateString(abs_driver.c_str(), abs_driver.size(), &a1);
         JsPropertyIdRef pid0 = JS_INVALID_REFERENCE;
@@ -2111,7 +2111,7 @@ int main(int argc, char** argv) {
     }
     std::string script;
     if (!read_file(abs_driver, &script)) {
-      std::fprintf(stderr, "ch-nodeapi: cannot read driver %s\n",
+      std::fprintf(stderr, "agni-nodeapi: cannot read driver %s\n",
                    cfg.driver_path.c_str());
       return shutdown_all(1);
     }
@@ -2136,7 +2136,7 @@ int main(int argc, char** argv) {
         req_state.cache.emplace(driver_cache_key, driver_module);
       } catch (...) {
         JsRelease(driver_module, nullptr);
-        std::fprintf(stderr, "ch-nodeapi: out of memory caching driver\n");
+        std::fprintf(stderr, "agni-nodeapi: out of memory caching driver\n");
         return shutdown_all(1);
       }
     }
@@ -2157,13 +2157,13 @@ int main(int argc, char** argv) {
     JsValueRef url_val = JS_INVALID_REFERENCE;
     JsValueRef run_result = JS_INVALID_REFERENCE;
     if (JsCreateString(wrapped.c_str(), wrapped.size(), &script_val) != JsNoError) {
-      std::fprintf(stderr, "ch-nodeapi: JsCreateString (driver) failed\n");
+      std::fprintf(stderr, "agni-nodeapi: JsCreateString (driver) failed\n");
       return shutdown_all(1);
     }
     const bool script_rooted = (JsAddRef(script_val, nullptr) == JsNoError);
     if (JsCreateString(abs_driver.c_str(), abs_driver.size(), &url_val) != JsNoError) {
       if (script_rooted) JsRelease(script_val, nullptr);
-      std::fprintf(stderr, "ch-nodeapi: JsCreateString (driver) failed\n");
+      std::fprintf(stderr, "agni-nodeapi: JsCreateString (driver) failed\n");
       return shutdown_all(1);
     }
     const bool url_rooted = (JsAddRef(url_val, nullptr) == JsNoError);
@@ -2177,7 +2177,7 @@ int main(int argc, char** argv) {
       if (JsHasException(&has) == JsNoError && has) {
         clear_exception("driver threw");
       } else {
-        std::fprintf(stderr, "ch-nodeapi: JsRun failed (%d)\n", (int)err);
+        std::fprintf(stderr, "agni-nodeapi: JsRun failed (%d)\n", (int)err);
       }
       run_rc = 1;
     }
@@ -2261,7 +2261,7 @@ int main(int argc, char** argv) {
                               cfg.pump_timeout_ms, /*allow_wait=*/true);
     for (const auto& rec_ptr : registry.addon_order) {
       if (rec_ptr->pending_reg_error != JS_INVALID_REFERENCE) {
-        std::fprintf(stderr, "ch-nodeapi: registration threw with no driver\n");
+        std::fprintf(stderr, "agni-nodeapi: registration threw with no driver\n");
         run_rc = 1;
         break;
       }
@@ -2271,7 +2271,7 @@ int main(int argc, char** argv) {
   if (run_rc == 0 && !unhandled.entries.empty()) {
     for (const auto& entry : unhandled.entries) {
       std::string msg = safe_js_to_utf8(entry.reason);
-      std::fprintf(stderr, "ch-nodeapi: unhandled promise rejection: %s\n",
+      std::fprintf(stderr, "agni-nodeapi: unhandled promise rejection: %s\n",
                    msg.c_str());
     }
     run_rc = 1;

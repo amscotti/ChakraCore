@@ -7,11 +7,11 @@
 // doc/node-api-status-mapping.md, C column).
 //
 // Direct C++ probe: creates a Chakra runtime + context, a real env
-// (nodeapi_refs_test_create_env adapter over chakra_nodeapi_create_env),
+// (nodeapi_refs_test_create_env adapter over agni_nodeapi_create_env),
 // and exercises every lib/NodeApi/NodeApiObjects.cpp entry in-process
-// (no addon, no ch-nodeapi host). Run via run_objects_probe.sh, which
+// (no addon, no agni-nodeapi host). Run via run_objects_probe.sh, which
 // builds with `zig c++` through the runner script and links
-// the engine libChakraCore.dylib produced by `mise exec -- zig build`.
+// the engine libagnijs.dylib produced by `mise exec -- zig build`.
 //
 // napi_create_function is the real N2.4 implementation
 // (lib/NodeApi/NodeApiFunctions.cpp, JsCreateEnhancedFunction
@@ -39,8 +39,8 @@
 #include "NodeApiRefs.h"
 #include "NodeApiScopes.h"
 #include "NodeApiObjects.h"
-#include "ChakraCore.h"
-#include "ChakraCommon.h"
+#include "AgniJS.h"
+#include "AgniCommon.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -49,8 +49,8 @@
 #include <string>
 #include <vector>
 
-#ifndef CHAKRA_NODEAPI_TEST_HOOKS
-#error "objects_probe requires -DCHAKRA_NODEAPI_TEST_HOOKS (root counter)"
+#ifndef AGNI_NODEAPI_TEST_HOOKS
+#error "objects_probe requires -DAGNI_NODEAPI_TEST_HOOKS (root counter)"
 #endif
 
 namespace {
@@ -128,7 +128,7 @@ napi_status CloseScope(napi_handle_scope s) {
   if (st == napi_ok) g_scope_open--;
   return st;
 }
-size_t CancelCount() { return chakra_nodeapi_test_root_count(g_env); }
+size_t CancelCount() { return agni_nodeapi_test_root_count(g_env); }
 bool AtBaseline(const char* name) {
   bool ok = (CancelCount() == g_baseline && g_scope_open == 0);
   expect(ok, name);
@@ -359,7 +359,7 @@ int main() {
   }
   g_baseline = CancelCount();
   expect(g_baseline == 0, "baseline root count is zero");
-  expect(chakra_nodeapi_test_root_baseline(g_env) == 0, "baseline helper is zero");
+  expect(agni_nodeapi_test_root_baseline(g_env) == 0, "baseline helper is zero");
 
   // ------------------------------------------------------------------
   // 1. create_object / create_array / create_array_with_length

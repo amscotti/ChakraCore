@@ -23,7 +23,7 @@
 //     last_error on success (AMB-STATUS-1). The basic_env spelling (same
 //     pointer type as napi_env) is header-correct for GC-safe entries.
 //   - napi_get_node_version(node_api_basic_env,
-//     const napi_node_version**) -> &{1,0,0,"libChakraNodeApi/1.0.0"}.
+//     const napi_node_version**) -> &{0,1,0,"libagni_nodeapi/0.1.0"}.
 //     Matches N3.5 + B7 ("provider truth, not a Node runtime claim;
 //     release identifies the Chakra provider"). Delta: none. Same
 //     basic_env/CheckAlive/pending-execute discipline as above.
@@ -35,7 +35,7 @@
 //
 // napi_adjust_external_memory audit (audit #6): provider-side
 // accounting ONLY. This TU NEVER calls `JsSetRuntimeMemoryLimit`
-// (`ChakraCommon.h:909`, implemented in Jsrt.cpp:3280 as an
+// (`AgniCommon.h:909`, implemented in Jsrt.cpp:3280 as an
 // AllocationPolicyManager limit) and NEVER calls
 // `JsCollectGarbage`. A runtime memory limit is a hard OOM gate for
 // the whole runtime; wiring a per-addon accounting hint into it would
@@ -51,7 +51,7 @@
 //
 //   Resource / creation call / source location:
 //     1) ScriptState (opaque struct, one per env), created by
-//        `NodeApiScript_CreateState` from `chakra_nodeapi_create_env`
+//        `NodeApiScript_CreateState` from `agni_nodeapi_create_env`
 //        (NodeApiEnv.cpp), freed by `NodeApiScript_FreeState` at
 //        destroy step 6 after `NodeApiScript_DestroyForEnv` (no roots
 //        to release; the struct just holds the int64 total + the
@@ -158,8 +158,8 @@
 // the extern "C" napi_* surface (PR-4 decision record: C++ through
 // provider v1). No C++ exception crosses the extern "C" surface.
 
-#ifndef CHAKRA_NODEAPI_SCRIPT_H_
-#define CHAKRA_NODEAPI_SCRIPT_H_
+#ifndef AGNI_NODEAPI_SCRIPT_H_
+#define AGNI_NODEAPI_SCRIPT_H_
 
 #include "js_native_api.h" /* napi_env, napi_value, NAPI_VERSION=10 */
 
@@ -178,7 +178,7 @@ struct NodeApiScriptState;
 /* Creates fresh script state (external total 0). Provider-owned; see
  * NodeApiScript_FreeState. Never returns null on success (aborts via
  * bad_alloc only if the provider cannot allocate env state at all;
- * chakra_nodeapi_create_env treats that as fatal OOM rollback). */
+ * agni_nodeapi_create_env treats that as fatal OOM rollback). */
 NodeApiScriptState* NodeApiScript_CreateState(void);
 
 /* Destroy step 6 (plan SS3.6): no roots to release (the total is
@@ -208,4 +208,4 @@ int64_t NodeApiScript_ExternalTotal(napi_env env);
 } /* extern "C" */
 #endif
 
-#endif /* CHAKRA_NODEAPI_SCRIPT_H_ */
+#endif /* AGNI_NODEAPI_SCRIPT_H_ */

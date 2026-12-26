@@ -44,13 +44,13 @@
 //
 // Build (repo root, via gate lock — see run_errors_probe.sh):
 //   zig c++ \
-//     -std=gnu++17 -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS \
+//     -std=gnu++17 -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS \
 //     -Iinclude/nodeapi -Ilib/Jsrt -Ilib/NodeApi \
 //     test/nodeapi/probes/errors_probe.cpp \
 //     lib/NodeApi/NodeApiEnv.cpp lib/NodeApi/NodeApiLifetime.cpp \
 //     lib/NodeApi/NodeApiScopes.cpp lib/NodeApi/NodeApiRefs.cpp \
 //     lib/NodeApi/NodeApiErrorsImpl.cpp \
-//     -o /tmp/errors_probe -Lzig-out/lib -lChakraCore ...
+//     -o /tmp/errors_probe -Lzig-out/lib -lagnijs ...
 // Exit 0 = green; 1 = any mismatch. Fatal abort modes exit via SIGABRT.
 
 #include "NodeApiHostApi.h"
@@ -60,8 +60,8 @@
 #include "NodeApiLifetime.h"
 #include "NodeApiRefs.h"
 #include "NodeApiScopes.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -306,7 +306,7 @@ int main(int argc, char** argv) {
    * and asserts SIGABRT). They never return. */
   if (argc >= 2 && std::strcmp(argv[1], "--fatal-exception-no-service") == 0) {
     if (!InitEngine()) return 2;
-    napi_env env = chakra_nodeapi_create_env(g_runtime, g_context, "fatal-no-svc",
+    napi_env env = agni_nodeapi_create_env(g_runtime, g_context, "fatal-no-svc",
                                             nullptr, nullptr);
     if (env == nullptr) return 2;
     JsValueRef m = JS_INVALID_REFERENCE;
@@ -331,7 +331,7 @@ int main(int argc, char** argv) {
   /* ========== Create family (C1-C5) ========== */
   {
     std::printf("phaseC1 create_error no-code: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "c1", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "c1", nullptr, nullptr);
     Check(env != nullptr, "C1 create env");
     napi_value msg = NapiStr(env, "hello");
     napi_value err = nullptr;
@@ -348,12 +348,12 @@ int main(int argc, char** argv) {
     napi_value cleared = nullptr;
     CheckStatus(napi_get_and_clear_last_exception(env, &cleared), napi_ok, "C1 get clear ok");
     Check(cleared == nullptr, "C1 get clear null (no pending)");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseC1: done\n");
   }
   {
     std::printf("phaseC2 create_error with code: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "c2", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "c2", nullptr, nullptr);
     Check(env != nullptr, "C2 create env");
     napi_value code = NapiStr(env, "ERR_TEST_CODE");
     napi_value msg = NapiStr(env, "Error [error]");
@@ -365,12 +365,12 @@ int main(int argc, char** argv) {
     Check(GetStrProp(err, "message") == "Error [error]", "C2 message");
     Check(GetStrProp(err, "name") == "Error", "C2 name Error");
     Check(IsErrorApi(env, err), "C2 is_error true");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseC2: done\n");
   }
   {
     std::printf("phaseC3 create type/range: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "c3", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "c3", nullptr, nullptr);
     Check(env != nullptr, "C3 create env");
     {
       napi_value msg = NapiStr(env, "type error");
@@ -405,12 +405,12 @@ int main(int argc, char** argv) {
       Check(GetStrProp(err, "message") == "TypeError [type error]", "C3 type-code message");
       Check(GetStrProp(err, "name") == "TypeError", "C3 type-code name");
     }
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseC3: done\n");
   }
   {
     std::printf("phaseC4 NULL msg/code: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "c4", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "c4", nullptr, nullptr);
     Check(env != nullptr, "C4 create env");
     napi_value err = nullptr;
     CheckStatus(napi_create_error(env, nullptr, nullptr, &err), napi_ok, "C4 null/null status");
@@ -419,12 +419,12 @@ int main(int argc, char** argv) {
     Check(GetStrProp(err, "message") == "", "C4 empty message");
     Check(GetStrProp(err, "code") == "<undefined>", "C4 code undefined");
     Check(InstanceOf(err, "Error"), "C4 instanceof Error");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseC4: done\n");
   }
   {
     std::printf("phaseC5 string_expected/invalid_arg: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "c5", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "c5", nullptr, nullptr);
     Check(env != nullptr, "C5 create env");
     /* Non-string msg (number 42). */
     JsValueRef num = JS_INVALID_REFERENCE;
@@ -455,14 +455,14 @@ int main(int argc, char** argv) {
     CheckStatus(napi_create_error(env, nullptr, okMsg, &err), napi_ok, "C5 success ok");
     (void)napi_get_last_error_info(env, &ei);
     Check(ei != nullptr && ei->error_code == napi_ok, "C5 success clears last_error");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseC5: done\n");
   }
 
   /* ========== Throw family (T1-T4, G1) ========== */
   {
     std::printf("phaseT1 throw arbitrary + exactly-one: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "t1", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "t1", nullptr, nullptr);
     Check(env != nullptr, "T1 create env");
     Check(!HasPending(env), "T1 initially not pending");
     JsValueRef marker = JS_INVALID_REFERENCE;
@@ -482,12 +482,12 @@ int main(int argc, char** argv) {
     napi_value second = reinterpret_cast<napi_value>(reinterpret_cast<void*>(0xBAD));
     CheckStatus(napi_get_and_clear_last_exception(env, &second), napi_ok, "T1 second clear ok");
     Check(second == nullptr, "T1 second clear null (exactly one)");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseT1: done\n");
   }
   {
     std::printf("phaseT2 throw_error/type/range: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "t2", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "t2", nullptr, nullptr);
     Check(env != nullptr, "T2 create env");
     /* Error */
     CheckStatus(napi_throw_error(env, "ERR_TEST_CODE", "Error [error]"), napi_ok,
@@ -529,12 +529,12 @@ int main(int argc, char** argv) {
       Check(GetStrProp(e, "code") == "ERR_TEST_CODE", "T2 range code");
       Check(GetStrProp(e, "name") == "RangeError", "T2 range name");
     }
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseT2: done\n");
   }
   {
     std::printf("phaseT3 NULL code/msg combos: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "t3", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "t3", nullptr, nullptr);
     Check(env != nullptr, "T3 create env");
     /* NULL code */
     CheckStatus(napi_throw_error(env, nullptr, "error"), napi_ok, "T3 null-code ok");
@@ -559,12 +559,12 @@ int main(int argc, char** argv) {
       Check(GetStrProp(e, "code") == "<undefined>", "T3 null/null undefined");
       Check(InstanceOf(e, "TypeError"), "T3 null/null instanceof TypeError");
     }
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseT3: done\n");
   }
   {
     std::printf("phaseT4 throw-while-pending preserves original: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "t4", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "t4", nullptr, nullptr);
     Check(env != nullptr, "T4 create env");
     /* Original pending via arbitrary marker A. */
     JsValueRef markerA = JS_INVALID_REFERENCE;
@@ -573,7 +573,7 @@ int main(int argc, char** argv) {
     napi_value a = reinterpret_cast<napi_value>(markerA);
     CheckStatus(napi_throw(env, a), napi_ok, "T4 seed throw ok");
     Check(HasPending(env), "T4 pending seeded");
-    size_t rootsBefore = chakra_nodeapi_test_root_count(env);
+    size_t rootsBefore = agni_nodeapi_test_root_count(env);
     /* Each throw variant must return pending, preserve original, allocate nothing. */
     JsValueRef markerB = JS_INVALID_REFERENCE;
     (void)JsCreateObject(&markerB);
@@ -581,26 +581,26 @@ int main(int argc, char** argv) {
      * recording after it. */
     (void)NodeApiScopes_RootIntoInnermost(env, reinterpret_cast<napi_value>(markerB));
     napi_value b = reinterpret_cast<napi_value>(markerB);
-    size_t rootsBeforeThrows = chakra_nodeapi_test_root_count(env);
+    size_t rootsBeforeThrows = agni_nodeapi_test_root_count(env);
     CheckStatus(napi_throw(env, b), napi_pending_exception, "T4 rethrow throw => pending");
     CheckStatus(napi_throw_error(env, "X", "y"), napi_pending_exception, "T4 rethrow_error => pending");
     CheckStatus(napi_throw_type_error(env, "X", "y"), napi_pending_exception, "T4 rethrow_type => pending");
     CheckStatus(napi_throw_range_error(env, "X", "y"), napi_pending_exception, "T4 rethrow_range => pending");
-    size_t rootsAfterThrows = chakra_nodeapi_test_root_count(env);
+    size_t rootsAfterThrows = agni_nodeapi_test_root_count(env);
     Check(rootsAfterThrows == rootsBeforeThrows, "T4 root-count unchanged by gated throws");
     Check(HasPending(env), "T4 still pending after gated throws");
     napi_value cleared = ClearEx(env);
     Check(cleared == a, "T4 original preserved (cleared == A)");
     Check(!HasPending(env), "T4 cleared");
     (void)rootsBefore;
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseT4: done\n");
   }
 
   /* ========== Pending gates P1/P2 ========== */
   {
     std::printf("phaseP1 create-with-pending: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "p1", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "p1", nullptr, nullptr);
     Check(env != nullptr, "P1 create env");
     JsValueRef markerA = JS_INVALID_REFERENCE;
     (void)JsCreateObject(&markerA);
@@ -623,14 +623,14 @@ int main(int argc, char** argv) {
     napi_value cleared = ClearEx(env);
     Check(cleared == a, "P1 original still A (create did not overwrite)");
     Check(!HasPending(env), "P1 cleared");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseP1: done\n");
   }
 
   /* ========== is_error I1-I3 ========== */
   {
     std::printf("phaseI is_error discrimination: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "i1", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "i1", nullptr, nullptr);
     Check(env != nullptr, "I create env");
     /* True family via provider create. */
     {
@@ -734,16 +734,16 @@ int main(int argc, char** argv) {
     CheckStatus(napi_is_error(env, nullptr, &r), napi_invalid_arg, "I NULL value => invalid_arg");
     napi_value okv = NapiStr(env, "x");
     CheckStatus(napi_is_error(env, okv, nullptr), napi_invalid_arg, "I NULL result => invalid_arg");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseI: done\n");
   }
 
   /* ========== Fatal F1-F3 + JS catch J1-J3 ========== */
   {
     std::printf("phaseF fatal with service: ...\n");
-    chakra_nodeapi_host_services svc = {};
+    agni_nodeapi_host_services svc = {};
     svc.fatal_exception = FatalRecorder;
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "f1", &svc, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "f1", &svc, nullptr);
     Check(env != nullptr, "F1 create env with service");
     g_fatal_calls = 0;
     g_fatal_seen = nullptr;
@@ -758,14 +758,14 @@ int main(int argc, char** argv) {
     /* NULL err => invalid_arg, service not called. */
     CheckStatus(napi_fatal_exception(env, nullptr), napi_invalid_arg, "F1 NULL err => invalid_arg");
     Check(g_fatal_calls == 1, "F1 service not called on NULL");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseF: done\n");
   }
   {
     std::printf("phaseF2 fatal gated by pending: ...\n");
-    chakra_nodeapi_host_services svc = {};
+    agni_nodeapi_host_services svc = {};
     svc.fatal_exception = FatalRecorder;
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "f2", &svc, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "f2", &svc, nullptr);
     Check(env != nullptr, "F2 create env");
     g_fatal_calls = 0;
     JsValueRef a = JS_INVALID_REFERENCE;
@@ -778,14 +778,14 @@ int main(int argc, char** argv) {
     Check(g_fatal_calls == 0, "F2 service not called when pending");
     napi_value cleared = ClearEx(env);
     Check(cleared == aval, "F2 original preserved");
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseF2: done\n");
   }
 
   /* J phases: JS try/catch around native throws. */
   {
     std::printf("phaseJ JS catch: ...\n");
-    env = chakra_nodeapi_create_env(g_runtime, g_context, "j1", nullptr, nullptr);
+    env = agni_nodeapi_create_env(g_runtime, g_context, "j1", nullptr, nullptr);
     Check(env != nullptr, "J create env");
     g_env = env;
     JsValueRef marker = JS_INVALID_REFERENCE;
@@ -876,7 +876,7 @@ int main(int argc, char** argv) {
     g_marker = nullptr;
     g_codeStr = nullptr;
     g_msgStr = nullptr;
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
     std::printf("phaseJ: done\n");
   }
 

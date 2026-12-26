@@ -6,7 +6,7 @@
 //
 // Upstream `test/common/gc.js` drives real garbage collection through
 // `global.gc()` (requiring `--expose-gc`) plus `async_hooks`/`timers`
-// builtins. The test host (tools/nodeapi/ch-nodeapi.cpp) IS the gc hook:
+// builtins. The test host (tools/nodeapi/agni-nodeapi.cpp) IS the gc hook:
 // N5.4 added test-host-only `globalThis.gc` (JsCollectGarbage) -- it is
 // never part of the provider. Vendored GC tests remain `needs-gc` skips
 // in run_matrix.py pending N5.1 adoption (they also need async_hooks/

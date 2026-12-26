@@ -24,8 +24,8 @@
 //   The internal predicate `HasNativeHostPromiseContinuationCallback()`
 //   (`JavascriptLibrary.h:891`) is C++ engine-internal and is NOT
 //   reachable through the public JsRT C API: there is no
-//   `JsGetPromiseContinuationCallback` in `ChakraCommon.h` /
-//   `ChakraCore.h`, and the provider is restricted to the public JsRT
+//   `JsGetPromiseContinuationCallback` in `AgniCommon.h` /
+//   `AgniJS.h`, and the provider is restricted to the public JsRT
 //   C API by plan SS3.1 (no engine internals, no C++ engine headers).
 //   The provider therefore cannot detect a host-installed callback
 //   through its allowed surface.
@@ -37,7 +37,7 @@
 //   the host installed BEFORE the first env create, the provider's
 //   install overwrites (clobbers) it, because the host install is
 //   undetectable. Hosts that want their own queue must therefore
-//   install (or re-install) AFTER `chakra_nodeapi_create_env` returns,
+//   install (or re-install) AFTER `agni_nodeapi_create_env` returns,
 //   so the host's callback is the last writer and owns the queue.
 //   Hosts that never install keep the provider's queue and must drain
 //   it via the provider pump entry point
@@ -53,7 +53,7 @@
 //     (provider-queue case) calls `NodeApiPromise_Pump` on the env
 //     thread with the env context current. `JsIdle` is a separate
 //     GC/idle pump and does not drain the promise queue.
-//   - The test host (`tools/nodeapi/ch-nodeapi.cpp`) installs its pump
+//   - The test host (`tools/nodeapi/agni-nodeapi.cpp`) installs its pump
 //     after env creation so the host owns the queue (see host comment
 //     at the install site). The probe (`promise_script_probe.cpp`)
 //     does the same for its host-queue phases and uses
@@ -63,13 +63,13 @@
 //
 //   Resource / creation call / source location:
 //     1) PromiseState (opaque struct, one per env), created by
-//        `NodeApiPromise_CreateState` from `chakra_nodeapi_create_env`
+//        `NodeApiPromise_CreateState` from `agni_nodeapi_create_env`
 //        (NodeApiEnv.cpp), freed by `NodeApiPromise_FreeState` at
 //        destroy step 6 after `NodeApiPromise_DestroyForEnv`.
 //     2) DeferredRecord (one per `napi_create_promise`), heap-allocated
 //        in `NodeApiPromise.cpp`; the record address IS the
 //        `napi_deferred` handle. Holds the resolve/reject function
-//        roots from `JsCreatePromise` (`ChakraCore.h:963-967`).
+//        roots from `JsCreatePromise` (`AgniJS.h:963-967`).
 //     3) PromiseQueue (one per JsContextRef on which the provider
 //        installed), provider-global, holds rooted continuation tasks
 //        (`JsAddRef` at enqueue, `JsRelease` after the pump's
@@ -172,7 +172,7 @@
 //     record allocation maps to `napi_generic_failure` with last-error
 //     recorded, nothing published. Deferred roots (2 per unsettled
 //     deferred) are NOT part of the R-REF-14 scope total
-//     (`chakra_nodeapi_test_root_count` counts scope + ref roots
+//     (`agni_nodeapi_test_root_count` counts scope + ref roots
 //     only); probes assert scope-total equality after scope close and
 //     deferred-count equality via `NodeApiPromise_DeferredCount`.
 //     Queue depth is observable via `NodeApiPromise_QueueDepth`.
@@ -195,8 +195,8 @@
 // the extern "C" napi_* surface (PR-4 decision record: C++ through
 // provider v1). No C++ exception crosses the extern "C" surface.
 
-#ifndef CHAKRA_NODEAPI_PROMISE_H_
-#define CHAKRA_NODEAPI_PROMISE_H_
+#ifndef AGNI_NODEAPI_PROMISE_H_
+#define AGNI_NODEAPI_PROMISE_H_
 
 #include "js_native_api.h" /* napi_status, napi_env, napi_deferred, ... (NAPI_VERSION=8) */
 
@@ -214,7 +214,7 @@ struct NodeApiPromiseState;
 
 /* Creates fresh (empty) promise state. Provider-owned; see
  * NodeApiPromise_FreeState. Returns nullptr on OOM (never throws across
- * extern "C"); chakra_nodeapi_create_env treats nullptr as fatal rollback. */
+ * extern "C"); agni_nodeapi_create_env treats nullptr as fatal rollback. */
 NodeApiPromiseState* NodeApiPromise_CreateState(void);
 
 /* Destroy step 6 (plan SS3.6): releases resolve/reject roots of every
@@ -235,7 +235,7 @@ void NodeApiPromise_FreeState(NodeApiPromiseState* state);
  * iff `services.host_manages_promise_queue` is false and the provider has
  * not already installed a shared queue for that context (sibling envs on
  * the same context reuse the shared queue without overwriting). Called
- * once from chakra_nodeapi_create_env. No-op if already installed or
+ * once from agni_nodeapi_create_env. No-op if already installed or
  * host-managed. Never fails the create (install errors roll back any
  * newly created queue and leave the env usable). */
 void NodeApiPromise_EnsureContinuationInstalled(napi_env env);
@@ -255,7 +255,7 @@ NodeApiPromiseState* NodeApiEnv_PromiseState(napi_env env);
  * napi_pending_exception when a pumped task throws (exception stays
  * pending). `max_tasks==0` means no bound (keep going until quiet).
  * Hidden visibility: probes that link the TUs directly call this;
- * release libChakraNodeApi does not export it (hosts that install
+ * release libagni_nodeapi does not export it (hosts that install
  * their own callback pump their own queue instead). */
 napi_status NodeApiPromise_Pump(napi_env env, size_t max_tasks,
                                 size_t* out_pumped);
@@ -269,7 +269,7 @@ size_t NodeApiPromise_DeferredCount(napi_env env);
  * Hidden (probe link only). */
 size_t NodeApiPromise_QueueDepth(napi_env env);
 
-#ifdef CHAKRA_NODEAPI_TEST_HOOKS
+#ifdef AGNI_NODEAPI_TEST_HOOKS
 /* Number of active provider-owned PromiseQueue objects currently tracked in
  * g_queues (zero when all provider-managed envs have been destroyed). */
 size_t NodeApiPromise_ActiveQueueCount(void);
@@ -279,4 +279,4 @@ size_t NodeApiPromise_ActiveQueueCount(void);
 } /* extern "C" */
 #endif
 
-#endif /* CHAKRA_NODEAPI_PROMISE_H_ */
+#endif /* AGNI_NODEAPI_PROMISE_H_ */

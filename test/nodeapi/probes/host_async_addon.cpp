@@ -3,7 +3,7 @@
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 // JS-driven async_work + threadsafe_function + pump-timeout probe addon.
-// Built as a standalone .node module and executed via ch-nodeapi.
+// Built as a standalone .node module and executed via agni-nodeapi.
 
 #include <node_api.h>
 

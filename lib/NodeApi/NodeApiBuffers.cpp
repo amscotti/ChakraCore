@@ -142,7 +142,7 @@
 //       (a) ContextBufferSymbol heap allocation (new) in
 //           NodeApiBuffers.cpp GetOrCreateState, inserted into
 //           g_context_symbols[nenv->context]. Holds the shared Recycler
-//           JsValueRef Symbol ("chakra-nodeapi-buffer", rooted once via
+//           JsValueRef Symbol ("agni-nodeapi-buffer", rooted once via
 //           JsAddRef), its cached JsPropertyIdRef, and `ref_count`.
 //       (b) BufferState heap allocation (new) per env generation in
 //           GetOrCreateState, inserted into g_env_states[nenv->generation],
@@ -223,8 +223,8 @@
 #include "NodeApiEnv.h"
 #include "NodeApiScopes.h"
 #include "NodeApiWrap.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -458,7 +458,7 @@ napi_status GetOrCreateState(napi_env env, BufferState** out) {
   }
   st->env = env;
   st->generation = gen;
-  const char* descText = "chakra-nodeapi-buffer";
+  const char* descText = "agni-nodeapi-buffer";
   JsValueRef descStr = JS_INVALID_REFERENCE;
   JsErrorCode ec = JsCreateString(descText, std::strlen(descText), &descStr);
   if (ec != JsNoError) {

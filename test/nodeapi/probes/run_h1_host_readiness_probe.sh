@@ -6,7 +6,7 @@
 # Wave H1-A1 Node-API Host-Readiness P0 probe runner.
 #
 # Builds test/nodeapi/probes/h1_host_readiness_probe.cpp + all Node-API
-# provider TUs against libChakraCore and executes every Wave H1-A1 P0 test leg.
+# provider TUs against libagnijs and executes every Wave H1-A1 P0 test leg.
 #
 # Env overrides:
 #   CC_GATE_LOCK=path  Optional gate-lock wrapper script
@@ -32,11 +32,11 @@ run_zig() {
 
 if [ "$(uname -s)" = "Linux" ]; then
   TARGET="x86_64-linux-gnu"
-  ENGINE_NAME="libChakraCore.so"
-  ENGINE_TEST="zig-out/bin/libChakraCore.so"
+  ENGINE_NAME="libagnijs.so"
+  ENGINE_TEST="zig-out/bin/libagnijs.so"
   LINK_SYSTEM="-ldl -lpthread"
   RPATH_FLAG="-Wl,-rpath,\$ORIGIN"
-  CXXFLAGS="-target $TARGET -std=gnu++17 -O3 -g -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem /usr/include"
+  CXXFLAGS="-target $TARGET -std=gnu++17 -O3 -g -Wno-date-time -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem /usr/include"
 else
   TARGET="aarch64-macos.26.0"
   SDK=$(xcrun --show-sdk-path 2>/dev/null || true)
@@ -44,11 +44,11 @@ else
     echo "run_h1_host_readiness_probe: cannot locate macOS SDK" >&2
     exit 1
   fi
-  ENGINE_NAME="libChakraCore.dylib"
-  ENGINE_TEST="zig-out/bin/libChakraCore.dylib"
+  ENGINE_NAME="libagnijs.dylib"
+  ENGINE_TEST="zig-out/bin/libagnijs.dylib"
   LINK_SYSTEM="-framework CoreFoundation -framework Security"
   RPATH_FLAG="-Wl,-rpath,@executable_path"
-  CXXFLAGS="-target $TARGET --sysroot $SDK -std=gnu++17 -O3 -g -mcpu=apple_m1 -Wno-date-time -DNAPI_VERSION=10 -DCHAKRA_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem $SDK/usr/include -F/System/Library/Frameworks"
+  CXXFLAGS="-target $TARGET --sysroot $SDK -std=gnu++17 -O3 -g -mcpu=apple_m1 -Wno-date-time -DNAPI_VERSION=10 -DAGNI_NODEAPI_TEST_HOOKS -Ilib/Jsrt -Iinclude/nodeapi -Ilib/NodeApi -isystem $SDK/usr/include -F/System/Library/Frameworks"
 fi
 
 run_profile() {
@@ -93,9 +93,9 @@ trap 'rm -rf "$WORK"' EXIT
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
   if [ "$(uname -s)" = "Linux" ]; then
-    run_zig build ch-nodeapi
+    run_zig build agni-nodeapi
   else
-    run_zig build -Dsdk-path="$SDK" ch-nodeapi
+    run_zig build -Dsdk-path="$SDK" agni-nodeapi
   fi
 fi
 

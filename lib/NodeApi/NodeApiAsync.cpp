@@ -12,8 +12,8 @@
 #include "NodeApiEnv.h"
 #include "NodeApiHostApi.h"
 #include "NodeApiScopes.h"
-#include "ChakraCommon.h"
-#include "ChakraCore.h"
+#include "AgniCommon.h"
+#include "AgniJS.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -302,12 +302,12 @@ void AsyncCleanupHook(void* arg);
 /* Fetch services/host_ctx for a live env on the owner thread (copied under
  * g_registry_mutex inside FetchLiveEnvServices; never dereferences unlocked
  * NodeEnv*). Off-thread callers must use nodeapi::DispatchHostPostTask instead. */
-bool FetchServices(napi_env env, chakra_nodeapi_host_services* out_services,
+bool FetchServices(napi_env env, agni_nodeapi_host_services* out_services,
                    void** out_host_ctx) {
   return nodeapi::FetchLiveEnvServices(env, out_services, out_host_ctx);
 }
 
-bool HasSchedulingServices(const chakra_nodeapi_host_services& s) {
+bool HasSchedulingServices(const agni_nodeapi_host_services& s) {
   return s.post_task != nullptr && s.post_work != nullptr;
 }
 
@@ -852,7 +852,7 @@ void FinishTsfnFinalize(TsfnState* st, napi_env env,
     if (st->is_ref && ast->loop_ref_count > 0) {
       ast->loop_ref_count--;
       if (ast->loop_ref_count == 0) {
-        chakra_nodeapi_host_services svc{};
+        agni_nodeapi_host_services svc{};
         void* host_ctx = nullptr;
         if (FetchServices(env, &svc, &host_ctx) && svc.unref_loop != nullptr) {
           svc.unref_loop(host_ctx);
@@ -1086,7 +1086,7 @@ void AsyncCleanupHook(void* arg) {
    * owner refs for all owned records. Idle records free now; in-flight
    * records free when the worker completion drops its ref (post-destroy
    * CompleteTramp falls into the dead-env drop path and frees). */
-  chakra_nodeapi_host_services svc{};
+  agni_nodeapi_host_services svc{};
   void* host_ctx = nullptr;
   FetchServices(env, &svc, &host_ctx);
   while (!ast->works.empty()) {
@@ -1218,7 +1218,7 @@ NodeApiAsyncState* NodeApiAsync_CreateState(napi_env env) {
 void NodeApiAsync_DestroyForEnv(napi_env env) {
   /* Probe-only symmetry entry (the provider's authoritative teardown is
    * the cleanup hook registered by EnsureState, which NodeApiEnv destroy
-   * runs at step 3). Calling this BEFORE chakra_nodeapi_destroy_env
+   * runs at step 3). Calling this BEFORE agni_nodeapi_destroy_env
    * performs the same synchronous teardown immediately: it unregisters
    * the hook first (so destroy does not run it twice), then runs the
    * hook body (abort/finalize/cancel/erase+free). Idempotent: second
@@ -1327,7 +1327,7 @@ napi_status NAPI_CDECL napi_create_async_work(
   nodeapi::EntryGuard guard(env, /*allowClosing=*/false,
                             /*allowPending=*/true, /*needContext=*/true);
   if (!guard.ok()) return guard.status();
-  chakra_nodeapi_host_services svc{};
+  agni_nodeapi_host_services svc{};
   void* host_ctx = nullptr;
   if (!FetchServices(env, &svc, &host_ctx) || !HasSchedulingServices(svc)) {
     nodeapi::SetLastError(env, napi_generic_failure,
@@ -1399,7 +1399,7 @@ napi_status NAPI_CDECL napi_queue_async_work(node_api_basic_env env_raw,
   nodeapi::EntryGuard guard(env, /*allowClosing=*/false,
                             /*allowPending=*/true, /*needContext=*/false);
   if (!guard.ok()) return guard.status();
-  chakra_nodeapi_host_services svc{};
+  agni_nodeapi_host_services svc{};
   void* host_ctx = nullptr;
   if (!FetchServices(env, &svc, &host_ctx) || !HasSchedulingServices(svc)) {
     nodeapi::SetLastError(env, napi_generic_failure,
@@ -1463,7 +1463,7 @@ napi_status NAPI_CDECL napi_cancel_async_work(node_api_basic_env env_raw,
   nodeapi::EntryGuard guard(env, /*allowClosing=*/true,
                             /*allowPending=*/true, /*needContext=*/false);
   if (!guard.ok()) return guard.status();
-  chakra_nodeapi_host_services svc{};
+  agni_nodeapi_host_services svc{};
   void* host_ctx = nullptr;
   if (!FetchServices(env, &svc, &host_ctx) || !HasSchedulingServices(svc)) {
     nodeapi::SetLastError(env, napi_generic_failure,
@@ -1509,7 +1509,7 @@ napi_status NAPI_CDECL napi_delete_async_work(napi_env env,
   nodeapi::EntryGuard guard(env, /*allowClosing=*/true,
                             /*allowPending=*/true, /*needContext=*/false);
   if (!guard.ok()) return guard.status();
-  chakra_nodeapi_host_services svc{};
+  agni_nodeapi_host_services svc{};
   void* host_ctx = nullptr;
   if (!FetchServices(env, &svc, &host_ctx) || !HasSchedulingServices(svc)) {
     nodeapi::SetLastError(env, napi_generic_failure,
@@ -1552,7 +1552,7 @@ napi_status NAPI_CDECL napi_get_uv_event_loop(node_api_basic_env env_raw,
   nodeapi::EntryGuard guard(env, /*allowClosing=*/true,
                             /*allowPending=*/true, /*needContext=*/false);
   if (!guard.ok()) return guard.status();
-  chakra_nodeapi_host_services svc{};
+  agni_nodeapi_host_services svc{};
   void* host_ctx = nullptr;
   if (!FetchServices(env, &svc, &host_ctx) || svc.uv_loop == nullptr) {
     nodeapi::SetLastError(env, napi_generic_failure,
@@ -1591,7 +1591,7 @@ napi_status NAPI_CDECL napi_create_threadsafe_function(
   nodeapi::EntryGuard guard(env, /*allowClosing=*/false,
                             /*allowPending=*/true, /*needContext=*/true);
   if (!guard.ok()) return guard.status();
-  chakra_nodeapi_host_services svc{};
+  agni_nodeapi_host_services svc{};
   void* host_ctx = nullptr;
   if (!FetchServices(env, &svc, &host_ctx) || !HasSchedulingServices(svc)) {
     nodeapi::SetLastError(env, napi_generic_failure,
@@ -1986,7 +1986,7 @@ napi_status NAPI_CDECL napi_ref_threadsafe_function(
   nodeapi::EntryGuard guard(env, /*allowClosing=*/true,
                             /*allowPending=*/true, /*needContext=*/false);
   if (!guard.ok()) return guard.status();
-  chakra_nodeapi_host_services svc{};
+  agni_nodeapi_host_services svc{};
   void* host_ctx = nullptr;
   if (!FetchServices(env, &svc, &host_ctx) || !HasSchedulingServices(svc)) {
     nodeapi::SetLastError(env, napi_generic_failure,
@@ -2049,7 +2049,7 @@ napi_status NAPI_CDECL napi_unref_threadsafe_function(
   nodeapi::EntryGuard guard(env, /*allowClosing=*/true,
                             /*allowPending=*/true, /*needContext=*/false);
   if (!guard.ok()) return guard.status();
-  chakra_nodeapi_host_services svc{};
+  agni_nodeapi_host_services svc{};
   void* host_ctx = nullptr;
   if (!FetchServices(env, &svc, &host_ctx) || !HasSchedulingServices(svc)) {
     nodeapi::SetLastError(env, napi_generic_failure,
