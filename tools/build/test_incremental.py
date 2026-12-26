@@ -29,7 +29,7 @@ Tests:
   header      Content-touch a widely-included header -> a bounded
               middle count of TU compiles (true dependents: more
               than one, fewer than a full rebuild) + green.
-  jstoc       Content-touch bin/ch/DbgController.js -> the generator
+  jstoc       Content-touch bin/agni/DbgController.js -> the generator
               re-runs and exactly the ch TUs recompile (8 test /
               9 debug-static / 8 release-shared: the B2.2 edge holds
               across profiles) + green.

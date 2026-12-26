@@ -1222,7 +1222,7 @@ class RegenGuidPathTests(unittest.TestCase):
         # passes the single-variant guard and reaches the GUID mint. Their
         # output differs from the pre-written headers => changes detected.
         for variant in ("noJit", "jit"):
-            stub = root / "out" / variant / "debug" / "ch"
+            stub = root / "out" / variant / "debug" / "agni"
             stub.parent.mkdir(parents=True)
             stub.write_text("#!/bin/sh\nprintf 'stub bytecode output\\\\n'\n")
             stub.chmod(0o755)
