@@ -4,24 +4,154 @@
 [![Version 0.1.0](https://img.shields.io/badge/Version-0.1.0-orange.svg)](doc/REBRAND-AGNIJS.md)
 
 **AgniJS** is an independent, modernized ES2025/ES2026 + WebAssembly 2.0
-JavaScript JIT engine forked from the retired Microsoft ChakraCore project.
+JavaScript JIT engine continued from the retired Microsoft ChakraCore project.
 Not affiliated with or endorsed by Microsoft.
 
 Run scripts with the `agni` command-line host, embed the engine through its
 flat JsRT C API (`AgniJS.h`), or load native addons through the separate
 Node-API v10 provider (`libagni_nodeapi` / `agni_nodeapi_host.h`). The engine
-does not include a browser DOM or the Node.js runtime.
+does not include a browser DOM or a Node.js runtime.
 
-[Build and test](#build-and-test) | [Embedding](#using-agnijs) | [Node-API](#node-api-provider-libagni_nodeapi) | [Rebrand guide](doc/REBRAND-AGNIJS.md) | [Documentation](doc/README.md) | [Roadmap](doc/vision-and-roadmap.md)
+[Why AgniJS?](#why-agnijs) | [Modernization](#what-changed-in-modernization) | [Target space](#target-space-the-embeddable-jit-sweet-spot) | [Status](#status-and-3-os-certification-010) | [Build and test](#build-and-test) | [Embedding](#using-agnijs) | [Node-API](#node-api-provider-libagni_nodeapi) | [Documentation](doc/README.md)
+
+## Why AgniJS?
+
+### The Name
+
+**Agni** is the Sanskrit word for *fire*, *spark*, and *ignition*. It pays
+homage to the Sanskrit origin of *Chakra* while establishing an unmistakable,
+independent identity for this engine.
+
+Fire describes the engine's role cleanly: AgniJS is the execution core -- the
+parser, multi-tier JIT compiler, concurrent garbage collector, and standard
+library -- that powers whatever host or runtime wraps it. Because the engine
+stays focused on JavaScript and WebAssembly execution, downstream runtimes
+that supply an event loop, I/O, and host APIs remain free to adopt their own
+separate names while AgniJS sits at the center.
+
+### A Continuation of ChakraCore
+
+Microsoft retired upstream ChakraCore 1.11 after March 2021. AgniJS is an
+independent continuation built on that MIT-licensed foundation -- preserving
+its multi-tier JIT architecture, concurrent Recycler garbage collector, and
+flat JsRT C API -- while bringing the language, WebAssembly, tooling, and
+platform support up to modern standards.
+
+- **Independent project:** Not affiliated with, sponsored by, or endorsed by
+  Microsoft. All original `Copyright (c) Microsoft Corporation` and
+  `Copyright (c) ChakraCore Project Contributors` notices are preserved under
+  the MIT License.
+- **Why `0.1.0`:** AgniJS starts a fresh pre-1.0 SemVer line and renames its
+  public headers (`AgniJS.h`, `agni_nodeapi_host.h`), libraries (`libagnijs`,
+  `libagni_nodeapi`), CLI tools (`agni`, `agni-nodeapi`), and SDK metadata
+  (`agnijs.pc`, `AgniJSConfig.cmake`, `build.zig.zon`) *before* downstream
+  software takes hard package dependencies on the API surface. Existing JsRT
+  function names (`Js*`) and standard Node-API exports (`napi_*`,
+  `node_api_*`) stay unchanged.
+
+See [doc/REBRAND-AGNIJS.md](doc/REBRAND-AGNIJS.md) for the complete old-to-new
+mapping table and [Upstream Lineage](#upstream-lineage) below.
+
+## What Changed in Modernization
+
+From upstream ChakraCore 1.11 to AgniJS `0.1.0`, the major engineering leaps
+cover language conformance, native internationalization and time, WebAssembly
+2.0, ARM64 performance, build simplicity, and embedding hygiene:
+
+- **Modern JavaScript (ES2025 / ES2026):** **99.82%** broad (`92,975 / 93,141`)
+  and **99.80%** ES2025 (`80,386 / 80,544`) Test262 conformance on macOS ARM64,
+  with **8,752 / 8,752 (`0` suspects)** negative-phase audit across all three
+  OSes. Adds Explicit Resource Management (`using` / `await using`,
+  `DisposableStack`, `AsyncDisposableStack`, `SuppressedError`), Stage 3
+  Decorators + `Symbol.metadata` + `accessor`, `ShadowRealm`, `import defer`,
+  `import source` / `%AbstractModuleSource%`, `import` `text`/`bytes` modules,
+  `Error.prototype.stack` / `Error.captureStackTrace`, Iterator Helpers and
+  ES2026 combinators (`Iterator.concat`, `zip`/`zipKeyed`, `chunks`/`windows`,
+  `Promise.allKeyed`/`allSettledKeyed`), `Array.fromAsync`, `Math.sumPrecise`,
+  `Map`/`WeakMap` `getOrInsert*`, `JSON.rawJSON` / reviver `context.source`,
+  `Float16Array`, and `Uint8Array` Base64/hex conversions.
+- **Native `Intl` (ECMA-402) and `Temporal`:** Retired legacy self-hosted
+  `Intl.js` constructors in favor of native C++ over C ICU4C APIs (**99.67%**
+  `intl402` on ICU 79.1), adding `Intl.{Locale,ListFormat,RelativeTimeFormat,DisplayNames,Segmenter,DurationFormat,supportedValuesOf}`
+  and full native ES2026 `Temporal` (`9,210 / 9,210` `built-ins/Temporal`).
+  Non-`INTL_ICU` Windows builds (`-Dicu=windows`, `-Dicu=none`) also support
+  RegExp Unicode property escapes cleanly.
+- **WebAssembly 2.0 + WASM JIT:** Extended constants, bulk memory, multi-value
+  returns, BigInt/i64 integration, fixed-width SIMD, reference types, and tail
+  calls (`407/407` interpreter, `280/407` JIT-eligible passing on ARM64).
+- **Apple Silicon ARM64 JIT and Performance:** Native 3-tier ARM64 JIT
+  alongside the x64 JIT, ARM64 software write-barrier and bailout fixes,
+  freestanding Dragonbox double-to-`char16` formatting, `__uint128_t` BigInt
+  Karatsuba, NEON/SSE2 string and codec SIMD, and `Array`/`TypedArray`/`Map`/`Set`/`Object`/`Promise`
+  fast paths (`-30.7%` geometric mean across `172` micro-ops vs pre-rebrand
+  baseline; `1.3336x` geomean vs Node `v26.5.0` across `190` micro-ops with
+  `60/190 <= Node`).
+- **Unified Zig `0.17.0` Build and ZigCodec:** A single hermetic `zig build`
+  front end owns macOS ARM64, Linux x86_64, and Windows x64 builds, tests,
+  sanitizers, and packaging (removing the `midl.exe` and `mc.exe` dependency
+  on Windows). [ZigCodec](lib/ZigCodec/zig_codec.zig) provides freestanding
+  C-ABI codecs for binary64 parsing, Base64/hex, UTF-8/CESU-8, and URI
+  conversion.
+- **Embedding, Node-API v10, and SDK Packaging:** Modernized JsRT
+  (`AgniJS.h`) with BigInt, synthetic modules, promise hooks,
+  continuation-preserved embedder data, CPU profiling, and heap snapshots under
+  `-fvisibility=hidden` (`288` exports, `273` `_Js*`, `0` leaked); standalone
+  Node-API v10 provider (`libagni_nodeapi`, `168` exports, zero `v8.h` shims);
+  and relocatable SDK packages (`agnijs.pc`, `agnijs-nodeapi.pc`,
+  `lib/cmake/AgniJS/AgniJSConfig.cmake`, `build.zig.zon`).
+- **Quality and 3-OS Certification:** ASan/UBSan sanitizer suites (`37/37`
+  clean on macOS and Linux), multi-pass security and memory-safety audits, and
+  3-OS validation across macOS ARM64, Ubuntu 24.04 x86_64, and Windows Server
+  2022 x64 (including PR #5 `rebrand/agnijs` at `9d33b841c`).
+
+## Target Space: The Embeddable JIT Sweet Spot
+
+JavaScript engines tend to sit at two extremes:
+
+- **Lightweight interpreter-only engines** (`QuickJS-NG`, `Boa`,
+  `JerryScript`, `MuJS`) are compact and easy to embed, but pay an interpreter
+  tax on compute-heavy JavaScript and WebAssembly.
+- **Heavyweight browser engines** (`V8`, `JavaScriptCore`, `SpiderMonkey`)
+  lead peak throughput, but ship in multi-tens-of-megabyte binaries, require
+  heavy multi-step build toolchains, and expose large, rapidly shifting C++
+  APIs.
+
+AgniJS targets the middle ground -- **the embeddable JIT sweet spot**:
+compact artifacts (`~5.5 MB` with external ICU or `~18.5 MB` self-contained
+tarball), fast hermetic `zig build` compilation, a 3-tier JIT with concurrent
+GC, and two stable flat C ABIs (`AgniJS.h` and `libagni_nodeapi`).
+
+### Intended Use Cases
+
+- **Embedded scripting** in C, C++, Zig, or Rust applications, developer tools,
+  games, and plugin hosts that need real JIT and WASM performance without
+  dragging in a browser engine.
+- **Custom standalone JS runtimes** where the host owns the event loop, I/O,
+  module loader, scheduling, and security boundary.
+- **Hosting Node-API native addons** (`.node` / `node-addon-api`) directly
+  through `libagni_nodeapi` with zero `v8.h` compatibility shims.
+
+### Explicit Non-Goals
+
+- **No browser DOM** or web-platform APIs.
+- **Not a drop-in Node.js runtime** on its own (no `require`, `process`,
+  timers, Node built-ins, `node` executable, or npm).
+- **No `v8.h` compatibility shim** and no fork of upstream `nodejs/node`.
+- **No full C++-to-Zig rewrite** of the core engine (parser, JIT tiers, and
+  Recycler GC stay C++; Zig owns the build system, host tooling, and narrow
+  C-ABI codec leaves).
+
+See the [vision and roadmap](doc/vision-and-roadmap.md) and
+[modernization plan](doc/modernization-plan.md#active-next-up-execution-queue-modernizebaseline)
+for strategy and the execution queue, and [doc/open-cards.md](doc/open-cards.md)
+for milestones, test results, and outstanding work.
 
 ## Status and 3-OS Certification (`0.1.0`)
 
-AgniJS `0.1.0` starts a fresh pre-1.0 SemVer line while downstream runtimes
-(such as Hearth and Kiln) are built on top of the clean `AgniJS` SDK contract
-(see [doc/REBRAND-AGNIJS.md](doc/REBRAND-AGNIJS.md)). The rebrand renames
-public headers, macros, binaries, libraries, and SDK metadata without changing
-runtime behavior, `Js*` JsRT functions, or standard `napi_*`/`node_api_*`
-exports.
+PR #5 (`rebrand/agnijs` @ `9d33b841c`) passed Linux CI (`9/9`), Windows CI
+(`8/8`), independent Linux and Windows cloud validation with zero fixes needed,
+and full local macOS ARM64 PR + nightly gates (hosted `macos-26` CI runner
+capacity was unavailable at merge time).
 
 ### Verified 3-OS Baseline Tallies (pre-rebrand base `f17d2f690`, PR #4)
 
@@ -48,40 +178,6 @@ audit remediation (`605cbce89`), and PR #4 (`f17d2f690`):
 - `release-jit` vs Node `v26.5.0`: Wave 10 190-op micro geomean **1.3336x** (`50_array` **0.9429x**, `60/190 <= Node`, `102/190 <= 1.5x Node`); macro suites SunSpider `152.0 ms` (`0.752x`), Kraken `937.0 ms` (`0.496x`), Octane `643,553` (`0.507x`), JetStream `3,395.0` (`0.428x`).
 - Five-pair interleaved microbenchmarks vs pre-rebrand `989480b1a` measured `-30.7%` geometric mean across `172` ops and `-39.4%` across `18` number-formatting ops (e.g. `-44.3%` integer `join`, `-94.0%` `Int32Array.slice`, `-82.7%` `toFixed(2)`). See [doc/performance-updates.md](doc/performance-updates.md#integrated-results).
 
-## Project Direction: The Embeddable JIT Sweet Spot
-
-AgniJS pairs a C++ engine, multi-tier ARM64 and x64 JITs, and a concurrent
-Recycler garbage collector with a Zig `0.17.0` build and a small set of Zig
-codecs. Its focus is embedding: hosts control module loading, scheduling, and
-native services through flat C interfaces.
-
-- **JavaScript:** [Explicit resource management](doc/c31-explicit-resource-management.md),
-  Stage 3 Decorators + `Symbol.metadata` + `accessor`, `ShadowRealm`,
-  `import defer`, `import source` / `%AbstractModuleSource%`, `import` `text`/`bytes`
-  modules, `Error.prototype.stack` / `Error.captureStackTrace`, iterator
-  helpers, `Array.fromAsync`, `Math.sumPrecise`, raw JSON, and `Uint8Array`
-  Base64/hex conversions.
-- **Internationalization and time:** Native ICU-backed `Intl` and `Temporal`,
-  including calendars, time zones, and date/time formatting.
-- **Runtime & Math:** Freestanding Dragonbox double-to-`char16` formatting,
-  `__uint128_t` BigInt Karatsuba, NEON/SSE2 string search/case SIMD, and
-  `Array`/`TypedArray`/`Map`/`Set`/`Object`/`Promise` fast paths.
-- **WebAssembly 2.0:** Bulk memory, multi-value returns, BigInt/i64 integration,
-  fixed-width SIMD, reference types, tail calls, and extended constants.
-- **Embedding and packaging:** JsRT (`AgniJS.h`, `AgniCommon.h`, `AgniDebug.h`,
-  `AgniJSVersion.h`) with BigInt and synthetic modules, promise hooks, inspector
-  profiling, heap snapshots, `-fvisibility=hidden` export hygiene (`288` exports,
-  `0` leaked), a [Node-API provider](#node-api-provider-libagni_nodeapi)
-  (`libagni_nodeapi` + static `libagni_nodeapi.a`), and relocatable SDK packages
-  (`agnijs.pc`, `agnijs-nodeapi.pc`, `lib/cmake/AgniJS/AgniJSConfig.cmake`,
-  `build.zig.zon`).
-- **Codecs:** [ZigCodec](lib/ZigCodec/zig_codec.zig) handles binary64 parsing,
-  Base64/hex, UTF-8/CESU-8, and URI conversion behind C interfaces.
-
-See the [modernization plan](doc/modernization-plan.md#active-next-up-execution-queue-modernizebaseline)
-for the execution queue and the [status register](doc/open-cards.md) for
-milestones, test results, and outstanding work.
-
 ## Naming and Public Surface (`0.1.0`)
 
 | Surface | AgniJS `0.1.0` |
@@ -107,9 +203,9 @@ All active platform builds use the Zig `0.17.0` front end pinned in
 
 | Platform | Target / Toolchain | Default Install | Verification & Handoff |
 |---|---|---|---|
-| **macOS ARM64** | `aarch64-macos.26.0`, Xcode 26.5 SDK, Homebrew `icu4c` | `zig-out/` (`out/<profile>/`) | Certified (`c48b65c02` / PR #4 `f17d2f690`); CI [.github/workflows/zig-macos.yml](.github/workflows/zig-macos.yml) |
-| **Linux x64** | `x86_64-linux-gnu` (Ubuntu 24.04: `glibc 2.39`, `ICU 74`, `clang` for sanitizers) | `zig-out/` (`out/<profile>/`) | Certified (`c48b65c02` / PR #4 `f17d2f690`); [receipt](doc/b4-linux-run.md), [runbook](doc/linux-handoff.md) sec. 0A; CI [.github/workflows/zig-linux.yml](.github/workflows/zig-linux.yml) |
-| **Windows x64** | `x86_64-windows-msvc`, VS 2022 Build Tools + Win10/11 SDK (`ml64.exe` only; no `midl.exe`/`mc.exe`), `vcpkg` `icu:x64-windows` | `zig-out\` (`out\<profile>\`) | Certified (`c48b65c02` / PR #4 `f17d2f690`); [receipt](doc/b6-windows-run.md), [runbook](doc/windows-handoff.md); CI [.github/workflows/zig-windows.yml](.github/workflows/zig-windows.yml) |
+| **macOS ARM64** | `aarch64-macos.26.0`, Xcode 26.5 SDK, Homebrew `icu4c` | `zig-out/` (`out/<profile>/`) | Certified (`c48b65c02` / PR #4 `f17d2f690` / PR #5 `9d33b841c`); CI [.github/workflows/zig-macos.yml](.github/workflows/zig-macos.yml) |
+| **Linux x64** | `x86_64-linux-gnu` (Ubuntu 24.04: `glibc 2.39`, `ICU 74`, `clang` for sanitizers) | `zig-out/` (`out/<profile>/`) | Certified (`c48b65c02` / PR #4 `f17d2f690` / PR #5 `9d33b841c`); [receipt](doc/b4-linux-run.md), [runbook](doc/linux-handoff.md) sec. 0A; CI [.github/workflows/zig-linux.yml](.github/workflows/zig-linux.yml) |
+| **Windows x64** | `x86_64-windows-msvc`, VS 2022 Build Tools + Win10/11 SDK (`ml64.exe` only; no `midl.exe`/`mc.exe`), `vcpkg` `icu:x64-windows` | `zig-out\` (`out\<profile>\`) | Certified (`c48b65c02` / PR #4 `f17d2f690` / PR #5 `9d33b841c`); [receipt](doc/b6-windows-run.md), [runbook](doc/windows-handoff.md); CI [.github/workflows/zig-windows.yml](.github/workflows/zig-windows.yml) |
 
 ### macOS ARM64
 
@@ -306,4 +402,5 @@ Code is licensed under the [MIT License](LICENSE.txt).
 
 - Original engine heritage: `Copyright (c) Microsoft Corporation.` All rights reserved.
 - Community and modernization contributions: `Copyright (c) ChakraCore Project Contributors.` All rights reserved.
+- AgniJS contributions: `Copyright (c) AgniJS Project Contributors.` All rights reserved.
 - Third-party notices are preserved in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
