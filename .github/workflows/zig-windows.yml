@@ -18,7 +18,7 @@ name: zig-windows (x86_64 Windows build + check + Node-API + package)
 
 on:
   push:
-    branches: [master, 'modernize/baseline']
+    branches: [main, 'modernize/baseline']
   pull_request:
   workflow_dispatch:
 

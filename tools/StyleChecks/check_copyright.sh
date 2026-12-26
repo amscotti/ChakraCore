@@ -4,7 +4,7 @@
 # Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 #-------------------------------------------------------------------------------------------------------
 
-# Need to make sure that the reference to origin/master is available.
+# Need to make sure that the reference to origin/main is available.
 # We know that HEAD is checked out so that the tests on that source can be run.
 
 # configure the sh environment to run scripts from the bin dir in case that's missing
@@ -19,7 +19,7 @@ rm -f $ERRFILE
 rm -f $ERRFILETEMP
 
 echo "Check Copyright > Begin Checking..."
-BASE_REF="${STYLECHECK_BASE:-origin/master}"
+BASE_REF="${STYLECHECK_BASE:-origin/main}"
 if ! MERGE_BASE=$(git merge-base "$BASE_REF" HEAD); then
     >&2 echo "ERROR: git merge-base $BASE_REF HEAD failed"
     exit 2

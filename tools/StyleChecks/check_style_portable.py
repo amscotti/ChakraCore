@@ -21,7 +21,7 @@ import tempfile
 # Directory and extension exclusions matching check_ascii.sh intent
 # (fixing the historical `/*.md` typo that accidentally matched `amd64`/`Simd`).
 ASCII_EXCLUDE_RE = re.compile(
-    r"(?:^|/)(?:test|tools|Build)/|\.(?:md|txt|vcxproj)$"
+    r"(?:^|/)(?:test|tools|Build)/|\.(?:md|txt|vcxproj|png)$"
 )
 
 # Exclusions matching check_tabs.sh plus vendored Node-API trees and
@@ -149,7 +149,7 @@ def check_tabs_files(paths, err_lines, blame_ref="HEAD", use_git_blame=True):
     return clean
 
 
-def git_changed_files(base_ref="origin/master", head_ref="HEAD"):
+def git_changed_files(base_ref="origin/main", head_ref="HEAD"):
     """Return list of files changed between merge-base(base_ref, head_ref) and head_ref."""
     mb = subprocess.run(
         ["git", "merge-base", base_ref, head_ref],
@@ -246,12 +246,13 @@ def run_self_test():
                       check_tabs_files([notab_cpp], [], use_git_blame=False))
 
         # Exclusion checks
-        bad += report("ascii excludes test/, tools/, Build/, .md/.txt",
+        bad += report("ascii excludes test/, tools/, Build/, .md/.txt/.png",
                       is_ascii_excluded("test/foo.cpp")
                       and is_ascii_excluded("tools/foo.py")
                       and is_ascii_excluded("Build/foo.props")
                       and is_ascii_excluded("doc/foo.md")
-                      and is_ascii_excluded("README.txt"))
+                      and is_ascii_excluded("README.txt")
+                      and is_ascii_excluded("assets/logo.png"))
         bad += report("ascii checks amd64/ and Simd* C++ files",
                       not is_ascii_excluded("lib/Backend/amd64/EncoderMD.cpp")
                       and not is_ascii_excluded("lib/Runtime/Language/SimdInt8x16Operation.cpp"))
@@ -324,8 +325,8 @@ def main(argv=None):
     )
     parser.add_argument(
         "--base",
-        default=os.environ.get("STYLECHECK_BASE", "origin/master"),
-        help="Base ref for --git-diff (default: origin/master)",
+        default=os.environ.get("STYLECHECK_BASE", "origin/main"),
+        help="Base ref for --git-diff (default: origin/main)",
     )
     parser.add_argument(
         "--head",

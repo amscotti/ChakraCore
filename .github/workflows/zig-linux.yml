@@ -16,7 +16,7 @@ name: zig-linux (x86_64 Linux build + check + Node-API)
 
 on:
   push:
-    branches: [master, 'modernize/baseline']
+    branches: [main, 'modernize/baseline']
   pull_request:
   workflow_dispatch:
 
@@ -42,11 +42,11 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
-      - name: Ensure origin/master ref exists
+      - name: Ensure origin/main ref exists
         run: |
           set -euo pipefail
-          git rev-parse --verify origin/master >/dev/null 2>&1 || \
-            git fetch --no-tags origin master:refs/remotes/origin/master
+          git rev-parse --verify origin/main >/dev/null 2>&1 || \
+            git fetch --no-tags origin main:refs/remotes/origin/main
       - name: Run StyleChecks self-test and suite
         id: tally
         run: |
