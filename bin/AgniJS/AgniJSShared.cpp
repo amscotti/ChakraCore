@@ -1,5 +1,6 @@
 //-------------------------------------------------------------------------------------------------------
 // Copyright (C) Microsoft. All rights reserved.
+// Copyright (c) AgniJS Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #include "Runtime.h"
@@ -32,4 +33,4 @@ EXTERN_C BOOL WINAPI DllMain(HINSTANCE hmod, DWORD dwReason, PVOID pvReserved)
     return TRUE;
 }
 
-static_assert(__LINE__ == 35, "You shouldn't add anything to this file or AgniJSDllFunc.cpp. Please consider again!");
+static_assert(__LINE__ == 36, "You shouldn't add anything to this file or AgniJSDllFunc.cpp. Please consider again!");
