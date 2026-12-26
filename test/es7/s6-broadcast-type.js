@@ -9,7 +9,7 @@
 // JsGetSharedArrayBufferContent failure left a stale/null content handle
 // that live children consumed and crashed on — doc/c2-s6-cross-agent-
 // waitasync.md, "Follow-up: host-broadcast-type". $262.agent.broadcast IS
-// WScript.Broadcast (bin/ch/262.js), so both script entry points are
+// WScript.Broadcast (bin/agni/262.js), so both script entry points are
 // covered. Requires -Test262 (for $262.agent) plus -ESSharedArrayBuffer.
 
 var failures = [];

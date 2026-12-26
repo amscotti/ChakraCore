@@ -4,7 +4,7 @@
 //-------------------------------------------------------------------------------------------------------
 // Unified Pattern A freestanding leaf Zig codec compilation unit (`zig_codec.o`).
 // Zero heap allocators, zero Recycler pointers, zero exceptions, zero syscalls/I/O.
-// Every C-ABI export uses `.visibility = .hidden` so libChakraCore and ch never
+// Every C-ABI export uses `.visibility = .hidden` so libagnijs and agni never
 // leak internal Zig codec symbols.
 
 const builtin = @import("builtin");
@@ -12,7 +12,7 @@ const std = @import("std");
 
 // Keep non-test builds freestanding: Zig's default panic handler pulls in
 // std.debug/std.Io.Threaded TLS symbols that emit R_X86_64_TPOFF32 relocations
-// under -O Debug -fsanitize-thread, breaking libChakraCore.so linking on Linux.
+// under -O Debug -fsanitize-thread, breaking libagnijs.so linking on Linux.
 fn trapPanic(_: []const u8, _: ?usize) noreturn {
     @branchHint(.cold);
     @trap();
