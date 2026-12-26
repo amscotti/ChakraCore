@@ -5,7 +5,7 @@
 .{
     .name = .agnijs,
     .version = "0.1.0",
-    .fingerprint = 0x360e4e759144c73,
+    .fingerprint = 0x93990535f4fd67e8,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{},
     .paths = .{
