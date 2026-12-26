@@ -24,13 +24,13 @@
         $(MSBuildThisFileDirectory);
         $(ChakraCoreRootDirectory)Lib\Common;
         $(ChakraCoreRootDirectory)Lib\Runtime;
-        $(ChakraCoreRootDirectory)Bin\ChakraCore;
+        $(ChakraCoreRootDirectory)Bin\AgniJS;
         $(IntDir);
         %(AdditionalIncludeDirectories);
       </AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <ModuleDefinitionFile>ch.def</ModuleDefinitionFile>
+      <ModuleDefinitionFile>agni.def</ModuleDefinitionFile>
       <SubSystem>Console</SubSystem>
       <AdditionalDependencies>
         %(AdditionalDependencies);
@@ -53,7 +53,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ResourceCompile Include="$(MsBuildThisFileDirectory)ch.rc">
+    <ResourceCompile Include="$(MsBuildThisFileDirectory)agni.rc">
       <AdditionalIncludeDirectories>
         $(ChakraCoreRootDirectory)lib\common;
         %(AdditionalIncludeDirectories)
@@ -61,7 +61,7 @@
     </ResourceCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="ChakraRtInterface.h" />
+    <ClInclude Include="AgniRtInterface.h" />
     <ClInclude Include="Debugger.h" />
     <ClInclude Include="Helpers.h" />
     <ClInclude Include="HostConfigFlags.h" />
@@ -73,8 +73,8 @@
     <ClInclude Include="WScriptJsrt.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="ch.cpp" />
-    <ClCompile Include="ChakraRtInterface.cpp" />
+    <ClCompile Include="agni.cpp" />
+    <ClCompile Include="AgniRtInterface.cpp" />
     <ClCompile Include="CodexAssert.cpp" />
     <ClCompile Include="Debugger.cpp" />
     <ClCompile Include="Helpers.cpp" />
@@ -96,7 +96,7 @@
     </BinplaceGenerated>
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\ChakraCore\ChakraCore.vcxproj">
+    <ProjectReference Include="..\AgniJS\AgniJS.vcxproj">
       <Project>{EA882C8D-81FC-42FE-ABD5-2666DB933FDB}</Project>
     </ProjectReference>
     <!-- for u_getVersion() referenced in PlatformAgnostic::ICUHelpers::GetICUMajorVersion -->
@@ -106,7 +106,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="262.js" />
-    <None Include="ch.def" />
+    <None Include="agni.def" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\lib\Common\Codex\Chakra.Common.Codex.vcxproj">
@@ -115,12 +115,12 @@
   </ItemGroup>
   <!-- Conditionally include the group of files to sign because MBv2 knows what to do with this but the old build definition gets confused. -->
   <ItemGroup Condition="'$(VSO_MICROBUILD_V2)'=='True' AND '$(POGO_TYPE)'!='PGI'">
-    <FilesToSign Include="$(OutDir)\ch.exe">
+    <FilesToSign Include="$(OutDir)\agni.exe">
       <Authenticode>Microsoft400</Authenticode>
     </FilesToSign>
   </ItemGroup>
   <ItemGroup>
-    <Manifest Include="ch.manifest" />
+    <Manifest Include="agni.manifest" />
   </ItemGroup>
   <Import Project="$(BuildConfigPropsPath)Chakra.Build.targets" Condition="exists('$(BuildConfigPropsPath)Chakra.Build.targets')" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

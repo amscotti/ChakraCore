@@ -8,8 +8,8 @@
 #pragma once
 #endif // _MSC_VER
 
-#ifndef _CHAKRACOREWINDOWS_H_
-#define _CHAKRACOREWINDOWS_H_
+#ifndef _AGNIJSWINDOWS_H_
+#define _AGNIJSWINDOWS_H_
 
 #if defined(_MSC_VER)
 #include <rpc.h>
@@ -17,7 +17,7 @@
 #if __has_include(<rpc.h>)
 #include <rpc.h>
 #else
-typedef struct _CHAKRA_UUID
+typedef struct _AGNI_UUID
 {
     uint32_t Data1;
     uint16_t Data2;
@@ -39,7 +39,7 @@ typedef struct _CHAKRA_UUID
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsEnableOOPJIT(void);
 
 /// <summary>
@@ -55,7 +55,7 @@ JsEnableOOPJIT(void);
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsConnectJITProcess(_In_ HANDLE processHandle, _In_opt_ void* serverSecurityDescriptor, _In_ UUID connectionId);
 
-#endif // _CHAKRACOREWINDOWS_H_
+#endif // _AGNIJSWINDOWS_H_

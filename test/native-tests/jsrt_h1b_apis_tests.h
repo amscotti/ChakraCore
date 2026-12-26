@@ -4,7 +4,7 @@
 //-------------------------------------------------------------------------------------------------------
 #pragma once
 
-#include "ChakraCore.h"
+#include "AgniJS.h"
 #include <stdint.h>
 #include <limits.h>
 #include <stdio.h>
@@ -293,7 +293,7 @@ namespace JsrtH1bApisTests
         std::vector<JsValueRef> microtasks;
     };
 
-    inline JsErrorCode CHAKRA_CALLBACK EvalBasicSynth(JsModuleRecord mod, void* state)
+    inline JsErrorCode AGNI_CALLBACK EvalBasicSynth(JsModuleRecord mod, void* state)
     {
         SynthHostState* st = static_cast<SynthHostState*>(state);
         st->basicEvalCount++;
@@ -311,7 +311,7 @@ namespace JsrtH1bApisTests
         return JsNoError;
     }
 
-    inline JsErrorCode CHAKRA_CALLBACK EvalDynSynth(JsModuleRecord mod, void* state)
+    inline JsErrorCode AGNI_CALLBACK EvalDynSynth(JsModuleRecord mod, void* state)
     {
         SynthHostState* st = static_cast<SynthHostState*>(state);
         st->dynEvalCount++;
@@ -321,7 +321,7 @@ namespace JsrtH1bApisTests
         return JsSetSyntheticModuleExport(mod, kAnswer, vAnswer);
     }
 
-    inline JsErrorCode CHAKRA_CALLBACK EvalJsonSynth(JsModuleRecord mod, void* state)
+    inline JsErrorCode AGNI_CALLBACK EvalJsonSynth(JsModuleRecord mod, void* state)
     {
         SynthHostState* st = static_cast<SynthHostState*>(state);
         st->jsonEvalCount++;
@@ -338,7 +338,7 @@ namespace JsrtH1bApisTests
         return JsSetSyntheticModuleExport(mod, kDef, obj);
     }
 
-    inline JsErrorCode CHAKRA_CALLBACK EvalThrowSynth(JsModuleRecord mod, void* state)
+    inline JsErrorCode AGNI_CALLBACK EvalThrowSynth(JsModuleRecord mod, void* state)
     {
         (void)mod;
         int* counter = static_cast<int*>(state);
@@ -353,7 +353,7 @@ namespace JsrtH1bApisTests
         return JsErrorScriptException;
     }
 
-    inline JsErrorCode CHAKRA_CALLBACK SynthFetchModule(
+    inline JsErrorCode AGNI_CALLBACK SynthFetchModule(
         JsModuleRecord referencingModule,
         JsValueRef specifier,
         JsModuleRecord* dependentModuleRecord)
@@ -402,7 +402,7 @@ namespace JsrtH1bApisTests
         return JsErrorInvalidArgument;
     }
 
-    inline JsErrorCode CHAKRA_CALLBACK SynthFetchFromScript(
+    inline JsErrorCode AGNI_CALLBACK SynthFetchFromScript(
         JsSourceContext dwReferencingSourceContext,
         JsValueRef specifier,
         JsModuleRecord* dependentModuleRecord)
@@ -411,7 +411,7 @@ namespace JsrtH1bApisTests
         return SynthFetchModule(JS_INVALID_REFERENCE, specifier, dependentModuleRecord);
     }
 
-    inline JsErrorCode CHAKRA_CALLBACK SynthNotifyReady(
+    inline JsErrorCode AGNI_CALLBACK SynthNotifyReady(
         JsModuleRecord referencingModule,
         JsValueRef exceptionVar)
     {
@@ -424,7 +424,7 @@ namespace JsrtH1bApisTests
         return JsNoError;
     }
 
-    inline void CHAKRA_CALLBACK SynthPromiseContinuation(JsValueRef task, void* callbackState)
+    inline void AGNI_CALLBACK SynthPromiseContinuation(JsValueRef task, void* callbackState)
     {
         SynthHostState* st = static_cast<SynthHostState*>(callbackState);
         if (JsAddRef(task, nullptr) == JsNoError)

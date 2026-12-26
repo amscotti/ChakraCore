@@ -19,7 +19,7 @@
 
 #pragma once
 
-#include "ChakraCore.h"
+#include "AgniJS.h"
 #include <atomic>
 #include <chrono>
 #include <stdint.h>
@@ -260,12 +260,12 @@ namespace JsrtH1FixesTests
     // 3. CustomExternalObject(nullptr), SetModuleHostInfo guards, Idle(nullptr),
     //    DataViewStorage on detached buffer, SetContextAPIWrapper SO restore
     // -------------------------------------------------------------------------
-    static JsErrorCode CHAKRA_CALLBACK DummyFetchModule(JsModuleRecord, JsValueRef, JsModuleRecord*)
+    static JsErrorCode AGNI_CALLBACK DummyFetchModule(JsModuleRecord, JsValueRef, JsModuleRecord*)
     {
         return JsErrorInvalidArgument;
     }
 
-    static JsErrorCode CHAKRA_CALLBACK DummyNotifyReady(JsModuleRecord, JsValueRef)
+    static JsErrorCode AGNI_CALLBACK DummyNotifyReady(JsModuleRecord, JsValueRef)
     {
         return JsNoError;
     }
@@ -451,7 +451,7 @@ namespace JsrtH1FixesTests
         InterruptSyncState() : entered(false) {}
     };
 
-    static JsValueRef CHAKRA_CALLBACK SignalEnteredCallback(
+    static JsValueRef AGNI_CALLBACK SignalEnteredCallback(
         JsValueRef, bool, JsValueRef*, unsigned short, void* callbackState)
     {
         InterruptSyncState* st = static_cast<InterruptSyncState*>(callbackState);
@@ -729,7 +729,7 @@ namespace JsrtH1FixesTests
 
     static EsmTestState* g_esmState = nullptr;
 
-    static void CHAKRA_CALLBACK EsmPromiseContinuation(JsValueRef task, void*)
+    static void AGNI_CALLBACK EsmPromiseContinuation(JsValueRef task, void*)
     {
         if (g_esmState != nullptr)
         {
@@ -738,7 +738,7 @@ namespace JsrtH1FixesTests
         }
     }
 
-    static JsErrorCode CHAKRA_CALLBACK EsmNotifyReady(JsModuleRecord referencingModule, JsValueRef exceptionVar)
+    static JsErrorCode AGNI_CALLBACK EsmNotifyReady(JsModuleRecord referencingModule, JsValueRef exceptionVar)
     {
         if (g_esmState != nullptr)
         {
@@ -833,13 +833,13 @@ namespace JsrtH1FixesTests
         return JsErrorInvalidArgument;
     }
 
-    static JsErrorCode CHAKRA_CALLBACK EsmFetchFromModule(
+    static JsErrorCode AGNI_CALLBACK EsmFetchFromModule(
         JsModuleRecord referencingModule, JsValueRef specifier, JsModuleRecord* dependentModuleRecord)
     {
         return HandleEsmFetch(referencingModule, specifier, dependentModuleRecord);
     }
 
-    static JsErrorCode CHAKRA_CALLBACK EsmFetchFromScript(
+    static JsErrorCode AGNI_CALLBACK EsmFetchFromScript(
         JsSourceContext, JsValueRef specifier, JsModuleRecord* dependentModuleRecord)
     {
         return HandleEsmFetch(nullptr, specifier, dependentModuleRecord);
@@ -1048,7 +1048,7 @@ namespace JsrtH1FixesTests
         ScaHostState() : failAlloc(false), lastBuffer(nullptr) {}
     };
 
-    static byte* CHAKRA_CALLBACK ScaRealloc(void* state, byte* oldBuffer, size_t newSize, size_t* allocatedSize)
+    static byte* AGNI_CALLBACK ScaRealloc(void* state, byte* oldBuffer, size_t newSize, size_t* allocatedSize)
     {
         ScaHostState* st = static_cast<ScaHostState*>(state);
         if (st->failAlloc)
@@ -1069,7 +1069,7 @@ namespace JsrtH1FixesTests
         return buf;
     }
 
-    static bool CHAKRA_CALLBACK ScaWriteHostObject(void*, void*)
+    static bool AGNI_CALLBACK ScaWriteHostObject(void*, void*)
     {
         return false;
     }

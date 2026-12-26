@@ -6,14 +6,14 @@
 #include "stdafx.h"
 
 #ifdef _WIN32
-LPCSTR chakraDllName = "chakracore.dll";
-LPCWSTR chakraDllNameW = _u("chakracore.dll");
+LPCSTR chakraDllName = "agnijs.dll";
+LPCWSTR chakraDllNameW = _u("agnijs.dll");
 #else
 #include <dlfcn.h>
 #ifdef __APPLE__
-LPCSTR chakraDllName = "libChakraCore.dylib";
+LPCSTR chakraDllName = "libagnijs.dylib";
 #else
-LPCSTR chakraDllName = "libChakraCore.so";
+LPCSTR chakraDllName = "libagnijs.so";
 #endif
 #endif
 

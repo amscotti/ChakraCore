@@ -15,7 +15,7 @@
 
 #pragma once
 
-#include "ChakraCore.h"
+#include "AgniJS.h"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -110,7 +110,7 @@ namespace JsrtH1ErgonomicsTests
         return 0;
     }
 
-    inline JsErrorCode CHAKRA_CALLBACK DummyNotifyModuleReady(
+    inline JsErrorCode AGNI_CALLBACK DummyNotifyModuleReady(
         _In_opt_ JsModuleRecord,
         _In_opt_ JsValueRef)
     {
@@ -721,7 +721,7 @@ namespace JsrtH1ErgonomicsTests
         std::atomic<bool> freed{false};
     };
 
-    inline void CHAKRA_CALLBACK OnCrossAgentWakeup(void* callbackState)
+    inline void AGNI_CALLBACK OnCrossAgentWakeup(void* callbackState)
     {
         WakeupSyncState* st = static_cast<WakeupSyncState*>(callbackState);
         if (st == nullptr) return;
@@ -758,19 +758,19 @@ namespace JsrtH1ErgonomicsTests
         std::atomic<int> wakeups{0};
     };
 
-    inline void CHAKRA_CALLBACK OnBatchAgentWakeup(void* state)
+    inline void AGNI_CALLBACK OnBatchAgentWakeup(void* state)
     {
         static_cast<BatchAgentSlot*>(state)->wakeups.fetch_add(1, std::memory_order_release);
     }
 
-    inline void CHAKRA_CALLBACK EnqueueMicrotask(JsValueRef task, void* state)
+    inline void AGNI_CALLBACK EnqueueMicrotask(JsValueRef task, void* state)
     {
         HostQueues* q = static_cast<HostQueues*>(state);
         JsAddRef(task, nullptr);
         q->microtasks.push_back(task);
     }
 
-    inline void CHAKRA_CALLBACK EnqueueTimer(JsValueRef task, unsigned int delayMs, void* state)
+    inline void AGNI_CALLBACK EnqueueTimer(JsValueRef task, unsigned int delayMs, void* state)
     {
         HostQueues* q = static_cast<HostQueues*>(state);
         JsAddRef(task, nullptr);

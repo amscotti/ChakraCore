@@ -114,7 +114,7 @@ enum FileVersionScheme : byte
     ReleaseVersioningScheme = 21,
 #endif
 
-#if (defined(NTBUILD) && CHAKRA_VERSION_RELEASE) || (!defined(NTBUILD) && CHAKRA_CORE_VERSION_RELEASE)
+#if (defined(NTBUILD) && AGNI_VERSION_RELEASE) || (!defined(NTBUILD) && AGNI_VERSION_RELEASE)
     CurrentFileVersionScheme = ReleaseVersioningScheme
 #else
     CurrentFileVersionScheme = EngineeringVersioningScheme
@@ -548,7 +548,7 @@ public:
         case LibraryByteCodeVersioningScheme:
             {
                 Assert(GenerateLibraryByteCode());
-                // To keep consistent library code between Chakra.dll and ChakraCore.dll, use a fixed version.
+                // To keep consistent library code between Chakra.dll and agnijs.dll, use a fixed version.
                 // This goes hand in hand with the bytecode verification unit tests.
                 V1.value = 0;
                 V2.value = 0;
@@ -3131,7 +3131,7 @@ public:
 
         case LibraryByteCodeVersioningScheme:
             {
-                // To keep consistent library code between Chakra.dll and ChakraCore.dll, use a fixed version.
+                // To keep consistent library code between Chakra.dll and agnijs.dll, use a fixed version.
                 // This goes hand in hand with the bytecode verification unit tests.
                 Js::VerifyCatastrophic(isLibraryCode);
                 expectedV1 = 0;

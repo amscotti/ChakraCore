@@ -8,7 +8,7 @@
 #include <vector>
 
 static JsErrorCode ReadModuleAttributes(JsValueRef attributes, bool* hasAttributes, bool* hasType, std::string* canonicalOut, std::string* typeOut);
-static JsErrorCode CHAKRA_CALLBACK SyntheticDefaultModuleEvalCallback(JsModuleRecord moduleRecord, void* callbackState);
+static JsErrorCode AGNI_CALLBACK SyntheticDefaultModuleEvalCallback(JsModuleRecord moduleRecord, void* callbackState);
 static HRESULT ReadModuleRawBytes(LPCSTR specifier, LPCSTR fullPath, std::vector<uint8_t>* outBytes);
 static bool DecodeWhatwgUtf8ToUtf16(const uint8_t* bytes, size_t byteLen, std::vector<uint16_t>* outUtf16);
 static JsErrorCode CreateTextModuleDefaultValue(const std::vector<uint8_t>& rawBytes, JsValueRef* outValue);
@@ -633,7 +633,7 @@ static char* BuildJsonParseSource(LPCSTR jsonText, const char* prefix, const cha
     return out;
 }
 
-static JsErrorCode CHAKRA_CALLBACK SyntheticDefaultModuleEvalCallback(JsModuleRecord /*moduleRecord*/, void* /*callbackState*/)
+static JsErrorCode AGNI_CALLBACK SyntheticDefaultModuleEvalCallback(JsModuleRecord /*moduleRecord*/, void* /*callbackState*/)
 {
     return JsNoError;
 }

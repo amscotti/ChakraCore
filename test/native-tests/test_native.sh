@@ -145,6 +145,6 @@ RUN_HEADER_SINGLE_CPP () {
 RUN_HEADER_SINGLE_CPP "test-message-queue-sleep.cpp" "test-message-queue-sleep"
 
 # test python
-#RUN_CMD "test-python" "python helloWorld.py ${BUILD_TYPE} ${CH_DIR%/*}/libChakraCore.${EXTENSION}"
+#RUN_CMD "test-python" "python helloWorld.py ${BUILD_TYPE} ${CH_DIR%/*}/libagnijs.${EXTENSION}"
 
 SAFE_RUN "rm -rf Makefile"

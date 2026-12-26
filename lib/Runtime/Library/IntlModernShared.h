@@ -8,7 +8,7 @@
 #include "Library/HiddenObjectState.h"
 
 #ifdef INTL_ICU
-#include "PlatformAgnostic/ChakraICU.h"
+#include "PlatformAgnostic/AgniICU.h"
 #endif
 
 namespace Js

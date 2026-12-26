@@ -98,7 +98,7 @@ namespace Js
     class JavascriptBooleanObject;
     class JavascriptSymbol;
     class JavascriptSymbolObject;
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
     class CustomExternalWrapperObject;
 #endif
     class JavascriptProxy;
@@ -551,7 +551,7 @@ enum tagDEBUG_EVENT_INFO_TYPE
 #include "Library/ScriptFunction.h"
 #include "Library/StackScriptFunction.h"
 
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
 #include "Library/CustomExternalWrapperObject.h"
 #endif
 

@@ -3,7 +3,7 @@
 // Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
-/// \mainpage Chakra Hosting API Reference
+/// \mainpage AgniJS Hosting API Reference
 ///
 /// Chakra is Microsoft's JavaScript engine. It is an integral part of Internet Explorer but can
 /// also be hosted independently by other applications. This reference describes the APIs available
@@ -13,16 +13,16 @@
 /// releases, see chakrart.h.
 
 /// \file
-/// \brief The base Chakra hosting API.
+/// \brief The base AgniJS hosting API.
 ///
-/// This file contains a flat C API layer. This is the API exported by chakra.dll.
+/// This file contains a flat C API layer. This is the API exported by agnijs.dll.
 
 #ifdef _MSC_VER
 #pragma once
 #endif  // _MSC_VER
 
-#ifndef _CHAKRACOMMON_H_
-#define _CHAKRACOMMON_H_
+#ifndef _AGNICOMMON_H_
+#define _AGNICOMMON_H_
 
 // Platform specific code
 #if defined(_WIN32) && defined(_MSC_VER)
@@ -34,8 +34,8 @@
 #include <stdint.h>
 
 // Header macros
-#define CHAKRA_CALLBACK CALLBACK
-#define CHAKRA_API STDAPI_(JsErrorCode)
+#define AGNI_CALLBACK CALLBACK
+#define AGNI_API STDAPI_(JsErrorCode)
 
 typedef unsigned char byte;
 typedef DWORD_PTR ChakraCookie;
@@ -100,9 +100,9 @@ typedef BYTE* ChakraBytePtr;
 
 // Header macros
 #ifdef __i386__
-#define CHAKRA_CALLBACK __attribute__((cdecl))
+#define AGNI_CALLBACK __attribute__((cdecl))
 #else // non-32 bit x86 doesn't have cdecl support
-#define CHAKRA_CALLBACK
+#define AGNI_CALLBACK
 #endif // __i386__
 
 #ifndef _WIN32
@@ -112,9 +112,9 @@ typedef BYTE* ChakraBytePtr;
 #endif
 
 #ifdef __cplusplus
-#define CHAKRA_API extern "C" SET_API_VISIBILITY JsErrorCode
+#define AGNI_API extern "C" SET_API_VISIBILITY JsErrorCode
 #else
-#define CHAKRA_API extern     SET_API_VISIBILITY JsErrorCode
+#define AGNI_API extern     SET_API_VISIBILITY JsErrorCode
 #include <stdbool.h>
 #endif
 
@@ -753,7 +753,7 @@ typedef unsigned short uint16_t;
     ///     with the allocation. Returning false indicates the allocation request is rejected. The
     ///     return value is ignored for other allocation events.
     /// </returns>
-    typedef bool (CHAKRA_CALLBACK * JsMemoryAllocationCallback)(_In_opt_ void *callbackState, _In_ JsMemoryEventType allocationEvent, _In_ size_t allocationSize);
+    typedef bool (AGNI_CALLBACK * JsMemoryAllocationCallback)(_In_opt_ void *callbackState, _In_ JsMemoryEventType allocationEvent, _In_ size_t allocationSize);
 
     /// <summary>
     ///     A callback called before collection.
@@ -762,7 +762,7 @@ typedef unsigned short uint16_t;
     ///     Use <c>JsSetBeforeCollectCallback</c> to register this callback.
     /// </remarks>
     /// <param name="callbackState">The state passed to <c>JsSetBeforeCollectCallback</c>.</param>
-    typedef void (CHAKRA_CALLBACK *JsBeforeCollectCallback)(_In_opt_ void *callbackState);
+    typedef void (AGNI_CALLBACK *JsBeforeCollectCallback)(_In_opt_ void *callbackState);
 
     /// <summary>
     ///     A callback called before collecting an object.
@@ -772,7 +772,7 @@ typedef unsigned short uint16_t;
     /// </remarks>
     /// <param name="ref">The object to be collected.</param>
     /// <param name="callbackState">The state passed to <c>JsSetObjectBeforeCollectCallback</c>.</param>
-    typedef void (CHAKRA_CALLBACK *JsObjectBeforeCollectCallback)(_In_ JsRef ref, _In_opt_ void *callbackState);
+    typedef void (AGNI_CALLBACK *JsObjectBeforeCollectCallback)(_In_ JsRef ref, _In_opt_ void *callbackState);
 
     /// <summary>
     ///     A background work item callback.
@@ -782,7 +782,7 @@ typedef unsigned short uint16_t;
     ///     invoke the work item callback on the background thread of its choice.
     /// </remarks>
     /// <param name="callbackState">Data argument passed to the thread service.</param>
-    typedef void (CHAKRA_CALLBACK *JsBackgroundWorkItemCallback)(_In_opt_ void *callbackState);
+    typedef void (AGNI_CALLBACK *JsBackgroundWorkItemCallback)(_In_opt_ void *callbackState);
 
     /// <summary>
     ///     A thread service callback.
@@ -795,14 +795,14 @@ typedef unsigned short uint16_t;
     /// </remarks>
     /// <param name="callback">The callback for the background work item.</param>
     /// <param name="callbackState">The data argument to be passed to the callback.</param>
-    typedef bool (CHAKRA_CALLBACK *JsThreadServiceCallback)(_In_ JsBackgroundWorkItemCallback callback, _In_opt_ void *callbackState);
+    typedef bool (AGNI_CALLBACK *JsThreadServiceCallback)(_In_ JsBackgroundWorkItemCallback callback, _In_opt_ void *callbackState);
 
     /// <summary>
     ///     Called by the runtime when it is finished with all resources related to the script execution.
     ///     The caller should free the source if loaded, the byte code, and the context at this time.
     /// </summary>
     /// <param name="sourceContext">The context passed to Js[Parse|Run]SerializedScriptWithCallback</param>
-    typedef void (CHAKRA_CALLBACK * JsSerializedScriptUnloadCallback)(_In_ JsSourceContext sourceContext);
+    typedef void (AGNI_CALLBACK * JsSerializedScriptUnloadCallback)(_In_ JsSourceContext sourceContext);
 
     /// <summary>
     ///     A finalizer callback.
@@ -810,7 +810,7 @@ typedef unsigned short uint16_t;
     /// <param name="data">
     ///     The external data that was passed in when creating the object being finalized.
     /// </param>
-    typedef void (CHAKRA_CALLBACK *JsFinalizeCallback)(_In_opt_ void *data);
+    typedef void (AGNI_CALLBACK *JsFinalizeCallback)(_In_opt_ void *data);
 
     /// <summary>
     ///     A function callback.
@@ -825,7 +825,7 @@ typedef unsigned short uint16_t;
     ///     The state passed to <c>JsCreateFunction</c>.
     /// </param>
     /// <returns>The result of the call, if any.</returns>
-    typedef _Ret_maybenull_ JsValueRef(CHAKRA_CALLBACK * JsNativeFunction)(_In_ JsValueRef callee, _In_ bool isConstructCall, _In_ JsValueRef *arguments, _In_ unsigned short argumentCount, _In_opt_ void *callbackState);
+    typedef _Ret_maybenull_ JsValueRef(AGNI_CALLBACK * JsNativeFunction)(_In_ JsValueRef callee, _In_ bool isConstructCall, _In_ JsValueRef *arguments, _In_ unsigned short argumentCount, _In_opt_ void *callbackState);
 
     /// <summary>
     ///     A promise continuation callback.
@@ -838,7 +838,7 @@ typedef unsigned short uint16_t;
     /// </remarks>
     /// <param name="task">The task, represented as a JavaScript function.</param>
     /// <param name="callbackState">The data argument to be passed to the callback.</param>
-    typedef void (CHAKRA_CALLBACK *JsPromiseContinuationCallback)(_In_ JsValueRef task, _In_opt_ void *callbackState);
+    typedef void (AGNI_CALLBACK *JsPromiseContinuationCallback)(_In_ JsValueRef task, _In_opt_ void *callbackState);
 
     /// <summary>
     ///     A timer (delayed task) continuation callback.
@@ -868,7 +868,7 @@ typedef unsigned short uint16_t;
     /// <param name="task">The delayed task, represented as a JavaScript function.</param>
     /// <param name="delayMilliseconds">The minimum delay, in milliseconds, before the task should run.</param>
     /// <param name="callbackState">The data argument to be passed to the callback.</param>
-    typedef void (CHAKRA_CALLBACK *JsTimerContinuationCallback)(_In_ JsValueRef task, _In_ unsigned int delayMilliseconds, _In_opt_ void *callbackState);
+    typedef void (AGNI_CALLBACK *JsTimerContinuationCallback)(_In_ JsValueRef task, _In_ unsigned int delayMilliseconds, _In_opt_ void *callbackState);
 
     /// <summary>
     ///     A callback called by the runtime when a previously scheduled delayed task is no longer needed.
@@ -888,7 +888,7 @@ typedef unsigned short uint16_t;
     /// </remarks>
     /// <param name="task">The delayed task passed to <c>JsTimerContinuationCallback</c>.</param>
     /// <param name="callbackState">The data argument registered with <c>JsSetTimerContinuationCancelCallback</c>.</param>
-    typedef void (CHAKRA_CALLBACK *JsTimerContinuationCancelCallback)(_In_ JsValueRef task, _In_opt_ void *callbackState);
+    typedef void (AGNI_CALLBACK *JsTimerContinuationCancelCallback)(_In_ JsValueRef task, _In_opt_ void *callbackState);
 
     /// <summary>
     ///     Creates a new runtime.
@@ -901,7 +901,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateRuntime(
             _In_ JsRuntimeAttributes attributes,
             _In_opt_ JsThreadServiceCallback threadService,
@@ -914,7 +914,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCollectGarbage(
             _In_ JsRuntimeHandle runtime);
 
@@ -930,7 +930,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsDisposeRuntime(
             _In_ JsRuntimeHandle runtime);
 
@@ -946,7 +946,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetRuntimeMemoryUsage(
             _In_ JsRuntimeHandle runtime,
             _Out_ size_t *memoryUsage);
@@ -965,7 +965,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetRuntimeMemoryLimit(
             _In_ JsRuntimeHandle runtime,
             _Out_ size_t *memoryLimit);
@@ -993,7 +993,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSetRuntimeMemoryLimit(
             _In_ JsRuntimeHandle runtime,
             _In_ size_t memoryLimit);
@@ -1028,7 +1028,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSetRuntimeMemoryAllocationCallback(
             _In_ JsRuntimeHandle runtime,
             _In_opt_ void *callbackState,
@@ -1055,7 +1055,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSetRuntimeBeforeCollectCallback(
             _In_ JsRuntimeHandle runtime,
             _In_opt_ void *callbackState,
@@ -1074,7 +1074,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsAddRef(
             _In_ JsRef ref,
             _Out_opt_ unsigned int *count);
@@ -1090,7 +1090,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsRelease(
             _In_ JsRef ref,
             _Out_opt_ unsigned int *count);
@@ -1114,7 +1114,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSetObjectBeforeCollectCallback(
             _In_ JsRef ref,
             _In_opt_ void *callbackState,
@@ -1132,7 +1132,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateContext(
             _In_ JsRuntimeHandle runtime,
             _Out_ JsContextRef *newContext);
@@ -1146,7 +1146,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetCurrentContext(
             _Out_ JsContextRef *currentContext);
 
@@ -1157,7 +1157,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSetCurrentContext(
             _In_opt_ JsContextRef context);
 
@@ -1169,7 +1169,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetContextOfObject(
             _In_ JsValueRef object,
             _Out_ JsContextRef *context);
@@ -1182,7 +1182,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetContextData(
             _In_ JsContextRef context,
             _Out_ void **data);
@@ -1195,7 +1195,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSetContextData(
             _In_ JsContextRef context,
             _In_ void *data);
@@ -1208,7 +1208,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetRuntime(
             _In_ JsContextRef context,
             _Out_ JsRuntimeHandle *runtime);
@@ -1238,7 +1238,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsIdle(
             _Out_opt_ unsigned int *nextIdleTick);
 
@@ -1255,7 +1255,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetSymbolFromPropertyId(
             _In_ JsPropertyIdRef propertyId,
             _Out_ JsValueRef *symbol);
@@ -1273,7 +1273,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetPropertyIdType(
             _In_ JsPropertyIdRef propertyId,
             _Out_ JsPropertyIdType* propertyIdType);
@@ -1297,7 +1297,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetPropertyIdFromSymbol(
             _In_ JsValueRef symbol,
             _Out_ JsPropertyIdRef *propertyId);
@@ -1313,7 +1313,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateSymbol(
             _In_ JsValueRef description,
             _Out_ JsValueRef *result);
@@ -1329,7 +1329,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetOwnPropertySymbols(
             _In_ JsValueRef object,
             _Out_ JsValueRef *propertySymbols);
@@ -1344,7 +1344,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetUndefinedValue(
             _Out_ JsValueRef *undefinedValue);
 
@@ -1358,7 +1358,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetNullValue(
             _Out_ JsValueRef *nullValue);
 
@@ -1372,7 +1372,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetTrueValue(
             _Out_ JsValueRef *trueValue);
 
@@ -1386,7 +1386,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetFalseValue(
             _Out_ JsValueRef *falseValue);
 
@@ -1401,7 +1401,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsBoolToBoolean(
             _In_ bool value,
             _Out_ JsValueRef *booleanValue);
@@ -1414,7 +1414,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsBooleanToBool(
             _In_ JsValueRef value,
             _Out_ bool *boolValue);
@@ -1430,7 +1430,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsConvertValueToBoolean(
             _In_ JsValueRef value,
             _Out_ JsValueRef *booleanValue);
@@ -1444,7 +1444,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetValueType(
             _In_ JsValueRef value,
             _Out_ JsValueType *type);
@@ -1460,7 +1460,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsDoubleToNumber(
             _In_ double doubleValue,
             _Out_ JsValueRef *value);
@@ -1476,7 +1476,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsIntToNumber(
             _In_ int intValue,
             _Out_ JsValueRef *value);
@@ -1493,7 +1493,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsNumberToDouble(
             _In_ JsValueRef value,
             _Out_ double *doubleValue);
@@ -1510,7 +1510,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsNumberToInt(
             _In_ JsValueRef value,
             _Out_ int *intValue);
@@ -1526,7 +1526,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsConvertValueToNumber(
             _In_ JsValueRef value,
             _Out_ JsValueRef *numberValue);
@@ -1539,7 +1539,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetStringLength(
             _In_ JsValueRef stringValue,
             _Out_ int *length);
@@ -1555,7 +1555,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsConvertValueToString(
             _In_ JsValueRef value,
             _Out_ JsValueRef *stringValue);
@@ -1570,7 +1570,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetGlobalObject(
             _Out_ JsValueRef *globalObject);
 
@@ -1584,7 +1584,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateObject(
             _Out_ JsValueRef *object);
 
@@ -1602,7 +1602,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateExternalObject(
             _In_opt_ void *data,
             _In_opt_ JsFinalizeCallback finalizeCallback,
@@ -1619,7 +1619,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsConvertValueToObject(
             _In_ JsValueRef value,
             _Out_ JsValueRef *object);
@@ -1635,7 +1635,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetPrototype(
             _In_ JsValueRef object,
             _Out_ JsValueRef *prototypeObject);
@@ -1651,7 +1651,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSetPrototype(
             _In_ JsValueRef object,
             _In_ JsValueRef prototypeObject);
@@ -1668,7 +1668,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsInstanceOf(
             _In_ JsValueRef object,
             _In_ JsValueRef constructor,
@@ -1685,7 +1685,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetExtensionAllowed(
             _In_ JsValueRef object,
             _Out_ bool *value);
@@ -1700,7 +1700,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsPreventExtension(
             _In_ JsValueRef object);
 
@@ -1716,7 +1716,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetProperty(
             _In_ JsValueRef object,
             _In_ JsPropertyIdRef propertyId,
@@ -1734,7 +1734,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetOwnPropertyDescriptor(
             _In_ JsValueRef object,
             _In_ JsPropertyIdRef propertyId,
@@ -1751,7 +1751,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetOwnPropertyNames(
             _In_ JsValueRef object,
             _Out_ JsValueRef *propertyNames);
@@ -1769,7 +1769,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSetProperty(
             _In_ JsValueRef object,
             _In_ JsPropertyIdRef propertyId,
@@ -1788,7 +1788,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsHasProperty(
             _In_ JsValueRef object,
             _In_ JsPropertyIdRef propertyId,
@@ -1807,7 +1807,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsDeleteProperty(
             _In_ JsValueRef object,
             _In_ JsPropertyIdRef propertyId,
@@ -1827,7 +1827,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsDefineProperty(
             _In_ JsValueRef object,
             _In_ JsPropertyIdRef propertyId,
@@ -1846,7 +1846,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsHasIndexedProperty(
             _In_ JsValueRef object,
             _In_ JsValueRef index,
@@ -1864,7 +1864,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetIndexedProperty(
             _In_ JsValueRef object,
             _In_ JsValueRef index,
@@ -1882,7 +1882,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSetIndexedProperty(
             _In_ JsValueRef object,
             _In_ JsValueRef index,
@@ -1899,7 +1899,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsDeleteIndexedProperty(
             _In_ JsValueRef object,
             _In_ JsValueRef index);
@@ -1912,7 +1912,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsHasIndexedPropertiesExternalData(
             _In_ JsValueRef object,
             _Out_ bool* value);
@@ -1927,7 +1927,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetIndexedPropertiesExternalData(
             _In_ JsValueRef object,
             _Out_ void** data,
@@ -1948,7 +1948,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSetIndexedPropertiesToExternalData(
             _In_ JsValueRef object,
             _In_ void* data,
@@ -1972,7 +1972,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsEquals(
             _In_ JsValueRef object1,
             _In_ JsValueRef object2,
@@ -1995,7 +1995,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsStrictEquals(
             _In_ JsValueRef object1,
             _In_ JsValueRef object2,
@@ -2009,7 +2009,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsHasExternalData(
             _In_ JsValueRef object,
             _Out_ bool *value);
@@ -2025,7 +2025,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetExternalData(
             _In_ JsValueRef object,
             _Out_ void **externalData);
@@ -2041,7 +2041,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSetExternalData(
             _In_ JsValueRef object,
             _In_opt_ void *externalData);
@@ -2057,7 +2057,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateArray(
             _In_ unsigned int length,
             _Out_ JsValueRef *result);
@@ -2075,7 +2075,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateArrayBuffer(
             _In_ unsigned int byteLength,
             _Out_ JsValueRef *result);
@@ -2092,7 +2092,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateExternalArrayBuffer(
             _Pre_maybenull_ _Pre_writable_byte_size_(byteLength) void *data,
             _In_ unsigned int byteLength,
@@ -2130,7 +2130,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateTypedArray(
             _In_ JsTypedArrayType arrayType,
             _In_ JsValueRef baseArray,
@@ -2157,7 +2157,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateDataView(
             _In_ JsValueRef arrayBuffer,
             _In_ unsigned int byteOffset,
@@ -2175,7 +2175,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetTypedArrayInfo(
             _In_ JsValueRef typedArray,
             _Out_opt_ JsTypedArrayType *arrayType,
@@ -2196,7 +2196,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetArrayBufferStorage(
             _In_ JsValueRef arrayBuffer,
             _Outptr_result_bytebuffer_(*bufferLength) ChakraBytePtr *buffer,
@@ -2219,7 +2219,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetTypedArrayStorage(
             _In_ JsValueRef typedArray,
             _Outptr_result_bytebuffer_(*bufferLength) ChakraBytePtr *buffer,
@@ -2240,7 +2240,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetDataViewStorage(
             _In_ JsValueRef dataView,
             _Outptr_result_bytebuffer_(*bufferLength) ChakraBytePtr *buffer,
@@ -2261,7 +2261,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCallFunction(
             _In_ JsValueRef function,
             _In_reads_(argumentCount) JsValueRef *arguments,
@@ -2281,7 +2281,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsConstructObject(
             _In_ JsValueRef function,
             _In_reads_(argumentCount) JsValueRef *arguments,
@@ -2302,7 +2302,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateFunction(
             _In_ JsNativeFunction nativeFunction,
             _In_opt_ void *callbackState,
@@ -2323,7 +2323,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateNamedFunction(
             _In_ JsValueRef name,
             _In_ JsNativeFunction nativeFunction,
@@ -2341,7 +2341,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateError(
             _In_ JsValueRef message,
             _Out_ JsValueRef *error);
@@ -2357,7 +2357,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateRangeError(
             _In_ JsValueRef message,
             _Out_ JsValueRef *error);
@@ -2373,7 +2373,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateReferenceError(
             _In_ JsValueRef message,
             _Out_ JsValueRef *error);
@@ -2389,7 +2389,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateSyntaxError(
             _In_ JsValueRef message,
             _Out_ JsValueRef *error);
@@ -2405,7 +2405,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateTypeError(
             _In_ JsValueRef message,
             _Out_ JsValueRef *error);
@@ -2421,7 +2421,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsCreateURIError(
             _In_ JsValueRef message,
             _Out_ JsValueRef *error);
@@ -2451,7 +2451,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsHasException(
             _Out_ bool *hasException);
 
@@ -2475,7 +2475,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetAndClearException(
             _Out_ JsValueRef *exception);
 
@@ -2497,7 +2497,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     JsNoError if the engine was set into an exception state, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSetException(
             _In_ JsValueRef exception);
 
@@ -2522,7 +2522,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsDisableRuntimeExecution(
             _In_ JsRuntimeHandle runtime);
 
@@ -2537,7 +2537,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsEnableRuntimeExecution(
             _In_ JsRuntimeHandle runtime);
 
@@ -2549,7 +2549,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsIsRuntimeExecutionDisabled(
             _In_ JsRuntimeHandle runtime,
             _Out_ bool *isDisabled);
@@ -2570,7 +2570,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSetPromiseContinuationCallback(
             _In_opt_ JsPromiseContinuationCallback promiseContinuationCallback,
             _In_opt_ void *callbackState);
@@ -2593,7 +2593,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSetTimerContinuationCallback(
             _In_opt_ JsTimerContinuationCallback timerContinuationCallback,
             _In_opt_ void *callbackState);
@@ -2615,7 +2615,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSetTimerContinuationCancelCallback(
             _In_opt_ JsTimerContinuationCancelCallback timerContinuationCancelCallback,
             _In_opt_ void *callbackState);
@@ -2629,7 +2629,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsQueueBackgroundParse_Experimental(
             _In_ JsScriptContents* contents,
             _Out_ DWORD* dwBgParseCookie);
@@ -2644,7 +2644,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsDiscardBackgroundParse_Experimental(
             _In_ DWORD dwBgParseCookie,
             _In_ void* buffer,
@@ -2664,7 +2664,7 @@ typedef unsigned short uint16_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsExecuteBackgroundParse_Experimental(
             _In_ DWORD dwBgParseCookie,
             _In_ JsValueRef script,
@@ -2675,6 +2675,6 @@ typedef unsigned short uint16_t;
             _Out_ JsValueRef *result);
 
 #ifdef _WIN32
-#include "ChakraCommonWindows.h"
+#include "AgniCommonWindows.h"
 #endif // _WIN32
-#endif // _CHAKRACOMMON_H_
+#endif // _AGNICOMMON_H_

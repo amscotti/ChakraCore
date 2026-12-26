@@ -4,7 +4,7 @@
 //-------------------------------------------------------------------------------------------------------
 #pragma once
 
-#include "ChakraCore.h"
+#include "AgniJS.h"
 #include <deque>
 #include <stdint.h>
 #include <stdio.h>
@@ -206,7 +206,7 @@ namespace JsrtInspectorProfilerTests
         JsErrorCode reentrantGcEc;
     };
 
-    static bool CHAKRA_CALLBACK SnapshotChunkCallback(
+    static bool AGNI_CALLBACK SnapshotChunkCallback(
         const char* chunk,
         size_t chunkLength,
         void* callbackState)
@@ -582,7 +582,7 @@ namespace JsrtInspectorProfilerTests
         std::deque<JsValueRef> tasks;
     };
 
-    static void CHAKRA_CALLBACK EnqueueMicrotask(JsValueRef task, void* callbackState)
+    static void AGNI_CALLBACK EnqueueMicrotask(JsValueRef task, void* callbackState)
     {
         MicrotaskQueue* q = static_cast<MicrotaskQueue*>(callbackState);
         if (q != nullptr && task != JS_INVALID_REFERENCE)
@@ -608,7 +608,7 @@ namespace JsrtInspectorProfilerTests
         return 0;
     }
 
-    static JsValueRef CHAKRA_CALLBACK NativeCaptureAsyncStackTrace(
+    static JsValueRef AGNI_CALLBACK NativeCaptureAsyncStackTrace(
         JsValueRef callee,
         bool isConstructCall,
         JsValueRef* arguments,
@@ -768,7 +768,7 @@ namespace JsrtInspectorProfilerTests
         return 0;
     }
 
-    static bool CHAKRA_CALLBACK NoopChunkCallback(
+    static bool AGNI_CALLBACK NoopChunkCallback(
         const char*, size_t, void*)
     {
         return true;
@@ -785,7 +785,7 @@ namespace JsrtInspectorProfilerTests
         JsErrorCode setAsyncErr = JsNoError;
     };
 
-    static void CHAKRA_CALLBACK BeforeCollectGuardCallback(JsRef, void* callbackState)
+    static void AGNI_CALLBACK BeforeCollectGuardCallback(JsRef, void* callbackState)
     {
         BeforeCollectGuardState* st = static_cast<BeforeCollectGuardState*>(callbackState);
         if (st == nullptr || st->fired)

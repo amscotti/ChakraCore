@@ -7,26 +7,26 @@
 
 // NOTE: When changing this file, you may need to update the GUID in ByteCodeCacheReleaseFileVersion.h
 // Please update the GUID when:
-// * CHAKRA_CORE_VERSION_RELEASE is changed to 1
-// * CHAKRA_CORE_VERSION_RELEASE is currently set to 1 and the bytecode changes
+// * AGNI_VERSION_RELEASE is changed to 1
+// * AGNI_VERSION_RELEASE is currently set to 1 and the bytecode changes
 // See notes below about ReleaseVersioningScheme.
 
 // --------------
 // VERSION NUMBER
 // --------------
 
-// ChakraCore version number definitions (used in ChakraCore binary metadata)
-#define CHAKRA_CORE_MAJOR_VERSION 1
-#define CHAKRA_CORE_MINOR_VERSION 13
-#define CHAKRA_CORE_PATCH_VERSION 0
-#define CHAKRA_CORE_VERSION_RELEASE_QFE 0 // Redundant with PATCH_VERSION. Keep this value set to 0.
+// AgniJS version number definitions (used in AgniJS binary metadata)
+#define AGNI_MAJOR_VERSION 0
+#define AGNI_MINOR_VERSION 1
+#define AGNI_PATCH_VERSION 0
+#define AGNI_VERSION_RELEASE_QFE 0 // Redundant with PATCH_VERSION. Keep this value set to 0.
 
 // -------------
 // RELEASE FLAGS
 // -------------
 
-// NOTE: CHAKRA_CORE_VERSION_PRERELEASE can only be set to 1 when
-// CHAKRA_CORE_VERSION_RELEASE is set to 1, or there is no effect.
+// NOTE: AGNI_VERSION_PRERELEASE can only be set to 1 when
+// AGNI_VERSION_RELEASE is set to 1, or there is no effect.
 // Here are the meanings of the various combinations:
 //
 //                  RELEASE**   PRERELEASE
@@ -43,7 +43,7 @@
 // * Sets file flag VS_FF_PRIVATEBUILD
 // * Adds "Private" to the file description
 //
-// RELEASE** and PRERELEASE (i.e. controlled by CHAKRA_CORE_VERSION_RELEASE flag):
+// RELEASE** and PRERELEASE (i.e. controlled by AGNI_VERSION_RELEASE flag):
 // * Uses ReleaseVersioningScheme (see lib/Runtime/ByteCode/ByteCodeSerializer.cpp)
 //
 // PRERELEASE (preparing for release but not yet ready to release):
@@ -54,11 +54,6 @@
 // * Sets neither of the file flags noted above
 // * Does not add anything to the file description
 
-// ChakraCore RELEASE and PRERELEASE flags
-#define CHAKRA_CORE_VERSION_RELEASE 1
-#define CHAKRA_CORE_VERSION_PRERELEASE 0
-
-// Chakra RELEASE flag
-// Mostly redundant with CHAKRA_CORE_VERSION_RELEASE,
-// but semantically refers to Chakra rather than ChakraCore.
-#define CHAKRA_VERSION_RELEASE 1
+// AgniJS RELEASE and PRERELEASE flags
+#define AGNI_VERSION_RELEASE 1
+#define AGNI_VERSION_PRERELEASE 0

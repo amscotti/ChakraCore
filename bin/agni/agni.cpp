@@ -23,9 +23,9 @@ std::atomic<unsigned int> MessageBase::s_messageCount{ 0 };
 Debugger* Debugger::debugger = nullptr;
 
 #ifdef _WIN32
-LPCWSTR hostName = _u("ch.exe");
+LPCWSTR hostName = _u("agni.exe");
 #else
-LPCWSTR hostName = _u("ch");
+LPCWSTR hostName = _u("agni");
 #endif
 
 JsRuntimeHandle chRuntime = JS_INVALID_RUNTIME_HANDLE;
@@ -43,7 +43,7 @@ UINT32 startEventCount = 1;
 HRESULT RunBgParseSync(LPCSTR fileContents, UINT lengthBytes, const char* fileName, JsFinalizeCallback finalizeCallback = nullptr, bool* ownershipTransferred = nullptr);
 
 extern "C"
-HRESULT __stdcall OnChakraCoreLoadedEntry(TestHooks& testHooks)
+HRESULT __stdcall OnAgniJSLoadedEntry(TestHooks& testHooks)
 {
     return ChakraRTInterface::OnChakraCoreLoaded(testHooks);
 }
@@ -105,12 +105,12 @@ void __stdcall PrintUsage()
 
 void __stdcall PrintChVersion()
 {
-#if CHAKRA_CORE_VERSION_RELEASE
+#if AGNI_VERSION_RELEASE
     wprintf(_u("%s version %d.%d.%d.0\n"),
 #else
     wprintf(_u("%s version %d.%d.%d.0-beta\n"),
 #endif
-        hostName, CHAKRA_CORE_MAJOR_VERSION, CHAKRA_CORE_MINOR_VERSION, CHAKRA_CORE_PATCH_VERSION);
+        hostName, AGNI_MAJOR_VERSION, AGNI_MINOR_VERSION, AGNI_PATCH_VERSION);
 }
 
 #ifdef _WIN32
@@ -262,7 +262,7 @@ typedef struct {
     bool freeingHandled;
 } SerializedCallbackInfo;
 
-static bool CHAKRA_CALLBACK DummyJsSerializedScriptLoadUtf8Source(
+static bool AGNI_CALLBACK DummyJsSerializedScriptLoadUtf8Source(
     JsSourceContext sourceContext,
     JsValueRef* scriptBuffer,
     JsParseScriptAttributes *parseAttributes)
@@ -1265,7 +1265,7 @@ int _cdecl wmain(int argc, __in_ecount(argc) LPWSTR argv[])
     // builds, it's safe to conditionally compile it out.
 #ifdef _WIN32
     lock = ::AddAtom(szChakraCoreLock);
-    AssertMsg(lock, "failed to lock chakracore.dll");
+    AssertMsg(lock, "failed to lock agnijs.dll");
 #endif // _WIN32
 
     HostConfigFlags::HandleArgsFlag(argc, argv);
@@ -1275,7 +1275,7 @@ int _cdecl wmain(int argc, __in_ecount(argc) LPWSTR argv[])
 
 #if defined(CHAKRA_STATIC_LIBRARY) && !defined(NDEBUG)
     // handle command line flags
-    OnChakraCoreLoaded(OnChakraCoreLoadedEntry);
+    OnChakraCoreLoaded(OnAgniJSLoadedEntry);
 #endif
 
     if (argInfo.filename == nullptr)

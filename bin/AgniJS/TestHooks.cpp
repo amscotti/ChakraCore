@@ -150,7 +150,7 @@ HRESULT OnChakraCoreLoaded(OnChakraCoreLoadedPtr pfChakraCoreLoaded)
 {
     if (pfChakraCoreLoaded == nullptr)
     {
-        pfChakraCoreLoaded = (OnChakraCoreLoadedPtr)GetProcAddress(GetModuleHandle(NULL), "OnChakraCoreLoadedEntry");
+        pfChakraCoreLoaded = (OnChakraCoreLoadedPtr)GetProcAddress(GetModuleHandle(NULL), "OnAgniJSLoadedEntry");
         if (pfChakraCoreLoaded == nullptr)
         {
             return S_OK;

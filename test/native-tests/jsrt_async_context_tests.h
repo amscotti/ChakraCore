@@ -4,7 +4,7 @@
 //-------------------------------------------------------------------------------------------------------
 #pragma once
 
-#include "ChakraCore.h"
+#include "AgniJS.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,7 +43,7 @@ namespace JsrtAsyncContextTests
         std::vector<JsValueRef> tasks;
     };
 
-    static void CHAKRA_CALLBACK EnqueueMicrotask(JsValueRef task, void* callbackState)
+    static void AGNI_CALLBACK EnqueueMicrotask(JsValueRef task, void* callbackState)
     {
         MicrotaskQueue* q = static_cast<MicrotaskQueue*>(callbackState);
         if (q == nullptr || task == JS_INVALID_REFERENCE)
@@ -92,7 +92,7 @@ namespace JsrtAsyncContextTests
         q->tasks.clear();
     }
 
-    static JsValueRef CHAKRA_CALLBACK NativeGetCtx(
+    static JsValueRef AGNI_CALLBACK NativeGetCtx(
         JsValueRef callee,
         bool isConstructCall,
         JsValueRef* arguments,
@@ -112,7 +112,7 @@ namespace JsrtAsyncContextTests
         return data;
     }
 
-    static JsValueRef CHAKRA_CALLBACK NativeSetCtx(
+    static JsValueRef AGNI_CALLBACK NativeSetCtx(
         JsValueRef callee,
         bool isConstructCall,
         JsValueRef* arguments,
@@ -129,7 +129,7 @@ namespace JsrtAsyncContextTests
         return undef;
     }
 
-    static JsValueRef CHAKRA_CALLBACK NativeRunWithCtx(
+    static JsValueRef AGNI_CALLBACK NativeRunWithCtx(
         JsValueRef callee,
         bool isConstructCall,
         JsValueRef* arguments,
@@ -692,7 +692,7 @@ namespace JsrtAsyncContextTests
         int finalizeCount;
     };
 
-    static void CHAKRA_CALLBACK GcStoreFinalizer(void* data)
+    static void AGNI_CALLBACK GcStoreFinalizer(void* data)
     {
         GcStoreTracker* tracker = static_cast<GcStoreTracker*>(data);
         if (tracker == nullptr || tracker->magic != 0xC0FFEE42U)
@@ -702,7 +702,7 @@ namespace JsrtAsyncContextTests
         tracker->finalizeCount++;
     }
 
-    static void CHAKRA_CALLBACK NoopFinalizer(void*)
+    static void AGNI_CALLBACK NoopFinalizer(void*)
     {
     }
 
@@ -976,7 +976,7 @@ namespace JsrtAsyncContextTests
         int reentrantCalls;
     };
 
-    static void CHAKRA_CALLBACK OnPromiseHook(
+    static void AGNI_CALLBACK OnPromiseHook(
         JsPromiseHookType type,
         JsValueRef promise,
         JsValueRef parentPromise,

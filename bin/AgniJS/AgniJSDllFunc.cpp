@@ -60,17 +60,17 @@ static BOOL AttachProcess(HANDLE hmod)
     ValueType::Initialize();
     ThreadContext::GlobalInitialize();
 
-    // Needed to make sure that only ChakraCore is loaded into the process
+    // Needed to make sure that only AgniJS is loaded into the process
     // This is unnecessary on Linux since there aren't other flavors of
     // Chakra binaries that can be loaded into the process
     const char16 *engine = szChakraCoreLock;
     if (::FindAtom(szChakraLock) != 0)
     {
-        AssertMsg(FALSE, "Expecting to load chakracore.dll but process already loaded chakra.dll");
+        AssertMsg(FALSE, "Expecting to load agnijs.dll but process already loaded chakra.dll");
         Binary_Inconsistency_fatal_error();
     }
     lockedDll = ::AddAtom(engine);
-    AssertMsg(lockedDll, "Failed to lock chakracore.dll");
+    AssertMsg(lockedDll, "Failed to lock agnijs.dll");
 
 #ifdef ENABLE_BASIC_TELEMETRY
     g_TraceLoggingClient = NoCheckHeapNewStruct(TraceLoggingClient);
@@ -135,7 +135,7 @@ EXTERN_C BOOL WINAPI DllMain(HINSTANCE hmod, DWORD dwReason, PVOID pvReserved)
 
     case DLL_PROCESS_DETACH:
         lockedDll = ::DeleteAtom(lockedDll);
-        AssertMsg(lockedDll == 0, "Failed to release the lock for chakracore.dll");
+        AssertMsg(lockedDll == 0, "Failed to release the lock for agnijs.dll");
 
 #ifdef DYNAMIC_PROFILE_STORAGE
         DynamicProfileStorage::Uninitialize();

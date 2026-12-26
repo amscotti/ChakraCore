@@ -5,7 +5,7 @@
 //-------------------------------------------------------------------------------------------------------
 #pragma once
 
-#include "ChakraCore.h"
+#include "AgniJS.h"
 #include "JsrtThreadService.h"
 #ifdef ENABLE_SCRIPT_DEBUGGING
 #include "JsrtDebugManager.h"
@@ -41,7 +41,7 @@ public:
     int64_t AdjustExternalMemory(int64_t changeInBytes, size_t* outIncreaseBytes);
     size_t GetReportedExternalMemoryBytes() const { return this->reportedExternalMemoryBytes; }
     void SetBeforeCollectCallback(JsBeforeCollectCallback beforeCollectCallback, void * callbackContext);
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
     void SetBeforeSweepCallback(JsBeforeSweepCallback beforeCollectCallback, void * callbackContext);
 #endif
 
@@ -73,7 +73,7 @@ private:
     JsrtContext * contextList;
     ThreadContext::CollectCallBack * collectCallback;
     JsBeforeCollectCallback beforeCollectCallback;
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
     JsBeforeSweepCallback beforeSweepCallback;
     void * beforeSweepCallbackContext;
 #endif

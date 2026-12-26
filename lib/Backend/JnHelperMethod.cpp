@@ -228,7 +228,7 @@ DECLSPEC_GUARDIGNORE  _NOINLINE intptr_t GetNonTableMethodAddress(ThreadContextI
 
     case HelperDirectMath_Exp:
 #ifdef __linux__
-        // Zig's compiler-rt links a local exp into libChakraCore.so on Linux,
+        // Zig's compiler-rt links a local exp into libagnijs.so on Linux,
         // so the CRT helper address would bypass Math::Exp's glibc-resolved
         // lookup. Route the Linux JIT helper through Js::Math::Exp so
         // interpreter, built-in, and JIT share the same glibc exp().

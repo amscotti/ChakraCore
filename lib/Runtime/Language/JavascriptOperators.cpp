@@ -1077,7 +1077,7 @@ using namespace Js;
         JIT_HELPER_END(Op_StrictEqualEmptyString);
     }
 
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
     BOOL JavascriptOperators::StrictEqualNumberType(Var aLeft, Var aRight, TypeId leftType, TypeId rightType, ScriptContext *requestContext)
     {
         double dblLeft, dblRight;
@@ -10422,7 +10422,7 @@ SetElementIHelper_INDEX_TYPE_IS_NUMBER:
         {
             return ModuleNamespace::DefineOwnPropertyDescriptor(VarTo<ModuleNamespace>(obj), propId, descriptor, throwOnError, scriptContext);
         }
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
         else if (VarIs<CustomExternalWrapperObject>(obj))
         {
             // See if there is a trap for defineProperty.

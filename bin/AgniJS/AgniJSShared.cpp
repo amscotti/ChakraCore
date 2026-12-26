@@ -9,7 +9,7 @@
 
 #ifdef __APPLE__
 // dummy usage of some Jsrt to force export Jsrt on dylib
-#include "ChakraCore.h"
+#include "AgniJS.h"
 void DummyJSRTCall()
 {
     JsRuntimeHandle *runtime;
@@ -32,4 +32,4 @@ EXTERN_C BOOL WINAPI DllMain(HINSTANCE hmod, DWORD dwReason, PVOID pvReserved)
     return TRUE;
 }
 
-static_assert(__LINE__ == 35, "You shouldn't add anything to this file or ChakraCoreDllFunc.cpp. Please consider again!");
+static_assert(__LINE__ == 35, "You shouldn't add anything to this file or AgniJSDllFunc.cpp. Please consider again!");

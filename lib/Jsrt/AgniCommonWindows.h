@@ -7,8 +7,8 @@
 #pragma once
 #endif  // _MSC_VER
 
-#ifndef _CHAKRACOMMONWINDOWS_H_
-#define _CHAKRACOMMONWINDOWS_H_
+#ifndef _AGNICOMMONWINDOWS_H_
+#define _AGNICOMMONWINDOWS_H_
 
     /// <summary>
     ///     Called by the runtime to load the source code of the serialized script.
@@ -20,7 +20,7 @@
     /// <returns>
     ///     true if the operation succeeded, false otherwise.
     /// </returns>
-    typedef bool (CHAKRA_CALLBACK * JsSerializedScriptLoadSourceCallback)(_In_ JsSourceContext sourceContext, _Outptr_result_z_ const WCHAR** scriptBuffer);
+    typedef bool (AGNI_CALLBACK * JsSerializedScriptLoadSourceCallback)(_In_ JsSourceContext sourceContext, _Outptr_result_z_ const WCHAR** scriptBuffer);
 
     /// <summary>
     ///     Parses a script and returns a function representing the script.
@@ -37,7 +37,7 @@
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsParseScript(
             _In_z_ const wchar_t *script,
             _In_ JsSourceContext sourceContext,
@@ -60,7 +60,7 @@
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsParseScriptWithAttributes(
             _In_z_ const wchar_t *script,
             _In_ JsSourceContext sourceContext,
@@ -83,7 +83,7 @@
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsRunScript(
             _In_z_ const wchar_t *script,
             _In_ JsSourceContext sourceContext,
@@ -105,7 +105,7 @@
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsExperimentalApiRunModule(
             _In_z_ const wchar_t *script,
             _In_ JsSourceContext sourceContext,
@@ -134,7 +134,7 @@
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsSerializeScript(
             _In_z_ const wchar_t *script,
             _Out_writes_to_opt_(*bufferSize, *bufferSize) BYTE *buffer,
@@ -166,7 +166,7 @@
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsParseSerializedScriptWithCallback(
             _In_ JsSerializedScriptLoadSourceCallback scriptLoadCallback,
             _In_ JsSerializedScriptUnloadCallback scriptUnloadCallback,
@@ -203,7 +203,7 @@
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsRunSerializedScriptWithCallback(
             _In_ JsSerializedScriptLoadSourceCallback scriptLoadCallback,
             _In_ JsSerializedScriptUnloadCallback scriptUnloadCallback,
@@ -234,7 +234,7 @@
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsParseSerializedScript(
             _In_z_ const wchar_t *script,
             _In_ BYTE *buffer,
@@ -266,7 +266,7 @@
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsRunSerializedScript(
             _In_z_ const wchar_t *script,
             _In_ BYTE *buffer,
@@ -292,7 +292,7 @@
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetPropertyIdFromName(
             _In_z_ const wchar_t *name,
             _Out_ JsPropertyIdRef *propertyId);
@@ -314,7 +314,7 @@
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsGetPropertyNameFromId(
             _In_ JsPropertyIdRef propertyId,
             _Outptr_result_z_ const wchar_t **name);
@@ -331,7 +331,7 @@
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsPointerToString(
             _In_reads_(stringLength) const wchar_t *stringValue,
             _In_ size_t stringLength,
@@ -358,10 +358,10 @@
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsStringToPointer(
             _In_ JsValueRef value,
             _Outptr_result_buffer_(*stringLength) const wchar_t **stringValue,
             _Out_ size_t *stringLength);
 
-#endif // _CHAKRACOMMONWINDOWS_H_
+#endif // _AGNICOMMONWINDOWS_H_

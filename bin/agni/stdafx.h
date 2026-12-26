@@ -77,7 +77,7 @@ if (!(exp)) \
 
 #define Assert(exp)             AssertMsg(exp, #exp)
 #define _JSRT_
-#include "ChakraCore.h"
+#include "AgniJS.h"
 #include "Core/CommonTypedefs.h"
 #include "TestHooksRt.h"
 
@@ -90,7 +90,7 @@ using utf8::WideStringToNarrowDynamic;
 
 #include "PlatformAgnostic/SystemInfo.h"
 #ifdef HAS_ICU
-#include "PlatformAgnostic/ChakraICU.h"
+#include "PlatformAgnostic/AgniICU.h"
 #endif
 
 #define IfJsErrorFailLog(expr) \
@@ -159,7 +159,7 @@ do { \
 #endif
 
 #include "TestHooks.h"
-#include "ChakraRtInterface.h"
+#include "AgniRtInterface.h"
 #include "HostConfigFlags.h"
 #include "MessageQueue.h"
 #include "RuntimeThreadData.h"
@@ -366,4 +366,4 @@ inline JsErrorCode CreatePropertyIdFromString(const char* str, JsPropertyIdRef *
 }
 
 void GetBinaryPathWithFileNameA(char *path, const size_t buffer_size, const char* filename);
-extern "C" HRESULT __stdcall OnChakraCoreLoadedEntry(TestHooks& testHooks);
+extern "C" HRESULT __stdcall OnAgniJSLoadedEntry(TestHooks& testHooks);

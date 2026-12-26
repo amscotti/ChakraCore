@@ -7,7 +7,7 @@
 #include "RuntimePlatformAgnosticPch.h"
 #include "UnicodeText.h"
 #include "UnicodeTextInternal.h"
-#include "ChakraICU.h"
+#include "AgniICU.h"
 
 namespace PlatformAgnostic
 {

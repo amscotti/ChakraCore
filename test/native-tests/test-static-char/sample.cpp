@@ -3,7 +3,7 @@
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
-#include "ChakraCore.h"
+#include "AgniJS.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string>
@@ -23,7 +23,7 @@
 
 using namespace std;
 
-// Test ChakraCore.h is being included by multiple C source files
+// Test AgniJS.h is being included by multiple C source files
 extern "C"
 {
     void Dummy1();

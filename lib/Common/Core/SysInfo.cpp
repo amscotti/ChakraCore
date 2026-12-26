@@ -67,8 +67,8 @@ AutoSystemInfo::Initialize()
     Assert(!initialized);
 #ifndef _WIN32
     PAL_InitializeChakraCore();
-    majorVersion = CHAKRA_CORE_MAJOR_VERSION;
-    minorVersion = CHAKRA_CORE_MINOR_VERSION;
+    majorVersion = AGNI_MAJOR_VERSION;
+    minorVersion = AGNI_MINOR_VERSION;
 #endif
 
     processHandle = GetCurrentProcess();

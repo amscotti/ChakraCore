@@ -3,28 +3,28 @@
 // Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
-/// \mainpage Chakra Hosting Debugging API Reference
+/// \mainpage AgniJS Hosting Debugging API Reference
 ///
 /// Chakra is Microsoft's JavaScript engine. It is an integral part of Internet Explorer but can
 /// also be hosted independently by other applications. This reference describes the APIs available
 /// to applications to debug JavaScript.
 
 /// \file
-/// \brief The Chakra hosting debugging API.
+/// \brief The AgniJS hosting debugging API.
 ///
-/// This file contains a flat C API layer. This is the API exported by ChakraCore.dll.
+/// This file contains a flat C API layer. This is the API exported by agnijs.dll.
 
 #ifdef _MSC_VER
 #pragma once
 #endif  // _MSC_VER
 
-#ifndef _CHAKRADEBUG_H_
-#define _CHAKRADEBUG_H_
+#ifndef _AGNIDEBUG_H_
+#define _AGNIDEBUG_H_
 
-#include "ChakraCommon.h"
+#include "AgniCommon.h"
 
 #if defined(_WIN32) && defined(_MSC_VER) && _MSC_VER <= 1900
-// Older MSVC toolsets lacked <stdint.h>; other platforms already include it via ChakraCommon.h.
+// Older MSVC toolsets lacked <stdint.h>; other platforms already include it via AgniCommon.h.
 typedef __int64 int64_t;
 typedef unsigned __int32 uint32_t;
 #else
@@ -125,7 +125,7 @@ typedef unsigned __int32 uint32_t;
     /// <param name="debugEvent">The type of JsDiagDebugEvent event.</param>
     /// <param name="eventData">Additional data related to the debug event.</param>
     /// <param name="callbackState">The state passed to <c>JsDiagStartDebugging</c>.</param>
-    typedef void (CHAKRA_CALLBACK * JsDiagDebugEventCallback)(_In_ JsDiagDebugEvent debugEvent, _In_ JsValueRef eventData, _In_opt_ void* callbackState);
+    typedef void (AGNI_CALLBACK * JsDiagDebugEventCallback)(_In_ JsDiagDebugEvent debugEvent, _In_ JsValueRef eventData, _In_opt_ void* callbackState);
 
     /// <summary>
     ///     Starts debugging in the given runtime.
@@ -139,7 +139,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The runtime should be active on the current thread and should not be in debug state.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagStartDebugging(
             _In_ JsRuntimeHandle runtimeHandle,
             _In_ JsDiagDebugEventCallback debugEventCallback,
@@ -156,7 +156,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The runtime should be active on the current thread and in debug state.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagStopDebugging(
             _In_ JsRuntimeHandle runtimeHandle,
             _Out_opt_ void** callbackState);
@@ -171,7 +171,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The runtime should be in debug state. This API can be called from another runtime.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagRequestAsyncBreak(
             _In_ JsRuntimeHandle runtimeHandle);
 
@@ -195,7 +195,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The current runtime should be in debug state. This API can be called when runtime is at a break or running.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagGetBreakpoints(
             _Out_ JsValueRef *breakpoints);
 
@@ -221,7 +221,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The current runtime should be in debug state. This API can be called when runtime is at a break or running.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagSetBreakpoint(
             _In_ unsigned int scriptId,
             _In_ unsigned int lineNumber,
@@ -238,7 +238,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The current runtime should be in debug state. This API can be called when runtime is at a break or running.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagRemoveBreakpoint(
             _In_ unsigned int breakpointId);
 
@@ -258,7 +258,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The runtime should be in debug state. This API can be called from another runtime.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagSetBreakOnException(
             _In_ JsRuntimeHandle runtimeHandle,
             _In_ JsDiagBreakOnExceptionAttributes exceptionAttributes);
@@ -274,7 +274,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The runtime should be in debug state. This API can be called from another runtime.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagGetBreakOnException(
             _In_ JsRuntimeHandle runtimeHandle,
             _Out_ JsDiagBreakOnExceptionAttributes* exceptionAttributes);
@@ -292,7 +292,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The current runtime should be in debug state. This API can only be called when runtime is at a break.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagSetStepType(
             _In_ JsDiagStepType stepType);
 
@@ -322,7 +322,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The current runtime should be in debug state. This API can be called when runtime is at a break or running.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagGetScripts(
             _Out_ JsValueRef *scriptsArray);
 
@@ -348,7 +348,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The current runtime should be in debug state. This API can be called when runtime is at a break or running.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagGetSource(
             _In_ unsigned int scriptId,
             _Out_ JsValueRef *source);
@@ -376,7 +376,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     This API can be called when runtime is at a break or running.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagGetFunctionPosition(
             _In_ JsValueRef function,
             _Out_ JsValueRef *functionPosition);
@@ -404,7 +404,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The current runtime should be in debug state. This API can only be called when runtime is at a break.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagGetStackTrace(
             _Out_ JsValueRef *stackTrace);
 
@@ -479,7 +479,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The current runtime should be in debug state. This API can only be called when runtime is at a break.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagGetStackProperties(
             _In_ unsigned int stackFrameIndex,
             _Out_ JsValueRef *properties);
@@ -523,7 +523,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The current runtime should be in debug state. This API can only be called when runtime is at a break.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagGetProperties(
             _In_ unsigned int objectHandle,
             _In_ unsigned int fromCount,
@@ -553,7 +553,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The current runtime should be in debug state. This API can only be called when runtime is at a break.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagGetObjectFromHandle(
             _In_ unsigned int objectHandle,
             _Out_ JsValueRef *handleObject);
@@ -604,7 +604,7 @@ typedef unsigned __int32 uint32_t;
     /// <remarks>
     ///     The current runtime should be in debug state. This API can only be called when runtime is at a break.
     /// </remarks>
-    CHAKRA_API
+    AGNI_API
         JsDiagEvaluate(
             _In_ JsValueRef expression,
             _In_ unsigned int stackFrameIndex,
@@ -674,7 +674,7 @@ typedef unsigned __int32 uint32_t;
     /// <param name="read">If the handle should be opened for reading.</param>
     /// <param name="write">If the handle should be opened for writing.</param>
     /// <returns>A JsTTDStreamHandle opened in read/write mode as specified.</returns>
-    typedef JsTTDStreamHandle (CHAKRA_CALLBACK *TTDOpenResourceStreamCallback)(_In_ size_t uriLength, _In_reads_(uriLength) const char* uri, _In_ size_t asciiNameLength, _In_reads_(asciiNameLength) const char* asciiResourceName, _In_ bool read, _In_ bool write);
+    typedef JsTTDStreamHandle (AGNI_CALLBACK *TTDOpenResourceStreamCallback)(_In_ size_t uriLength, _In_reads_(uriLength) const char* uri, _In_ size_t asciiNameLength, _In_reads_(asciiNameLength) const char* asciiResourceName, _In_ bool read, _In_ bool write);
 
     /// <summary>
     ///     TTD API -- may change in future versions:
@@ -685,7 +685,7 @@ typedef unsigned __int32 uint32_t;
     /// <param name="size">The max number of bytes that should be read.</param>
     /// <param name="readCount">The actual number of bytes read and placed in the buffer.</param>
     /// <returns>true if the read was successful false otherwise.</returns>
-    typedef bool (CHAKRA_CALLBACK *JsTTDReadBytesFromStreamCallback)(_In_ JsTTDStreamHandle handle, _Out_writes_(size) byte* buff, _In_ size_t size, _Out_ size_t* readCount);
+    typedef bool (AGNI_CALLBACK *JsTTDReadBytesFromStreamCallback)(_In_ JsTTDStreamHandle handle, _Out_writes_(size) byte* buff, _In_ size_t size, _Out_ size_t* readCount);
 
     /// <summary>
     ///     TTD API -- may change in future versions:
@@ -696,7 +696,7 @@ typedef unsigned __int32 uint32_t;
     /// <param name="size">The max number of bytes that should be written.</param>
     /// <param name="readCount">The actual number of bytes written to the HANDLE.</param>
     /// <returns>true if the write was successful false otherwise.</returns>
-    typedef bool (CHAKRA_CALLBACK *JsTTDWriteBytesToStreamCallback)(_In_ JsTTDStreamHandle handle, _In_reads_(size) const byte* buff, _In_ size_t size, _Out_ size_t* writtenCount);
+    typedef bool (AGNI_CALLBACK *JsTTDWriteBytesToStreamCallback)(_In_ JsTTDStreamHandle handle, _In_reads_(size) const byte* buff, _In_ size_t size, _Out_ size_t* writtenCount);
 
     /// <summary>
     ///     TTD API -- may change in future versions:
@@ -708,7 +708,7 @@ typedef unsigned __int32 uint32_t;
     /// <param name="handle">The JsTTDStreamHandle to close.</param>
     /// <param name="read">If the handle was opened for reading.</param>
     /// <param name="write">If the handle was opened for writing.</param>
-    typedef void (CHAKRA_CALLBACK *JsTTDFlushAndCloseStreamCallback)(_In_ JsTTDStreamHandle handle, _In_ bool read, _In_ bool write);
+    typedef void (AGNI_CALLBACK *JsTTDFlushAndCloseStreamCallback)(_In_ JsTTDStreamHandle handle, _In_ bool read, _In_ bool write);
 
     /// <summary>
     ///     TTD API -- may change in future versions:
@@ -729,7 +729,7 @@ typedef unsigned __int32 uint32_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDCreateRecordRuntime(
             _In_ JsRuntimeAttributes attributes,
             _In_ bool enableDebugging,
@@ -759,7 +759,7 @@ typedef unsigned __int32 uint32_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDCreateReplayRuntime(
             _In_ JsRuntimeAttributes attributes,
             _In_reads_(infoUriCount) const char* infoUri,
@@ -781,7 +781,7 @@ typedef unsigned __int32 uint32_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API JsTTDCreateContext(
+    AGNI_API JsTTDCreateContext(
         _In_ JsRuntimeHandle runtimeHandle,
         _In_ bool useRuntimeTTDMode,
         _Out_ JsContextRef *newContext);
@@ -794,7 +794,7 @@ typedef unsigned __int32 uint32_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API JsTTDNotifyContextDestroy(
+    AGNI_API JsTTDNotifyContextDestroy(
         _In_ JsContextRef context);
 
     /// <summary>
@@ -802,7 +802,7 @@ typedef unsigned __int32 uint32_t;
     ///     Start Time-Travel record or replay at next turn of event loop.
     /// </summary>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDStart(void);
 
     /// <summary>
@@ -810,7 +810,7 @@ typedef unsigned __int32 uint32_t;
     ///     Stop Time-Travel record or replay.
     /// </summary>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDStop(void);
 
     /// <summary>
@@ -818,7 +818,7 @@ typedef unsigned __int32 uint32_t;
     ///     Pause Time-Travel recording before executing code on behalf of debugger or other diagnostic/telemetry.
     /// </summary>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDPauseTimeTravelBeforeRuntimeOperation(void);
 
     /// <summary>
@@ -826,7 +826,7 @@ typedef unsigned __int32 uint32_t;
     ///     ReStart Time-Travel recording after executing code on behalf of debugger or other diagnostic/telemetry.
     /// </summary>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDReStartTimeTravelAfterRuntimeOperation(void);
 
     /// <summary>
@@ -834,7 +834,7 @@ typedef unsigned __int32 uint32_t;
     ///     Notify the Js runtime we are at a safe yield point in the event loop (i.e. no locals on the stack and we can process as desired).
     /// </summary>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDNotifyYield(void);
 
     /// <summary>
@@ -843,7 +843,7 @@ typedef unsigned __int32 uint32_t;
     /// </summary>
     /// <param name="value">The value we are adding the ref to.</param>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDNotifyLongLivedReferenceAdd(_In_ JsValueRef value);
 
     /// <summary>
@@ -852,7 +852,7 @@ typedef unsigned __int32 uint32_t;
     /// </summary>
     /// <param name="statusCode">The exit status code.</param>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDHostExit(_In_ int statusCode);
 
     /// <summary>
@@ -865,7 +865,7 @@ typedef unsigned __int32 uint32_t;
     /// <param name="srcIndex">The first index copied.</param>
     /// <param name="count">The number of bytes copied.</param>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDRawBufferCopySyncIndirect(
             _In_ JsValueRef dst,
             _In_ size_t dstIndex,
@@ -881,7 +881,7 @@ typedef unsigned __int32 uint32_t;
     /// <param name="index">The first index modified.</param>
     /// <param name="count">The number of bytes written.</param>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDRawBufferModifySyncIndirect(
             _In_ JsValueRef buffer,
             _In_ size_t index,
@@ -894,7 +894,7 @@ typedef unsigned __int32 uint32_t;
     /// <param name="instance">The array buffer we want to monitor for contents modification.</param>
     /// <param name="initialModPos">The first position in the buffer that may be modified.</param>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDRawBufferAsyncModificationRegister(
             _In_ JsValueRef instance,
             _In_ byte* initialModPos);
@@ -905,7 +905,7 @@ typedef unsigned __int32 uint32_t;
     /// </summary>
     /// <param name="finalModPos">One past the last modified position in the buffer.</param>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDRawBufferAsyncModifyComplete(
             _In_ byte* finalModPos);
 
@@ -916,7 +916,7 @@ typedef unsigned __int32 uint32_t;
     /// </summary>
     /// <param name="msg">The message to print if we should be catching this as a TTD operation.</param>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDCheckAndAssertIfTTDRunning(
             _In_ const char* msg);
 
@@ -932,7 +932,7 @@ typedef unsigned __int32 uint32_t;
     /// <param name="targetStartSnapTime">Out parameter with the event time of the snapshot that we should inflate from.</param>
     /// <param name="targetEndSnapTime">Optional Out parameter with the snapshot time following the event.</param>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API JsTTDGetSnapTimeTopLevelEventMove(
+    AGNI_API JsTTDGetSnapTimeTopLevelEventMove(
         _In_ JsRuntimeHandle runtimeHandle,
         _In_ JsTTDMoveMode moveMode,
         _In_opt_ uint32_t kthEvent,
@@ -949,7 +949,7 @@ typedef unsigned __int32 uint32_t;
     /// <param name="startSnapTime">The snapshot time that comes before the desired event.</param>
     /// <param name="endSnapTime">The snapshot time that comes after the desired event (-1 if the leg ends before a snapshot appears).</param>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API JsTTDGetSnapShotBoundInterval(
+    AGNI_API JsTTDGetSnapShotBoundInterval(
         _In_ JsRuntimeHandle runtimeHandle,
         _In_ int64_t targetEventTime,
         _Out_ int64_t* startSnapTime,
@@ -963,7 +963,7 @@ typedef unsigned __int32 uint32_t;
     /// <param name="currentSnapStartTime">The current snapshot interval start time.</param>
     /// <param name="previousSnapTime">The resulting previous snapshot interval start time or -1 if no such time.</param>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API JsTTDGetPreviousSnapshotInterval(
+    AGNI_API JsTTDGetPreviousSnapshotInterval(
         _In_ JsRuntimeHandle runtimeHandle,
         _In_ int64_t currentSnapStartTime,
         _Out_ int64_t* previousSnapTime);
@@ -979,7 +979,7 @@ typedef unsigned __int32 uint32_t;
     /// <param name="moveMode">Additional flags for controling how the move is done.</param>
     /// <param name="newTargetEventTime">The updated target event time set according to the moveMode (-1 if not found).</param>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API JsTTDPreExecuteSnapShotInterval(
+    AGNI_API JsTTDPreExecuteSnapShotInterval(
         _In_ JsRuntimeHandle runtimeHandle,
         _In_ int64_t startSnapTime,
         _In_ int64_t endSnapTime,
@@ -996,7 +996,7 @@ typedef unsigned __int32 uint32_t;
     /// <param name="snapshotTime">The event time that we will start executing from to move to the given target time.</param>
     /// <param name="eventTime">The event that we want to move to.</param>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDMoveToTopLevelEvent(
             _In_ JsRuntimeHandle runtimeHandle,
             _In_ JsTTDMoveMode moveMode,
@@ -1014,7 +1014,7 @@ typedef unsigned __int32 uint32_t;
     ///     If we aborted at the end of the replay log the code is JsNoError -- rootEventTime is -1.
     ///     If there was an unhandled script exception the code is JsErrorCategoryScript.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDReplayExecution(
             _Inout_ JsTTDMoveMode* moveMode,
             _Out_ int64_t* rootEventTime);
@@ -1025,7 +1025,7 @@ typedef unsigned __int32 uint32_t;
     /// </summary>
     /// <param name="status">True to enable autotracing false to disable it.</param>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDDiagSetAutoTraceStatus(
             _In_ bool status
         );
@@ -1037,7 +1037,7 @@ typedef unsigned __int32 uint32_t;
     /// <param name="uri">The URI that the log should be written into.</param>
     /// <param name="uriLength">The length of the uri array that the host passed in for storing log info.</param>
     /// <returns>The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.</returns>
-    CHAKRA_API
+    AGNI_API
         JsTTDDiagWriteLog(
             _In_reads_(uriLength) const char* uri,
             _In_ size_t uriLength
@@ -1099,7 +1099,7 @@ typedef unsigned __int32 uint32_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsDiagGetHeapStatistics(
             _In_ JsRuntimeHandle runtimeHandle,
             _Out_ JsDiagHeapStatistics* stats);
@@ -1114,7 +1114,7 @@ typedef unsigned __int32 uint32_t;
     /// <returns>
     ///     <c>true</c> to continue streaming, or <c>false</c> to abort snapshot emission early.
     /// </returns>
-    typedef bool (CHAKRA_CALLBACK *JsDiagHeapSnapshotChunkCallback)(
+    typedef bool (AGNI_CALLBACK *JsDiagHeapSnapshotChunkCallback)(
         _In_reads_(chunkLength) const char* chunk,
         _In_ size_t chunkLength,
         _In_opt_ void* callbackState);
@@ -1131,7 +1131,7 @@ typedef unsigned __int32 uint32_t;
     ///     <c>JsErrorDiagUnableToPerformAction</c> if <c>chunkCallback</c> aborted early,
     ///     or another error code on invalid arguments/state/OOM.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsDiagTakeHeapSnapshot(
             _In_ JsRuntimeHandle runtimeHandle,
             _In_ JsDiagHeapSnapshotChunkCallback chunkCallback,
@@ -1149,7 +1149,7 @@ typedef unsigned __int32 uint32_t;
     ///     The code <c>JsNoError</c> if started, <c>JsErrorAlreadyProfilingContext</c> if
     ///     already active, or another error code on invalid handle/thread/state.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsDiagStartCpuProfiler(
             _In_ JsRuntimeHandle runtimeHandle,
             _In_ unsigned int samplingIntervalMicros);
@@ -1166,7 +1166,7 @@ typedef unsigned __int32 uint32_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsDiagStopCpuProfiler(
             _In_ JsRuntimeHandle runtimeHandle,
             _Out_ JsValueRef* profileJson);
@@ -1182,7 +1182,7 @@ typedef unsigned __int32 uint32_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsDiagSetAsyncStackTraceDepth(
             _In_ JsRuntimeHandle runtimeHandle,
             _In_ unsigned int maxDepth);
@@ -1199,8 +1199,8 @@ typedef unsigned __int32 uint32_t;
     /// <returns>
     ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
     /// </returns>
-    CHAKRA_API
+    AGNI_API
         JsDiagGetAsyncStackTrace(
             _Out_ JsValueRef* asyncStackTrace);
 
-#endif // _CHAKRADEBUG_H_
+#endif // _AGNIDEBUG_H_

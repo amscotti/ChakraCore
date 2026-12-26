@@ -167,7 +167,7 @@ static std::unordered_map<void*, SerializerBlob*>& SerializerRegistry()
     return *s_registry;
 }
 
-static void CHAKRA_CALLBACK SerializerTokenFinalizer(void *state)
+static void AGNI_CALLBACK SerializerTokenFinalizer(void *state)
 {
     if (state == nullptr)
     {
@@ -190,7 +190,7 @@ static void CHAKRA_CALLBACK SerializerTokenFinalizer(void *state)
     free(state);
 }
 
-static byte * CHAKRA_CALLBACK ReallocateBufferMemory(void * state, byte *oldBuffer, size_t newSize, size_t *allocatedSize)
+static byte * AGNI_CALLBACK ReallocateBufferMemory(void * state, byte *oldBuffer, size_t newSize, size_t *allocatedSize)
 {
     size_t allocSize = (newSize == 0) ? 1 : newSize;
     void* data = realloc((void*)oldBuffer, allocSize);
@@ -214,7 +214,7 @@ static byte * CHAKRA_CALLBACK ReallocateBufferMemory(void * state, byte *oldBuff
     return static_cast<byte*>(data);
 }
 
-static bool CHAKRA_CALLBACK WriteHostObject(void * state, JsValueRef data)
+static bool AGNI_CALLBACK WriteHostObject(void * state, JsValueRef data)
 {
     // Not implemented
     return true;
@@ -414,13 +414,13 @@ Error:
     return returnValue;
 }
 
-static JsValueRef CHAKRA_CALLBACK ReadHostObject(void * state)
+static JsValueRef AGNI_CALLBACK ReadHostObject(void * state)
 {
     Assert(false); // TBD
     return nullptr;
 }
 
-static JsValueRef CHAKRA_CALLBACK GetSharedArrayBufferFromId(void * state, uint32_t id)
+static JsValueRef AGNI_CALLBACK GetSharedArrayBufferFromId(void * state, uint32_t id)
 {
     Assert(false); // TBD
     return nullptr;
@@ -432,7 +432,7 @@ struct BufferFreeFunctionState
     void* buffer;
 };
 
-static void CHAKRA_CALLBACK BufferFreeFunction(void * state)
+static void AGNI_CALLBACK BufferFreeFunction(void * state)
 {
     BufferFreeFunctionState* bufferState = (BufferFreeFunctionState*)state;
     if (!bufferState)

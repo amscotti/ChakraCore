@@ -3,7 +3,7 @@
 // Copyright (c) ChakraCore Project Contributors. All rights reserved.
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
-/// \mainpage Chakra Hosting API Reference
+/// \mainpage AgniJS Hosting API Reference
 ///
 /// Chakra is Microsoft's JavaScript engine. It is an integral part of Internet Explorer but can
 /// also be hosted independently by other applications. This reference describes the APIs available
@@ -11,26 +11,26 @@
 ///
 
 /// \file
-/// \brief The Chakra Core hosting API.
+/// \brief The AgniJS hosting API.
 ///
-/// This file contains a flat C API layer. This is the API exported by ChakraCore.dll.
+/// This file contains a flat C API layer. This is the API exported by agnijs.dll.
 
 #ifdef _MSC_VER
 #pragma once
 #endif // _MSC_VER
 
-#ifndef _CHAKRACORE_H_
-#define _CHAKRACORE_H_
+#ifndef _AGNIJS_H_
+#define _AGNIJS_H_
 
-#if !defined(NTBUILD) && !defined(_CHAKRACOREBUILD)
-#define _CHAKRACOREBUILD
+#if !defined(NTBUILD) && !defined(_AGNIJSBUILD)
+#define _AGNIJSBUILD
 #endif
 
-#include "ChakraCommon.h"
-#include "ChakraDebug.h"
+#include "AgniCommon.h"
+#include "AgniDebug.h"
 
-// Begin ChakraCore only APIs
-#ifdef _CHAKRACOREBUILD
+// Begin AgniJS only APIs
+#ifdef _AGNIJSBUILD
 
 /// <summary>
 ///     A reference to an ES module.
@@ -183,7 +183,7 @@ typedef enum _JsPromiseHookType
 /// <returns>
 ///     Returns a <c>JsNoError</c> if the operation succeeded an error code otherwise.
 /// </returns>
-typedef JsErrorCode(CHAKRA_CALLBACK * FetchImportedModuleCallBack)(_In_ JsModuleRecord referencingModule, _In_ JsValueRef specifier, _Outptr_result_maybenull_ JsModuleRecord* dependentModuleRecord);
+typedef JsErrorCode(AGNI_CALLBACK * FetchImportedModuleCallBack)(_In_ JsModuleRecord referencingModule, _In_ JsValueRef specifier, _Outptr_result_maybenull_ JsModuleRecord* dependentModuleRecord);
 
 /// <summary>
 ///     User implemented callback to fetch imported modules dynamically in scripts.
@@ -206,7 +206,7 @@ typedef JsErrorCode(CHAKRA_CALLBACK * FetchImportedModuleCallBack)(_In_ JsModule
 /// <returns>
 ///     Returns <c>JsNoError</c> if the operation succeeded or an error code otherwise.
 /// </returns>
-typedef JsErrorCode(CHAKRA_CALLBACK * FetchImportedModuleFromScriptCallBack)(_In_ JsSourceContext dwReferencingSourceContext, _In_ JsValueRef specifier, _Outptr_result_maybenull_ JsModuleRecord* dependentModuleRecord);
+typedef JsErrorCode(AGNI_CALLBACK * FetchImportedModuleFromScriptCallBack)(_In_ JsSourceContext dwReferencingSourceContext, _In_ JsValueRef specifier, _Outptr_result_maybenull_ JsModuleRecord* dependentModuleRecord);
 
 /// <summary>
 ///     User implemented callback to fetch additional imported modules in ES modules, with import attributes.
@@ -232,7 +232,7 @@ typedef JsErrorCode(CHAKRA_CALLBACK * FetchImportedModuleFromScriptCallBack)(_In
 /// <returns>
 ///     Returns a <c>JsNoError</c> if the operation succeeded an error code otherwise.
 /// </returns>
-typedef JsErrorCode(CHAKRA_CALLBACK * FetchImportedModuleWithAttributesCallBack)(_In_ JsModuleRecord referencingModule, _In_ JsValueRef specifier, _In_ JsValueRef attributes, _Outptr_result_maybenull_ JsModuleRecord* dependentModuleRecord);
+typedef JsErrorCode(AGNI_CALLBACK * FetchImportedModuleWithAttributesCallBack)(_In_ JsModuleRecord referencingModule, _In_ JsValueRef specifier, _In_ JsValueRef attributes, _Outptr_result_maybenull_ JsModuleRecord* dependentModuleRecord);
 
 /// <summary>
 ///     User implemented callback to fetch imported modules dynamically in scripts, with import attributes.
@@ -259,7 +259,7 @@ typedef JsErrorCode(CHAKRA_CALLBACK * FetchImportedModuleWithAttributesCallBack)
 /// <returns>
 ///     Returns <c>JsNoError</c> if the operation succeeded or an error code otherwise.
 /// </returns>
-typedef JsErrorCode(CHAKRA_CALLBACK * FetchImportedModuleFromScriptWithAttributesCallBack)(_In_ JsSourceContext dwReferencingSourceContext, _In_ JsValueRef specifier, _In_ JsValueRef attributes, _Outptr_result_maybenull_ JsModuleRecord* dependentModuleRecord);
+typedef JsErrorCode(AGNI_CALLBACK * FetchImportedModuleFromScriptWithAttributesCallBack)(_In_ JsSourceContext dwReferencingSourceContext, _In_ JsValueRef specifier, _In_ JsValueRef attributes, _Outptr_result_maybenull_ JsModuleRecord* dependentModuleRecord);
 
 /// <summary>
 ///     User implemented callback to get notification when the module is ready.
@@ -274,7 +274,7 @@ typedef JsErrorCode(CHAKRA_CALLBACK * FetchImportedModuleFromScriptWithAttribute
 /// <returns>
 ///     Returns a JsErrorCode - note, the return value is ignored.
 /// </returns>
-typedef JsErrorCode(CHAKRA_CALLBACK * NotifyModuleReadyCallback)(_In_opt_ JsModuleRecord referencingModule, _In_opt_ JsValueRef exceptionVar);
+typedef JsErrorCode(AGNI_CALLBACK * NotifyModuleReadyCallback)(_In_opt_ JsModuleRecord referencingModule, _In_opt_ JsValueRef exceptionVar);
 
 /// <summary>
 ///     User implemented callback to fill in module properties for the import.meta object.
@@ -290,7 +290,7 @@ typedef JsErrorCode(CHAKRA_CALLBACK * NotifyModuleReadyCallback)(_In_opt_ JsModu
 /// <returns>
 ///     Returns a JsErrorCode - note, the return value is ignored.
 /// </returns>
-typedef JsErrorCode(CHAKRA_CALLBACK * InitializeImportMetaCallback)(_In_opt_ JsModuleRecord referencingModule, _In_opt_ JsValueRef importMetaVar);
+typedef JsErrorCode(AGNI_CALLBACK * InitializeImportMetaCallback)(_In_opt_ JsModuleRecord referencingModule, _In_opt_ JsValueRef importMetaVar);
 
 /// <summary>
 ///     User implemented callback to report completion of module execution.
@@ -311,7 +311,7 @@ typedef JsErrorCode(CHAKRA_CALLBACK * InitializeImportMetaCallback)(_In_opt_ JsM
 /// <returns>
 ///     Returns a JsErrorCode: JsNoError if successful.
 /// </returns>
-typedef JsErrorCode(CHAKRA_CALLBACK * ReportModuleCompletionCallback)(_In_ JsModuleRecord module, _In_opt_ JsValueRef exception);
+typedef JsErrorCode(AGNI_CALLBACK * ReportModuleCompletionCallback)(_In_ JsModuleRecord module, _In_opt_ JsValueRef exception);
 
 /// <summary>
 ///     A structure containing information about a native function callback.
@@ -336,7 +336,7 @@ typedef struct JsNativeFunctionInfo
 ///     The state passed to <c>JsCreateFunction</c>.
 /// </param>
 /// <returns>The result of the call, if any.</returns>
-typedef _Ret_maybenull_ JsValueRef(CHAKRA_CALLBACK * JsEnhancedNativeFunction)(_In_ JsValueRef callee, _In_ JsValueRef *arguments, _In_ unsigned short argumentCount, _In_ JsNativeFunctionInfo *info, _In_opt_ void *callbackState);
+typedef _Ret_maybenull_ JsValueRef(AGNI_CALLBACK * JsEnhancedNativeFunction)(_In_ JsValueRef callee, _In_ JsValueRef *arguments, _In_ unsigned short argumentCount, _In_ JsNativeFunctionInfo *info, _In_opt_ void *callbackState);
 
 /// <summary>
 ///     A Promise Rejection Tracker callback.
@@ -357,7 +357,7 @@ typedef _Ret_maybenull_ JsValueRef(CHAKRA_CALLBACK * JsEnhancedNativeFunction)(_
 /// <param name="handled">Boolean - false for promiseRejected: i.e. if the promise has just been rejected with no handler, 
 ///                         true for promiseHandled: i.e. if it was rejected before without a handler and is now being handled.</param>
 /// <param name="callbackState">The state passed to <c>JsSetHostPromiseRejectionTracker</c>.</param>
-typedef void (CHAKRA_CALLBACK *JsHostPromiseRejectionTrackerCallback)(_In_ JsValueRef promise, _In_ JsValueRef reason, _In_ bool handled, _In_opt_ void *callbackState);
+typedef void (AGNI_CALLBACK *JsHostPromiseRejectionTrackerCallback)(_In_ JsValueRef promise, _In_ JsValueRef reason, _In_ bool handled, _In_opt_ void *callbackState);
 
 /// <summary>
 ///     A Promise lifecycle hook callback.
@@ -376,7 +376,7 @@ typedef void (CHAKRA_CALLBACK *JsHostPromiseRejectionTrackerCallback)(_In_ JsVal
 ///     <c>NULL</c> for all other event types.
 /// </param>
 /// <param name="callbackState">The state passed to <c>JsSetPromiseHook</c>.</param>
-typedef void (CHAKRA_CALLBACK *JsPromiseHookCallback)(
+typedef void (AGNI_CALLBACK *JsPromiseHookCallback)(
     _In_ JsPromiseHookType type,
     _In_ JsValueRef promise,
     _In_opt_ JsValueRef parentPromise,
@@ -400,17 +400,17 @@ typedef struct _JsGetterSetterInterceptor {
 /// <summary>
 ///     A callback for tracing references back from Chakra to DOM wrappers.
 /// </summary>
-typedef void (CHAKRA_CALLBACK *JsDOMWrapperTracingCallback)(_In_opt_ void *data);
+typedef void (AGNI_CALLBACK *JsDOMWrapperTracingCallback)(_In_opt_ void *data);
 
 /// <summary>
 ///     A callback for checking whether tracing from Chakra to DOM wrappers has completed.
 /// </summary>
-typedef bool (CHAKRA_CALLBACK *JsDOMWrapperTracingDoneCallback)(_In_opt_ void *data);
+typedef bool (AGNI_CALLBACK *JsDOMWrapperTracingDoneCallback)(_In_opt_ void *data);
 
 /// <summary>
 ///     A callback for entering final pause for tracing DOM wrappers.
 /// </summary>
-typedef void(CHAKRA_CALLBACK *JsDOMWrapperTracingEnterFinalPauseCallback)(_In_opt_ void *data);
+typedef void(AGNI_CALLBACK *JsDOMWrapperTracingEnterFinalPauseCallback)(_In_opt_ void *data);
 
 /// <summary>
 ///     A trace callback.
@@ -418,7 +418,7 @@ typedef void(CHAKRA_CALLBACK *JsDOMWrapperTracingEnterFinalPauseCallback)(_In_op
 /// <param name="data">
 ///     The external data that was passed in when creating the object being traced.
 /// </param>
-typedef void (CHAKRA_CALLBACK *JsTraceCallback)(_In_opt_ void *data);
+typedef void (AGNI_CALLBACK *JsTraceCallback)(_In_opt_ void *data);
 
 /// <summary>
 ///     Creates a new enhanced JavaScript function.
@@ -435,7 +435,7 @@ typedef void (CHAKRA_CALLBACK *JsTraceCallback)(_In_opt_ void *data);
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsCreateEnhancedFunction(
     _In_ JsEnhancedNativeFunction nativeFunction,
     _In_opt_ JsValueRef metadata,
@@ -454,7 +454,7 @@ JsCreateEnhancedFunction(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsInitializeModuleRecord(
     _In_opt_ JsModuleRecord referencingModule,
     _In_opt_ JsValueRef normalizedSpecifier,
@@ -478,7 +478,7 @@ JsInitializeModuleRecord(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsParseModuleSource(
     _In_ JsModuleRecord requestModule,
     _In_ JsSourceContext sourceContext,
@@ -506,7 +506,7 @@ JsParseModuleSource(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsParseModuleSourceWithOffsets(
     _In_ JsModuleRecord requestModule,
     _In_ JsSourceContext sourceContext,
@@ -532,7 +532,7 @@ JsParseModuleSourceWithOffsets(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsModuleEvaluation(
     _In_ JsModuleRecord requestModule,
     _Outptr_result_maybenull_ JsValueRef* result);
@@ -560,7 +560,7 @@ JsModuleEvaluation(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsSetModuleHostInfo(
     _In_opt_ JsModuleRecord requestModule,
     _In_ JsModuleHostInfoKind moduleHostInfo,
@@ -578,7 +578,7 @@ JsSetModuleHostInfo(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsGetModuleHostInfo(
     _In_  JsModuleRecord requestModule,
     _In_ JsModuleHostInfoKind moduleHostInfo,
@@ -613,7 +613,7 @@ JsGetModuleHostInfo(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsGetAndClearExceptionWithMetadata(
     _Out_ JsValueRef *metadata);
 
@@ -625,7 +625,7 @@ JsGetAndClearExceptionWithMetadata(
 /// <returns>
 ///     true if the operation succeeded, false otherwise.
 /// </returns>
-typedef bool (CHAKRA_CALLBACK * JsSerializedLoadScriptCallback)
+typedef bool (AGNI_CALLBACK * JsSerializedLoadScriptCallback)
     (JsSourceContext sourceContext, _Out_ JsValueRef *value,
     _Out_ JsParseScriptAttributes *parseAttributes);
 
@@ -646,7 +646,7 @@ typedef bool (CHAKRA_CALLBACK * JsSerializedLoadScriptCallback)
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsCreateString(
         _In_ const char *content,
         _In_ size_t length,
@@ -669,7 +669,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsCreateStringUtf16(
         _In_ const uint16_t *content,
         _In_ size_t length,
@@ -692,7 +692,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsCopyString(
         _In_ JsValueRef value,
         _Out_opt_ char* buffer,
@@ -724,7 +724,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsCopyStringUtf16(
         _In_ JsValueRef value,
         _In_ int start,
@@ -759,7 +759,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsParse(
         _In_ JsValueRef script,
         _In_ JsSourceContext sourceContext,
@@ -794,7 +794,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsRun(
         _In_ JsValueRef script,
         _In_ JsSourceContext sourceContext,
@@ -822,7 +822,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsParseWithOffsets(
         _In_ JsValueRef script,
         _In_ JsSourceContext sourceContext,
@@ -852,7 +852,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsRunWithOffsets(
         _In_ JsValueRef script,
         _In_ JsSourceContext sourceContext,
@@ -882,7 +882,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsCreatePropertyId(
         _In_z_ const char *name,
         _In_ size_t length,
@@ -908,7 +908,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsCreatePropertyString(
     _In_z_ const char *name,
     _In_ size_t length,
@@ -934,7 +934,7 @@ JsCreatePropertyString(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsCopyPropertyId(
         _In_ JsPropertyIdRef propertyId,
         _Out_ char* buffer,
@@ -969,7 +969,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsSerialize(
         _In_ JsValueRef script,
         _Out_ JsValueRef *buffer,
@@ -998,7 +998,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsParseSerialized(
         _In_ JsValueRef buffer,
         _In_ JsSerializedLoadScriptCallback scriptLoadCallback,
@@ -1032,7 +1032,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsRunSerialized(
         _In_ JsValueRef buffer,
         _In_ JsSerializedLoadScriptCallback scriptLoadCallback,
@@ -1051,7 +1051,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsGetPromiseState(
         _In_ JsValueRef promise,
         _Out_ JsPromiseState *state);
@@ -1067,7 +1067,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsGetPromiseResult(
         _In_ JsValueRef promise,
         _Out_ JsValueRef *result);
@@ -1084,7 +1084,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsCreatePromise(
         _Out_ JsValueRef *promise,
         _Out_ JsValueRef *resolveFunction,
@@ -1108,7 +1108,7 @@ typedef JsRef JsWeakRef;
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsCreateWeakReference(
         _In_ JsValueRef value,
         _Out_ JsWeakRef* weakRef);
@@ -1122,7 +1122,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsGetWeakReferenceValue(
         _In_ JsWeakRef weakRef,
         _Out_ JsValueRef* value);
@@ -1149,7 +1149,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsCreateExternalSharedArrayBuffer(
     _Pre_maybenull_ _Pre_writable_byte_size_(byteLength) void *data,
     _In_ unsigned int byteLength,
@@ -1170,7 +1170,7 @@ JsCreateExternalSharedArrayBuffer(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsCreateSharedArrayBufferWithSharedContent(
     _In_ JsSharedArrayBufferContentHandle sharedContents,
     _Out_ JsValueRef *result);
@@ -1189,7 +1189,7 @@ JsCreateSharedArrayBufferWithSharedContent(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsGetSharedArrayBufferContent(
     _In_ JsValueRef sharedArrayBuffer,
     _Out_ JsSharedArrayBufferContentHandle *sharedContents);
@@ -1206,7 +1206,7 @@ JsGetSharedArrayBufferContent(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsReleaseSharedArrayBufferContentHandle(
     _In_ JsSharedArrayBufferContentHandle sharedContents);
 
@@ -1222,7 +1222,7 @@ JsReleaseSharedArrayBufferContentHandle(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsHasOwnProperty(
         _In_ JsValueRef object,
         _In_ JsPropertyIdRef propertyId,
@@ -1241,7 +1241,7 @@ CHAKRA_API
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code
 ///     otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsHasOwnItem(
         _In_ JsValueRef object,
         _In_ uint32_t index,
@@ -1277,7 +1277,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsCopyStringOneByte(
     _In_ JsValueRef value,
     _In_ int start,
@@ -1295,7 +1295,7 @@ JsCopyStringOneByte(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsGetDataViewInfo(
         _In_ JsValueRef dataView,
         _Out_opt_ JsValueRef *arrayBuffer,
@@ -1319,7 +1319,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsLessThan(
         _In_ JsValueRef object1,
         _In_ JsValueRef object2,
@@ -1342,7 +1342,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsLessThanOrEqual(
         _In_ JsValueRef object1,
         _In_ JsValueRef object2,
@@ -1363,7 +1363,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsCreateExternalObjectWithPrototype(
         _In_opt_ void *data,
         _In_opt_ JsFinalizeCallback finalizeCallback,
@@ -1387,7 +1387,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsCreateTracedExternalObject(
     _In_opt_ void *data,
     _In_opt_ size_t inlineSlotSize,
@@ -1411,7 +1411,7 @@ JsCreateTracedExternalObject(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsCreateCustomExternalObject(
     _In_opt_ void *data,
     _In_opt_ size_t inlineSlotSize,
@@ -1425,35 +1425,35 @@ JsCreateCustomExternalObject(
 ///     Returns a reference to the Array.Prototype.forEach function. The function is created if it's not already present.
 /// </summary>
 /// <param name="result">A reference to the Array.Prototype.forEach function.</param>
-CHAKRA_API
+AGNI_API
 JsGetArrayForEachFunction(_Out_ JsValueRef * result);
 
 /// <summary>
 ///     Returns a reference to the Array.Prototype.keys function. The function is created if it's not already present.
 /// </summary>
 /// <param name="result">A reference to the Array.Prototype.keys function.</param>
-CHAKRA_API
+AGNI_API
 JsGetArrayKeysFunction(_Out_ JsValueRef * result);
 
 /// <summary>
 ///     Returns a reference to the Array.Prototype.values function. The function is created if it's not already present.
 /// </summary>
 /// <param name="result">A reference to the Array.Prototype.values function.</param>
-CHAKRA_API
+AGNI_API
 JsGetArrayValuesFunction(_Out_ JsValueRef * result);
 
 /// <summary>
 ///     Returns a reference to the Array.Prototype.entries function. The function is created if it's not already present.
 /// </summary>
 /// <param name="result">A reference to the Array.Prototype.entries function.</param>
-CHAKRA_API
+AGNI_API
 JsGetArrayEntriesFunction(_Out_ JsValueRef * result);
 
 /// <summary>
 ///     Returns the property id of the Symbol.iterator property.
 /// </summary>
 /// <param name="propertyId">The property id of the Symbol.iterator property.</param>
-CHAKRA_API
+AGNI_API
 JsGetPropertyIdSymbolIterator(_Out_ JsPropertyIdRef * propertyId);
 
 /// <summary>
@@ -1466,21 +1466,21 @@ JsGetPropertyIdSymbolIterator(_Out_ JsPropertyIdRef * propertyId);
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsGetPropertyIdSymbolToPrimitive(_Out_ JsPropertyIdRef * propertyId);
 
 /// <summary>
 ///     Returns a reference to the Javascript error prototype object.
 /// </summary>
 /// <param name="result">A reference to the Javascript error prototype object.</param>
-CHAKRA_API
+AGNI_API
 JsGetErrorPrototype(_Out_ JsValueRef * result);
 
 /// <summary>
 ///     Returns a reference to the Javascript iterator prototype object.
 /// </summary>
 /// <param name="result">A reference to the Javascript iterator prototype object.</param>
-CHAKRA_API
+AGNI_API
 JsGetIteratorPrototype(_Out_ JsValueRef * result);
 
 /// <summary>
@@ -1494,7 +1494,7 @@ JsGetIteratorPrototype(_Out_ JsValueRef * result);
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsIsCallable(
     _In_ JsValueRef object,
     _Out_ bool *isCallable);
@@ -1510,7 +1510,7 @@ JsIsCallable(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsIsConstructor(
     _In_ JsValueRef object,
     _Out_ bool *isConstructor);
@@ -1525,7 +1525,7 @@ JsIsConstructor(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsCloneObject(
     _In_ JsValueRef source,
     _Out_ JsValueRef* clonedObject);
@@ -1542,7 +1542,7 @@ JsCloneObject(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsPrivateHasProperty(
     _In_ JsValueRef object,
     _In_ JsValueRef key,
@@ -1560,7 +1560,7 @@ JsPrivateHasProperty(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsPrivateGetProperty(
     _In_ JsValueRef object,
     _In_ JsValueRef key,
@@ -1578,7 +1578,7 @@ JsPrivateGetProperty(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsPrivateSetProperty(
     _In_ JsValueRef object,
     _In_ JsValueRef key,
@@ -1596,7 +1596,7 @@ JsPrivateSetProperty(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsPrivateDeleteProperty(
     _In_ JsValueRef object,
     _In_ JsValueRef key,
@@ -1614,7 +1614,7 @@ JsPrivateDeleteProperty(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsObjectGetProperty(
         _In_ JsValueRef object,
         _In_ JsValueRef key,
@@ -1633,7 +1633,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsObjectSetProperty(
         _In_ JsValueRef object,
         _In_ JsValueRef key,
@@ -1652,7 +1652,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsObjectHasProperty(
         _In_ JsValueRef object,
         _In_ JsValueRef key,
@@ -1671,7 +1671,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsObjectDefineProperty(
         _In_ JsValueRef object,
         _In_ JsValueRef key,
@@ -1691,7 +1691,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsObjectDefinePropertyFull(
     _In_ JsValueRef object,
     _In_ JsValueRef key,
@@ -1716,7 +1716,7 @@ JsObjectDefinePropertyFull(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsObjectDeleteProperty(
         _In_ JsValueRef object,
         _In_ JsValueRef key,
@@ -1735,7 +1735,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsObjectGetOwnPropertyDescriptor(
         _In_ JsValueRef object,
         _In_ JsValueRef key,
@@ -1753,7 +1753,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsObjectHasOwnProperty(
         _In_ JsValueRef object,
         _In_ JsValueRef key,
@@ -1776,7 +1776,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsSetHostPromiseRejectionTracker(
         _In_ JsHostPromiseRejectionTrackerCallback promiseRejectionTrackerCallback, 
         _In_opt_ void *callbackState);
@@ -1795,7 +1795,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsSetPromiseHook(
         _In_opt_ JsPromiseHookCallback promiseHook,
         _In_opt_ void *callbackState);
@@ -1811,7 +1811,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsGetContinuationPreservedEmbedderData(
         _Out_ JsValueRef *data);
 
@@ -1829,7 +1829,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsSetContinuationPreservedEmbedderData(
         _In_opt_ JsValueRef data);
 
@@ -1844,7 +1844,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsGetModuleNamespace(
         _In_ JsModuleRecord requestModule,
         _Outptr_result_maybenull_ JsValueRef *moduleNamespace);
@@ -1869,7 +1869,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsGetProxyProperties(
         _In_ JsValueRef object,
         _Out_ bool* isProxy,
@@ -1904,7 +1904,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsSerializeParserState(
         _In_ JsValueRef scriptVal,
         _Out_ JsValueRef *bufferVal,
@@ -1941,7 +1941,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsRunScriptWithParserState(
         _In_ JsValueRef script,
         _In_ JsSourceContext sourceContext,
@@ -1981,7 +1981,7 @@ CHAKRA_API
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
     JsDeserializeParserState(
         _In_ JsValueRef script,
         _In_ JsSourceContext sourceContext,
@@ -1990,15 +1990,15 @@ CHAKRA_API
         _In_ JsValueRef parserState,
         _Out_ JsValueRef* result);
 
-typedef void (CHAKRA_CALLBACK *JsBeforeSweepCallback)(_In_opt_ void *callbackState);
+typedef void (AGNI_CALLBACK *JsBeforeSweepCallback)(_In_opt_ void *callbackState);
 
-CHAKRA_API
+AGNI_API
     JsSetRuntimeBeforeSweepCallback(
         _In_ JsRuntimeHandle runtimeHandle,
         _In_opt_ void *callbackState,
         _In_ JsBeforeSweepCallback beforeSweepCallback);
 
-CHAKRA_API
+AGNI_API
 JsSetRuntimeDomWrapperTracingCallbacks(
     _In_ JsRuntimeHandle runtimeHandle,
     _In_ JsRef wrapperTracingState,
@@ -2006,13 +2006,13 @@ JsSetRuntimeDomWrapperTracingCallbacks(
     _In_ JsDOMWrapperTracingDoneCallback wrapperTracingDoneCallback,
     _In_ JsDOMWrapperTracingEnterFinalPauseCallback enterFinalPauseCallback);
 
-CHAKRA_API
+AGNI_API
 JsTraceExternalReference(
         _In_ JsRuntimeHandle runtimeHandle,
         _In_ JsValueRef value
     );
 
-CHAKRA_API
+AGNI_API
 JsAllocRawData(
     _In_ JsRuntimeHandle runtimeHandle,
     _In_ size_t sizeInBytes,
@@ -2030,7 +2030,7 @@ JsAllocRawData(
 /// <returns>
 ///     New buffer will be returned upon success, null otherwise.
 /// </returns>
-typedef byte * (CHAKRA_CALLBACK *ReallocateBufferMemoryFunc)(void* state, byte *oldBuffer, size_t newSize, size_t *allocatedSize);
+typedef byte * (AGNI_CALLBACK *ReallocateBufferMemoryFunc)(void* state, byte *oldBuffer, size_t newSize, size_t *allocatedSize);
 
 /// <summary>
 ///     A callback to ask host write current Host object to the serialization buffer.
@@ -2038,7 +2038,7 @@ typedef byte * (CHAKRA_CALLBACK *ReallocateBufferMemoryFunc)(void* state, byte *
 /// <returns>
 ///     A Boolean true is returned upon success, false otherwise.
 /// </returns>
-typedef bool (CHAKRA_CALLBACK *WriteHostObjectFunc)(void* state, void* hostObject);
+typedef bool (AGNI_CALLBACK *WriteHostObjectFunc)(void* state, void* hostObject);
 
 /// <summary>
 ///     Initialize Serialization of the object.
@@ -2050,7 +2050,7 @@ typedef bool (CHAKRA_CALLBACK *WriteHostObjectFunc)(void* state, void* hostObjec
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsVarSerializer(
     _In_ ReallocateBufferMemoryFunc reallocateBufferMemory,
     _In_ WriteHostObjectFunc writeHostObject,
@@ -2065,7 +2065,7 @@ JsVarSerializer(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsVarSerializerWriteRawBytes(
     _In_ JsVarSerializerHandle serializerHandle,
     _In_ const void* source,
@@ -2078,7 +2078,7 @@ JsVarSerializerWriteRawBytes(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsVarSerializerWriteValue(
     _In_ JsVarSerializerHandle serializerHandle,
     _In_ JsValueRef rootObject);
@@ -2091,7 +2091,7 @@ JsVarSerializerWriteValue(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsVarSerializerReleaseData(
     _In_ JsVarSerializerHandle serializerHandle,
     _Out_ byte** data,
@@ -2103,7 +2103,7 @@ JsVarSerializerReleaseData(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsVarSerializerDetachArrayBuffer(_In_ JsVarSerializerHandle serializerHandle);
 
 /// <summary>
@@ -2114,7 +2114,7 @@ JsVarSerializerDetachArrayBuffer(_In_ JsVarSerializerHandle serializerHandle);
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsVarSerializerSetTransferableVars(
     _In_ JsVarSerializerHandle serializerHandle,
     _In_opt_ JsValueRef *transferableVars,
@@ -2126,7 +2126,7 @@ JsVarSerializerSetTransferableVars(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsVarSerializerFree(_In_ JsVarSerializerHandle serializerHandle);
 
 /// <summary>
@@ -2135,7 +2135,7 @@ JsVarSerializerFree(_In_ JsVarSerializerHandle serializerHandle);
 /// <returns>
 ///     A valid host object is returned upon success, an exception is thrown otherwise.
 /// </returns>
-typedef JsValueRef(CHAKRA_CALLBACK *ReadHostObjectFunc)(void* state);
+typedef JsValueRef(AGNI_CALLBACK *ReadHostObjectFunc)(void* state);
 
 /// <summary>
 ///     A callback to ask host to retrieve SharedArrayBuffer object from given ID.
@@ -2144,7 +2144,7 @@ typedef JsValueRef(CHAKRA_CALLBACK *ReadHostObjectFunc)(void* state);
 /// <returns>
 ///     A valid SharedArrayBuffer is returned upon success, an exception is thrown otherwise.
 /// </returns>
-typedef JsValueRef(CHAKRA_CALLBACK *GetSharedArrayBufferFromIdFunc)(void* state, uint32_t id);
+typedef JsValueRef(AGNI_CALLBACK *GetSharedArrayBufferFromIdFunc)(void* state, uint32_t id);
 
 /// <summary>
 ///     Initiate Deserialization of the memory buffer to a Javascript object.
@@ -2158,7 +2158,7 @@ typedef JsValueRef(CHAKRA_CALLBACK *GetSharedArrayBufferFromIdFunc)(void* state,
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsVarDeserializer(
     _In_ void *data,
     _In_ size_t size,
@@ -2175,7 +2175,7 @@ JsVarDeserializer(
 /// <returns>
 ///     A Boolean value true is returned upon success, false otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsVarDeserializerReadRawBytes(_In_ JsVarDeserializerHandle deserializerHandle, _In_ size_t length, _Out_ void **data);
 
 /// <summary>
@@ -2186,7 +2186,7 @@ JsVarDeserializerReadRawBytes(_In_ JsVarDeserializerHandle deserializerHandle, _
 /// <returns>
 ///     A Boolean value true is returned upon success, false otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsVarDeserializerReadBytes(_In_ JsVarDeserializerHandle deserializerHandle, _In_ size_t length, _Out_ void **data);
 
 /// <summary>
@@ -2195,7 +2195,7 @@ JsVarDeserializerReadBytes(_In_ JsVarDeserializerHandle deserializerHandle, _In_
 /// <returns>
 ///     A valid Javascript object is returned upon success, an exception is thrown otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsVarDeserializerReadValue(_In_ JsVarDeserializerHandle deserializerHandle, _Out_ JsValueRef* value);
 
 /// <summary>
@@ -2206,7 +2206,7 @@ JsVarDeserializerReadValue(_In_ JsVarDeserializerHandle deserializerHandle, _Out
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsVarDeserializerSetTransferableVars(_In_ JsVarDeserializerHandle deserializerHandle, _In_opt_ JsValueRef *transferableVars, _In_ size_t transferableVarsCount);
 
 /// <summary>
@@ -2215,7 +2215,7 @@ JsVarDeserializerSetTransferableVars(_In_ JsVarDeserializerHandle deserializerHa
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsVarDeserializerFree(_In_ JsVarDeserializerHandle deserializerHandle);
 
 /// <summary>
@@ -2226,7 +2226,7 @@ JsVarDeserializerFree(_In_ JsVarDeserializerHandle deserializerHandle);
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsGetArrayBufferExtraInfo(
     _In_ JsValueRef arrayBuffer,
     _Out_ char *extraInfo);
@@ -2239,7 +2239,7 @@ JsGetArrayBufferExtraInfo(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsSetArrayBufferExtraInfo(
     _In_ JsValueRef arrayBuffer,
     _In_ char extraInfo);
@@ -2251,7 +2251,7 @@ JsSetArrayBufferExtraInfo(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsDetachArrayBuffer(
     _In_ JsValueRef arrayBuffer);
 
@@ -2267,7 +2267,7 @@ JsDetachArrayBuffer(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsIsDetachedArrayBuffer(
     _In_ JsValueRef arrayBuffer,
     _Out_ bool *isDetached);
@@ -2284,7 +2284,7 @@ JsIsDetachedArrayBuffer(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsCreateImmutableArrayBuffer(
     _In_ unsigned int byteLength,
     _Out_ JsValueRef *result);
@@ -2302,13 +2302,13 @@ JsCreateImmutableArrayBuffer(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsDeleteIndexedPropertyWithResult(
     _In_ JsValueRef object,
     _In_ JsValueRef index,
     _Out_opt_ bool *result);
 
-typedef void(CHAKRA_CALLBACK *ArrayBufferFreeFn)(void*);
+typedef void(AGNI_CALLBACK *ArrayBufferFreeFn)(void*);
 
 /// <summary>
 ///     Returns the function which free the underlying buffer of ArrayBuffer
@@ -2319,7 +2319,7 @@ typedef void(CHAKRA_CALLBACK *ArrayBufferFreeFn)(void*);
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code
 ///     otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsGetArrayBufferFreeFunction(
     _In_ JsValueRef arrayBuffer,
     _Out_ ArrayBufferFreeFn* freeFn);
@@ -2331,7 +2331,7 @@ JsGetArrayBufferFreeFunction(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsExternalizeArrayBuffer(
     _In_ JsValueRef arrayBuffer);
 
@@ -2344,7 +2344,7 @@ JsExternalizeArrayBuffer(
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code
 ///     otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsGetEmbedderData(_In_ JsValueRef instance, _Out_ JsValueRef* embedderData);
 
 /// <summary>
@@ -2356,7 +2356,7 @@ JsGetEmbedderData(_In_ JsValueRef instance, _Out_ JsValueRef* embedderData);
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code
 ///     otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsSetEmbedderData(_In_ JsValueRef instance, _In_ JsValueRef embedderData);
 
 /// <summary>
@@ -2370,7 +2370,7 @@ JsSetEmbedderData(_In_ JsValueRef instance, _In_ JsValueRef embedderData);
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsCreateBigIntFromInt64(
     _In_ int64_t value,
     _Out_ JsValueRef* result);
@@ -2386,7 +2386,7 @@ JsCreateBigIntFromInt64(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsCreateBigIntFromUint64(
     _In_ uint64_t value,
     _Out_ JsValueRef* result);
@@ -2404,7 +2404,7 @@ JsCreateBigIntFromUint64(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsCreateBigIntFromWords(
     _In_ int signBit,
     _In_ size_t wordCount,
@@ -2420,7 +2420,7 @@ JsCreateBigIntFromWords(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsBigIntToInt64(
     _In_ JsValueRef value,
     _Out_ int64_t* result,
@@ -2435,7 +2435,7 @@ JsBigIntToInt64(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsBigIntToUint64(
     _In_ JsValueRef value,
     _Out_ uint64_t* result,
@@ -2449,7 +2449,7 @@ JsBigIntToUint64(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsBigIntGetWordCount(
     _In_ JsValueRef value,
     _Out_ size_t* wordCount);
@@ -2464,7 +2464,7 @@ JsBigIntGetWordCount(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsBigIntToWords(
     _In_ JsValueRef value,
     _Out_opt_ int* signBit,
@@ -2483,7 +2483,7 @@ JsBigIntToWords(
 /// <returns>
 ///     <c>JsNoError</c> on success, or a failure code to throw/reject evaluation.
 /// </returns>
-typedef JsErrorCode (CHAKRA_CALLBACK *JsSyntheticModuleEvaluationCallback)(
+typedef JsErrorCode (AGNI_CALLBACK *JsSyntheticModuleEvaluationCallback)(
     _In_ JsModuleRecord moduleRecord,
     _In_opt_ void* callbackState);
 
@@ -2503,7 +2503,7 @@ typedef JsErrorCode (CHAKRA_CALLBACK *JsSyntheticModuleEvaluationCallback)(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsCreateSyntheticModuleRecord(
     _In_opt_ JsValueRef specifier,
     _In_reads_(exportNameCount) const JsValueRef* exportNames,
@@ -2521,7 +2521,7 @@ JsCreateSyntheticModuleRecord(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsSetSyntheticModuleExport(
     _In_ JsModuleRecord moduleRecord,
     _In_ JsValueRef exportName,
@@ -2558,7 +2558,7 @@ typedef enum _JsRuntimeCapabilities
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsGetVersion(
     _Out_ unsigned int* major,
     _Out_ unsigned int* minor,
@@ -2575,7 +2575,7 @@ JsGetVersion(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsGetRuntimeCapabilities(
     _Out_ uint64_t* capabilities);
 
@@ -2594,7 +2594,7 @@ JsGetRuntimeCapabilities(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsAdjustExternalMemory(
     _In_ JsRuntimeHandle runtimeHandle,
     _In_ int64_t changeInBytes,
@@ -2610,7 +2610,7 @@ JsAdjustExternalMemory(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsObjectFreeze(
     _In_ JsValueRef object);
 
@@ -2624,7 +2624,7 @@ JsObjectFreeze(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsObjectSeal(
     _In_ JsValueRef object);
 
@@ -2639,7 +2639,7 @@ JsObjectSeal(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsResetTimeZoneCache(void);
 
 /// <summary>
@@ -2684,7 +2684,7 @@ typedef enum _JsRuntimeOption
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsSetRuntimeOption(
     _In_ JsRuntimeHandle runtime,
     _In_ JsRuntimeOption option,
@@ -2699,7 +2699,7 @@ JsSetRuntimeOption(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsGetRuntimeOption(
     _In_ JsRuntimeHandle runtime,
     _In_ JsRuntimeOption option,
@@ -2721,7 +2721,7 @@ JsGetRuntimeOption(
 ///     registrant's thread.
 /// </remarks>
 /// <param name="callbackState">Host-supplied state pointer passed to <c>JsSetCrossAgentWakeupCallback</c>.</param>
-typedef void (CHAKRA_CALLBACK *JsCrossAgentWakeupCallback)(
+typedef void (AGNI_CALLBACK *JsCrossAgentWakeupCallback)(
     _In_opt_ void* callbackState);
 
 /// <summary>
@@ -2748,7 +2748,7 @@ typedef void (CHAKRA_CALLBACK *JsCrossAgentWakeupCallback)(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsSetCrossAgentWakeupCallback(
     _In_ JsRuntimeHandle runtime,
     _In_opt_ JsCrossAgentWakeupCallback wakeupCallback,
@@ -2764,13 +2764,13 @@ JsSetCrossAgentWakeupCallback(
 /// <returns>
 ///     The code <c>JsNoError</c> if the operation succeeded, a failure code otherwise.
 /// </returns>
-CHAKRA_API
+AGNI_API
 JsProcessCrossAgentWakeups(void);
 
 #ifdef _WIN32
-#include "ChakraCoreWindows.h"
+#include "AgniJSWindows.h"
 #endif // _WIN32
 
 
-#endif // _CHAKRACOREBUILD
-#endif // _CHAKRACORE_H_
+#endif // _AGNIJSBUILD
+#endif // _AGNIJS_H_

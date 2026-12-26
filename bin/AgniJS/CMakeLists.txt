@@ -1,11 +1,11 @@
-add_library (ChakraCore SHARED
-  ChakraCoreShared.cpp
+add_library (agnijs SHARED
+  AgniJSShared.cpp
   ConfigParserExternals.cpp
   TestHooks.cpp
 )
 
 target_include_directories (
-  ChakraCore PUBLIC
+  agnijs PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}
   ${CHAKRACORE_SOURCE_DIR}/lib/Backend
   ${CHAKRACORE_SOURCE_DIR}/lib/Common
@@ -18,7 +18,7 @@ target_include_directories (
   )
 
 #
-# Link step for the ChakraCore shared library
+# Link step for the AgniJS shared library
 #
 # External libraries we link with are the following:
 #  pthread: For threading
@@ -54,7 +54,7 @@ set(lib_target "${lib_target}"
 
 if(CC_TARGET_OS_ANDROID OR CC_TARGET_OS_LINUX)
   set(lib_target "${lib_target}"
-    -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libChakraCoreLib.version
+    -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libagnijs.version
     ${LINKER_REDUCED_MEMORY}
     )
 elseif(CC_TARGET_OS_OSX)
@@ -65,7 +65,7 @@ elseif(CC_TARGET_OS_OSX)
   endif()
 endif()
 
-target_link_libraries (ChakraCore
+target_link_libraries (agnijs
   ${lib_target}
   ${CC_LTO_ENABLED}
   )
@@ -73,9 +73,9 @@ target_link_libraries (ChakraCore
 if(NOT CC_XCODE_PROJECT)
   # Post build step to copy the built shared library
   # to out/{BUILD_TYPE}/ (or whatever the CMakeBuildDir is)
-  add_custom_command(TARGET ChakraCore POST_BUILD
+  add_custom_command(TARGET agnijs POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CHAKRACORE_BINARY_DIR}/bin/ChakraCore/libChakraCore.${DYN_LIB_EXT}"
+    "${CHAKRACORE_BINARY_DIR}/bin/AgniJS/libagnijs.${DYN_LIB_EXT}"
     ${CHAKRACORE_BINARY_DIR}/
     )
 endif()

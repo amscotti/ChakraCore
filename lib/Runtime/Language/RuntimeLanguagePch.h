@@ -34,7 +34,7 @@
 
 #include "Types/TypePropertyCache.h"
 #include "Library/JavascriptAsyncFromSyncIterator.h"
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
 #include "Library/CustomExternalWrapperObject.h"
 #endif
 #include "Library/JavascriptProxy.h"

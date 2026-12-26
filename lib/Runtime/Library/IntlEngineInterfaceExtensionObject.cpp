@@ -21,7 +21,7 @@ using namespace Windows::Globalization;
 
 #ifdef INTL_ICU
 #include <CommonPal.h>
-#include "PlatformAgnostic/ChakraICU.h"
+#include "PlatformAgnostic/AgniICU.h"
 using namespace PlatformAgnostic::ICUHelpers;
 
 #if defined(DBG) || defined(ENABLE_DEBUG_CONFIG_OPTIONS)

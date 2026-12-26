@@ -20,7 +20,7 @@ TestHooks g_testHooks = { 0 };
 bool g_testHooksLoaded = false;
 
 extern "C"
-HRESULT __stdcall OnChakraCoreLoadedEntry(TestHooks& testHooks)
+HRESULT __stdcall OnAgniJSLoadedEntry(TestHooks& testHooks)
 {
     g_testHooks = testHooks;
     g_testHooksLoaded = true;

@@ -70,7 +70,7 @@
 #endif // ifdef WINDOWS10_ICU
 
 // Different assertion code is used in ChakraFull that enforces that messages are char literals
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
 #define ICU_ERRORMESSAGE(e) u_errorName(e)
 #else
 #define ICU_ERRORMESSAGE(e) "Bad status returned from ICU"

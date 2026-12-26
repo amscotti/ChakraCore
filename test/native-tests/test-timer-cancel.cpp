@@ -10,7 +10,7 @@
 // 3. Backwards compatibility when only JsSetTimerContinuationCallback is set
 //    (no cancel callback registered).
 
-#include "ChakraCore.h"
+#include "AgniJS.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <cstring>
@@ -44,7 +44,7 @@ struct HostState
     unsigned canceledMatchCount = 0;
 };
 
-static void CHAKRA_CALLBACK OnTimerSchedule(JsValueRef task, unsigned int delayMs, void* state)
+static void AGNI_CALLBACK OnTimerSchedule(JsValueRef task, unsigned int delayMs, void* state)
 {
     (void)delayMs;
     HostState* st = static_cast<HostState*>(state);
@@ -54,7 +54,7 @@ static void CHAKRA_CALLBACK OnTimerSchedule(JsValueRef task, unsigned int delayM
     st->timers.push_back(task);
 }
 
-static void CHAKRA_CALLBACK OnTimerCancel(JsValueRef task, void* state)
+static void AGNI_CALLBACK OnTimerCancel(JsValueRef task, void* state)
 {
     HostState* st = static_cast<HostState*>(state);
     if (st == nullptr || task == JS_INVALID_REFERENCE) abort();
@@ -68,7 +68,7 @@ static void CHAKRA_CALLBACK OnTimerCancel(JsValueRef task, void* state)
     }
 }
 
-static void CHAKRA_CALLBACK OnPromise(JsValueRef task, void* state)
+static void AGNI_CALLBACK OnPromise(JsValueRef task, void* state)
 {
     HostState* st = static_cast<HostState*>(state);
     if (st == nullptr || task == JS_INVALID_REFERENCE) abort();

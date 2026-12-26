@@ -4,7 +4,7 @@
 //-------------------------------------------------------------------------------------------------------
 #pragma once
 
-#include "ChakraCore.h"
+#include "AgniJS.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,7 +44,7 @@ namespace JsrtPhase3Tests
         unsigned char bytes[16];
     };
 
-    static void CHAKRA_CALLBACK ExternalAbFinalizer(void* callbackState)
+    static void AGNI_CALLBACK ExternalAbFinalizer(void* callbackState)
     {
         ExternalAbState* state = static_cast<ExternalAbState*>(callbackState);
         if (state == nullptr || state->magic != 0xA5A55A5A)
@@ -356,7 +356,7 @@ namespace JsrtPhase3Tests
         std::vector<JsValueRef> microtasks;
     };
 
-    static void CHAKRA_CALLBACK TestTimerContinuation(JsValueRef task, unsigned int delayMilliseconds, void* callbackState)
+    static void AGNI_CALLBACK TestTimerContinuation(JsValueRef task, unsigned int delayMilliseconds, void* callbackState)
     {
         ContinuationState* st = static_cast<ContinuationState*>(callbackState);
         if (st == nullptr || task == JS_INVALID_REFERENCE)
@@ -372,7 +372,7 @@ namespace JsrtPhase3Tests
         st->timerTasks.push_back(task);
     }
 
-    static void CHAKRA_CALLBACK TestPromiseContinuation(JsValueRef task, void* callbackState)
+    static void AGNI_CALLBACK TestPromiseContinuation(JsValueRef task, void* callbackState)
     {
         ContinuationState* st = static_cast<ContinuationState*>(callbackState);
         if (st == nullptr || task == JS_INVALID_REFERENCE)
@@ -491,7 +491,7 @@ namespace JsrtPhase3Tests
 
     static ModuleHostState* g_moduleState = nullptr;
 
-    static JsErrorCode CHAKRA_CALLBACK TestFetchFromScriptWithAttrs(
+    static JsErrorCode AGNI_CALLBACK TestFetchFromScriptWithAttrs(
         JsSourceContext dwReferencingSourceContext,
         JsValueRef specifier,
         JsValueRef attributes,
@@ -571,7 +571,7 @@ namespace JsrtPhase3Tests
         return JsNoError;
     }
 
-    static JsErrorCode CHAKRA_CALLBACK TestNotifyModuleReady(JsModuleRecord referencingModule, JsValueRef exceptionVar)
+    static JsErrorCode AGNI_CALLBACK TestNotifyModuleReady(JsModuleRecord referencingModule, JsValueRef exceptionVar)
     {
         if (g_moduleState == nullptr)
         {
@@ -591,7 +591,7 @@ namespace JsrtPhase3Tests
         return JsNoError;
     }
 
-    static JsErrorCode CHAKRA_CALLBACK TestReportModuleCompletion(JsModuleRecord module, JsValueRef exception)
+    static JsErrorCode AGNI_CALLBACK TestReportModuleCompletion(JsModuleRecord module, JsValueRef exception)
     {
         (void)module;
         if (g_moduleState != nullptr && exception != nullptr)
@@ -601,7 +601,7 @@ namespace JsrtPhase3Tests
         return JsNoError;
     }
 
-    static void CHAKRA_CALLBACK TestModulePromiseContinuation(JsValueRef task, void* callbackState)
+    static void AGNI_CALLBACK TestModulePromiseContinuation(JsValueRef task, void* callbackState)
     {
         ModuleHostState* st = static_cast<ModuleHostState*>(callbackState);
         if (st == nullptr || task == JS_INVALID_REFERENCE)

@@ -9,7 +9,7 @@
 #include "Library/TemporalDuration.h"
 #include "Library/TemporalPlainDate.h"
 #ifdef INTL_ICU
-#include "PlatformAgnostic/ChakraICU.h"
+#include "PlatformAgnostic/AgniICU.h"
 #include "Library/IntlDateTimeFormat.h"
 #endif
 #include <cmath>

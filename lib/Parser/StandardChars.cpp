@@ -13,7 +13,7 @@ namespace UnifiedRegex
 
 /*
 To get these two tables run:
-  ch.exe ascii.js
+  agni.exe ascii.js
 where ascii.js is:
 ----------------------------------------------------------------------
 function echo(s) { WScript.Echo(s); }

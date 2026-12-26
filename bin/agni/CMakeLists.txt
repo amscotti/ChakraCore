@@ -5,9 +5,9 @@ add_custom_target(dbg_controller_h
   SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/jstoc.py ${CMAKE_CURRENT_SOURCE_DIR}/DbgController.js
   )
 
-set(ch_source_files
-  ch.cpp
-  ChakraRtInterface.cpp
+set(agni_source_files
+  agni.cpp
+  AgniRtInterface.cpp
   CodexAssert.cpp
   Debugger.cpp
   Helpers.cpp
@@ -17,16 +17,16 @@ set(ch_source_files
   )
 
 if (STATIC_LIBRARY)
-  set(ch_source_files "${ch_source_files}"
-    ../ChakraCore/TestHooks.cpp
+  set(agni_source_files "${agni_source_files}"
+    ../AgniJS/TestHooks.cpp
     )
 endif()
 
-add_executable (ch ${ch_source_files})
+add_executable (agni ${agni_source_files})
 
-add_dependencies(ch dbg_controller_h)
+add_dependencies(agni dbg_controller_h)
 
-set_target_properties(ch
+set_target_properties(agni
   PROPERTIES
   POSITION_INDEPENDENT_CODE True
   )
@@ -37,10 +37,10 @@ if(CC_TARGETS_AMD64)
     set(Wasm_dep ../../lib/WasmReader)
 endif()
 
-target_include_directories (ch
+target_include_directories (agni
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
   ${CMAKE_CURRENT_BINARY_DIR}
-  ../ChakraCore
+  ../AgniJS
   ../../lib/Common
   ../../lib/Jsrt
   ../../lib/Runtime
@@ -108,7 +108,7 @@ endif()
 
 if(CC_TARGET_OS_ANDROID OR CC_TARGET_OS_LINUX)
   set(lib_target "${lib_target}"
-    -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/ch.version
+    -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/agni.version
     ${LINKER_REDUCED_MEMORY}
     )
 elseif(CC_TARGET_OS_OSX)
@@ -119,17 +119,17 @@ elseif(CC_TARGET_OS_OSX)
   endif()
 endif()
 
-target_link_libraries (ch
+target_link_libraries (agni
   ${lib_target}
   ${CC_LTO_ENABLED}
   )
 
 if(NOT CC_XCODE_PROJECT)
-  # Add a post build event to the ch target
-  # which executes a command to copy ch to
+  # Add a post build event to the agni target
+  # which executes a command to copy agni to
   # out/{BUILD_TYPE}/ for convenience
-  add_custom_command(TARGET ch POST_BUILD
+  add_custom_command(TARGET agni POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CHAKRACORE_BINARY_DIR}/bin/ch/ch"
+    "${CHAKRACORE_BINARY_DIR}/bin/agni/agni"
     ${CHAKRACORE_BINARY_DIR}/)
 endif()

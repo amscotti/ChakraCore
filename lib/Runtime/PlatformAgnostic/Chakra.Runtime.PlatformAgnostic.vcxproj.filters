@@ -31,7 +31,7 @@
     <ClInclude Include="PerfTrace.h">
       <Filter>Interfaces</Filter>
     </ClInclude>
-    <ClInclude Include="ChakraICU.h">
+    <ClInclude Include="AgniICU.h">
       <Filter>Interfaces</Filter>
     </ClInclude>
     <ClInclude Include="UnicodeTextInternal.h" />

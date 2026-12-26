@@ -16,7 +16,7 @@ JsrtRuntime::JsrtRuntime(ThreadContext * threadContext, bool useIdle, bool dispa
     this->collectCallback = NULL;
     this->beforeCollectCallback = NULL;
     this->beforeCollectCallbackContext = NULL;
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
     this->beforeSweepCallback = NULL;
     this->beforeSweepCallbackContext = NULL;
 #endif
@@ -196,7 +196,7 @@ void JsrtRuntime::SetBeforeCollectCallback(JsBeforeCollectCallback beforeCollect
     else
     {
         if (this->collectCallback != nullptr
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
             && this->beforeSweepCallback == nullptr
 #endif
             )
@@ -210,7 +210,7 @@ void JsrtRuntime::SetBeforeCollectCallback(JsBeforeCollectCallback beforeCollect
     }
 }
 
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
 void JsrtRuntime::SetBeforeSweepCallback(JsBeforeSweepCallback afterCollectCallback, void * callbackContext)
 {
     if (afterCollectCallback != nullptr)
@@ -256,7 +256,7 @@ void JsrtRuntime::RecyclerCollectCallbackStatic(void * context, RecyclerCollectC
             AssertMsg(false, "Unexpected non-engine exception.");
         }
     }
-#ifdef _CHAKRACOREBUILD
+#ifdef _AGNIJSBUILD
     else if (flags & Collect_Begin_Sweep)
     {
         JsrtRuntime * _this = reinterpret_cast<JsrtRuntime *>(context);

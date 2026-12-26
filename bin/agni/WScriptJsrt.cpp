@@ -4,7 +4,7 @@
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 #include "stdafx.h"
-#include "PlatformAgnostic/ChakraICU.h"
+#include "PlatformAgnostic/AgniICU.h"
 #ifdef __valid
 #undef __valid
 #endif
@@ -236,7 +236,7 @@ JsValueRef __stdcall WScriptJsrt::LoadScriptFileCallback(JsValueRef callee, bool
 }
 
 // needed because of calling convention differences between _stdcall and _cdecl
-void CHAKRA_CALLBACK WScriptJsrt::FinalizeFree(void* addr)
+void AGNI_CALLBACK WScriptJsrt::FinalizeFree(void* addr)
 {
     free(addr);
 }

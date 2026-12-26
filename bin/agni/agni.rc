@@ -4,16 +4,9 @@
 //-------------------------------------------------------------------------------------------------------
 #include <windows.h>
 
-#define VER_PRODUCTNAME                 L"Microsoft \x00ae Chakra Core"
+#define VER_PRODUCTNAME                 L"AgniJS Host"
 #define VER_FILESUBTYPE                 VFT2_UNKNOWN
-#define VER_INTERNALNAME_STR            "chakracore.dll"
-#define VER_FILETYPE                    VFT_DLL
+#define VER_INTERNALNAME_STR            "agni.exe"
+#define VER_FILETYPE                    VFT_APP
 
 #include "..\CoreCommon.ver"
-
-#include "jserr.rc2"
-
-#ifdef ENABLE_JS_ETW
-#include "Microsoft-Scripting-chakra-InstrumentationEvents.rc"
-#endif
-

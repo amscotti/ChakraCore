@@ -10,7 +10,7 @@
 #include "jsrtHelper.h"
 #include "SCACorePch.h"
 #include "JsrtContextCore.h"
-#include "ChakraCore.h"
+#include "AgniJS.h"
 
 #include "Common/ByteSwap.h"
 #include "Library/DataView.h"
@@ -18,8 +18,8 @@
 #include "Base/ThreadContextTlsEntry.h"
 #include "Library/JavascriptPromise.h"
 #include "Codex/Utf8Helper.h"
-#include "ChakraCoreVersion.h"
-#include "PlatformAgnostic/ChakraICU.h"
+#include "AgniJSVersion.h"
+#include "PlatformAgnostic/AgniICU.h"
 #include <new>
 #include <stdlib.h>
 #include <time.h>
@@ -103,7 +103,7 @@ static JsErrorCode SetScriptContextAPIWrapper(Js::ScriptContext* targetScriptCon
     return errorCode;
 }
 
-CHAKRA_API
+AGNI_API
 JsInitializeModuleRecord(
     _In_opt_ JsModuleRecord referencingModule,
     _In_opt_ JsValueRef normalizedSpecifier,
@@ -169,7 +169,7 @@ JsInitializeModuleRecord(
     return errorCode;
 }
 
-CHAKRA_API
+AGNI_API
 JsParseModuleSource(
     _In_ JsModuleRecord requestModule,
     _In_ JsSourceContext sourceContext,
@@ -189,7 +189,7 @@ JsParseModuleSource(
         exceptionValueRef);
 }
 
-CHAKRA_API
+AGNI_API
 JsParseModuleSourceWithOffsets(
     _In_ JsModuleRecord requestModule,
     _In_ JsSourceContext sourceContext,
@@ -307,7 +307,7 @@ JsParseModuleSourceWithOffsets(
     return errorCode;
 }
 
-CHAKRA_API
+AGNI_API
 JsModuleEvaluation(
     _In_ JsModuleRecord requestModule,
     _Outptr_result_maybenull_ JsValueRef* result)
@@ -338,7 +338,7 @@ JsModuleEvaluation(
     return errorCode;
 }
 
-CHAKRA_API
+AGNI_API
 JsSetModuleHostInfo(
     _In_opt_ JsModuleRecord requestModule,
     _In_ JsModuleHostInfoKind moduleHostInfo,
@@ -433,7 +433,7 @@ JsSetModuleHostInfo(
     return errorCode;
 }
 
-CHAKRA_API
+AGNI_API
 JsGetModuleHostInfo(
     _In_  JsModuleRecord requestModule,
     _In_ JsModuleHostInfoKind moduleHostInfo,
@@ -519,7 +519,7 @@ JsGetModuleHostInfo(
     return errorCode;
 }
 
-CHAKRA_API JsGetModuleNamespace(_In_ JsModuleRecord requestModule, _Outptr_result_maybenull_ JsValueRef *moduleNamespace)
+AGNI_API JsGetModuleNamespace(_In_ JsModuleRecord requestModule, _Outptr_result_maybenull_ JsValueRef *moduleNamespace)
 {
     PARAM_NOT_NULL(moduleNamespace);
     *moduleNamespace = nullptr;
@@ -555,7 +555,7 @@ CHAKRA_API JsGetModuleNamespace(_In_ JsModuleRecord requestModule, _Outptr_resul
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsVarSerializer(
     _In_ ReallocateBufferMemoryFunc reallocateBufferMemory,
     _In_ WriteHostObjectFunc writeHostObject,
@@ -577,7 +577,7 @@ JsVarSerializer(
 
 }
 
-CHAKRA_API
+AGNI_API
 JsVarSerializerWriteRawBytes(
     _In_ JsVarSerializerHandle serializerHandle,
     _In_ const void* source,
@@ -592,7 +592,7 @@ JsVarSerializerWriteRawBytes(
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsVarSerializerWriteValue(
     _In_ JsVarSerializerHandle serializerHandle,
     _In_ JsValueRef rootObject)
@@ -615,7 +615,7 @@ JsVarSerializerWriteValue(
     }, /*allowInObjectBeforeCollectCallback*/ false, /*scriptExceptionAllowed*/ true);
 }
 
-CHAKRA_API
+AGNI_API
 JsVarSerializerReleaseData(
     _In_ JsVarSerializerHandle serializerHandle,
     _Out_ byte** data,
@@ -634,7 +634,7 @@ JsVarSerializerReleaseData(
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsVarSerializerDetachArrayBuffer(_In_ JsVarSerializerHandle serializerHandle)
 {
     PARAM_NOT_NULL(serializerHandle);
@@ -648,7 +648,7 @@ JsVarSerializerDetachArrayBuffer(_In_ JsVarSerializerHandle serializerHandle)
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsVarSerializerSetTransferableVars(
     _In_ JsVarSerializerHandle serializerHandle,
     _In_opt_ JsValueRef *transferableVars,
@@ -694,7 +694,7 @@ JsVarSerializerSetTransferableVars(
 
 }
 
-CHAKRA_API
+AGNI_API
 JsVarSerializerFree(_In_ JsVarSerializerHandle serializerHandle)
 {
     PARAM_NOT_NULL(serializerHandle);
@@ -705,7 +705,7 @@ JsVarSerializerFree(_In_ JsVarSerializerHandle serializerHandle)
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsVarDeserializer(
     _In_ void *data,
     _In_ size_t size,
@@ -726,7 +726,7 @@ JsVarDeserializer(
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsVarDeserializerReadRawBytes(_In_ JsVarDeserializerHandle deserializerHandle, _In_ size_t length, _Out_ void **data)
 {
     PARAM_NOT_NULL(deserializerHandle);
@@ -741,7 +741,7 @@ JsVarDeserializerReadRawBytes(_In_ JsVarDeserializerHandle deserializerHandle, _
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsVarDeserializerReadBytes(_In_ JsVarDeserializerHandle deserializerHandle, _In_ size_t length, _Out_ void **data)
 {
     PARAM_NOT_NULL(deserializerHandle);
@@ -756,7 +756,7 @@ JsVarDeserializerReadBytes(_In_ JsVarDeserializerHandle deserializerHandle, _In_
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsVarDeserializerReadValue(_In_ JsVarDeserializerHandle deserializerHandle, _Out_ JsValueRef* value)
 {
     PARAM_NOT_NULL(deserializerHandle);
@@ -776,7 +776,7 @@ JsVarDeserializerReadValue(_In_ JsVarDeserializerHandle deserializerHandle, _Out
     }, /*allowInObjectBeforeCollectCallback*/ false, /*scriptExceptionAllowed*/ true);
 }
 
-CHAKRA_API
+AGNI_API
 JsVarDeserializerSetTransferableVars(_In_ JsVarDeserializerHandle deserializerHandle, _In_opt_ JsValueRef *transferableVars, _In_ size_t transferableVarsCount)
 {
     PARAM_NOT_NULL(deserializerHandle);
@@ -818,7 +818,7 @@ JsVarDeserializerSetTransferableVars(_In_ JsVarDeserializerHandle deserializerHa
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsVarDeserializerFree(_In_ JsVarDeserializerHandle deserializerHandle)
 {
     PARAM_NOT_NULL(deserializerHandle);
@@ -829,7 +829,7 @@ JsVarDeserializerFree(_In_ JsVarDeserializerHandle deserializerHandle)
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsGetArrayBufferExtraInfo(
     _In_ JsValueRef arrayBuffer,
     _Out_ char *extraInfo)
@@ -849,7 +849,7 @@ JsGetArrayBufferExtraInfo(
 
 }
 
-CHAKRA_API
+AGNI_API
 JsSetArrayBufferExtraInfo(
     _In_ JsValueRef arrayBuffer,
     _In_ char extraInfo)
@@ -868,7 +868,7 @@ JsSetArrayBufferExtraInfo(
 }
 
 
-CHAKRA_API
+AGNI_API
 JsGetEmbedderData(
     _In_ JsValueRef instance,
     _Out_ JsValueRef* embedderData)
@@ -897,7 +897,7 @@ JsGetEmbedderData(
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsSetEmbedderData(_In_ JsValueRef instance, _In_ JsValueRef embedderData)
 {
    VALIDATE_JSREF(instance);
@@ -924,7 +924,7 @@ JsSetEmbedderData(_In_ JsValueRef instance, _In_ JsValueRef embedderData)
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsExternalizeArrayBuffer(
     _In_ JsValueRef arrayBufferVar)
 {
@@ -943,7 +943,7 @@ JsExternalizeArrayBuffer(
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsHasOwnItem(_In_ JsValueRef object,
     _In_ uint32_t index,
     _Out_ bool* hasOwnItem)
@@ -962,7 +962,7 @@ JsHasOwnItem(_In_ JsValueRef object,
       });
 }
 
-CHAKRA_API
+AGNI_API
 JsIsDetachedArrayBuffer(
     _In_ JsValueRef arrayBuffer,
     _Out_ bool *isDetached)
@@ -980,7 +980,7 @@ JsIsDetachedArrayBuffer(
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsCreateImmutableArrayBuffer(
     _In_ unsigned int byteLength,
     _Out_ JsValueRef *result)
@@ -1002,7 +1002,7 @@ JsCreateImmutableArrayBuffer(
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsDetachArrayBuffer(
     _In_ JsValueRef arrayBuffer)
 {
@@ -1035,7 +1035,7 @@ namespace
         void* callbackState;
     };
 
-    void CHAKRA_CALLBACK InvokeExternalSharedArrayBufferFinalize(void* state)
+    void AGNI_CALLBACK InvokeExternalSharedArrayBufferFinalize(void* state)
     {
         ExternalSharedArrayBufferFinalizeState* wrapper =
             static_cast<ExternalSharedArrayBufferFinalizeState*>(state);
@@ -1046,7 +1046,7 @@ namespace
     }
 }
 
-CHAKRA_API JsCreateExternalSharedArrayBuffer(
+AGNI_API JsCreateExternalSharedArrayBuffer(
     _Pre_maybenull_ _Pre_writable_byte_size_(byteLength) void *data,
     _In_ unsigned int byteLength,
     _In_opt_ JsFinalizeCallback finalizeCallback,
@@ -1132,7 +1132,7 @@ CHAKRA_API JsCreateExternalSharedArrayBuffer(
     });
 }
 
-CHAKRA_API JsCreateSharedArrayBufferWithSharedContent(_In_ JsSharedArrayBufferContentHandle sharedContents, _Out_ JsValueRef *result)
+AGNI_API JsCreateSharedArrayBufferWithSharedContent(_In_ JsSharedArrayBufferContentHandle sharedContents, _Out_ JsValueRef *result)
 {
     if (sharedContents == nullptr)
     {
@@ -1159,7 +1159,7 @@ CHAKRA_API JsCreateSharedArrayBufferWithSharedContent(_In_ JsSharedArrayBufferCo
     });
 }
 
-CHAKRA_API JsGetSharedArrayBufferContent(_In_ JsValueRef sharedArrayBuffer, _Out_ JsSharedArrayBufferContentHandle *sharedContents)
+AGNI_API JsGetSharedArrayBufferContent(_In_ JsValueRef sharedArrayBuffer, _Out_ JsSharedArrayBufferContentHandle *sharedContents)
 {
     return ContextAPIWrapper<JSRT_MAYBE_TRUE>([&](Js::ScriptContext *scriptContext, TTDRecorder& _actionEntryPopper) -> JsErrorCode {
 
@@ -1209,7 +1209,7 @@ CHAKRA_API JsGetSharedArrayBufferContent(_In_ JsValueRef sharedArrayBuffer, _Out
 //   (no ContextAPIWrapper or ThreadContext TLS access). Uses atomic refCount decrement
 //   and context-free backing release when refCount reaches 0 so worker queues can drop
 //   undelivered SAB handles on non-JS threads or after runtime teardown without leaking.
-CHAKRA_API JsReleaseSharedArrayBufferContentHandle(_In_ JsSharedArrayBufferContentHandle sharedContents)
+AGNI_API JsReleaseSharedArrayBufferContentHandle(_In_ JsSharedArrayBufferContentHandle sharedContents)
 {
     if (sharedContents == nullptr)
     {
@@ -1220,7 +1220,7 @@ CHAKRA_API JsReleaseSharedArrayBufferContentHandle(_In_ JsSharedArrayBufferConte
     return JsNoError;
 }
 
-CHAKRA_API JsCreateCustomExternalObject(
+AGNI_API JsCreateCustomExternalObject(
     _In_opt_ void *data,
     _In_opt_ size_t inlineSlotSize,
     _In_opt_ JsTraceCallback traceCallback,
@@ -1259,7 +1259,7 @@ CHAKRA_API JsCreateCustomExternalObject(
     });
 }
 
-CHAKRA_API JsCreateTracedExternalObject(
+AGNI_API JsCreateTracedExternalObject(
     _In_opt_ void *data,
     _In_opt_ size_t inlineSlotSize,
     _In_opt_ JsTraceCallback traceCallback,
@@ -1290,7 +1290,7 @@ CHAKRA_API JsCreateTracedExternalObject(
     });
 }
 
-CHAKRA_API JsPrivateHasProperty(
+AGNI_API JsPrivateHasProperty(
     _In_ JsValueRef object,
     _In_ JsValueRef key,
     _Out_ bool *hasProperty)
@@ -1314,7 +1314,7 @@ CHAKRA_API JsPrivateHasProperty(
     });
 }
 
-CHAKRA_API JsPrivateGetProperty(
+AGNI_API JsPrivateGetProperty(
     _In_ JsValueRef object,
     _In_ JsValueRef key,
     _Out_ JsValueRef *value)
@@ -1342,7 +1342,7 @@ CHAKRA_API JsPrivateGetProperty(
     });
 }
 
-CHAKRA_API JsPrivateSetProperty(
+AGNI_API JsPrivateSetProperty(
     _In_ JsValueRef object,
     _In_ JsValueRef key,
     _In_ JsValueRef value)
@@ -1367,7 +1367,7 @@ CHAKRA_API JsPrivateSetProperty(
     });
 }
 
-CHAKRA_API JsPrivateDeleteProperty(
+AGNI_API JsPrivateDeleteProperty(
     _In_ JsValueRef object,
     _In_ JsValueRef key,
     _Out_ JsValueRef *result)
@@ -1390,7 +1390,7 @@ CHAKRA_API JsPrivateDeleteProperty(
     });
 }
 
-CHAKRA_API JsCloneObject(_In_ JsValueRef source, _Out_ JsValueRef* newObject)
+AGNI_API JsCloneObject(_In_ JsValueRef source, _Out_ JsValueRef* newObject)
 {
     VALIDATE_JSREF(source);
 
@@ -1426,7 +1426,7 @@ static void CastCopy(const SrcChar* src, DstChar* dst, size_t count)
     }
 }
 
-CHAKRA_API JsCreateString(
+AGNI_API JsCreateString(
     _In_ const char *content,
     _In_ size_t length,
     _Out_ JsValueRef *value)
@@ -1460,7 +1460,7 @@ CHAKRA_API JsCreateString(
     });
 }
 
-CHAKRA_API JsCreateStringUtf16(
+AGNI_API JsCreateStringUtf16(
     _In_ const uint16_t *content,
     _In_ size_t length,
     _Out_ JsValueRef *value)
@@ -1495,7 +1495,7 @@ CHAKRA_API JsCreateStringUtf16(
 }
 
 
-CHAKRA_API JsCreatePropertyString(
+AGNI_API JsCreatePropertyString(
     _In_z_ const char *name,
     _In_ size_t length,
     _Out_ JsValueRef *propertyString)
@@ -1515,7 +1515,7 @@ CHAKRA_API JsCreatePropertyString(
     });
 }
 
-CHAKRA_API JsCreatePromise(_Out_ JsValueRef *promise, _Out_ JsValueRef *resolve, _Out_ JsValueRef *reject)
+AGNI_API JsCreatePromise(_Out_ JsValueRef *promise, _Out_ JsValueRef *resolve, _Out_ JsValueRef *reject)
 {
     return ContextAPIWrapper<JSRT_MAYBE_TRUE>([&](Js::ScriptContext *scriptContext, TTDRecorder& _actionEntryPopper) -> JsErrorCode {
         PERFORM_JSRT_TTD_RECORD_ACTION_NOT_IMPLEMENTED(scriptContext);
@@ -1541,7 +1541,7 @@ CHAKRA_API JsCreatePromise(_Out_ JsValueRef *promise, _Out_ JsValueRef *resolve,
     });
 }
 
-CHAKRA_API JsGetPromiseState(_In_ JsValueRef promise, _Out_ JsPromiseState *state)
+AGNI_API JsGetPromiseState(_In_ JsValueRef promise, _Out_ JsPromiseState *state)
 {
     return ContextAPIWrapper<JSRT_MAYBE_TRUE>([&](Js::ScriptContext *scriptContext, TTDRecorder& _actionEntryPopper) -> JsErrorCode {
         PERFORM_JSRT_TTD_RECORD_ACTION_NOT_IMPLEMENTED(scriptContext);
@@ -1574,7 +1574,7 @@ CHAKRA_API JsGetPromiseState(_In_ JsValueRef promise, _Out_ JsPromiseState *stat
     });
 }
 
-CHAKRA_API JsGetPromiseResult(_In_ JsValueRef promise, _Out_ JsValueRef *result)
+AGNI_API JsGetPromiseResult(_In_ JsValueRef promise, _Out_ JsValueRef *result)
 {
     return ContextAPIWrapper<JSRT_MAYBE_TRUE>([&](Js::ScriptContext *scriptContext, TTDRecorder& _actionEntryPopper) -> JsErrorCode {
         PERFORM_JSRT_TTD_RECORD_ACTION_NOT_IMPLEMENTED(scriptContext);
@@ -1602,7 +1602,7 @@ CHAKRA_API JsGetPromiseResult(_In_ JsValueRef promise, _Out_ JsValueRef *result)
     });
 }
 
-CHAKRA_API JsCreateWeakReference(
+AGNI_API JsCreateWeakReference(
     _In_ JsValueRef value,
     _Out_ JsWeakRef* weakRef)
 {
@@ -1642,7 +1642,7 @@ CHAKRA_API JsCreateWeakReference(
     });
 }
 
-CHAKRA_API JsGetWeakReferenceValue(
+AGNI_API JsGetWeakReferenceValue(
     _In_ JsWeakRef weakRef,
     _Out_ JsValueRef* value)
 {
@@ -1658,7 +1658,7 @@ CHAKRA_API JsGetWeakReferenceValue(
     });
 }
 
-CHAKRA_API JsGetAndClearExceptionWithMetadata(_Out_ JsValueRef *metadata)
+AGNI_API JsGetAndClearExceptionWithMetadata(_Out_ JsValueRef *metadata)
 {
     PARAM_NOT_NULL(metadata);
     *metadata = nullptr;
@@ -1711,7 +1711,7 @@ CHAKRA_API JsGetAndClearExceptionWithMetadata(_Out_ JsValueRef *metadata)
 
     if (isDisabled && (pendingException == nullptr || pendingException == threadContext->GetPendingTerminatedErrorObject()))
     {
-        // Per ChakraCore.h: while runtime execution is disabled, return metadata
+        // Per AgniJS.h: while runtime execution is disabled, return metadata
         // with a termination exception without clearing the disabled termination
         // state (which is cleared by JsEnableRuntimeExecution). Avoid
         // ContextAPIWrapper / PROBE_STACK so disabled stackLimit cannot abort.
@@ -1834,7 +1834,7 @@ CHAKRA_API JsGetAndClearExceptionWithMetadata(_Out_ JsValueRef *metadata)
     });
 }
 
-CHAKRA_API JsGetDataViewInfo(
+AGNI_API JsGetDataViewInfo(
     _In_ JsValueRef dataView,
     _Out_opt_ JsValueRef *arrayBuffer,
     _Out_opt_ unsigned int *byteOffset,
@@ -1874,7 +1874,7 @@ CHAKRA_API JsGetDataViewInfo(
     END_JSRT_NO_EXCEPTION
 }
 
-CHAKRA_API JsSetHostPromiseRejectionTracker(_In_ JsHostPromiseRejectionTrackerCallback promiseRejectionTrackerCallback, _In_opt_ void *callbackState)
+AGNI_API JsSetHostPromiseRejectionTracker(_In_ JsHostPromiseRejectionTrackerCallback promiseRejectionTrackerCallback, _In_opt_ void *callbackState)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
         scriptContext->GetLibrary()->SetNativeHostPromiseRejectionTrackerCallback((Js::JavascriptLibrary::HostPromiseRejectionTrackerCallback) promiseRejectionTrackerCallback, callbackState);
@@ -1888,7 +1888,7 @@ static_assert((int)JsPromiseHookBefore == (int)Js::JavascriptLibrary::PromiseHoo
 static_assert((int)JsPromiseHookAfter == (int)Js::JavascriptLibrary::PromiseHookAfter, "JsPromiseHookAfter mismatch");
 static_assert((int)JsPromiseHookResolve == (int)Js::JavascriptLibrary::PromiseHookResolve, "JsPromiseHookResolve mismatch");
 
-CHAKRA_API JsSetPromiseHook(_In_opt_ JsPromiseHookCallback promiseHook, _In_opt_ void *callbackState)
+AGNI_API JsSetPromiseHook(_In_opt_ JsPromiseHookCallback promiseHook, _In_opt_ void *callbackState)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
         scriptContext->GetLibrary()->SetNativeHostPromiseHook((Js::JavascriptLibrary::PromiseHookCallback)promiseHook, callbackState);
@@ -1897,7 +1897,7 @@ CHAKRA_API JsSetPromiseHook(_In_opt_ JsPromiseHookCallback promiseHook, _In_opt_
         /*allowInObjectBeforeCollectCallback*/true);
 }
 
-CHAKRA_API JsGetContinuationPreservedEmbedderData(_Out_ JsValueRef *data)
+AGNI_API JsGetContinuationPreservedEmbedderData(_Out_ JsValueRef *data)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
         PARAM_NOT_NULL(data);
@@ -1919,7 +1919,7 @@ CHAKRA_API JsGetContinuationPreservedEmbedderData(_Out_ JsValueRef *data)
         /*allowInObjectBeforeCollectCallback*/true);
 }
 
-CHAKRA_API JsSetContinuationPreservedEmbedderData(_In_opt_ JsValueRef data)
+AGNI_API JsSetContinuationPreservedEmbedderData(_In_opt_ JsValueRef data)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
         Js::Var value = nullptr;
@@ -1936,7 +1936,7 @@ CHAKRA_API JsSetContinuationPreservedEmbedderData(_In_opt_ JsValueRef data)
     });
 }
 
-CHAKRA_API JsGetProxyProperties(_In_ JsValueRef object, _Out_ bool* isProxy, _Out_opt_ JsValueRef* target, _Out_opt_ JsValueRef* handler)
+AGNI_API JsGetProxyProperties(_In_ JsValueRef object, _Out_ bool* isProxy, _Out_opt_ JsValueRef* target, _Out_opt_ JsValueRef* handler)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext * scriptContext) -> JsErrorCode {
         VALIDATE_INCOMING_REFERENCE(object, scriptContext);
@@ -1977,7 +1977,7 @@ CHAKRA_API JsGetProxyProperties(_In_ JsValueRef object, _Out_ bool* isProxy, _Ou
         /*allowInObjectBeforeCollectCallback*/true);
 }
 
-CHAKRA_API JsSetRuntimeBeforeSweepCallback(_In_ JsRuntimeHandle runtimeHandle, _In_opt_ void *callbackState, _In_ JsBeforeSweepCallback beforeSweepCallback)
+AGNI_API JsSetRuntimeBeforeSweepCallback(_In_ JsRuntimeHandle runtimeHandle, _In_opt_ void *callbackState, _In_ JsBeforeSweepCallback beforeSweepCallback)
 {
     return GlobalAPIWrapper_NoRecord([&]() -> JsErrorCode {
         VALIDATE_INCOMING_RUNTIME_HANDLE(runtimeHandle);
@@ -1987,7 +1987,7 @@ CHAKRA_API JsSetRuntimeBeforeSweepCallback(_In_ JsRuntimeHandle runtimeHandle, _
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsSetRuntimeDomWrapperTracingCallbacks(
     _In_ JsRuntimeHandle runtimeHandle,
     _In_ JsRef wrapperTracingState,
@@ -2012,7 +2012,7 @@ JsSetRuntimeDomWrapperTracingCallbacks(
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsGetArrayForEachFunction(_Out_ JsValueRef * result)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
@@ -2025,7 +2025,7 @@ JsGetArrayForEachFunction(_Out_ JsValueRef * result)
         /*allowInObjectBeforeCollectCallback*/true);
 }
 
-CHAKRA_API
+AGNI_API
 JsGetArrayKeysFunction(_Out_ JsValueRef * result)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
@@ -2038,7 +2038,7 @@ JsGetArrayKeysFunction(_Out_ JsValueRef * result)
         /*allowInObjectBeforeCollectCallback*/true);
 }
 
-CHAKRA_API
+AGNI_API
 JsGetArrayValuesFunction(_Out_ JsValueRef * result)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
@@ -2051,7 +2051,7 @@ JsGetArrayValuesFunction(_Out_ JsValueRef * result)
         /*allowInObjectBeforeCollectCallback*/true);
 }
 
-CHAKRA_API
+AGNI_API
 JsGetArrayEntriesFunction(_Out_ JsValueRef * result)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
@@ -2064,7 +2064,7 @@ JsGetArrayEntriesFunction(_Out_ JsValueRef * result)
         /*allowInObjectBeforeCollectCallback*/true);
 }
 
-CHAKRA_API
+AGNI_API
 JsGetPropertyIdSymbolIterator(_Out_ JsPropertyIdRef * propertyId)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
@@ -2081,7 +2081,7 @@ JsGetPropertyIdSymbolIterator(_Out_ JsPropertyIdRef * propertyId)
         /*allowInObjectBeforeCollectCallback*/true);
 }
 
-CHAKRA_API
+AGNI_API
 JsGetPropertyIdSymbolToPrimitive(_Out_ JsPropertyIdRef * propertyId)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
@@ -2098,7 +2098,7 @@ JsGetPropertyIdSymbolToPrimitive(_Out_ JsPropertyIdRef * propertyId)
         /*allowInObjectBeforeCollectCallback*/true);
 }
 
-CHAKRA_API
+AGNI_API
 JsGetErrorPrototype(_Out_ JsValueRef * result)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
@@ -2115,7 +2115,7 @@ JsGetErrorPrototype(_Out_ JsValueRef * result)
         /*allowInObjectBeforeCollectCallback*/true);
 }
 
-CHAKRA_API
+AGNI_API
 JsGetIteratorPrototype(_Out_ JsValueRef * result)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
@@ -2132,7 +2132,7 @@ JsGetIteratorPrototype(_Out_ JsValueRef * result)
         /*allowInObjectBeforeCollectCallback*/true);
 }
 
-CHAKRA_API JsTraceExternalReference(_In_ JsRuntimeHandle runtimeHandle, _In_ JsValueRef value)
+AGNI_API JsTraceExternalReference(_In_ JsRuntimeHandle runtimeHandle, _In_ JsValueRef value)
 {
     return GlobalAPIWrapper_NoRecord([&]() -> JsErrorCode {
         VALIDATE_INCOMING_RUNTIME_HANDLE(runtimeHandle);
@@ -2151,7 +2151,7 @@ CHAKRA_API JsTraceExternalReference(_In_ JsRuntimeHandle runtimeHandle, _In_ JsV
     });
 }
 
-CHAKRA_API JsAllocRawData(_In_ JsRuntimeHandle runtimeHandle, _In_ size_t sizeInBytes, _In_ bool zeroed, _Out_ JsRef * buffer)
+AGNI_API JsAllocRawData(_In_ JsRuntimeHandle runtimeHandle, _In_ size_t sizeInBytes, _In_ bool zeroed, _Out_ JsRef * buffer)
 {
     PARAM_NOT_NULL(buffer);
 
@@ -2174,7 +2174,7 @@ CHAKRA_API JsAllocRawData(_In_ JsRuntimeHandle runtimeHandle, _In_ size_t sizeIn
     });
 }
 
-CHAKRA_API JsIsCallable(_In_ JsValueRef object, _Out_ bool *isCallable)
+AGNI_API JsIsCallable(_In_ JsValueRef object, _Out_ bool *isCallable)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
         VALIDATE_INCOMING_OBJECT(object, scriptContext);
@@ -2186,7 +2186,7 @@ CHAKRA_API JsIsCallable(_In_ JsValueRef object, _Out_ bool *isCallable)
     });
 }
 
-CHAKRA_API JsIsConstructor(_In_ JsValueRef object, _Out_ bool *isConstructor)
+AGNI_API JsIsConstructor(_In_ JsValueRef object, _Out_ bool *isConstructor)
 {
     return ContextAPINoScriptWrapper_NoRecord([&](Js::ScriptContext *scriptContext) -> JsErrorCode {
         VALIDATE_INCOMING_OBJECT(object, scriptContext);
@@ -2198,7 +2198,7 @@ CHAKRA_API JsIsConstructor(_In_ JsValueRef object, _Out_ bool *isConstructor)
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsQueueBackgroundParse_Experimental(
     _In_ JsScriptContents* contents,
     _Out_ DWORD* dwBgParseCookie)
@@ -2223,7 +2223,7 @@ JsQueueBackgroundParse_Experimental(
     return res;
 }
 
-CHAKRA_API
+AGNI_API
 JsDiscardBackgroundParse_Experimental(
     _In_ DWORD dwBgParseCookie,
     _In_ void* buffer,
@@ -2234,7 +2234,7 @@ JsDiscardBackgroundParse_Experimental(
 }
 
 #ifdef _WIN32
-CHAKRA_API
+AGNI_API
 JsEnableOOPJIT()
 {
 #if ENABLE_OOP_NATIVE_CODEGEN
@@ -2245,7 +2245,7 @@ JsEnableOOPJIT()
 #endif
 }
 
-CHAKRA_API
+AGNI_API
 JsConnectJITProcess(_In_ HANDLE processHandle, _In_opt_ void* serverSecurityDescriptor, _In_ UUID connectionId)
 {
 #if ENABLE_OOP_NATIVE_CODEGEN
@@ -2258,7 +2258,7 @@ JsConnectJITProcess(_In_ HANDLE processHandle, _In_opt_ void* serverSecurityDesc
 }
 #endif
 
-CHAKRA_API
+AGNI_API
 JsGetArrayBufferFreeFunction(
     _In_ JsValueRef arrayBuffer,
     _Out_ ArrayBufferFreeFn* freeFn)
@@ -2298,7 +2298,7 @@ namespace
     constexpr size_t kStackBigIntUnitCap = 128;
 }
 
-CHAKRA_API
+AGNI_API
 JsCreateBigIntFromInt64(
     _In_ int64_t value,
     _Out_ JsValueRef* result)
@@ -2313,7 +2313,7 @@ JsCreateBigIntFromInt64(
         });
 }
 
-CHAKRA_API
+AGNI_API
 JsCreateBigIntFromUint64(
     _In_ uint64_t value,
     _Out_ JsValueRef* result)
@@ -2328,7 +2328,7 @@ JsCreateBigIntFromUint64(
         });
 }
 
-CHAKRA_API
+AGNI_API
 JsCreateBigIntFromWords(
     _In_ int signBit,
     _In_ size_t wordCount,
@@ -2381,7 +2381,7 @@ JsCreateBigIntFromWords(
         });
 }
 
-CHAKRA_API
+AGNI_API
 JsBigIntToInt64(
     _In_ JsValueRef value,
     _Out_ int64_t* result,
@@ -2430,7 +2430,7 @@ JsBigIntToInt64(
     END_JSRT_NO_EXCEPTION
 }
 
-CHAKRA_API
+AGNI_API
 JsBigIntToUint64(
     _In_ JsValueRef value,
     _Out_ uint64_t* result,
@@ -2456,7 +2456,7 @@ JsBigIntToUint64(
     END_JSRT_NO_EXCEPTION
 }
 
-CHAKRA_API
+AGNI_API
 JsBigIntGetWordCount(
     _In_ JsValueRef value,
     _Out_ size_t* wordCount)
@@ -2477,7 +2477,7 @@ JsBigIntGetWordCount(
     END_JSRT_NO_EXCEPTION
 }
 
-CHAKRA_API
+AGNI_API
 JsBigIntToWords(
     _In_ JsValueRef value,
     _Out_opt_ int* signBit,
@@ -2565,7 +2565,7 @@ namespace
     }
 }
 
-CHAKRA_API
+AGNI_API
 JsCreateSyntheticModuleRecord(
     _In_opt_ JsValueRef specifier,
     _In_reads_(exportNameCount) const JsValueRef* exportNames,
@@ -2681,7 +2681,7 @@ JsCreateSyntheticModuleRecord(
     return errorCode;
 }
 
-CHAKRA_API
+AGNI_API
 JsSetSyntheticModuleExport(
     _In_ JsModuleRecord moduleRecord,
     _In_ JsValueRef exportName,
@@ -2735,7 +2735,7 @@ JsSetSyntheticModuleExport(
 #define CHAKRA_CORE_GIT_COMMIT "unknown"
 #endif
 
-CHAKRA_API
+AGNI_API
 JsGetVersion(
     _Out_ unsigned int* major,
     _Out_ unsigned int* minor,
@@ -2746,9 +2746,9 @@ JsGetVersion(
     PARAM_NOT_NULL(minor);
     PARAM_NOT_NULL(patch);
 
-    *major = CHAKRA_CORE_MAJOR_VERSION;
-    *minor = CHAKRA_CORE_MINOR_VERSION;
-    *patch = CHAKRA_CORE_PATCH_VERSION;
+    *major = AGNI_MAJOR_VERSION;
+    *minor = AGNI_MINOR_VERSION;
+    *patch = AGNI_PATCH_VERSION;
     if (gitCommit != nullptr)
     {
         *gitCommit = CHAKRA_CORE_GIT_COMMIT;
@@ -2756,7 +2756,7 @@ JsGetVersion(
     return JsNoError;
 }
 
-CHAKRA_API
+AGNI_API
 JsGetRuntimeCapabilities(
     _Out_ uint64_t* capabilities)
 {
@@ -2778,7 +2778,7 @@ JsGetRuntimeCapabilities(
 #ifdef ENABLE_SCRIPT_DEBUGGING
     caps |= static_cast<uint64_t>(JsRuntimeCapabilityDebugger);
 #endif
-#if defined(_CHAKRACOREBUILD) && !defined(CHAKRACORE_LITE)
+#if defined(_AGNIJSBUILD) && !defined(CHAKRACORE_LITE)
     caps |= static_cast<uint64_t>(JsRuntimeCapabilityNodeApi);
 #endif
 #if DBG
@@ -2796,7 +2796,7 @@ JsGetRuntimeCapabilities(
     return JsNoError;
 }
 
-CHAKRA_API
+AGNI_API
 JsAdjustExternalMemory(
     _In_ JsRuntimeHandle runtimeHandle,
     _In_ int64_t changeInBytes,
@@ -2842,7 +2842,7 @@ JsAdjustExternalMemory(
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsObjectFreeze(
     _In_ JsValueRef object)
 {
@@ -2853,7 +2853,7 @@ JsObjectFreeze(
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsObjectSeal(
     _In_ JsValueRef object)
 {
@@ -2864,7 +2864,7 @@ JsObjectSeal(
     });
 }
 
-CHAKRA_API
+AGNI_API
 JsResetTimeZoneCache(void)
 {
 #ifdef _WIN32

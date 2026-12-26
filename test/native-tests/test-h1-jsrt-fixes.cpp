@@ -19,7 +19,7 @@ namespace JsrtH1S4HardeningTests
         unsigned char bytes[32];
     };
 
-    static void CHAKRA_CALLBACK ReentrantFinalizer(void* data)
+    static void AGNI_CALLBACK ReentrantFinalizer(void* data)
     {
         ReentrantFinalizeState* st = static_cast<ReentrantFinalizeState*>(data);
         if (st == nullptr)
@@ -59,7 +59,7 @@ namespace JsrtH1S4HardeningTests
         ReentrantFinalizeState* target;
     };
 
-    static void CHAKRA_CALLBACK InlineHolderFinalizer(void* slotData)
+    static void AGNI_CALLBACK InlineHolderFinalizer(void* slotData)
     {
         InlineFinalizeHolder* holder = static_cast<InlineFinalizeHolder*>(slotData);
         if (holder != nullptr)
@@ -75,7 +75,7 @@ namespace JsrtH1S4HardeningTests
         unsigned char bytes[16];
     };
 
-    static void CHAKRA_CALLBACK TeardownCountFinalizer(void* data)
+    static void AGNI_CALLBACK TeardownCountFinalizer(void* data)
     {
         TeardownCountState* st = static_cast<TeardownCountState*>(data);
         if (st == nullptr || st->magic != 0x54454152u)
@@ -91,7 +91,7 @@ namespace JsrtH1S4HardeningTests
         int orderTag;
     };
 
-    static void CHAKRA_CALLBACK BeforeCollectCounterA(JsRef, void* state)
+    static void AGNI_CALLBACK BeforeCollectCounterA(JsRef, void* state)
     {
         BeforeCollectState* st = static_cast<BeforeCollectState*>(state);
         if (st != nullptr)
@@ -100,7 +100,7 @@ namespace JsrtH1S4HardeningTests
         }
     }
 
-    static void CHAKRA_CALLBACK BeforeCollectCounterB(JsRef, void* state)
+    static void AGNI_CALLBACK BeforeCollectCounterB(JsRef, void* state)
     {
         BeforeCollectState* st = static_cast<BeforeCollectState*>(state);
         if (st != nullptr)

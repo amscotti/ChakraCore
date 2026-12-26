@@ -63,7 +63,7 @@
     }
 #endif
 
-CHAKRA_API JsDiagStartDebugging(
+AGNI_API JsDiagStartDebugging(
     _In_ JsRuntimeHandle runtimeHandle,
     _In_ JsDiagDebugEventCallback debugEventCallback,
     _In_opt_ void* callbackState)
@@ -133,7 +133,7 @@ CHAKRA_API JsDiagStartDebugging(
 #endif
 }
 
-CHAKRA_API JsDiagStopDebugging(
+AGNI_API JsDiagStopDebugging(
     _In_ JsRuntimeHandle runtimeHandle,
     _Out_opt_ void** callbackState)
 {
@@ -192,7 +192,7 @@ CHAKRA_API JsDiagStopDebugging(
 #endif
 }
 
-CHAKRA_API JsDiagGetScripts(
+AGNI_API JsDiagGetScripts(
     _Out_ JsValueRef *scriptsArray)
 {
 #ifndef ENABLE_SCRIPT_DEBUGGING
@@ -223,7 +223,7 @@ CHAKRA_API JsDiagGetScripts(
 #endif
 }
 
-CHAKRA_API JsDiagGetSource(
+AGNI_API JsDiagGetSource(
     _In_ unsigned int scriptId,
     _Out_ JsValueRef *source)
 {
@@ -255,7 +255,7 @@ CHAKRA_API JsDiagGetSource(
 #endif
 }
 
-CHAKRA_API JsDiagRequestAsyncBreak(
+AGNI_API JsDiagRequestAsyncBreak(
     _In_ JsRuntimeHandle runtimeHandle)
 {
 #ifndef ENABLE_SCRIPT_DEBUGGING
@@ -283,7 +283,7 @@ CHAKRA_API JsDiagRequestAsyncBreak(
 #endif
 }
 
-CHAKRA_API JsDiagGetBreakpoints(
+AGNI_API JsDiagGetBreakpoints(
     _Out_ JsValueRef *breakpoints)
 {
 #ifndef ENABLE_SCRIPT_DEBUGGING
@@ -321,7 +321,7 @@ CHAKRA_API JsDiagGetBreakpoints(
 #endif
 }
 
-CHAKRA_API JsDiagSetBreakpoint(
+AGNI_API JsDiagSetBreakpoint(
     _In_ unsigned int scriptId,
     _In_ unsigned int lineNumber,
     _In_ unsigned int columnNumber,
@@ -382,7 +382,7 @@ CHAKRA_API JsDiagSetBreakpoint(
 #endif
 }
 
-CHAKRA_API JsDiagRemoveBreakpoint(
+AGNI_API JsDiagRemoveBreakpoint(
     _In_ unsigned int breakpointId)
 {
 #ifndef ENABLE_SCRIPT_DEBUGGING
@@ -412,7 +412,7 @@ CHAKRA_API JsDiagRemoveBreakpoint(
 #endif
 }
 
-CHAKRA_API JsDiagSetBreakOnException(
+AGNI_API JsDiagSetBreakOnException(
     _In_ JsRuntimeHandle runtimeHandle,
     _In_ JsDiagBreakOnExceptionAttributes exceptionAttributes)
 {
@@ -436,7 +436,7 @@ CHAKRA_API JsDiagSetBreakOnException(
 #endif
 }
 
-CHAKRA_API JsDiagGetBreakOnException(
+AGNI_API JsDiagGetBreakOnException(
     _In_ JsRuntimeHandle runtimeHandle,
     _Out_ JsDiagBreakOnExceptionAttributes* exceptionAttributes)
 {
@@ -464,7 +464,7 @@ CHAKRA_API JsDiagGetBreakOnException(
 #endif
 }
 
-CHAKRA_API JsDiagSetStepType(
+AGNI_API JsDiagSetStepType(
     _In_ JsDiagStepType stepType)
 {
 #ifndef ENABLE_SCRIPT_DEBUGGING
@@ -545,7 +545,7 @@ CHAKRA_API JsDiagSetStepType(
 #endif
 }
 
-CHAKRA_API JsTTDDiagWriteLog(_In_reads_(uriLength) const char* uri, _In_ size_t uriLength)
+AGNI_API JsTTDDiagWriteLog(_In_reads_(uriLength) const char* uri, _In_ size_t uriLength)
 {
 #if !ENABLE_TTD
     return JsErrorCategoryUsage;
@@ -572,7 +572,7 @@ CHAKRA_API JsTTDDiagWriteLog(_In_reads_(uriLength) const char* uri, _In_ size_t 
 #endif
 }
 
-CHAKRA_API JsDiagGetFunctionPosition(
+AGNI_API JsDiagGetFunctionPosition(
     _In_ JsValueRef function,
     _Out_ JsValueRef *functionPosition)
 {
@@ -640,7 +640,7 @@ CHAKRA_API JsDiagGetFunctionPosition(
 #endif
 }
 
-CHAKRA_API JsDiagGetStackTrace(
+AGNI_API JsDiagGetStackTrace(
     _Out_ JsValueRef *stackTrace)
 {
 #ifndef ENABLE_SCRIPT_DEBUGGING
@@ -668,7 +668,7 @@ CHAKRA_API JsDiagGetStackTrace(
 #endif
 }
 
-CHAKRA_API JsDiagGetStackProperties(
+AGNI_API JsDiagGetStackProperties(
     _In_ unsigned int stackFrameIndex,
     _Out_ JsValueRef *properties)
 {
@@ -709,7 +709,7 @@ CHAKRA_API JsDiagGetStackProperties(
 #endif
 }
 
-CHAKRA_API JsDiagGetProperties(
+AGNI_API JsDiagGetProperties(
     _In_ unsigned int objectHandle,
     _In_ unsigned int fromCount,
     _In_ unsigned int totalCount,
@@ -752,7 +752,7 @@ CHAKRA_API JsDiagGetProperties(
 #endif
 }
 
-CHAKRA_API JsDiagGetObjectFromHandle(
+AGNI_API JsDiagGetObjectFromHandle(
     _In_ unsigned int objectHandle,
     _Out_ JsValueRef *handleObject)
 {
@@ -793,7 +793,7 @@ CHAKRA_API JsDiagGetObjectFromHandle(
 #endif
 }
 
-CHAKRA_API JsDiagEvaluate(
+AGNI_API JsDiagEvaluate(
     _In_ JsValueRef expressionVal,
     _In_ unsigned int stackFrameIndex,
     _In_ JsParseScriptAttributes parseAttributes,
@@ -2075,7 +2075,7 @@ namespace
 }
 #endif
 
-CHAKRA_API JsDiagGetHeapStatistics(
+AGNI_API JsDiagGetHeapStatistics(
     _In_ JsRuntimeHandle runtimeHandle,
     _Out_ JsDiagHeapStatistics* stats)
 {
@@ -2159,7 +2159,7 @@ CHAKRA_API JsDiagGetHeapStatistics(
 #endif
 }
 
-CHAKRA_API JsDiagTakeHeapSnapshot(
+AGNI_API JsDiagTakeHeapSnapshot(
     _In_ JsRuntimeHandle runtimeHandle,
     _In_ JsDiagHeapSnapshotChunkCallback chunkCallback,
     _In_opt_ void* callbackState)
@@ -2240,7 +2240,7 @@ CHAKRA_API JsDiagTakeHeapSnapshot(
 #endif
 }
 
-CHAKRA_API JsDiagStartCpuProfiler(
+AGNI_API JsDiagStartCpuProfiler(
     _In_ JsRuntimeHandle runtimeHandle,
     _In_ unsigned int samplingIntervalMicros)
 {
@@ -2293,7 +2293,7 @@ CHAKRA_API JsDiagStartCpuProfiler(
 #endif
 }
 
-CHAKRA_API JsDiagStopCpuProfiler(
+AGNI_API JsDiagStopCpuProfiler(
     _In_ JsRuntimeHandle runtimeHandle,
     _Out_ JsValueRef* profileJson)
 {
@@ -2367,7 +2367,7 @@ CHAKRA_API JsDiagStopCpuProfiler(
 #endif
 }
 
-CHAKRA_API JsDiagSetAsyncStackTraceDepth(
+AGNI_API JsDiagSetAsyncStackTraceDepth(
     _In_ JsRuntimeHandle runtimeHandle,
     _In_ unsigned int maxDepth)
 {
@@ -2408,7 +2408,7 @@ CHAKRA_API JsDiagSetAsyncStackTraceDepth(
 #endif
 }
 
-CHAKRA_API JsDiagGetAsyncStackTrace(
+AGNI_API JsDiagGetAsyncStackTrace(
     _Out_ JsValueRef* asyncStackTrace)
 {
 #ifndef ENABLE_SCRIPT_DEBUGGING

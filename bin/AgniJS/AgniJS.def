@@ -1,4 +1,4 @@
-LIBRARY ChakraCore
+LIBRARY agnijs
 
 EXPORTS
 #include "JsrtCommonExports.inc"

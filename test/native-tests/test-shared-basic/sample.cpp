@@ -4,7 +4,7 @@
 // Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 //-------------------------------------------------------------------------------------------------------
 
-#include "ChakraCore.h"
+#include "AgniJS.h"
 #include "../jsrt_phase3_tests.h"
 #include <stdlib.h>
 #include <stdio.h>

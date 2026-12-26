@@ -16,7 +16,7 @@ build_type = sys.argv[1]
 if len(sys.argv) > 2 and sys.argv[2] != None:
     so_path = sys.argv[2]
 else:
-    so_path = "../../../out/" + build_type + "/libChakraCore." + platform
+    so_path = "../../../out/" + build_type + "/libagnijs." + platform
 
 if os.path.isfile(so_path):
     chakraCore = CDLL(so_path)
@@ -67,7 +67,7 @@ chakraCore.JsCopyString(resultJSString, byref(resultSTR), stringLength.value, 0)
 resultSTRLastByte = (c_char * stringLength.value).from_address(addressof(resultSTR))
 resultSTRLastByte = '\0';
 
-print("Result from ChakraCore: ", resultSTR.value);
+print("Result from AgniJS: ", resultSTR.value);
 
 # Dispose runtime
 chakraCore.JsDisposeRuntime(runtime);
