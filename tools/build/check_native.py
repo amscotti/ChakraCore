@@ -30,16 +30,16 @@ suites are skipped in a shared build — the legacy baseline behavior),
 and no failure line of the script's exact `<suite> FAILED` form
 (test_native.sh:34).
 
-Static mode (--static --archive <libChakraCoreStatic.a>) requires: rc
+Static mode (--static --archive <libagnijs_static.a>) requires: rc
 0, all 8 `test-static-<name> : PASS` lines (each PASS is printed only
 after the test's sample binary is built AND run to SUCCESS — execution
 proof, not assumption), `Ignoring test-shared-basic`, and no FAILED
 line. Static linkage is proven, not assumed: (a) `nm -g` on the
 archive shows the JsRT text symbols the samples bind; (b) a generated
 per-test Makefile is captured before cleanup and must reference
-libChakraCoreStatic.a via -Wl,-force_load, on darwin or --whole-archive
+libagnijs_static.a via -Wl,-force_load, on darwin or --whole-archive
 / --no-whole-archive on non-darwin hosts. The static samples link
-<bindir>/lib/libChakraCoreStatic.a where <bindir> is ch's own
+<bindir>/lib/libagnijs_static.a where <bindir> is agni's own
 realpath'd directory (Platform.js via GetBinaryLocation), so the gate
 stages a layout the script accepts: a COPY of ch plus a lib/ dir
 symlinking the real archive bytes.
@@ -48,8 +48,8 @@ The cc/cxx compilers resolve HERE at gate time (shutil.which, failing
 loudly when absent) so a missing standalone clang breaks only this
 gate — never configure time or plain `zig build`.
 
-Usage: check_native.py <test_native.sh> <ch> <cc> <cxx>
-       [--static --archive <libChakraCoreStatic.a>]
+Usage: check_native.py <test_native.sh> <agni> <cc> <cxx>
+       [--static --archive <libagnijs_static.a>]
        [--build-type <t>] [--self-test]
 --build-type overrides the shared-mode build-type argv (default
 RelWithDebInfo, the B2 test value, unchanged); it is rejected with
@@ -201,8 +201,8 @@ def check_archive_symbols(archive):
 
 def check_makefile_links_static(makefile_text, suite):
     """The generated Makefile must link the static archive with whole-archive flags."""
-    if "libChakraCoreStatic.a" not in makefile_text:
-        return ("%s/Makefile: no libChakraCoreStatic.a reference "
+    if "libagnijs_static.a" not in makefile_text:
+        return ("%s/Makefile: no libagnijs_static.a reference "
                 "(samples would not bind the static archive)" % suite)
     plat_match = re.search(r"^PLATFORM=(\S+)", makefile_text, re.MULTILINE)
     if not plat_match:
@@ -284,7 +284,7 @@ def self_test():
                       good_ignores + "\n" + SHARED_PASS + "\n") != [])
     linux_makefile = (
         "PLATFORM=linux\n"
-        "LDIR=$(LIB)/libChakraCoreStatic.a\n"
+        "LDIR=$(LIB)/libagnijs_static.a\n"
         "ifeq (darwin, ${PLATFORM})\n"
         "\tFORCE_STARTS=-Wl,-force_load,\n"
         "else\n"
@@ -296,23 +296,23 @@ def self_test():
     bad += report("makefile: darwin archive + force_load accepted",
                   check_makefile_links_static(
                       "PLATFORM=darwin\n"
-                      "LDIR=$(LIB)/libChakraCoreStatic.a\n"
+                      "LDIR=$(LIB)/libagnijs_static.a\n"
                       "FORCE_STARTS=-Wl,-force_load,\n",
                       "test-static-char") is None)
     bad += report("makefile: missing PLATFORM rejected",
                   check_makefile_links_static(
-                      "LDIR=$(LIB)/libChakraCoreStatic.a\n"
+                      "LDIR=$(LIB)/libagnijs_static.a\n"
                       "FORCE_STARTS=-Wl,-force_load,\n",
                       "test-static-char") is not None)
     bad += report("makefile: dylib link rejected",
                   check_makefile_links_static(
                       "PLATFORM=darwin\n"
-                      "LDIR=$(LIB)/libChakraCore.dylib\n", "test-static-char")
+                      "LDIR=$(LIB)/libagnijs.dylib\n", "test-static-char")
                   is not None)
     bad += report("makefile: darwin no force_load rejected",
                   check_makefile_links_static(
                       "PLATFORM=darwin\n"
-                      "LDIR=$(LIB)/libChakraCoreStatic.a\n",
+                      "LDIR=$(LIB)/libagnijs_static.a\n",
                       "test-static-char") is not None)
     bad += report("makefile: linux archive + whole-archive accepted",
                   check_makefile_links_static(
@@ -320,7 +320,7 @@ def self_test():
     bad += report("makefile: linux inactive force_load only rejected",
                   check_makefile_links_static(
                       "PLATFORM=linux\n"
-                      "LDIR=$(LIB)/libChakraCoreStatic.a\n"
+                      "LDIR=$(LIB)/libagnijs_static.a\n"
                       "ifeq (darwin, ${PLATFORM})\n"
                       "\tFORCE_STARTS=-Wl,-force_load,\n"
                       "endif\n"
@@ -360,7 +360,7 @@ def self_test():
     tmp2 = tempfile.mkdtemp(prefix="check-native-selftest-clang-")
     try:
         decoy_sh = os.path.join(tmp2, "test_native.sh")
-        decoy_ch = os.path.join(tmp2, "ch")
+        decoy_ch = os.path.join(tmp2, "agni")
         open(decoy_sh, "w").close()
         open(decoy_ch, "w").close()
         err = _io.StringIO()
@@ -433,7 +433,7 @@ def main(argv):
             i += 1
     if static and not archive:
         print("check_native: --static requires --archive "
-              "<libChakraCoreStatic.a>", file=sys.stderr)
+              "<libagnijs_static.a>", file=sys.stderr)
         return 2
     if not static and archive:
         print("check_native: --archive without --static", file=sys.stderr)
@@ -443,8 +443,8 @@ def main(argv):
               "fixed to Debug)", file=sys.stderr)
         return 2
     if len(rest) != 4:
-        print("usage: check_native.py <test_native.sh> <ch> <cc> <cxx> "
-              "[--static --archive <libChakraCoreStatic.a>] "
+        print("usage: check_native.py <test_native.sh> <agni> <cc> <cxx> "
+              "[--static --archive <libagnijs_static.a>] "
               "[--build-type <t>]",
               file=sys.stderr)
         return 2
@@ -488,11 +488,11 @@ def main(argv):
                 stage = os.path.join(tmp, "stage")
                 stage_lib = os.path.join(stage, "lib")
                 os.makedirs(stage_lib)
-                stage_ch = os.path.join(stage, "ch")
+                stage_ch = os.path.join(stage, "agni")
                 shutil.copy2(os.path.abspath(ch), stage_ch)
                 os.symlink(os.path.abspath(archive),
                            os.path.join(stage_lib,
-                                        "libChakraCoreStatic.a"))
+                                        "libagnijs_static.a"))
                 ch_arg, run_type = stage_ch, "Debug"
             else:
                 ch_arg = os.path.abspath(ch)
@@ -519,7 +519,7 @@ def main(argv):
                           "whole_archive=%s"
                           % (len(makefile_text),
                              plat_match.group(1) if plat_match else "missing",
-                             "libChakraCoreStatic.a" in makefile_text,
+                             "libagnijs_static.a" in makefile_text,
                              "-Wl,-force_load," in makefile_text,
                              "--whole-archive" in makefile_text))
                     makefile_err = check_makefile_links_static(

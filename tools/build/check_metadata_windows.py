@@ -8,21 +8,21 @@
 Sub-checks against the install prefix (zig-out for test, out/<profile>
 for debug-static / release-shared):
 
-  1. Pure-Python PE32+ identity & header checks on bin/ch.exe,
-     bin/GCStress.exe, and (shared profiles) bin/ChakraCore.dll:
+  1. Pure-Python PE32+ identity & header checks on bin/agni.exe,
+     bin/GCStress.exe, and (shared profiles) bin/agnijs.dll:
        - DOS 'MZ' + PE signature 'PE\\0\\0'
        - COFF Machine == 0x8664 (AMD64), Optional Magic == 0x20B (PE32+)
-       - IMAGE_FILE_DLL (0x2000) set on ChakraCore.dll and unset on .exe
-       - IMAGE_SUBSYSTEM_WINDOWS_CUI (3) on ch.exe and GCStress.exe
+       - IMAGE_FILE_DLL (0x2000) set on agnijs.dll and unset on .exe
+       - IMAGE_SUBSYSTEM_WINDOWS_CUI (3) on agni.exe and GCStress.exe
   2. Shared profiles (test, release-shared):
-       - bin/ChakraCore.dll present with required JsRT exports, export
+       - bin/agnijs.dll present with required JsRT exports, export
          floor (>= 100), and zero leaked zig_* internal codec exports
-       - lib/ChakraCore.lib present, non-empty, valid COFF archive magic
+       - lib/agnijs.lib present, non-empty, valid COFF archive magic
        - Optional --icu icu4c|windows|none import DLL validation
   3. Static profile (debug-static):
-       - No ChakraCore.dll in bin/ or lib/
-       - bin/ch.exe and bin/GCStress.exe do NOT import ChakraCore.dll
-       - lib/ChakraCore.lib present, non-empty, valid COFF archive magic
+       - No agnijs.dll in bin/ or lib/
+       - bin/agni.exe and bin/GCStress.exe do NOT import agnijs.dll
+       - lib/agnijs_static.lib present, non-empty, valid COFF archive magic
   4. Staged public headers (6 files) present, non-empty, byte-identical
      to their lib/ sources.
   5. `.profile` marker matches `<profile>\\n` (tolerating CRLF).
@@ -100,17 +100,18 @@ REQUIRED_EXPORTS = (
     "JsCreateImmutableArrayBuffer",
 )
 
-EXECUTABLES = ("bin/ch.exe", "bin/GCStress.exe")
-SHARED_DLL = "bin/ChakraCore.dll"
-FORBIDDEN_STATIC_DLLS = ("bin/ChakraCore.dll", "lib/ChakraCore.dll")
-IMPORT_OR_STATIC_LIB = "lib/ChakraCore.lib"
+EXECUTABLES = ("bin/agni.exe", "bin/GCStress.exe")
+SHARED_DLL = "bin/agnijs.dll"
+FORBIDDEN_STATIC_DLLS = ("bin/agnijs.dll", "lib/agnijs.dll")
+IMPORT_LIB = "lib/agnijs.lib"
+STATIC_LIB = "lib/agnijs_static.lib"
 HEADERS = (
-    ("include/ChakraCore.h", "lib/Jsrt/ChakraCore.h"),
-    ("include/ChakraCommon.h", "lib/Jsrt/ChakraCommon.h"),
-    ("include/ChakraCommonWindows.h", "lib/Jsrt/ChakraCommonWindows.h"),
-    ("include/ChakraCoreWindows.h", "lib/Jsrt/ChakraCoreWindows.h"),
-    ("include/ChakraDebug.h", "lib/Jsrt/ChakraDebug.h"),
-    ("include/ChakraCoreVersion.h", "lib/Common/ChakraCoreVersion.h"),
+    ("include/AgniJS.h", "lib/Jsrt/AgniJS.h"),
+    ("include/AgniCommon.h", "lib/Jsrt/AgniCommon.h"),
+    ("include/AgniCommonWindows.h", "lib/Jsrt/AgniCommonWindows.h"),
+    ("include/AgniJSWindows.h", "lib/Jsrt/AgniJSWindows.h"),
+    ("include/AgniDebug.h", "lib/Jsrt/AgniDebug.h"),
+    ("include/AgniJSVersion.h", "lib/Common/AgniJSVersion.h"),
 )
 
 
@@ -333,7 +334,7 @@ def check_no_dll(prefix):
 
 def check_standalone_exe(info, rel_label):
     hits = [dll for dll in info["imports"]
-            if "chakracore" in dll.lower()]
+            if "agnijs" in dll.lower()]
     if hits:
         return ("%s: imports %r in debug-static (not standalone)"
                 % (rel_label, hits))
@@ -562,8 +563,9 @@ def run_checks(prefix, profile="test", jit=True, icu_mode=None, root=None):
 
     failures.extend(check_headers(prefix, root))
 
-    lib_path = os.path.join(prefix, *IMPORT_OR_STATIC_LIB.split("/"))
-    err = check_coff_lib(lib_path, IMPORT_OR_STATIC_LIB)
+    expected_lib = STATIC_LIB if is_static else IMPORT_LIB
+    lib_path = os.path.join(prefix, *expected_lib.split("/"))
+    err = check_coff_lib(lib_path, expected_lib)
     if err is not None:
         failures.append(err)
 
@@ -672,9 +674,9 @@ def self_test():
         with open(good_lib, "wb") as f:
             f.write(build_synthetic_coff_lib())
         bad += report("valid COFF .lib passes lib gate",
-                      check_coff_lib(good_lib, "lib/ChakraCore.lib") is None)
+                      check_coff_lib(good_lib, "lib/agnijs.lib") is None)
         bad += report("garbage file fails lib gate",
-                      check_coff_lib(garbage, "lib/ChakraCore.lib") is not None)
+                      check_coff_lib(garbage, "lib/agnijs.lib") is not None)
 
         # Full end-to-end synthetic shared prefix passes and static catches DLL.
         shared_prefix = os.path.join(tmp, "shared_prefix")
@@ -685,8 +687,8 @@ def self_test():
                 f.write(build_synthetic_pe(
                     imports=("KERNEL32.dll",), is_dll=False
                 ))
-        shutil.copy2(good_dll, os.path.join(shared_prefix, "bin", "ChakraCore.dll"))
-        shutil.copy2(good_lib, os.path.join(shared_prefix, "lib", "ChakraCore.lib"))
+        shutil.copy2(good_dll, os.path.join(shared_prefix, "bin", "agnijs.dll"))
+        shutil.copy2(good_lib, os.path.join(shared_prefix, "lib", "agnijs.lib"))
         for staged_rel, src_rel in HEADERS:
             shutil.copy2(os.path.join(root, src_rel),
                          os.path.join(shared_prefix, *staged_rel.split("/")))
@@ -713,7 +715,7 @@ def self_test():
                 f.write(build_synthetic_pe(
                     imports=("KERNEL32.dll",), is_dll=False
                 ))
-        shutil.copy2(good_lib, os.path.join(static_prefix, "lib", "ChakraCore.lib"))
+        shutil.copy2(good_lib, os.path.join(static_prefix, "lib", "agnijs_static.lib"))
         for staged_rel, src_rel in HEADERS:
             shutil.copy2(os.path.join(root, src_rel),
                          os.path.join(static_prefix, *staged_rel.split("/")))
@@ -723,11 +725,11 @@ def self_test():
         bad += report("synthetic debug-static prefix passes full check",
                       run_checks(static_prefix, profile="debug-static",
                                  root=root) == [])
-        with open(os.path.join(static_prefix, "bin", "ch.exe"), "wb") as f:
+        with open(os.path.join(static_prefix, "bin", "agni.exe"), "wb") as f:
             f.write(build_synthetic_pe(
-                imports=("KERNEL32.dll", "ChakraCore.dll"), is_dll=False
+                imports=("KERNEL32.dll", "agnijs.dll"), is_dll=False
             ))
-        bad += report("debug-static rejects ch.exe importing ChakraCore.dll",
+        bad += report("debug-static rejects agni.exe importing agnijs.dll",
                       any("standalone" in e
                           for e in run_checks(static_prefix,
                                               profile="debug-static",

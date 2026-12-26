@@ -3,9 +3,9 @@
 # Copyright (c) ChakraCore Project Contributors. All rights reserved.
 # Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 #-------------------------------------------------------------------------------------------------------
-"""Verify libChakraCore.dylib exact symbol export hygiene on macOS (P-P1-4 / BT-6).
+"""Verify libagnijs.dylib exact symbol export hygiene on macOS (P-P1-4 / BT-6).
 
-Inspects `nm -gU` on libChakraCore.dylib and verifies that its exported set
+Inspects `nm -gU` on libagnijs.dylib and verifies that its exported set
 matches the committed export contract exactly:
   1. Public JsRT exports (`_Js*`, type `T`): exact allowlist derived from
      the committed `tools/build/linux_exports_so.txt` manifest (274 symbols =
@@ -29,9 +29,9 @@ Any leaked PAL (`_PAL_*`), Win32 (`_Rtl*`, `_CONTEXT_*`), internal C++
 fails loudly.
 
 Usage:
-  python3 tools/build/check_chakracore_exports.py --dylib <libChakraCore.dylib>
+  python3 tools/build/check_agnijs_exports.py --dylib <libagnijs.dylib>
       [--profile <build-profile>]
-  python3 tools/build/check_chakracore_exports.py --self-test
+  python3 tools/build/check_agnijs_exports.py --self-test
 """
 
 import argparse
@@ -426,13 +426,13 @@ def self_test() -> int:
                   and sanitize_mode_from_profile("test") is None)
     bad += report("sanitizer path resolves mode",
                   sanitize_mode_from_path(
-                      "/tmp/out/jit-sanitize-address/lib/libChakraCore.dylib"
+                      "/tmp/out/jit-sanitize-address/lib/libagnijs.dylib"
                   ) == "address"
                   and sanitize_mode_from_path(
-                      "/tmp/out/jit/lib/libChakraCore.dylib"
+                      "/tmp/out/jit/lib/libagnijs.dylib"
                   ) is None)
 
-    tmp = tempfile.mkdtemp(prefix="check-chakracore-exports-selftest-")
+    tmp = tempfile.mkdtemp(prefix="check-agnijs-exports-selftest-")
     try:
         garbage = os.path.join(tmp, "garbage.dylib")
         with open(garbage, "wb") as f:
@@ -446,7 +446,7 @@ def self_test() -> int:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-    print("check_chakracore_exports self-test: %s"
+    print("check_agnijs_exports self-test: %s"
           % ("ALL NEGATIVE CONTROLS BEHAVE" if bad == 0
              else "%d CONTROL(S) MISBEHAVE" % bad))
     return 1 if bad else 0
@@ -457,7 +457,7 @@ def main(argv) -> int:
     if "--self-test" in args:
         return self_test()
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dylib", required=True, help="Path to libChakraCore.dylib")
+    ap.add_argument("--dylib", required=True, help="Path to libagnijs.dylib")
     ap.add_argument("--profile", help="Build profile name (sanitizer profiles "
                                       "allow omitted runtime/bookkeeping groups)")
     ns = ap.parse_args(args)
@@ -468,19 +468,19 @@ def main(argv) -> int:
     try:
         info, failures = check_dylib(ns.dylib, sanitize=sanitize_mode)
     except RuntimeError as e:
-        print("check_chakracore_exports: FAIL: %s" % e, file=sys.stderr)
+        print("check_agnijs_exports: FAIL: %s" % e, file=sys.stderr)
         return 1
     total = (len(info["jsrt"]) + len(info["lifecycle"]) +
              len(info["runtime"]) + len(info["bookkeeping"]) + len(info["leaked"]))
-    print("check_chakracore_exports: %s -> %d exports "
+    print("check_agnijs_exports: %s -> %d exports "
           "(%d _Js*, %d lifecycle, %d runtime new/delete, %d mach-o, %d leaked)"
           % (ns.dylib, total, len(info["jsrt"]), len(info["lifecycle"]),
              len(info["runtime"]), len(info["bookkeeping"]), len(info["leaked"])))
     if failures:
         for f in failures:
-            print("check_chakracore_exports: FAIL: %s" % f, file=sys.stderr)
+            print("check_agnijs_exports: FAIL: %s" % f, file=sys.stderr)
         return 1
-    print("check_chakracore_exports: PASS")
+    print("check_agnijs_exports: PASS")
     return 0
 
 

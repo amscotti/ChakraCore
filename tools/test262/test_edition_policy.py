@@ -52,7 +52,7 @@ class TestEditionPolicy(unittest.TestCase):
 
     def test_default_on_features_not_in_disabled_flags(self):
         disabled_flags = self.policy.get("disabled_by_default_flags", {})
-        # Features that are default-on in ChakraCore must not be in disabled_by_default_flags
+        # Features that are default-on in AgniJS must not be in disabled_by_default_flags
         default_on_flags = [
             "ES6RegExPrototypeProperties",
             "ES6RegExSymbols",
@@ -63,7 +63,7 @@ class TestEditionPolicy(unittest.TestCase):
             self.assertNotIn(
                 flag,
                 disabled_flags,
-                f"Flag {flag} is default-on in ChakraCore and must not be in disabled_by_default_flags",
+                f"Flag {flag} is default-on in AgniJS and must not be in disabled_by_default_flags",
             )
 
     def test_synchronized_features_categorized_required(self):

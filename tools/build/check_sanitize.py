@@ -6,13 +6,13 @@
 """Sanitizer verification gate for -Dsanitize=address|undefined|thread.
 
 Exercises the sanitizer-instrumented engine across:
-  - smoke      (ch -v, inline snippet, test/Basics/hello.js)
+  - smoke      (agni -v, inline snippet, test/Basics/hello.js)
   - GC         (WeakRef, FinalizationRegistry, medium-block GC, GSAB GC)
   - RegExp     (non-writable lastIndex, v-flag, modifiers, lookbehind, UnifiedRegex)
   - TypedArray (OOB delete/BigInt locale, Float16Array, typedarray.at)
   - ES2025     (Set methods, Object.groupBy, BigInt exact formatting, templates, modules)
   - WASM       (when enabled, or required via --expect-wasm)
-  - Node-API   (ch-nodeapi runtime, libChakraNodeApi addons, stub provider,
+  - Node-API   (agni-nodeapi runtime, libagni_nodeapi addons, stub provider,
                 negative addons, and compiled C++ probes on shared profiles)
 
 Every child process runs with:
@@ -20,7 +20,7 @@ Every child process runs with:
   UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
   TSAN_OPTIONS=halt_on_error=1
 
-Because bin/ch/ch.cpp exits via pthread_exit(&retval) under
+Because bin/agni/agni.cpp exits via pthread_exit(&retval) under
 NO_SANITIZE_ADDRESS_CHECK (which returns exit code 0 even when retval != 0),
 every JS leg asserts BOTH rc == 0 AND exact expected stdout / baseline match
 plus zero sanitizer diagnostics.
@@ -143,7 +143,7 @@ NODEAPI_PROVIDER_TUS = (
     "lib/NodeApi/NodeApiHost.cpp",
 )
 
-VERSION_RE = re.compile(r"^ch version \d+\.\d+")
+VERSION_RE = re.compile(r"^agni version \d+\.\d+")
 _CRLF_RE = re.compile(r"\r+\n")
 
 
@@ -259,10 +259,10 @@ def run_checked(label, cmd, env, check_fn, cwd=None, timeout=DEFAULT_TIMEOUT,
 
 
 def resolve_prefix(prefix_or_ch):
-    """Return (prefix_dir, ch_path) from either a prefix dir or .../bin/ch."""
+    """Return (prefix_dir, agni_path) from either a prefix dir or .../bin/agni."""
     abs_arg = os.path.abspath(prefix_or_ch)
     if os.path.isdir(abs_arg):
-        return abs_arg, os.path.join(abs_arg, "bin", "ch")
+        return abs_arg, os.path.join(abs_arg, "bin", "agni")
     bin_dir = os.path.dirname(abs_arg)
     prefix = (os.path.dirname(bin_dir)
               if os.path.basename(bin_dir) == "bin" else bin_dir)
@@ -397,7 +397,7 @@ def run_probe_binary(label, probe_src, cxx, mode, engine_lib, sdk_path,
     if mode == "undefined":
         cmd += ["-fno-sanitize=enum,alignment,vptr,pointer-overflow,function"]
     cmd += [
-        "-Wno-date-time", "-DNAPI_VERSION=10", "-DCHAKRA_NODEAPI_TEST_HOOKS",
+        "-Wno-date-time", "-DNAPI_VERSION=10", "-DAGNI_NODEAPI_TEST_HOOKS",
         "-I" + os.path.join(root, "lib", "Jsrt"),
         "-I" + os.path.join(root, "include", "nodeapi"),
         "-I" + os.path.join(root, "lib", "NodeApi"),
@@ -462,7 +462,7 @@ def _resolve_cxx(cxx):
 
 def _resolve_engine_lib(prefix, ext):
     for sub in ("bin", "lib"):
-        cand = os.path.join(prefix, sub, "libChakraCore." + ext)
+        cand = os.path.join(prefix, sub, "libagnijs." + ext)
         if os.path.isfile(cand):
             return cand
     return None
@@ -552,7 +552,7 @@ def run_all(prefix_or_ch, mode="address", cxx=None, sdk_path=None,
             # 1. Smoke
             ("smoke:version", [ch, "-v"], None, [],
              lambda txt: None if VERSION_RE.search(txt)
-             else "missing ch version line"),
+             else "missing agni version line"),
             ("smoke:snippet", [ch, snippet_js], None, [snippet_js],
              lambda txt: check_exact_lines(txt, ["sanitize-smoke-ok 2"])),
             ("smoke:hello", [ch, os.path.join(root, "test", "Basics", "hello.js")],
@@ -708,9 +708,9 @@ def run_all(prefix_or_ch, mode="address", cxx=None, sdk_path=None,
         exec_specs = list(core_specs)
         if is_shared:
             ext = "dylib" if plat == "darwin" else "so"
-            ch_nodeapi = os.path.join(prefix, "bin", "ch-nodeapi")
-            prov_lib = os.path.join(prefix, "lib", "libChakraNodeApi." + ext)
-            stub_lib = os.path.join(prefix, "lib", "libChakraNodeApiStub." + ext)
+            ch_nodeapi = os.path.join(prefix, "bin", "agni-nodeapi")
+            prov_lib = os.path.join(prefix, "lib", "libagni_nodeapi." + ext)
+            stub_lib = os.path.join(prefix, "lib", "libagni_nodeapi_stub." + ext)
             addons_dir = os.path.join(prefix, "lib", "nodeapi-addons")
 
             exec_specs.append((
@@ -718,16 +718,16 @@ def run_all(prefix_or_ch, mode="address", cxx=None, sdk_path=None,
                 [ch_nodeapi, "--version"],
                 None,
                 [ch_nodeapi],
-                lambda txt: None if "ch-nodeapi" in txt
-                else "missing 'ch-nodeapi' in --version output",
+                lambda txt: None if "agni-nodeapi" in txt
+                else "missing 'agni-nodeapi' in --version output",
             ))
             exec_specs.append((
                 "nodeapi:help",
                 [ch_nodeapi, "--help"],
                 None,
                 [ch_nodeapi],
-                lambda txt: None if "usage: ch-nodeapi" in txt.lower()
-                else "missing 'usage: ch-nodeapi' in --help output",
+                lambda txt: None if "usage: agni-nodeapi" in txt.lower()
+                else "missing 'usage: agni-nodeapi' in --help output",
             ))
             for name, want in NODEAPI_ADDON_SPECS:
                 addon = os.path.join(addons_dir, name + ".node")
@@ -795,7 +795,7 @@ def run_all(prefix_or_ch, mode="address", cxx=None, sdk_path=None,
                 missing_items = []
                 if engine_lib is None:
                     missing_items.append(
-                        os.path.join(prefix, "bin", "libChakraCore." + ext))
+                        os.path.join(prefix, "bin", "libagnijs." + ext))
                 if cxx_bin is None:
                     missing_items.append("cxx:%s" % cxx_raw)
                 if not os.path.isfile(src_abs):
@@ -995,14 +995,14 @@ def self_test():
             os.makedirs(os.path.join(fake_pfx, "bin"), exist_ok=True)
             os.makedirs(os.path.join(fake_pfx, "lib", "nodeapi-addons"), exist_ok=True)
 
-            stub_ch = os.path.join(fake_pfx, "bin", "ch")
+            stub_ch = os.path.join(fake_pfx, "bin", "agni")
             with open(stub_ch, "w", encoding="utf-8") as f:
                 f.write(
                     "#!/usr/bin/env python3\n"
                     "import os, sys\n"
                     "args = sys.argv[1:]\n"
                     "if '-v' in args:\n"
-                    "    print('ch version 1.13.0.0-beta')\n"
+                    "    print('agni version 0.1.0.0')\n"
                     "    sys.exit(0)\n"
                     "target = args[-1]\n"
                     "if os.path.basename(target) == 'wasm_probe.js':\n"
@@ -1028,17 +1028,17 @@ def self_test():
                 )
             os.chmod(stub_ch, 0o755)
 
-            stub_na = os.path.join(fake_pfx, "bin", "ch-nodeapi")
+            stub_na = os.path.join(fake_pfx, "bin", "agni-nodeapi")
             with open(stub_na, "w", encoding="utf-8") as f:
                 f.write(
                     "#!/usr/bin/env python3\n"
                     "import os, sys\n"
                     "args = sys.argv[1:]\n"
                     "if '--version' in args:\n"
-                    "    print('ch-nodeapi 1.0.0')\n"
+                    "    print('agni-nodeapi 0.1.0')\n"
                     "    sys.exit(0)\n"
                     "if '--help' in args:\n"
-                    "    print('usage: ch-nodeapi [--provider PATH]')\n"
+                    "    print('usage: agni-nodeapi [--provider PATH]')\n"
                     "    sys.exit(0)\n"
                     "addon = args[args.index('--addon') + 1]\n"
                     "base = os.path.basename(addon)\n"
@@ -1057,7 +1057,7 @@ def self_test():
                 )
             os.chmod(stub_na, 0o755)
 
-            for libname in ("libChakraNodeApi." + ext, "libChakraNodeApiStub." + ext):
+            for libname in ("libagni_nodeapi." + ext, "libagni_nodeapi_stub." + ext):
                 with open(os.path.join(fake_pfx, "lib", libname), "wb") as f:
                     f.write(b"stub")
             for name in ("hello_world", "promise_probe", "return_replaces"):

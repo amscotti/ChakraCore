@@ -9,13 +9,13 @@ Sub-checks against the install prefix (zig-out for test,
 out/<profile> for debug-static / release-shared, out/sanitize-<mode>
 for sanitizer lanes):
 
-  1. ELF identity of ch, GCStress and (shared profiles) libChakraCore.so
+  1. ELF identity of agni, GCStress and (shared profiles) libagnijs.so
      (pure-python ELF header parse): 64-bit LSB x86-64; ch and GCStress
      are DYN (PIE -- ch by explicit -fPIE/-pie, GCStress by explicit
      -pie spelling Ubuntu clang's link-PIE default, which zig lacks);
      the .so is DYN.
   2. Dynamic section (`readelf -d`): on shared profiles, SONAME ==
-     libChakraCore.so on the .so; NEEDED carries the ICU pair
+     libagnijs.so on the .so; NEEDED carries the ICU pair
      (libicuuc.so.<N>, libicui18n.so.<N>). On non-sanitizer builds, NO
      C++ runtime (libc++ links statically; the reference .so has no
      libstdc++ NEEDED either) and NO sanitizer runtime may appear in
@@ -23,7 +23,7 @@ for sanitizer lanes):
      clang++ may dynamically link libstdc++ or libc++ (not both) and
      may dynamically link a sanitizer runtime matching the active mode
      (never a foreign sanitizer runtime); ICU requirements remain
-     unchanged. On debug-static, ch and GCStress carry NO libChakraCore
+     unchanged. On debug-static, agni and GCStress carry NO libagnijs
      in NEEDED.
   3. Version-script exports (`nm -D --defined-only`) on shared profiles:
      the EXACT committed set for the .so (tools/build/linux_exports_so.txt:
@@ -42,20 +42,20 @@ for sanitizer lanes):
      `nm -D --defined-only` line regardless of its type letter
      -- exactly what nm_defined below collects -- sorted):
 
-         nm -D --defined-only <legacy libChakraCore.so> \
+         nm -D --defined-only <legacy libagnijs.so> \
            | awk 'NF==3 {print $3}' | LC_ALL=C sort \
            > /tmp/linux_exports_so.txt
-         nm -D --defined-only <legacy ch> \
+         nm -D --defined-only <legacy agni> \
            | awk 'NF==3 {print $3}' | LC_ALL=C sort \
-           > /tmp/linux_exports_ch.txt
+           > /tmp/linux_exports_agni.txt
          diff /tmp/linux_exports_so.txt linux_exports_so.txt
-         diff /tmp/linux_exports_ch.txt linux_exports_ch.txt
+         diff /tmp/linux_exports_agni.txt linux_exports_agni.txt
 
      An empty export reference fails loudly in both export checks:
      an emptied list must never make an exact-set or subset gate
-     vacuous. ch is a MEMBERSHIP gate, not an
-     exact-set gate: GNU ld constrains ch's --export-dynamic by the
-     version script (reference: exactly OnChakraCoreLoadedEntry),
+     vacuous. agni is a MEMBERSHIP gate, not an
+     exact-set gate: GNU ld constrains agni's --export-dynamic by the
+     version script (reference: exactly OnAgniJSLoadedEntry),
      but LLD has no equivalent spelling -- --export-dynamic exports
      everything (1248 here), without it nothing is dynamic (not even
      the required symbol), and both selective flags
@@ -79,16 +79,16 @@ for sanitizer lanes):
   5. The 6 staged public headers present, nonempty and byte-identical
      to their lib/ sources; on shared profiles, bin/ and lib/ .so copies
      identical; on debug-static, no .so and no singular archives, plus
-     required JsRT symbols defined in libChakraCoreStatic.a; archives
+     required JsRT symbols defined in libagnijs_static.a; archives
      present with parameterized member counts (base static 695
      (694 static_order C/C++/ASM TUs + zig_codec.o) minus 91 when
      --no-jit and minus 37 on release-shared; Pal 90, Codex 1,
      PlatformAgnostic 11 on shared profiles; `ar t`), and
-     libChakraCoreStatic.a contains zig_codec.o.
+     libagnijs_static.a contains zig_codec.o.
   6. Phase-4 symbol & Node-API checks: zero leaked `zig_*` dynamic
-     exports on ch, GCStress, libChakraCore.so, or (when staged)
-     libChakraNodeApi.so; tools/build/nodeapi_exports.txt carries the
-     168 Node-API v10 + host exports (checked against libChakraNodeApi.so
+     exports on agni, GCStress, libagnijs.so, or (when staged)
+     libagni_nodeapi.so; tools/build/nodeapi_exports.txt carries the
+     168 Node-API v10 + host exports (checked against libagni_nodeapi.so
      when present in the prefix).
   7. The `.profile` marker reads `<profile>` (exact `sanitize-<mode>`
      or `<base>-sanitize-<mode>` on sanitizer builds).
@@ -117,14 +117,14 @@ import common
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 EXPORTS_SO = os.path.join(HERE, "linux_exports_so.txt")
-EXPORTS_CH = os.path.join(HERE, "linux_exports_ch.txt")
+EXPORTS_CH = os.path.join(HERE, "linux_exports_agni.txt")
 NODEAPI_EXPORTS = os.path.join(HERE, "nodeapi_exports.txt")
 EXPECTED_NODEAPI_EXPORT_COUNT = 168
 FORBIDDEN_EXPORT_PREFIXES = ("zig_u8a_", "zig_strtod_", "zig_utf8_", "zig_uri_")
 REQUIRED_STATIC_ARCHIVE_MEMBERS = ("zig_codec.o",)
 
 # Non-test profiles compile without ENABLE_DEBUG_CONFIG_OPTIONS, so these
-# Jsrt.cpp CHAKRA_API definitions are absent by design. Keep the exact-set
+# Jsrt.cpp AGNI_API definitions are absent by design. Keep the exact-set
 # gate for every other symbol.
 RELEASE_SHARED_ABSENT_EXPORTS = frozenset((
     "JsPrivateCollectGarbageSkipStack",
@@ -140,8 +140,8 @@ BACKEND_TU_COUNT = 91
 WABT_TU_COUNT = 37
 STATIC_ARCHIVE_BASE = 695
 
-WANT_SONAME = "libChakraCore.so"
-WANT_NODEAPI_SONAME = "libChakraNodeApi.so"
+WANT_SONAME = "libagnijs.so"
+WANT_NODEAPI_SONAME = "libagni_nodeapi.so"
 WANT_ICU_NEEDED = ("libicuuc.so.74", "libicui18n.so.74")
 # No C++ runtime may appear in NEEDED on non-sanitizer builds (static linkage).
 FORBID_NEEDED_SUBSTRS = ("libstdc++", "libc++")
@@ -209,15 +209,15 @@ WANT_WABT_SHA256 = "4d365a89ec93f99a52137a5db99446514892cf928b2ff4a824ca997a2717
 WANT_MEMBERS = {
     # 694 static_order C/C++/ASM TUs + 1 zig_codec.o = 695 members
     # (tables_linux.zig compiles 709 C/C++/ASM TUs + zig_codec.zig).
-    "lib/libChakraCoreStatic.a": STATIC_ARCHIVE_BASE,
-    "lib/libChakra.Pal.Singular.a": 90,
-    "lib/libChakra.Common.Codex.Singular.a": 1,
-    "lib/libChakra.Runtime.PlatformAgnostic.Singular.a": 11,
+    "lib/libagnijs_static.a": STATIC_ARCHIVE_BASE,
+    "lib/libAgni.Pal.Singular.a": 90,
+    "lib/libAgni.Common.Codex.Singular.a": 1,
+    "lib/libAgni.Runtime.PlatformAgnostic.Singular.a": 11,
 }
 SINGULAR_ARCHIVES = (
-    "lib/libChakra.Pal.Singular.a",
-    "lib/libChakra.Common.Codex.Singular.a",
-    "lib/libChakra.Runtime.PlatformAgnostic.Singular.a",
+    "lib/libAgni.Pal.Singular.a",
+    "lib/libAgni.Common.Codex.Singular.a",
+    "lib/libAgni.Runtime.PlatformAgnostic.Singular.a",
 )
 REQUIRED_STATIC_JSRT_SYMBOLS = (
     "JsCreateRuntime",
@@ -265,15 +265,15 @@ REQUIRED_STATIC_JSRT_SYMBOLS = (
     "JsDeleteIndexedPropertyWithResult",
     "JsCreateImmutableArrayBuffer",
 )
-EXECUTABLES = ("bin/ch", "bin/GCStress")
-SOLIBS = ("bin/libChakraCore.so", "lib/libChakraCore.so")
+EXECUTABLES = ("bin/agni", "bin/GCStress")
+SOLIBS = ("bin/libagnijs.so", "lib/libagnijs.so")
 HEADERS = (
-    ("include/ChakraCore.h", "lib/Jsrt/ChakraCore.h"),
-    ("include/ChakraCommon.h", "lib/Jsrt/ChakraCommon.h"),
-    ("include/ChakraCommonWindows.h", "lib/Jsrt/ChakraCommonWindows.h"),
-    ("include/ChakraCoreWindows.h", "lib/Jsrt/ChakraCoreWindows.h"),
-    ("include/ChakraDebug.h", "lib/Jsrt/ChakraDebug.h"),
-    ("include/ChakraCoreVersion.h", "lib/Common/ChakraCoreVersion.h"),
+    ("include/AgniJS.h", "lib/Jsrt/AgniJS.h"),
+    ("include/AgniCommon.h", "lib/Jsrt/AgniCommon.h"),
+    ("include/AgniCommonWindows.h", "lib/Jsrt/AgniCommonWindows.h"),
+    ("include/AgniJSWindows.h", "lib/Jsrt/AgniJSWindows.h"),
+    ("include/AgniDebug.h", "lib/Jsrt/AgniDebug.h"),
+    ("include/AgniJSVersion.h", "lib/Common/AgniJSVersion.h"),
 )
 PAL_MARKERS = (
     "#define PAL_PT_ATTACH PTRACE_ATTACH\n",
@@ -418,11 +418,11 @@ def expected_archive_members(profile="test", jit=True):
         static_count -= WABT_TU_COUNT
     if not jit:
         static_count -= BACKEND_TU_COUNT
-    members = {"lib/libChakraCoreStatic.a": static_count}
+    members = {"lib/libagnijs_static.a": static_count}
     if base_profile != "debug-static":
-        members["lib/libChakra.Pal.Singular.a"] = 90
-        members["lib/libChakra.Common.Codex.Singular.a"] = 1
-        members["lib/libChakra.Runtime.PlatformAgnostic.Singular.a"] = 11
+        members["lib/libAgni.Pal.Singular.a"] = 90
+        members["lib/libAgni.Common.Codex.Singular.a"] = 1
+        members["lib/libAgni.Runtime.PlatformAgnostic.Singular.a"] = 11
     return members
 
 
@@ -485,8 +485,8 @@ def check_needed(path, needed, icu_major=DEFAULT_ICU_MAJOR, require_icu=True,
 
 
 def check_no_chakracore_needed(path, needed):
-    """Static executables must not depend on libChakraCore.so."""
-    hits = [lib for lib in needed if "libChakraCore" in lib]
+    """Static executables must not depend on libagnijs.so."""
+    hits = [lib for lib in needed if "libagnijs" in lib]
     if hits:
         return "%s: NEEDED links %r (want self-contained static)" % (path, hits)
     return None
@@ -1166,21 +1166,21 @@ def self_test():
                       expected_archive_members("test", jit=True) == WANT_MEMBERS)
         bad += report("test --no-jit expects 604 static + 3 singular",
                       expected_archive_members("test", jit=False)[
-                          "lib/libChakraCoreStatic.a"] == 604
+                          "lib/libagnijs_static.a"] == 604
                       and len(expected_archive_members("test", jit=False)) == 4)
         bad += report("release-shared JIT expects 658 static + 3 singular",
                       expected_archive_members("release-shared", jit=True)[
-                          "lib/libChakraCoreStatic.a"] == 658
+                          "lib/libagnijs_static.a"] == 658
                       and len(expected_archive_members("release-shared", jit=True)) == 4)
         bad += report("release-shared --no-jit expects 567 static",
                       expected_archive_members("release-shared", jit=False)[
-                          "lib/libChakraCoreStatic.a"] == 567)
+                          "lib/libagnijs_static.a"] == 567)
         bad += report("debug-static JIT expects 695 static, no singulars",
                       expected_archive_members("debug-static", jit=True)
-                      == {"lib/libChakraCoreStatic.a": 695})
+                      == {"lib/libagnijs_static.a": 695})
         bad += report("debug-static --no-jit expects 604 static, no singulars",
                       expected_archive_members("debug-static", jit=False)
-                      == {"lib/libChakraCoreStatic.a": 604})
+                      == {"lib/libagnijs_static.a": 604})
 
         # Static no-so & self-contained controls.
         static_dir = os.path.join(tmp, "static-clean")
@@ -1188,16 +1188,16 @@ def self_test():
         bad += report("clean static dir passes check_no_so",
                       check_no_so(static_dir) is None)
         os.makedirs(os.path.join(static_dir, "lib"))
-        with open(os.path.join(static_dir, "lib/libChakraCore.so"), "wb") as f:
+        with open(os.path.join(static_dir, "lib/libagnijs.so"), "wb") as f:
             f.write(b"decoy\n")
         bad += report("static dir with .so fails check_no_so",
                       check_no_so(static_dir) is not None)
-        bad += report("self-contained NEEDED passes without libChakraCore",
+        bad += report("self-contained NEEDED passes without libagnijs",
                       check_no_chakracore_needed(
-                          "bin/ch", ["libicuuc.so.74", "libc.so.6"]) is None)
-        bad += report("NEEDED with libChakraCore.so fails self-contained",
+                          "bin/agni", ["libicuuc.so.74", "libc.so.6"]) is None)
+        bad += report("NEEDED with libagnijs.so fails self-contained",
                       check_no_chakracore_needed(
-                          "bin/ch", ["libChakraCore.so", "libc.so.6"]) is not None)
+                          "bin/agni", ["libagnijs.so", "libc.so.6"]) is not None)
         bad += report("GCStress static NEEDED passes without ICU",
                       check_needed("bin/GCStress", ["libc.so.6", "libpthread.so.0"],
                                    require_icu=False) is None)
@@ -1267,11 +1267,11 @@ def self_test():
                           resolve_profile(base_san)
                           == ("debug-static", mode, base_san))
             bad += report("expected_archive_members(%s, jit=False) uses test counts" % sname,
-                          expected_archive_members(sname, jit=False)["lib/libChakraCoreStatic.a"] == 604
+                          expected_archive_members(sname, jit=False)["lib/libagnijs_static.a"] == 604
                           and len(expected_archive_members(sname, jit=False)) == 4)
             bad += report("expected_archive_members(%s, jit=False) uses static counts" % base_san,
                           expected_archive_members(base_san, jit=False)
-                          == {"lib/libChakraCoreStatic.a": 604})
+                          == {"lib/libagnijs_static.a": 604})
 
         bad += report("resolve_profile(test, none) -> (test, None, test)",
                       resolve_profile("test", "none") == ("test", None, "test"))
@@ -1413,7 +1413,7 @@ def self_test():
                           "address") is None)
         bad += report("unsanitized symbols fail address check",
                       check_sanitizer_symbols_list(
-                          "ch", ["JsCreateRuntime", "OnChakraCoreLoadedEntry"],
+                          "agni", ["JsCreateRuntime", "OnAgniJSLoadedEntry"],
                           "address") is not None)
         bad += report("ubsan-only symbols fail address check",
                       check_sanitizer_symbols_list(
@@ -1441,7 +1441,7 @@ def self_test():
                           "thread") is not None)
         bad += report("clean symbols pass check_no_sanitizer_symbols_list",
                       check_no_sanitizer_symbols_list(
-                          "ch", ["JsCreateRuntime", "OnChakraCoreLoadedEntry"]) is None)
+                          "agni", ["JsCreateRuntime", "OnAgniJSLoadedEntry"]) is None)
         for bad_sym in ("__asan_init", "__ubsan_handle_add_overflow",
                         "__tsan_init", "__msan_init", "__hwasan_init"):
             bad += report("non-sanitizer check rejects %s" % bad_sym,
@@ -1601,7 +1601,7 @@ def self_test():
         res_non_san_leak is not None and "zig_codec.o" in res_non_san_leak,
     )
     parsed_members = parse_nm_archive_members(
-        "libChakraCoreStatic.a(Foo.cpp.o):\n"
+        "libagnijs_static.a(Foo.cpp.o):\n"
         "                 U __asan_init\n"
         "Thunks.S.o:\n"
         "zig_codec.o:\n"
@@ -1672,7 +1672,7 @@ def main(argv):
                 failures.append((exe + "-needed",
                                  check_needed(exe, exe_needed,
                                               icu_major=icu_major,
-                                              require_icu=(exe == "bin/ch"),
+                                              require_icu=(exe == "bin/agni"),
                                               sanitize=sanitize)))
                 failures.append((exe + "-self-contained",
                                  check_no_chakracore_needed(exe, exe_needed)))
@@ -1684,15 +1684,15 @@ def main(argv):
                                           icu_major=icu_major,
                                           sanitize=sanitize)))
         try:
-            _, ch_needed = readelf_dynamic(os.path.join(prefix, "bin/ch"))
-            print("check_metadata_linux: dynamic bin/ch -> needed=%r"
+            _, ch_needed = readelf_dynamic(os.path.join(prefix, "bin/agni"))
+            print("check_metadata_linux: dynamic bin/agni -> needed=%r"
                   % (ch_needed,))
-            failures.append(("ch-needed",
-                             check_needed("bin/ch", ch_needed,
+            failures.append(("agni-needed",
+                             check_needed("bin/agni", ch_needed,
                                           icu_major=icu_major,
                                           sanitize=sanitize)))
         except (OSError, ValueError) as e:
-            failures.append(("ch-needed", str(e)))
+            failures.append(("agni-needed", str(e)))
         if sanitize is not None:
             try:
                 _, gs_needed = readelf_dynamic(os.path.join(prefix, "bin/GCStress"))
@@ -1711,7 +1711,7 @@ def main(argv):
     # 3. Exports, leak checks & sanitizer ELF symbols.
     failures.append(("nodeapi-exports-ref", check_nodeapi_exports_ref()))
     if is_static:
-        static_archive = os.path.join(prefix, "lib/libChakraCoreStatic.a")
+        static_archive = os.path.join(prefix, "lib/libagnijs_static.a")
         failures.append(("static-archive-exports",
                          check_static_archive_exports(static_archive)))
         failures.append(("static-archive-sanitizer-symbols",
@@ -1722,8 +1722,8 @@ def main(argv):
             os.path.join(prefix, SOLIBS[1]), EXPORTS_SO,
             omit=(RELEASE_SHARED_ABSENT_EXPORTS if is_release else ()),
             sanitize=sanitize)))
-        failures.append(("ch-exports", check_exports_subset(
-            os.path.join(prefix, "bin/ch"), EXPORTS_CH)))
+        failures.append(("agni-exports", check_exports_subset(
+            os.path.join(prefix, "bin/agni"), EXPORTS_CH)))
         failures.append(("so-no-zig-u8a-leak",
                          check_no_leaked_symbol_prefixes(
                              os.path.join(prefix, SOLIBS[1]))))
@@ -1738,7 +1738,7 @@ def main(argv):
         failures.append((exe + "-sanitizer-symbols",
                          check_elf_sanitizer_symbols(
                              exe_path, sanitize=sanitize)))
-    nodeapi_so = os.path.join(prefix, "lib/libChakraNodeApi.so")
+    nodeapi_so = os.path.join(prefix, "lib/libagni_nodeapi.so")
     if os.path.lexists(nodeapi_so):
         failures.append(("nodeapi-so-elf", check_elf(nodeapi_so, ET_DYN)))
         failures.append(("nodeapi-so-soname+needed",
@@ -1783,7 +1783,7 @@ def main(argv):
     for rel, want in expected_archive_members(base_profile, jit=jit).items():
         archive_path = os.path.join(prefix, rel)
         failures.append((rel, check_archive(archive_path, want)))
-        if rel == "lib/libChakraCoreStatic.a":
+        if rel == "lib/libagnijs_static.a":
             failures.append((rel + "-u8a-codec",
                              check_archive_contains(archive_path)))
 

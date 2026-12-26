@@ -41,7 +41,7 @@ import check_metadata_linux
 import check_metadata_windows
 import check_native
 import check_nodeapi
-import check_chakracore_exports
+import check_agnijs_exports
 import check_regression
 import check_regression_linux
 import check_regression_windows
@@ -250,25 +250,25 @@ class ProfileInstallerTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "POSIX modes, inodes, and symlinks")
     def test_normal_install_and_noop_preserve_inode_and_mtime(self):
         result = self.install(["ch=" + str(self.src)],
-                              ["libch.dylib=ch"])
+                              ["libagnijs.dylib=ch"])
         self.assertEqual(result[0], 0, result[2])
         installed = self.dest / "ch"
         self.assertEqual(installed.read_bytes(), self.src.read_bytes())
         self.assertEqual(stat.S_IMODE(installed.stat().st_mode), 0o755)
-        self.assertEqual(os.readlink(self.dest / "libch.dylib"), "ch")
+        self.assertEqual(os.readlink(self.dest / "libagnijs.dylib"), "ch")
         self.assertEqual((self.dest / ".profile").read_text(), "jit\n")
         self.assertEqual((self.dest / ".manifest").read_text(),
-                         ".profile\nch\nlibch.dylib\n")
+                         ".profile\nch\nlibagnijs.dylib\n")
         first = installed.stat()
 
         result = self.install(["ch=" + str(self.src)],
-                              ["libch.dylib=ch"])
+                              ["libagnijs.dylib=ch"])
         self.assertEqual(result[0], 0, result[2])
         self.assertIn("0 copied", result[1])
         second = installed.stat()
         self.assertEqual(first.st_ino, second.st_ino)
         self.assertEqual(first.st_mtime_ns, second.st_mtime_ns)
-        self.assertEqual(os.readlink(self.dest / "libch.dylib"), "ch")
+        self.assertEqual(os.readlink(self.dest / "libagnijs.dylib"), "ch")
 
     def test_symlinked_profile_root_is_rejected_before_writing_target(self):
         target = self.root / "out/release-shared"
@@ -297,7 +297,7 @@ class ProfileInstallerTests(unittest.TestCase):
         (self.dest / "bin").symlink_to("escape", target_is_directory=True)
 
         self.assert_install_fails(
-            self.install(["bin/ch=" + str(self.src)]), "symlinked component")
+            self.install(["bin/agni=" + str(self.src)]), "symlinked component")
         self.assertFalse((self.dest / "escape/ch").exists())
         self.assertFalse((self.dest / ".profile").exists())
         self.assertFalse((self.dest / ".manifest").exists())
@@ -329,7 +329,7 @@ class ProfileInstallerTests(unittest.TestCase):
         (self.dest / "bin").symlink_to(str(escape), target_is_directory=True)
 
         self.assert_install_fails(
-            self.install(["bin/ch=" + str(self.src)]), "symlinked component")
+            self.install(["bin/agni=" + str(self.src)]), "symlinked component")
         self.assertFalse((escape / "ch").exists())
 
     def test_orphan_through_in_prefix_symlink_does_not_delete_target(self):
@@ -367,19 +367,19 @@ class ProfileInstallerTests(unittest.TestCase):
 
     def test_symlink_replacement_is_atomic_and_targets_untouched(self):
         self.dest.mkdir(parents=True)
-        old = self.dest / "libch.1.dylib"
-        new = self.dest / "libch.2.dylib"
+        old = self.dest / "libagnijs.0.dylib"
+        new = self.dest / "libagnijs.1.dylib"
         old.write_bytes(b"old target\n")
         new.write_bytes(b"new target\n")
-        link = self.dest / "libch.dylib"
-        link.symlink_to("libch.1.dylib")
+        link = self.dest / "libagnijs.dylib"
+        link.symlink_to("libagnijs.0.dylib")
         old_before = old.stat()
         new_before = new.stat()
 
         result = self.install(["ch=" + str(self.src)],
-                              ["libch.dylib=libch.2.dylib"])
+                              ["libagnijs.dylib=libagnijs.1.dylib"])
         self.assertEqual(result[0], 0, result[2])
-        self.assertEqual(os.readlink(link), "libch.2.dylib")
+        self.assertEqual(os.readlink(link), "libagnijs.1.dylib")
         self.assertEqual(old.read_bytes(), b"old target\n")
         self.assertEqual(new.read_bytes(), b"new target\n")
         self.assertEqual(old.stat().st_mtime_ns, old_before.st_mtime_ns)
@@ -389,13 +389,13 @@ class ProfileInstallerTests(unittest.TestCase):
 
         # A failed swap leaves the previous link and both targets intact.
         link.unlink()
-        link.symlink_to("libch.1.dylib")
+        link.symlink_to("libagnijs.0.dylib")
         with mock.patch.object(install_profile.os, "replace",
                                side_effect=OSError("injected replace failure")):
             with self.assertRaises(OSError):
-                install_profile.symlink_if_changed("libch.2.dylib",
+                install_profile.symlink_if_changed("libagnijs.1.dylib",
                                                    str(link))
-        self.assertEqual(os.readlink(link), "libch.1.dylib")
+        self.assertEqual(os.readlink(link), "libagnijs.0.dylib")
         self.assertEqual(old.read_bytes(), b"old target\n")
         self.assertEqual(new.read_bytes(), b"new target\n")
         self.assertFalse(any(name.endswith(".tmp")
@@ -453,7 +453,7 @@ class NativeVerdictTests(unittest.TestCase):
             sample = work / "test-static-char/sample.o"
             sample.write_text("#!/bin/sh\nprintf 'SUCCESS\\n'\nexit 9\n")
             sample.chmod(0o755)
-            ch = root / "ch"
+            ch = root / "agni"
             ch.write_text("#!%s\nimport os\n"
                           "if os.path.basename(os.getcwd()) == 'test-shared-basic':\n"
                           "    print('# IGNORE_THIS_TEST')\n"
@@ -471,30 +471,30 @@ class NativeVerdictTests(unittest.TestCase):
     def test_makefile_static_link_darwin_positive_and_negative(self):
         good = (
             "PLATFORM=darwin\n"
-            "LDIR=$(LIB)/libChakraCoreStatic.a\n"
+            "LDIR=$(LIB)/libagnijs_static.a\n"
             "FORCE_STARTS=-Wl,-force_load,\n"
         )
         self.assertIsNone(
             check_native.check_makefile_links_static(good, "test-static-char"))
         self.assertIsNotNone(check_native.check_makefile_links_static(
-            "LDIR=$(LIB)/libChakraCoreStatic.a\nFORCE_STARTS=-Wl,-force_load,\n",
+            "LDIR=$(LIB)/libagnijs_static.a\nFORCE_STARTS=-Wl,-force_load,\n",
             "test-static-char"))
         self.assertIsNotNone(check_native.check_makefile_links_static(
-            "PLATFORM=darwin\nLDIR=$(LIB)/libChakraCore.dylib\nFORCE_STARTS=-Wl,-force_load,\n",
+            "PLATFORM=darwin\nLDIR=$(LIB)/libagnijs.dylib\nFORCE_STARTS=-Wl,-force_load,\n",
             "test-static-char"))
         self.assertIsNotNone(check_native.check_makefile_links_static(
-            "PLATFORM=darwin\nLDIR=$(LIB)/libChakraCoreStatic.a\n",
+            "PLATFORM=darwin\nLDIR=$(LIB)/libagnijs_static.a\n",
             "test-static-char"))
         # Bare force_load without -Wl,-force_load, is rejected on darwin.
         self.assertIsNotNone(check_native.check_makefile_links_static(
-            "PLATFORM=darwin\nLDIR=$(LIB)/libChakraCoreStatic.a\n# force_load\n",
+            "PLATFORM=darwin\nLDIR=$(LIB)/libagnijs_static.a\n# force_load\n",
             "test-static-char"))
 
     def test_makefile_static_link_linux_positive_and_negative(self):
         good_linux = (
             "PLATFORM=linux\n"
             "ARCH=AMD64\n"
-            "LDIR=$(LIBRARY_PATH)/libChakraCoreStatic.a \n"
+            "LDIR=$(LIBRARY_PATH)/libagnijs_static.a \n"
             "ifeq (darwin, ${PLATFORM})\n"
             "\tFORCE_STARTS=-Wl,-force_load,\n"
             "\tFORCE_ENDS=\n"
@@ -509,7 +509,7 @@ class NativeVerdictTests(unittest.TestCase):
         # Linux Makefile must not pass vacuously via the inactive darwin branch.
         vacuous_linux = (
             "PLATFORM=linux\n"
-            "LDIR=$(LIBRARY_PATH)/libChakraCoreStatic.a\n"
+            "LDIR=$(LIBRARY_PATH)/libagnijs_static.a\n"
             "ifeq (darwin, ${PLATFORM})\n"
             "\tFORCE_STARTS=-Wl,-force_load,\n"
             "endif\n"
@@ -527,7 +527,7 @@ class NativeVerdictTests(unittest.TestCase):
             good_linux.replace("$(FORCE_STARTS) $(LDIR) $(FORCE_ENDS)", "$(LDIR)"),
             "test-static-char"))
         self.assertIsNotNone(check_native.check_makefile_links_static(
-            good_linux.replace("libChakraCoreStatic.a", "libChakraCore.so"),
+            good_linux.replace("libagnijs_static.a", "libagnijs.so"),
             "test-static-char"))
 
 
@@ -541,17 +541,17 @@ class CheckJitTests(unittest.TestCase):
         bindir = root / "bin"
         bindir.mkdir(parents=True, exist_ok=True)
         if with_dylib:
-            dylib_name = ("libChakraCore.dylib" if sys.platform == "darwin"
-                          else "libChakraCore.so")
+            dylib_name = ("libagnijs.dylib" if sys.platform == "darwin"
+                          else "libagnijs.so")
             (bindir / dylib_name).write_bytes(b"stub\n")
         log_path = root / "invocations.log"
-        ch = bindir / "ch"
+        ch = bindir / "agni"
         want_lines = "\\n".join(check_jit.WANT)
         if release:
             help_body = ("printf 'Note: [flaglist] is not supported in "
                          "Release builds; try a Debug or Test build.\\n'")
         else:
-            help_body = "printf 'Usage: ch [flaglist] <source file>\\n'"
+            help_body = "printf 'Usage: agni [flaglist] <source file>\\n'"
         if fail_run:
             run_body = "printf 'simulated crash\\n' >&2\nexit 1"
         elif wrong_stdout:
@@ -1463,21 +1463,21 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
         self.assertEqual(cml.want_icu_needed("76"),
                          ("libicuuc.so.76", "libicui18n.so.76"))
         self.assertEqual(cml.expected_archive_members("test", jit=True)[
-            "lib/libChakraCoreStatic.a"], 695)
+            "lib/libagnijs_static.a"], 695)
         self.assertEqual(cml.expected_archive_members("test", jit=False)[
-            "lib/libChakraCoreStatic.a"], 604)
+            "lib/libagnijs_static.a"], 604)
         self.assertEqual(
             cml.expected_archive_members("release-shared", jit=True)[
-                "lib/libChakraCoreStatic.a"], 658)
+                "lib/libagnijs_static.a"], 658)
         self.assertEqual(
             cml.expected_archive_members("release-shared", jit=False)[
-                "lib/libChakraCoreStatic.a"], 567)
+                "lib/libagnijs_static.a"], 567)
         self.assertEqual(
             cml.expected_archive_members("debug-static", jit=True),
-            {"lib/libChakraCoreStatic.a": 695})
+            {"lib/libagnijs_static.a": 695})
         self.assertEqual(
             cml.expected_archive_members("debug-static", jit=False),
-            {"lib/libChakraCoreStatic.a": 604})
+            {"lib/libagnijs_static.a": 604})
 
     def test_tables_linux_has_no_duplicate_sources_and_matches_compile_count(self):
         import re
@@ -1553,13 +1553,13 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
         (root / "pal/src").mkdir(parents=True, exist_ok=True)
         (root / "include").mkdir(parents=True, exist_ok=True)
 
-        (root / "bin/ch").write_bytes(elf64_dyn)
+        (root / "bin/agni").write_bytes(elf64_dyn)
         (root / "bin/GCStress").write_bytes(elf64_dyn)
         if base_profile != "debug-static":
-            (root / "bin/libChakraCore.so").write_bytes(elf64_dyn)
-            (root / "lib/libChakraCore.so").write_bytes(elf64_dyn)
+            (root / "bin/libagnijs.so").write_bytes(elf64_dyn)
+            (root / "lib/libagnijs.so").write_bytes(elf64_dyn)
         if with_nodeapi:
-            (root / "lib/libChakraNodeApi.so").write_bytes(elf64_dyn)
+            (root / "lib/libagni_nodeapi.so").write_bytes(elf64_dyn)
 
         for rel in check_metadata_linux.expected_archive_members(base_profile, jit=jit):
             (root / rel).write_bytes(b"!<arch>\n")
@@ -1614,33 +1614,33 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
         def fake_run(cmd):
             if cmd[:2] == ["readelf", "-d"]:
                 target = Path(cmd[2]).name
-                if target == "libChakraCore.so":
-                    return 0, fmt_dyn_section("libChakraCore.so", so_needed or []), ""
-                if target == "libChakraNodeApi.so":
-                    return 0, fmt_dyn_section("libChakraNodeApi.so", nodeapi_needed or []), ""
-                if target == "ch":
+                if target == "libagnijs.so":
+                    return 0, fmt_dyn_section("libagnijs.so", so_needed or []), ""
+                if target == "libagni_nodeapi.so":
+                    return 0, fmt_dyn_section("libagni_nodeapi.so", nodeapi_needed or []), ""
+                if target == "agni":
                     return 0, fmt_dyn_section(None, ch_needed or []), ""
                 if target == "GCStress":
                     return 0, fmt_dyn_section(None, gs_needed or []), ""
             if cmd[:3] == ["nm", "-D", "--defined-only"]:
                 target = Path(cmd[3]).name
-                if target == "libChakraCore.so":
+                if target == "libagnijs.so":
                     return 0, fmt_nm_defined(so_refs + list(so_defined_extra)), ""
-                if target == "ch":
+                if target == "agni":
                     return 0, fmt_nm_defined(ch_refs + list(ch_defined_extra)), ""
                 if target == "GCStress":
                     return 0, fmt_nm_defined(["main"]), ""
-                if target == "libChakraNodeApi.so":
+                if target == "libagni_nodeapi.so":
                     return 0, fmt_nm_defined(nodeapi_refs), ""
             if cmd[:2] == ["nm", "-D"]:
                 target = Path(cmd[2]).name
-                if target == "libChakraCore.so":
+                if target == "libagnijs.so":
                     return 0, fmt_nm_all(so_refs + list(so_defined_extra), so_dyn_syms or []), ""
-                if target == "ch":
+                if target == "agni":
                     return 0, fmt_nm_all(ch_refs + list(ch_defined_extra), ch_dyn_syms or []), ""
                 if target == "GCStress":
                     return 0, fmt_nm_all(["main"], gs_dyn_syms or []), ""
-                if target == "libChakraNodeApi.so":
+                if target == "libagni_nodeapi.so":
                     return 0, fmt_nm_all(nodeapi_refs, nodeapi_dyn_syms or []), ""
             if cmd[:3] == ["nm", "-g", "--defined-only"]:
                 return 0, fmt_nm_defined(check_metadata_linux.REQUIRED_STATIC_JSRT_SYMBOLS), ""
@@ -1652,7 +1652,7 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
             if cmd[:2] == ["ar", "t"]:
                 rel = "lib/" + Path(cmd[2]).name
                 cnt = archive_counts[rel]
-                if rel == "lib/libChakraCoreStatic.a":
+                if rel == "lib/libagnijs_static.a":
                     members = [f"{i:04d}-obj.o" for i in range(cnt - 1)] + ["zig_codec.o"]
                 else:
                     members = [f"{i:04d}-obj.o" for i in range(cnt)]
@@ -1680,8 +1680,8 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
                 [str(p_test), "--profile", "test"],
                 base_profile="test",
                 so_needed=icu_deps,
-                ch_needed=icu_deps + ["libChakraCore.so"],
-                nodeapi_needed=["libChakraCore.so", "libc.so.6"],
+                ch_needed=icu_deps + ["libagnijs.so"],
+                nodeapi_needed=["libagnijs.so", "libc.so.6"],
                 jit=True,
             )
             self.assertEqual(rc, 0, out + err)
@@ -1691,8 +1691,8 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
                 [str(p_test), "--profile", "test"],
                 base_profile="test",
                 so_needed=icu_deps + ["libstdc++.so.6"],
-                ch_needed=icu_deps + ["libChakraCore.so"],
-                nodeapi_needed=["libChakraCore.so"],
+                ch_needed=icu_deps + ["libagnijs.so"],
+                nodeapi_needed=["libagnijs.so"],
                 jit=True,
             )
             self.assertEqual(rc_std, 1)
@@ -1702,8 +1702,8 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
                 [str(p_test), "--profile", "test"],
                 base_profile="test",
                 so_needed=icu_deps,
-                ch_needed=icu_deps + ["libChakraCore.so"],
-                nodeapi_needed=["libChakraCore.so"],
+                ch_needed=icu_deps + ["libagnijs.so"],
+                nodeapi_needed=["libagnijs.so"],
                 ch_dyn_syms=["0000000000003000 T __asan_init"],
                 jit=True,
             )
@@ -1720,9 +1720,9 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
                  "--sanitize", "address", "--no-jit"],
                 base_profile="test",
                 so_needed=icu_deps + ["libstdc++.so.6"],
-                ch_needed=icu_deps + ["libChakraCore.so", "libstdc++.so.6"],
+                ch_needed=icu_deps + ["libagnijs.so", "libstdc++.so.6"],
                 gs_needed=["libstdc++.so.6", "libc.so.6"],
-                nodeapi_needed=["libChakraCore.so", "libstdc++.so.6"],
+                nodeapi_needed=["libagnijs.so", "libstdc++.so.6"],
                 so_defined_extra=["__odr_asan_gen_x"],
                 so_dyn_syms=["                 U __asan_report_load8"],
                 ch_dyn_syms=[
@@ -1745,7 +1745,7 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
                 [str(p_ubsan), "--profile", "sanitize-undefined"],
                 base_profile="test",
                 so_needed=icu_deps + ["libc++.so.1", "libclang_rt.ubsan_standalone-x86_64.so"],
-                ch_needed=icu_deps + ["libChakraCore.so", "libc++.so.1", "libclang_rt.ubsan_standalone-x86_64.so"],
+                ch_needed=icu_deps + ["libagnijs.so", "libc++.so.1", "libclang_rt.ubsan_standalone-x86_64.so"],
                 gs_needed=["libc++.so.1", "libclang_rt.ubsan_standalone-x86_64.so"],
                 so_dyn_syms=["                 U __ubsan_handle_type_mismatch_v1"],
                 ch_dyn_syms=["                 U __ubsan_handle_type_mismatch_v1"],
@@ -1779,22 +1779,22 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
                 [str(p_asan), "--profile", "sanitize-address", "--no-jit"],
                 base_profile="test",
                 so_needed=icu_deps,
-                ch_needed=icu_deps + ["libChakraCore.so"],
+                ch_needed=icu_deps + ["libagnijs.so"],
                 gs_needed=["libc.so.6"],
-                nodeapi_needed=["libChakraCore.so"],
+                nodeapi_needed=["libagnijs.so"],
                 jit=False,
             )
             self.assertEqual(rc_masq, 1)
             self.assertIn("lacks address sanitizer instrumentation", err_masq)
 
-            # 6. Negative: non-sanitizer surplus export in libChakraCore.so fails under ASan.
+            # 6. Negative: non-sanitizer surplus export in libagnijs.so fails under ASan.
             rc_bad_exp, _, err_bad_exp = self._run_linux_metadata_mocked(
                 [str(p_asan), "--profile", "sanitize-address", "--no-jit"],
                 base_profile="test",
                 so_needed=icu_deps + ["libstdc++.so.6"],
-                ch_needed=icu_deps + ["libChakraCore.so", "libstdc++.so.6"],
+                ch_needed=icu_deps + ["libagnijs.so", "libstdc++.so.6"],
                 gs_needed=["libstdc++.so.6"],
-                nodeapi_needed=["libChakraCore.so", "libstdc++.so.6"],
+                nodeapi_needed=["libagnijs.so", "libstdc++.so.6"],
                 so_defined_extra=["zig_u8a_encode_hex"],
                 so_dyn_syms=["                 U __asan_report_load8"],
                 ch_dyn_syms=["0000000000003000 T __asan_init"],
@@ -1810,9 +1810,9 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
                 [str(p_asan), "--profile", "sanitize-address", "--no-jit"],
                 base_profile="test",
                 so_needed=["libicuuc.so.74", "libstdc++.so.6", "libtsan.so.2"],
-                ch_needed=icu_deps + ["libChakraCore.so", "libstdc++.so.6"],
+                ch_needed=icu_deps + ["libagnijs.so", "libstdc++.so.6"],
                 gs_needed=["libstdc++.so.6"],
-                nodeapi_needed=["libChakraCore.so", "libstdc++.so.6"],
+                nodeapi_needed=["libagnijs.so", "libstdc++.so.6"],
                 so_dyn_syms=["                 U __asan_report_load8"],
                 ch_dyn_syms=["0000000000003000 T __asan_init"],
                 gs_dyn_syms=["0000000000003000 T __asan_init"],
@@ -1827,8 +1827,8 @@ class CheckMetadataLinuxParamTests(unittest.TestCase):
                 [str(p_asan), "--profile", "test", "--no-jit"],
                 base_profile="test",
                 so_needed=icu_deps,
-                ch_needed=icu_deps + ["libChakraCore.so"],
-                nodeapi_needed=["libChakraCore.so"],
+                ch_needed=icu_deps + ["libagnijs.so"],
+                nodeapi_needed=["libagnijs.so"],
                 jit=False,
             )
             self.assertEqual(rc_prof, 1)
@@ -1862,14 +1862,14 @@ class StyleChecksPortableTests(unittest.TestCase):
 
 
 class BuildZigBackendOrderTests(unittest.TestCase):
-    """Pin Backend TU placement after Jsrt.Core and ch-nodeapi/check-wasm."""
+    """Pin Backend TU placement after Jsrt.Core and agni-nodeapi/check-wasm."""
 
     def test_backend_group_placed_after_jsrt_core(self):
         bz = (ROOT / "build.zig").read_text()
         self.assertIn("g == &tables.jsrt_core_group", bz)
         self.assertIn("const bg = &tables.backend_group;", bz)
         self.assertIn('b.step("check-wasm"', bz)
-        self.assertIn('b.step("ch-nodeapi"', bz)
+        self.assertIn('b.step("agni-nodeapi"', bz)
 
 
 class Tier1GateAndSanitizerTests(unittest.TestCase):
@@ -1897,12 +1897,12 @@ class Tier1GateAndSanitizerTests(unittest.TestCase):
                     "install_profile.py",
                     "--profile", "sanitize-address",
                     "--dest", "out/sanitize-address",
-                    "--map=bin/ch=" + str(src),
+                    "--map=bin/agni=" + str(src),
                 ])
             dest = root / "out/sanitize-address"
             self.assertEqual(rc, 0)
             self.assertEqual((dest / ".profile").read_text(), "sanitize-address\n")
-            self.assertEqual((dest / "bin/ch").read_bytes(), b"fake-ch")
+            self.assertEqual((dest / "bin/agni").read_bytes(), b"fake-ch")
 
     def test_check_gcstress_self_test_and_legs(self):
         legs = check_gcstress.build_legs("out/test/bin/GCStress")
@@ -1979,16 +1979,16 @@ class WindowsToolsAndNodeApiPeTests(unittest.TestCase):
         exports_path = HERE / "nodeapi_exports.txt"
         expected_syms = gen_nodeapi_exports.parse_exports_file(exports_path)
         self.assertEqual(len(expected_syms), 168)
-        self.assertIn("chakra_nodeapi_drain_finalizers", expected_syms)
+        self.assertIn("agni_nodeapi_drain_finalizers", expected_syms)
         with tempfile.TemporaryDirectory(prefix="def-gen-test-") as tmp:
-            def_out = Path(tmp) / "sub" / "libChakraNodeApi.def"
+            def_out = Path(tmp) / "sub" / "libagni_nodeapi.def"
             proc = subprocess.run(
                 [sys.executable, str(HERE / "gen_nodeapi_exports.py"),
                  "--def", str(def_out)],
                 capture_output=True, text=True, timeout=30)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             lines = def_out.read_text(encoding="utf-8").splitlines()
-            self.assertEqual(lines[0], "LIBRARY libChakraNodeApi")
+            self.assertEqual(lines[0], "LIBRARY libagni_nodeapi")
             self.assertEqual(lines[1], "EXPORTS")
             self.assertEqual(lines[2:], expected_syms)
 
@@ -2006,22 +2006,22 @@ class WindowsToolsAndNodeApiPeTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             lines = fwd_out.read_text(encoding="utf-8").splitlines()
             self.assertEqual(lines[0], "EXPORTS")
-            self.assertEqual(lines[1:], [f"{s} = libChakraNodeApi.{s}" for s in napi_syms])
-            self.assertFalse(any("chakra_nodeapi_" in ln for ln in lines))
+            self.assertEqual(lines[1:], [f"{s} = libagni_nodeapi.{s}" for s in napi_syms])
+            self.assertFalse(any("agni_nodeapi_" in ln for ln in lines))
             self.assertIn(
-                "node_api_create_buffer_from_arraybuffer = libChakraNodeApi.node_api_create_buffer_from_arraybuffer",
+                "node_api_create_buffer_from_arraybuffer = libagni_nodeapi.node_api_create_buffer_from_arraybuffer",
                 lines)
 
             custom_out = Path(tmp) / "custom_forward.def"
             proc2 = subprocess.run(
                 [sys.executable, str(HERE / "gen_nodeapi_exports.py"),
                  "--host-forward-def", str(custom_out),
-                 "--forward-dll", "ChakraNodeApiHost"],
+                 "--forward-dll", "AgniNodeApiHost"],
                 capture_output=True, text=True, timeout=30)
             self.assertEqual(proc2.returncode, 0, proc2.stdout + proc2.stderr)
             lines2 = custom_out.read_text(encoding="utf-8").splitlines()
             self.assertEqual(lines2[0], "EXPORTS")
-            self.assertEqual(lines2[1:], [f"{s} = ChakraNodeApiHost.{s}" for s in napi_syms])
+            self.assertEqual(lines2[1:], [f"{s} = AgniNodeApiHost.{s}" for s in napi_syms])
 
     def test_gen_nodeapi_exports_host_forward_def_rejects_stale_and_bad_dll(self):
         with tempfile.TemporaryDirectory(prefix="fwd-stale-test-") as tmp:
@@ -2070,7 +2070,7 @@ class WindowsToolsAndNodeApiPeTests(unittest.TestCase):
         expected_syms = gen_nodeapi_exports.parse_exports_file(
             HERE / "nodeapi_exports.txt")
         with tempfile.TemporaryDirectory(prefix="nodeapi-pe-test-") as tmp:
-            dll_ok = Path(tmp) / "libChakraNodeApi.dll"
+            dll_ok = Path(tmp) / "libagni_nodeapi.dll"
             dll_ok.write_bytes(check_metadata_windows.build_synthetic_pe(
                 exports=expected_syms, is_dll=True))
             self.assertEqual(check_nodeapi.read_pe_exports(str(dll_ok)),
@@ -2094,7 +2094,7 @@ class WindowsToolsAndNodeApiPeTests(unittest.TestCase):
             # Leaked internal hook fails.
             dll_extra = Path(tmp) / "extra.dll"
             dll_extra.write_bytes(check_metadata_windows.build_synthetic_pe(
-                exports=expected_syms + ["chakra_nodeapi_test_is_live"],
+                exports=expected_syms + ["agni_nodeapi_test_is_live"],
                 is_dll=True))
             self.assertEqual(check_nodeapi.main([
                 "check_nodeapi.py", "--dll", str(dll_extra),
@@ -2133,9 +2133,9 @@ class WindowsToolsAndNodeApiPeTests(unittest.TestCase):
             (root / "tools/build").mkdir(parents=True)
             script = root / "tools/build/install_profile.py"
             script.write_text("# fixture\n")
-            src_exe = root / "src/ch.exe"
-            src_dll = root / "src/ChakraCore.dll"
-            src_lib = root / "src/ChakraCore.lib"
+            src_exe = root / "src/agni.exe"
+            src_dll = root / "src/agnijs.dll"
+            src_lib = root / "src/agnijs.lib"
             src_exe.parent.mkdir()
             for p, data in ((src_exe, b"MZexe"), (src_dll, b"MZdll"),
                             (src_lib, b"!<arch>\n")):
@@ -2154,15 +2154,15 @@ class WindowsToolsAndNodeApiPeTests(unittest.TestCase):
                     "install_profile.py",
                     "--profile", "release-shared",
                     "--dest", "out/release-shared/",
-                    "--map=bin/ch.exe=" + str(src_exe),
-                    "--map=bin\\ChakraCore.dll=" + str(src_dll),
-                    "--map=lib/ChakraCore.lib=" + str(src_lib),
+                    "--map=bin/agni.exe=" + str(src_exe),
+                    "--map=bin\\agnijs.dll=" + str(src_dll),
+                    "--map=lib/agnijs.lib=" + str(src_lib),
                 ])
             self.assertEqual(rc, 0)
             self.assertFalse((dest / "bin/stale.exe").exists())
-            self.assertEqual((dest / "bin/ch.exe").read_bytes(), b"MZexe")
-            self.assertEqual((dest / "bin/ChakraCore.dll").read_bytes(), b"MZdll")
-            self.assertEqual((dest / "lib/ChakraCore.lib").read_bytes(), b"!<arch>\n")
+            self.assertEqual((dest / "bin/agni.exe").read_bytes(), b"MZexe")
+            self.assertEqual((dest / "bin/agnijs.dll").read_bytes(), b"MZdll")
+            self.assertEqual((dest / "lib/agnijs.lib").read_bytes(), b"!<arch>\n")
             self.assertEqual((dest / ".profile").read_bytes(), b"release-shared\n")
             self.assertNotIn(b"\r\n", (dest / ".manifest").read_bytes())
 
@@ -2176,7 +2176,7 @@ class WindowsToolsAndNodeApiPeTests(unittest.TestCase):
                 ])
             self.assertEqual(rc_bad, 1)
             with self.assertRaises(ValueError):
-                install_profile.safe_rel("bin/ch.exe/", "dest")
+                install_profile.safe_rel("bin/agni.exe/", "dest")
             with self.assertRaises(ValueError):
                 install_profile.safe_rel("C:foo.exe", "dest")
 
@@ -2194,7 +2194,7 @@ class WindowsGatePolishTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="reg-win-unit-") as tmp:
             rt = Path(tmp) / "test/runtests.py"
-            ch = Path(tmp) / "out/debug-static/bin/ch.exe"
+            ch = Path(tmp) / "out/debug-static/bin/agni.exe"
             rt.parent.mkdir(parents=True)
             ch.parent.mkdir(parents=True)
             rt.write_text("# stub\n")
@@ -2259,8 +2259,8 @@ class WindowsGatePolishTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="check-jit-pe-unit-") as tmp:
             tdir = Path(tmp)
-            ch = tdir / "ch.exe"
-            dll = tdir / "ChakraCore.dll"
+            ch = tdir / "agni.exe"
+            dll = tdir / "agnijs.dll"
             ch.write_bytes(check_metadata_windows.build_synthetic_pe(is_dll=False))
             dll.write_bytes(check_metadata_windows.build_synthetic_pe(is_dll=True))
             self.assertTrue(check_jit._is_pe_binary(str(ch)))
@@ -2271,7 +2271,7 @@ class WindowsGatePolishTests(unittest.TestCase):
             with mock.patch.object(
                 common, "run_capture",
                 side_effect=lambda cmd, **_kw: (
-                    (0, "Usage: ch [flaglist]\n", "") if "-?" in cmd
+                    (0, "Usage: agni [flaglist]\n", "") if "-?" in cmd
                     else (0, "---BeginBackEnd: f---\n---EndBackEnd---\n" + want_out, "")
                     if "-trace:BackEnd" in cmd
                     else (0, want_out, "")
@@ -2282,7 +2282,7 @@ class WindowsGatePolishTests(unittest.TestCase):
             with mock.patch.object(
                 common, "run_capture",
                 side_effect=lambda cmd, **_kw: (
-                    (0, "Usage: ch [flaglist]\n", "") if "-?" in cmd
+                    (0, "Usage: agni [flaglist]\n", "") if "-?" in cmd
                     else (0, want_out, "")
                 ),
             ):
@@ -2298,12 +2298,12 @@ class WindowsGatePolishTests(unittest.TestCase):
         self.assertNotIn("require_simd", not_tags)
 
         with tempfile.TemporaryDirectory(prefix="fulljit-pe-unit-") as tmp:
-            ch = Path(tmp) / "ch.exe"
+            ch = Path(tmp) / "agni.exe"
             ch.write_bytes(check_metadata_windows.build_synthetic_pe(is_dll=False))
             with mock.patch.object(
                 common, "run_capture",
                 side_effect=lambda cmd, **_kw: (
-                    (0, "Usage: ch [flaglist]\n", "") if "-?" in cmd
+                    (0, "Usage: agni [flaglist]\n", "") if "-?" in cmd
                     else (0, "no trace here\n", "")
                 ),
             ):
@@ -2429,14 +2429,14 @@ class GateIntegrityWave2Tests(unittest.TestCase):
                     if os.path.splitext(os.path.basename(cmd[0]))[0] == "nm":
                         return 0, "0000000000001000 T __ZN2Js19NativeCodeGeneratorC1Ev\n", ""
                     if "-?" in cmd:
-                        return 0, "Usage: ch [flaglist]\n", ""
+                        return 0, "Usage: agni [flaglist]\n", ""
                     return 0, "no trace\n", ""
 
                 def fake_jit(cmd, **_kw):
                     if os.path.splitext(os.path.basename(cmd[0]))[0] == "nm":
                         return 0, "0000000000001000 T __ZN2Js19NativeCodeGeneratorC1Ev\n", ""
                     if "-?" in cmd:
-                        return 0, "Usage: ch [flaglist]\n", ""
+                        return 0, "Usage: agni [flaglist]\n", ""
                     return 0, "---BeginBackEnd: add---\n---EndBackEnd---\n", ""
 
                 with mock.patch.object(common, "run_capture", side_effect=fake_nojit):
@@ -2498,13 +2498,13 @@ class GateIntegrityWave2Tests(unittest.TestCase):
             (pfx / "lib/nodeapi-addons").mkdir(parents=True)
             ext = "dylib" if sys.platform == "darwin" else "so"
 
-            ch = pfx / "bin/ch"
+            ch = pfx / "bin/agni"
             ch.write_text(
                 "#!/usr/bin/env python3\n"
                 "import os, sys\n"
                 "args = sys.argv[1:]\n"
                 "if '-v' in args:\n"
-                "    print('ch version 1.13.0.0-beta')\n"
+                "    print('agni version 0.1.0.0')\n"
                 "    sys.exit(0)\n"
                 "if os.path.basename(args[-1]) == 'wasm_probe.js':\n"
                 "    mode = os.environ.get('UNIT_WASM', 'disabled')\n"
@@ -2630,13 +2630,13 @@ class CheckJitIsPeTargetTests(unittest.TestCase):
             wrap.write_text("@echo off\n", encoding="utf-8")
             with mock.patch.object(check_jit.sys, "platform", "win32"):
                 self.assertFalse(check_jit.is_pe_target(wrap))
-                self._write_pe(Path(tmp) / "ChakraCore.dll")
+                self._write_pe(Path(tmp) / "agnijs.dll")
                 self.assertTrue(check_jit.is_pe_target(wrap))
 
         with tempfile.TemporaryDirectory(prefix="chkjit-wrap-elf-") as tmp:
             wrap = Path(tmp) / "ch"
             wrap.write_text("#!/bin/sh\n", encoding="utf-8")
-            (Path(tmp) / "libChakraCore.so").write_bytes(b"\x7fELF" + b"\x00" * 64)
+            (Path(tmp) / "libagnijs.so").write_bytes(b"\x7fELF" + b"\x00" * 64)
             with mock.patch.object(check_jit.sys, "platform", "win32"):
                 self.assertFalse(check_jit.is_pe_target(wrap))
 
@@ -2883,7 +2883,7 @@ class WorkflowHardeningTests(unittest.TestCase):
         self.assertEqual(check_wasm_p1.EXPECTED_SIMD_TOTAL, 16)
 
         # 2. All canonical JsRT/Diag exports live in JsrtCommonExports.inc
-        # (included by ChakraCore.def) and sorted linux_exports_so.txt.
+        # (included by AgniJS.def) and sorted linux_exports_so.txt.
         h1b_symbols = (
             "JsSetPromiseHook",
             "JsGetContinuationPreservedEmbedderData",
@@ -2910,14 +2910,14 @@ class WorkflowHardeningTests(unittest.TestCase):
             "JsObjectSeal",
             "JsResetTimeZoneCache",
         )
-        def_text = (repo / "bin" / "ChakraCore" / "ChakraCore.def").read_text(encoding="utf-8")
+        def_text = (repo / "bin" / "AgniJS" / "AgniJS.def").read_text(encoding="utf-8")
         def_lines = {line.strip() for line in def_text.splitlines() if line.strip()}
         inc_lines = {
             line.strip()
             for line in (repo / "lib" / "Jsrt" / "JsrtCommonExports.inc").read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.strip().startswith("#")
         }
-        # ChakraCore.def includes JsrtCommonExports.inc; JsRT symbols belong in
+        # AgniJS.def includes JsrtCommonExports.inc; JsRT symbols belong in
         # the canonical include (not duplicated as ad-hoc .def tail entries).
         lin_lines = [
             line.strip()
@@ -2946,21 +2946,21 @@ class WorkflowHardeningTests(unittest.TestCase):
         )
         for sym in (*h1b_symbols, *h1_ergonomics_symbols, *audit_p1_p2_symbols):
             self.assertTrue(sym in def_lines or sym in inc_lines,
-                            f"ChakraCore.def/JsrtCommonExports.inc missing {sym}")
+                            f"AgniJS.def/JsrtCommonExports.inc missing {sym}")
             self.assertIn(sym, lin_set, f"linux_exports_so.txt missing {sym}")
         for sym in (*h1_ergonomics_symbols, *audit_p1_p2_symbols):
             self.assertIn(sym, inc_lines, f"JsrtCommonExports.inc missing {sym}")
             # Avoid duplicate .def definitions after moving symbols into the include.
-            self.assertNotIn(sym + "\n", def_text, f"ChakraCore.def duplicates included {sym}")
+            self.assertNotIn(sym + "\n", def_text, f"AgniJS.def duplicates included {sym}")
 
         # 3. build.zig.zon + named lazy paths in build.zig (all 6 JsRT headers staged together)
         zon_text = (repo / "build.zig.zon").read_text(encoding="utf-8")
-        self.assertIn(".name = .chakracore", zon_text)
-        self.assertIn('.version = "1.13.0"', zon_text)
+        self.assertIn(".name = .agnijs", zon_text)
+        self.assertIn('.version = "0.1.0"', zon_text)
         self.assertIn('.minimum_zig_version = "0.17.0"', zon_text)
         build_zig = (repo / "build.zig").read_text(encoding="utf-8")
         self.assertIn('b.addNamedLazyPath("include", include_stage.getDirectory())', build_zig)
-        self.assertIn('include_stage.addCopyFile(b.path("lib/Common/ChakraCoreVersion.h"), "ChakraCoreVersion.h")', build_zig)
+        self.assertIn('include_stage.addCopyFile(b.path("lib/Common/AgniJSVersion.h"), "AgniJSVersion.h")', build_zig)
         self.assertIn('b.addNamedLazyPath("nodeapi_include", b.path("include/nodeapi"))', build_zig)
 
         # 4. Linux static archive JsRT symbols match macOS (44 required
@@ -2988,25 +2988,25 @@ class WorkflowHardeningTests(unittest.TestCase):
         rlexedirs = (repo / "test" / "rlexedirs.xml").read_text(encoding="utf-8")
         self.assertIn("<files>wasm.simd</files>\n    <tags>require_wasm,exclude_serialized,require_backend</tags>", rlexedirs)
 
-    def test_check_chakracore_exports_self_test_and_hygiene(self):
-        self.assertEqual(check_chakracore_exports.self_test(), 0)
+    def test_check_agnijs_exports_self_test_and_hygiene(self):
+        self.assertEqual(check_agnijs_exports.self_test(), 0)
         rc = subprocess.run(
-            [sys.executable, str(HERE / "check_chakracore_exports.py"), "--self-test"],
+            [sys.executable, str(HERE / "check_agnijs_exports.py"), "--self-test"],
             capture_output=True, text=True, check=False,
         )
         self.assertEqual(rc.returncode, 0, rc.stderr + rc.stdout)
 
-        full_jsrt, release_jsrt = check_chakracore_exports.expected_jsrt_sets()
+        full_jsrt, release_jsrt = check_agnijs_exports.expected_jsrt_sets()
         self.assertEqual(len(full_jsrt), 273)
         self.assertEqual(len(release_jsrt), 270)
         self.assertTrue(
             all(s in full_jsrt
-                for s in check_chakracore_exports.REQUIRED_JSRT_EXPORTS))
+                for s in check_agnijs_exports.REQUIRED_JSRT_EXPORTS))
         base = [("T", s) for s in sorted(full_jsrt)]
-        base.extend(("T", s) for s in sorted(check_chakracore_exports.RUNTIME_T_EXPORTS))
+        base.extend(("T", s) for s in sorted(check_agnijs_exports.RUNTIME_T_EXPORTS))
         base.extend([("T", "_DllMain"),
                      ("D", "___dso_handle"), ("D", "__mh_dylib_header")])
-        info, failures = check_chakracore_exports.validate_entries(base)
+        info, failures = check_agnijs_exports.validate_entries(base)
         self.assertEqual(failures, [])
         self.assertEqual(info["leaked"], [])
         self.assertEqual(info["lifecycle"], {"_DllMain"})
@@ -3016,10 +3016,10 @@ class WorkflowHardeningTests(unittest.TestCase):
 
         sanitizer_base = [
             e for e in base
-            if e[1] not in check_chakracore_exports.RUNTIME_T_EXPORTS
-            and e[1] not in check_chakracore_exports.MACHO_BOOKKEEPING
+            if e[1] not in check_agnijs_exports.RUNTIME_T_EXPORTS
+            and e[1] not in check_agnijs_exports.MACHO_BOOKKEEPING
         ]
-        info_san, failures_san = check_chakracore_exports.validate_entries(
+        info_san, failures_san = check_agnijs_exports.validate_entries(
             sanitizer_base, sanitize="undefined")
         self.assertEqual(failures_san, [])
         self.assertEqual(len(info_san["jsrt"]), 273)
@@ -3028,9 +3028,9 @@ class WorkflowHardeningTests(unittest.TestCase):
 
         release_base = [
             e for e in base
-            if e[1] not in check_chakracore_exports.RELEASE_ABSENT_JSRT_EXPORTS
+            if e[1] not in check_agnijs_exports.RELEASE_ABSENT_JSRT_EXPORTS
         ]
-        info_rel, failures_rel = check_chakracore_exports.validate_entries(release_base)
+        info_rel, failures_rel = check_agnijs_exports.validate_entries(release_base)
         self.assertEqual(failures_rel, [])
         self.assertEqual(len(info_rel["jsrt"]), 270)
 
@@ -3038,7 +3038,7 @@ class WorkflowHardeningTests(unittest.TestCase):
             ("T", "_JsFakeStub") if e[1] == "_JsRun" else e
             for e in base
         ]
-        _, fake_failures = check_chakracore_exports.validate_entries(fake_base)
+        _, fake_failures = check_agnijs_exports.validate_entries(fake_base)
         self.assertTrue(any("_JsFakeStub" in f for f in fake_failures), fake_failures)
 
         for leaked in (
@@ -3047,24 +3047,24 @@ class WorkflowHardeningTests(unittest.TestCase):
             ("T", "__ZN2Js13ScriptContext31ProfileModeDeferredParsingThunkEPNS_16RecyclableObjectENS_8CallInfoEz"),
             ("T", "_zig_u8a_encode"),
         ):
-            _, fail_list = check_chakracore_exports.validate_entries(base + [leaked])
+            _, fail_list = check_agnijs_exports.validate_entries(base + [leaked])
             self.assertTrue(any(leaked[1] in msg for msg in fail_list), fail_list)
 
         with tempfile.TemporaryDirectory(prefix="tbt-cc-exports-") as tmp:
             bad = Path(tmp) / "bad.dylib"
             bad.write_bytes(b"not-a-macho\n")
-            rc2 = check_chakracore_exports.main([
-                "check_chakracore_exports.py", "--dylib", str(bad),
+            rc2 = check_agnijs_exports.main([
+                "check_agnijs_exports.py", "--dylib", str(bad),
             ])
             self.assertEqual(rc2, 1)
 
     def test_build_zig_wires_static_nodeapi_archive_and_check_exports(self):
         bz = (ROOT / "build.zig").read_text(encoding="utf-8")
-        self.assertIn('createLibtoolArchive(b, "ChakraNodeApi", prov_objs.items)', bz)
-        self.assertIn('lib/libChakraNodeApi.a', bz)
-        self.assertIn('--map=lib/libChakraNodeApi.a=', bz)
+        self.assertIn('createLibtoolArchive(b, "agni_nodeapi", prov_objs.items)', bz)
+        self.assertIn('lib/libagni_nodeapi.a', bz)
+        self.assertIn('--map=lib/libagni_nodeapi.a=', bz)
         # check-exports must be registered in release_shared/release_jit, jit, and test branches.
-        self.assertEqual(bz.count('b.step("check-exports",'), 3)
+        self.assertEqual(bz.count('b.step("check-agnijs-exports",'), 3)
 
 
 if __name__ == "__main__":

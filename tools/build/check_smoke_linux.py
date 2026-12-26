@@ -8,9 +8,9 @@
 Five sub-checks against the zig-built ch, asserting OUTPUT TEXT,
 never the exit code alone:
 
-  1. `ch -v` exits 0 and prints a `ch version N.N...` line.
-  2. `ch --help` exits 0 and prints a `Usage:` line.
-  3. `ch --this-flag-does-not-exist <snippet>`: the shared ch.cpp
+  1. `agni -v` exits 0 and prints an `agni version N.N...` line.
+  2. `agni --help` exits 0 and prints a `Usage:` line.
+  3. `agni --this-flag-does-not-exist <snippet>`: the shared agni.cpp
      flag parser (ENABLE_DEBUG_CONFIG_OPTIONS, same define as the
      Mac Test profile) prints `Invalid Flag : ...` plus `Usage:`
      and exits nonzero. Code-derived expectation, unverified on
@@ -49,7 +49,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common
 
-VERSION_RE = re.compile(r"^ch version \d+\.\d+")
+VERSION_RE = re.compile(r"^agni version \d+\.\d+")
 BOGUS_FLAG = "--this-flag-does-not-exist"
 SNIPPET = ('print("zig-smoke-ok " + (1+1) + " " + String(Math.LOG2E)'
            ' + " " + JSON.stringify(Math.LOG2E));\n')
@@ -97,11 +97,11 @@ def blocked(name):
 def check_version(ch):
     rc, out, err = common.run_capture([ch, "-v"])
     first = out.splitlines()[0] if out.splitlines() else ""
-    print("check_smoke_linux: ch -v -> rc=%d out=%r err=%r" % (rc, first, err))
+    print("check_smoke_linux: agni -v -> rc=%d out=%r err=%r" % (rc, first, err))
     if rc != 0:
-        return "ch -v exited %d, require 0" % rc
+        return "agni -v exited %d, require 0" % rc
     if not VERSION_RE.search(out):
-        return "ch -v output %r lacks a 'ch version N.N' line" % out
+        return "agni -v output %r lacks an 'agni version N.N' line" % out
     return None
 
 
@@ -314,16 +314,16 @@ def self_test():
                       not is_abort(134, "", sig6_line + "; " + sig11_line))
         # Positive pins: exact-text decoys pass their gates.
         decoy_ver = decoy("decoy-ver.sh",
-                          "#!/bin/sh\necho 'ch version 1.13.0.0-beta'\nexit 0\n")
+                          "#!/bin/sh\necho 'agni version 0.1.0.0'\nexit 0\n")
         bad += report("version-text decoy passes version gate",
                       check_version(decoy_ver) is None)
         decoy_help = decoy("decoy-help.sh",
-                           "#!/bin/sh\necho 'Usage: ch'\nexit 0\n")
+                           "#!/bin/sh\necho 'Usage: agni'\nexit 0\n")
         bad += report("usage-text decoy passes help gate",
                       check_help(decoy_help) is None)
         decoy_flag = decoy("decoy-flag.sh",
                            "#!/bin/sh\necho 'Invalid Flag : %s'\n"
-                           "echo 'Usage: ch'\nexit 5\n" % BOGUS_FLAG)
+                           "echo 'Usage: agni'\nexit 5\n" % BOGUS_FLAG)
         bad += report("flag-text rc-5 decoy passes invalid-flag gate",
                       check_invalid_flag(decoy_flag, snippet) is None)
         decoy_snip = decoy("decoy-snip.sh",
@@ -367,7 +367,7 @@ def main(argv):
     if "--self-test" in args:
         return self_test()
     if len(args) != 1:
-        print("usage: check_smoke_linux.py <ch>", file=sys.stderr)
+        print("usage: check_smoke_linux.py <agni>", file=sys.stderr)
         return 2
     ch = args[0]
     if not os.path.isfile(ch):

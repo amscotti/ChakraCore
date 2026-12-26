@@ -1,7 +1,7 @@
 {
-  "name": "chakracore-conformance-tools",
+  "name": "agnijs-conformance-tools",
   "private": true,
-  "description": "Pinned upstream test262 harness for ChakraCore conformance baselines",
+  "description": "Pinned upstream test262 harness for AgniJS conformance baselines",
   "engines": {
     "node": ">=22"
   },

@@ -5,7 +5,7 @@
 #-------------------------------------------------------------------------------------------------------
 """FullJit-without-dynamic-profile gate (open-cards.md B4-JIT-05).
 
-Runs representative ChakraCore regression suites (default:
+Runs representative AgniJS regression suites (default:
 Basics Array Function Regex es6 es7) directly via `ch` under FullJit
 flags:
 
@@ -564,8 +564,8 @@ def self_test():
 
     # 2b. PE32+ verify_jit_binary fails closed on DISABLE_JIT / Release.
     with tempfile.TemporaryDirectory(prefix="check-fulljit-pe-") as pe_tmp:
-        pe_ch = os.path.join(pe_tmp, "ch.exe")
-        pe_dll = os.path.join(pe_tmp, "ChakraCore.dll")
+        pe_ch = os.path.join(pe_tmp, "agni.exe")
+        pe_dll = os.path.join(pe_tmp, "agnijs.dll")
         with open(pe_ch, "wb") as f:
             f.write(check_metadata_windows.build_synthetic_pe(is_dll=False))
         with open(pe_dll, "wb") as f:
@@ -573,12 +573,12 @@ def self_test():
 
         def fake_pe_jit(cmd, **_kw):
             if "-?" in cmd:
-                return 0, "Usage: ch [flaglist] <source file>\n", ""
+                return 0, "Usage: agni [flaglist] <source file>\n", ""
             return 0, "---BeginBackEnd: add---\n---EndBackEnd---\n", ""
 
         def fake_pe_nojit(cmd, **_kw):
             if "-?" in cmd:
-                return 0, "Usage: ch [flaglist] <source file>\n", ""
+                return 0, "Usage: agni [flaglist] <source file>\n", ""
             return 0, "jit-add 5\n", ""
 
         with mock.patch.object(common, "run_capture", side_effect=fake_pe_jit):

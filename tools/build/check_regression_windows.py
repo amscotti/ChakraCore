@@ -28,7 +28,7 @@ graded separately via check_regression.parse_total:
       * --allow-higher: requires passed >= bp, failed == bf, and failed == 0.
 
 Usage:
-  check_regression_windows.py <runtests.py> <ch.exe>
+  check_regression_windows.py <runtests.py> <agni.exe>
       [--select test|debug] [--no-jit] [--no-icu]
       [--allow-unpinned] [--allow-higher] [extra runtests args...]
   check_regression_windows.py --self-test
@@ -214,7 +214,7 @@ def parse_args(args):
                       % (select, ", ".join(sorted(SELECT_FLAGS))))
     if len(positional_and_extra) < 2:
         return None, (
-            "usage: check_regression_windows.py <runtests.py> <ch.exe> "
+            "usage: check_regression_windows.py <runtests.py> <agni.exe> "
             "[--select test|debug] [--no-jit] [--no-icu] "
             "[--allow-unpinned] [--allow-higher] [extra runtests args...] "
             "[--self-test]"
@@ -253,7 +253,7 @@ def self_test():
     # 1. Command construction and CLI validation.
     with tempfile.TemporaryDirectory(prefix="check-reg-win-selftest-") as tmp:
         fake_rt = os.path.join(tmp, "test", "runtests.py")
-        fake_ch = os.path.join(tmp, "zig-out", "bin", "ch.exe")
+        fake_ch = os.path.join(tmp, "zig-out", "bin", "agni.exe")
         os.makedirs(os.path.dirname(fake_rt), exist_ok=True)
         os.makedirs(os.path.dirname(fake_ch), exist_ok=True)
         with open(fake_rt, "w", encoding="utf-8") as f:

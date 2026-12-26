@@ -7,7 +7,7 @@
 
 Run with: python3 tools/bench/test_bench_tools.py
 Uses hermetic fake stub executables inside TemporaryDirectory; requires no
-compiled ch binary and leaves the repository untouched.
+compiled agni binary and leaves the repository untouched.
 """
 
 import contextlib
@@ -54,16 +54,16 @@ def run_cli(func, argv, **kwargs):
 class RunPyTests(unittest.TestCase):
     def test_normalize_flag_args_keeps_leading_dash_and_rejects_missing(self):
         norm = bench_run.normalize_flag_args(
-            ["--binary", "ch", "--flags", "-ESBigInt-", "--tier", "jit"],
+            ["--binary", "agni", "--flags", "-ESBigInt-", "--tier", "jit"],
             {"--flags"},
         )
-        self.assertEqual(norm, ["--binary", "ch", "--flags=-ESBigInt-", "--tier", "jit"])
+        self.assertEqual(norm, ["--binary", "agni", "--flags=-ESBigInt-", "--tier", "jit"])
         # Do not swallow a following --option as the value of --flags.
         norm2 = bench_run.normalize_flag_args(
-            ["--binary", "ch", "--flags", "--tier", "jit"],
+            ["--binary", "agni", "--flags", "--tier", "jit"],
             {"--flags"},
         )
-        self.assertEqual(norm2, ["--binary", "ch", "--flags", "--tier", "jit"])
+        self.assertEqual(norm2, ["--binary", "agni", "--flags", "--tier", "jit"])
 
     def test_run_py_flags_passed_and_schema_preserved(self):
         with tempfile.TemporaryDirectory(prefix="run-py-test-") as tmp:
@@ -238,7 +238,7 @@ print("### SCORE: 12345")
             stub_dbg = write_stub_ch(root / "ch_dbg.py", """
 import sys
 if "-?" in sys.argv[1:]:
-    print("Usage: ch [options] script.js")
+    print("Usage: agni [options] script.js")
     sys.exit(0)
 print("### SCORE: 12345")
 """)
@@ -564,7 +564,7 @@ time.sleep(30)
 import sys
 s = sys.argv[-1]
 if s == "-?":
-    print("Usage: ch [flaglist]")
+    print("Usage: agni [flaglist]")
     raise SystemExit(0)
 print("### TIME: 60 ms")
 """)

@@ -3,13 +3,13 @@
 # Copyright (c) ChakraCore Project Contributors. All rights reserved.
 # Licensed under the MIT license. See LICENSE.txt file in the project root for full license information.
 #-------------------------------------------------------------------------------------------------------
-"""Smoke and integration verification for ChakraCore release packages.
+"""Smoke and integration verification for AgniJS release packages.
 
 Extracts a package tarball (or verifies an extracted package directory) and tests:
-1) <dir>/bin/ch --version exits 0 and prints version.
-2) <dir>/bin/ch -e "console.log('package smoke')" exits 0 and prints output.
-3) <dir>/bin/ch-nodeapi tools/nodeapi/cases/hello_world.js runs cleanly against the
-   packaged libChakraCore (verifying dynamic library resolution via
+1) <dir>/bin/agni --version exits 0 and prints version.
+2) <dir>/bin/agni -e "console.log('package smoke')" exits 0 and prints output.
+3) <dir>/bin/agni-nodeapi tools/nodeapi/cases/hello_world.js runs cleanly against the
+   packaged libagnijs (verifying dynamic library resolution via
    @executable_path/../lib on macOS and $ORIGIN/../lib on Linux).
 """
 
@@ -92,10 +92,10 @@ def _find_c_compiler(is_windows=False):
 
 
 CONSUMER_C11_SMOKE_SRC = r"""
-#include <ChakraCore.h>
-#include <ChakraDebug.h>
-#include <ChakraCoreVersion.h>
-#include <chakra_nodeapi_host.h>
+#include <AgniJS.h>
+#include <AgniDebug.h>
+#include <AgniJSVersion.h>
+#include <agni_nodeapi_host.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -113,9 +113,9 @@ int main(void) {
     unsigned int major = 0, minor = 0, patch = 0;
     const char *commit = NULL;
     CHECK_JS(JsGetVersion(&major, &minor, &patch, &commit));
-    if (major != CHAKRA_CORE_MAJOR_VERSION ||
-        minor != CHAKRA_CORE_MINOR_VERSION ||
-        patch != CHAKRA_CORE_PATCH_VERSION ||
+    if (major != AGNI_MAJOR_VERSION ||
+        minor != AGNI_MINOR_VERSION ||
+        patch != AGNI_PATCH_VERSION ||
         commit == NULL || commit[0] == '\0') {
         fprintf(stderr, "version mismatch: %u.%u.%u (%s)\n",
                 major, minor, patch, commit ? commit : "null");
@@ -189,22 +189,22 @@ int main(void) {
     }
 
     /* Test Node-API host env create/version/destroy */
-    chakra_nodeapi_host_services services;
+    agni_nodeapi_host_services services;
     memset(&services, 0, sizeof(services));
     services.struct_size = (uint32_t)sizeof(services);
-    services.abi_version = CHAKRA_NODEAPI_HOST_ABI_VERSION;
-    napi_env env = chakra_nodeapi_create_env(runtime, context, "consumer-smoke", &services, NULL);
+    services.abi_version = AGNI_NODEAPI_HOST_ABI_VERSION;
+    napi_env env = agni_nodeapi_create_env(runtime, context, "consumer-smoke", &services, NULL);
     if (env == NULL) {
-        fprintf(stderr, "chakra_nodeapi_create_env returned NULL\n");
+        fprintf(stderr, "agni_nodeapi_create_env returned NULL\n");
         return 1;
     }
     uint32_t napi_ver = 0;
     if (napi_get_version(env, &napi_ver) != napi_ok || napi_ver != 10u) {
         fprintf(stderr, "napi_get_version returned %u\n", napi_ver);
-        chakra_nodeapi_destroy_env(env);
+        agni_nodeapi_destroy_env(env);
         return 1;
     }
-    chakra_nodeapi_destroy_env(env);
+    agni_nodeapi_destroy_env(env);
 
     CHECK_JS(JsSetCurrentContext(JS_INVALID_REFERENCE));
     CHECK_JS(JsDisposeRuntime(runtime));
@@ -234,18 +234,18 @@ def run_consumer_c11_smoke_test(package_dir, is_windows=False, clean_env=None,
     cflags = ["-DNAPI_VERSION=10", "-I" + inc_dir, "-I" + nodeapi_inc_dir]
     if is_windows:
         ldflags = [
-            os.path.join(lib_dir, "libChakraNodeApi.lib"),
-            os.path.join(lib_dir, "ChakraCore.lib"),
+            os.path.join(lib_dir, "libagni_nodeapi.lib"),
+            os.path.join(lib_dir, "agnijs.lib"),
         ]
     else:
-        ldflags = ["-L" + lib_dir, "-Wl,-rpath," + lib_dir, "-lChakraNodeApi", "-lChakraCore"]
+        ldflags = ["-L" + lib_dir, "-Wl,-rpath," + lib_dir, "-lagni_nodeapi", "-lagnijs"]
 
     pkg_config = shutil.which("pkg-config")
-    if pkg_config and not is_windows and os.path.isfile(os.path.join(pc_dir, "chakracore-nodeapi.pc")):
+    if pkg_config and not is_windows and os.path.isfile(os.path.join(pc_dir, "agnijs-nodeapi.pc")):
         pc_env = dict(env)
         pc_env["PKG_CONFIG_PATH"] = pc_dir
         pc_res = _run_subprocess(
-            [pkg_config, "--cflags", "--libs", "chakracore-nodeapi"],
+            [pkg_config, "--cflags", "--libs", "agnijs-nodeapi"],
             timeout=timeout,
             env=pc_env,
             capture_output=True,
@@ -253,7 +253,7 @@ def run_consumer_c11_smoke_test(package_dir, is_windows=False, clean_env=None,
         )
         if pc_res.returncode != 0:
             raise RuntimeError(
-                "pkg-config --cflags --libs chakracore-nodeapi failed (rc={}):\n{}".format(
+                "pkg-config --cflags --libs agnijs-nodeapi failed (rc={}):\n{}".format(
                     pc_res.returncode, pc_res.stderr)
             )
         pc_tokens = shlex.split(pc_res.stdout)
@@ -261,7 +261,7 @@ def run_consumer_c11_smoke_test(package_dir, is_windows=False, clean_env=None,
         ldflags = [t for t in pc_tokens if not t.startswith(("-I", "-D"))]
         print("C11 consumer smoke using pkg-config flags: {}".format(pc_res.stdout.strip()))
 
-    with tempfile.TemporaryDirectory(prefix="chakra-consumer-c11-") as work_dir:
+    with tempfile.TemporaryDirectory(prefix="agnijs-consumer-c11-") as work_dir:
         src_path = os.path.join(work_dir, "consumer_smoke.c")
         exe_name = "consumer_smoke.exe" if is_windows else "consumer_smoke"
         exe_path = os.path.join(work_dir, exe_name)
@@ -360,48 +360,48 @@ def run_package_smoke_tests(package_dir, repo_root, case_file=None, expected_pro
     is_windows = (
         pkg_target.startswith("windows-")
         or (not pkg_target and sys.platform == "win32")
-        or os.path.isfile(os.path.join(bin_dir, "ch.exe"))
+        or os.path.isfile(os.path.join(bin_dir, "agni.exe"))
     )
 
     if is_windows:
-        ch_bin = os.path.join(bin_dir, "ch.exe")
-        ch_nodeapi_bin = os.path.join(bin_dir, "ch-nodeapi.exe")
-        core_dll = os.path.join(bin_dir, "ChakraCore.dll")
-        nodeapi_dll = os.path.join(bin_dir, "libChakraNodeApi.dll")
-        core_lib = os.path.join(lib_dir, "ChakraCore.lib")
-        nodeapi_lib = os.path.join(lib_dir, "libChakraNodeApi.lib")
+        ch_bin = os.path.join(bin_dir, "agni.exe")
+        ch_nodeapi_bin = os.path.join(bin_dir, "agni-nodeapi.exe")
+        core_dll = os.path.join(bin_dir, "agnijs.dll")
+        nodeapi_dll = os.path.join(bin_dir, "libagni_nodeapi.dll")
+        core_lib = os.path.join(lib_dir, "agnijs.lib")
+        nodeapi_lib = os.path.join(lib_dir, "libagni_nodeapi.lib")
 
         # 0. Check artifacts exist
         for path, desc in (
-            (ch_bin, "ch binary"),
-            (ch_nodeapi_bin, "ch-nodeapi binary"),
-            (core_dll, "ChakraCore DLL"),
-            (nodeapi_dll, "ChakraNodeApi DLL"),
-            (core_lib, "ChakraCore import library"),
-            (nodeapi_lib, "ChakraNodeApi import library"),
+            (ch_bin, "agni binary"),
+            (ch_nodeapi_bin, "agni-nodeapi binary"),
+            (core_dll, "AgniJS DLL"),
+            (nodeapi_dll, "AgniJS Node-API DLL"),
+            (core_lib, "AgniJS import library"),
+            (nodeapi_lib, "AgniJS Node-API import library"),
         ):
             if not os.path.isfile(path):
                 raise RuntimeError("Required package artifact '{}' not found at {}".format(desc, path))
     else:
-        ch_bin = os.path.join(bin_dir, "ch")
-        ch_nodeapi_bin = os.path.join(bin_dir, "ch-nodeapi")
+        ch_bin = os.path.join(bin_dir, "agni")
+        ch_nodeapi_bin = os.path.join(bin_dir, "agni-nodeapi")
 
         is_darwin = (
             pkg_target.startswith("darwin-")
             or (not pkg_target.startswith("linux-") and sys.platform == "darwin")
         )
-        core_lib_name = "libChakraCore.dylib" if is_darwin else "libChakraCore.so"
-        nodeapi_lib_name = "libChakraNodeApi.dylib" if is_darwin else "libChakraNodeApi.so"
+        core_lib_name = "libagnijs.dylib" if is_darwin else "libagnijs.so"
+        nodeapi_lib_name = "libagni_nodeapi.dylib" if is_darwin else "libagni_nodeapi.so"
 
         core_lib = os.path.join(lib_dir, core_lib_name)
         nodeapi_lib = os.path.join(lib_dir, nodeapi_lib_name)
 
         # 0. Check artifacts exist
         for path, desc in (
-            (ch_bin, "ch binary"),
-            (ch_nodeapi_bin, "ch-nodeapi binary"),
-            (core_lib, "ChakraCore shared library"),
-            (nodeapi_lib, "ChakraNodeApi shared library"),
+            (ch_bin, "agni binary"),
+            (ch_nodeapi_bin, "agni-nodeapi binary"),
+            (core_lib, "AgniJS shared library"),
+            (nodeapi_lib, "AgniJS Node-API shared library"),
         ):
             if not os.path.isfile(path):
                 raise RuntimeError("Required package artifact '{}' not found at {}".format(desc, path))
@@ -417,7 +417,7 @@ def run_package_smoke_tests(package_dir, repo_root, case_file=None, expected_pro
     for var in ("DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "LD_LIBRARY_PATH"):
         clean_env.pop(var, None)
 
-    # 1. Test: <dir>/bin/ch --version
+    # 1. Test: <dir>/bin/agni --version
     print("--- Test 1: {} --version ---".format(ch_bin))
     res1 = _run_subprocess(
         [ch_bin, "--version"],
@@ -427,14 +427,14 @@ def run_package_smoke_tests(package_dir, repo_root, case_file=None, expected_pro
         env=clean_env
     )
     if res1.returncode != 0:
-        raise RuntimeError("ch --version failed with exit code {}:\nstderr: {}".format(
+        raise RuntimeError("agni --version failed with exit code {}:\nstderr: {}".format(
             res1.returncode, res1.stderr))
     out1 = (res1.stdout or "") + (res1.stderr or "")
-    print("ch --version output: {}".format(out1.strip()))
+    print("agni --version output: {}".format(out1.strip()))
     if not out1.strip():
-        raise RuntimeError("ch --version produced empty output")
+        raise RuntimeError("agni --version produced empty output")
 
-    # 2. Test: <dir>/bin/ch -e "console.log('package smoke')"
+    # 2. Test: <dir>/bin/agni -e "console.log('package smoke')"
     print("--- Test 2: {} -e \"console.log('package smoke')\" ---".format(ch_bin))
     res2 = _run_subprocess(
         [ch_bin, "-e", "console.log('package smoke')"],
@@ -444,7 +444,7 @@ def run_package_smoke_tests(package_dir, repo_root, case_file=None, expected_pro
         env=clean_env
     )
     if res2.returncode != 0 or "package smoke" not in (res2.stdout or ""):
-        # ch CLI requires a source file rather than -e; run snippet via temporary script
+        # agni CLI requires a source file rather than -e; run snippet via temporary script
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as tf:
             tf.write("console.log('package smoke');\n")
             temp_snippet = tf.name
@@ -460,17 +460,17 @@ def run_package_smoke_tests(package_dir, repo_root, case_file=None, expected_pro
             if os.path.exists(temp_snippet):
                 os.remove(temp_snippet)
     if res2.returncode != 0:
-        raise RuntimeError("ch snippet failed with exit code {}:\nstderr: {}".format(
+        raise RuntimeError("agni snippet failed with exit code {}:\nstderr: {}".format(
             res2.returncode, res2.stderr))
     out2 = (res2.stdout or "").strip()
-    print("ch snippet output: {}".format(out2))
+    print("agni snippet output: {}".format(out2))
     if "package smoke" not in out2:
-        raise RuntimeError("ch snippet did not output expected 'package smoke', got: {}".format(out2))
+        raise RuntimeError("agni snippet did not output expected 'package smoke', got: {}".format(out2))
 
-    # 3. Test: <dir>/bin/ch-nodeapi dynamic library resolution
+    # 3. Test: <dir>/bin/agni-nodeapi dynamic library resolution
     print("--- Test 3: {} dynamic library resolution ---".format(ch_nodeapi_bin))
 
-    # 3a. First verify ch-nodeapi executes and resolves @executable_path/../lib/libChakraCore
+    # 3a. First verify agni-nodeapi executes and resolves @executable_path/../lib/libagnijs
     res3_help = _run_subprocess(
         [ch_nodeapi_bin, "--help"],
         timeout=timeout,
@@ -479,9 +479,9 @@ def run_package_smoke_tests(package_dir, repo_root, case_file=None, expected_pro
         env=clean_env
     )
     if res3_help.returncode != 0:
-        raise RuntimeError("ch-nodeapi --help failed to execute (exit code {}):\nstderr: {}".format(
+        raise RuntimeError("agni-nodeapi --help failed to execute (exit code {}):\nstderr: {}".format(
             res3_help.returncode, res3_help.stderr))
-    print("ch-nodeapi binary dynamically loaded libChakraCore successfully.")
+    print("agni-nodeapi binary dynamically loaded libagnijs successfully.")
 
     # 3b. Locate case script
     if not case_file:
@@ -517,15 +517,15 @@ def run_package_smoke_tests(package_dir, repo_root, case_file=None, expected_pro
             print("Running: {}".format(" ".join(cmd3)))
             res3 = _run_subprocess(cmd3, timeout=timeout, capture_output=True, text=True, env=clean_env)
             out3 = (res3.stdout or "").strip()
-            print("ch-nodeapi output:\n{}".format(out3))
+            print("agni-nodeapi output:\n{}".format(out3))
             if res3.returncode != 0:
-                raise RuntimeError("ch-nodeapi failed with exit code {}:\nstderr: {}".format(
+                raise RuntimeError("agni-nodeapi failed with exit code {}:\nstderr: {}".format(
                     res3.returncode, res3.stderr))
             if "hello: world" not in out3:
-                raise RuntimeError("ch-nodeapi expected 'hello: world' in output, got: {}".format(out3))
+                raise RuntimeError("agni-nodeapi expected 'hello: world' in output, got: {}".format(out3))
         else:
             # When addon binary is not pre-compiled, execute directly with case_file:
-            # <dir>/bin/ch-nodeapi tools/nodeapi/cases/hello_world.js
+            # <dir>/bin/agni-nodeapi tools/nodeapi/cases/hello_world.js
             cmd3 = [ch_nodeapi_bin, case_file]
             print("Running: {}".format(" ".join(cmd3)))
             res3 = _run_subprocess(cmd3, timeout=timeout, capture_output=True, text=True, env=clean_env)
@@ -535,16 +535,16 @@ def run_package_smoke_tests(package_dir, repo_root, case_file=None, expected_pro
                     or "error while loading shared libraries" in stderr_out
                     or "Unable to load" in stderr_out
                     or res3.returncode in (-1073741515, 3221225781, -1073741511)):
-                raise RuntimeError("Dynamic library resolution failed for ch-nodeapi:\n{}".format(stderr_out))
+                raise RuntimeError("Dynamic library resolution failed for agni-nodeapi:\n{}".format(stderr_out))
             if res3.returncode == 0:
-                print("ch-nodeapi ran case cleanly (exit code 0).")
+                print("agni-nodeapi ran case cleanly (exit code 0).")
             else:
-                # If ch-nodeapi exits because dlopen requires an addon .node binary rather than .js,
+                # If agni-nodeapi exits because dlopen requires an addon .node binary rather than .js,
                 # confirm that provider and engine were loaded without dyld failure.
                 if "dlopen addon" in stderr_out or "cannot read driver" in stderr_out:
-                    print("ch-nodeapi verified dynamic library resolution of libChakraCore and libChakraNodeApi.")
+                    print("agni-nodeapi verified dynamic library resolution of libagnijs and libagni_nodeapi.")
                 else:
-                    raise RuntimeError("ch-nodeapi failed with unexpected error:\nstdout: {}\nstderr: {}".format(
+                    raise RuntimeError("agni-nodeapi failed with unexpected error:\nstdout: {}\nstderr: {}".format(
                         res3.stdout, stderr_out))
 
     finally:
@@ -592,10 +592,10 @@ def run_package_smoke_tests(package_dir, repo_root, case_file=None, expected_pro
         ) or head[:2] == b"MZ"
 
     provider_cands = [
-        os.path.join(package_dir, "lib", "libChakraNodeApi.dylib"),
-        os.path.join(package_dir, "lib", "libChakraNodeApi.so"),
-        os.path.join(package_dir, "bin", "libChakraNodeApi.dll"),
-        os.path.join(package_dir, "lib", "libChakraNodeApi.dll"),
+        os.path.join(package_dir, "lib", "libagni_nodeapi.dylib"),
+        os.path.join(package_dir, "lib", "libagni_nodeapi.so"),
+        os.path.join(package_dir, "bin", "libagni_nodeapi.dll"),
+        os.path.join(package_dir, "lib", "libagni_nodeapi.dll"),
     ]
     provider_lib = next((p for p in provider_cands if _is_real_shared_lib(p)), None)
     if provider_lib:
@@ -611,7 +611,7 @@ def run_package_smoke_tests(package_dir, repo_root, case_file=None, expected_pro
             "assert fn is not None, 'missing napi_get_version export'; "
             "print('dlopen-ok:' + os.path.basename(p))"
         )
-        with tempfile.TemporaryDirectory(prefix="chakra-pkg-dlopen-cwd-") as outside_dir:
+        with tempfile.TemporaryDirectory(prefix="agnijs-pkg-dlopen-cwd-") as outside_dir:
             res5 = _run_subprocess(
                 [sys.executable, "-c", dl_code, provider_lib],
                 timeout=timeout,
@@ -641,16 +641,16 @@ def run_package_smoke_tests(package_dir, repo_root, case_file=None, expected_pro
                         or "error while loading shared libraries" in stderr5
                         or "Unable to load" in stderr5):
                     raise RuntimeError(
-                        "Out-of-tree cwd ch-nodeapi dynamic link check failed:\n{}".format(stderr5)
+                        "Out-of-tree cwd agni-nodeapi dynamic link check failed:\n{}".format(stderr5)
                     )
 
-        # 6. C11 consumer compile + link + run smoke test (real ChakraCore SDK headers & libs)
-        chakra_h = os.path.join(package_dir, "include", "ChakraCore.h")
+        # 6. C11 consumer compile + link + run smoke test (real AgniJS SDK headers & libs)
+        agni_h = os.path.join(package_dir, "include", "AgniJS.h")
         has_real_sdk_headers = False
-        if os.path.isfile(chakra_h):
+        if os.path.isfile(agni_h):
             try:
-                with open(chakra_h, "r", encoding="utf-8", errors="ignore") as hf:
-                    has_real_sdk_headers = "CHAKRA_API" in hf.read()
+                with open(agni_h, "r", encoding="utf-8", errors="ignore") as hf:
+                    has_real_sdk_headers = "AGNI_API" in hf.read()
             except OSError:
                 has_real_sdk_headers = False
         if has_real_sdk_headers:
@@ -670,7 +670,7 @@ def find_tarball_in_dir(d, expected_profile=None):
     try:
         candidates = []
         for f in os.listdir(d):
-            if f.endswith(".tar.gz") and (f.startswith("chakracore-") or "chakracore" in f):
+            if f.endswith(".tar.gz") and (f.startswith("agnijs-") or "agnijs" in f):
                 full = os.path.join(d, f)
                 if os.path.isfile(full):
                     prof_match = 1 if (expected_profile and "-{}-".format(expected_profile) in f) else 0
@@ -684,7 +684,7 @@ def find_tarball_in_dir(d, expected_profile=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="ChakraCore Package Smoke & Verification Runner")
+    parser = argparse.ArgumentParser(description="AgniJS Package Smoke & Verification Runner")
     parser.add_argument("--tarball", default=None,
                         help="Path to release tarball (.tar.gz)")
     parser.add_argument("--dir", default=None,
@@ -696,7 +696,7 @@ def main(argv=None):
     parser.add_argument("--case", default=None,
                         help="Path to nodeapi case JS file (default: tools/nodeapi/cases/hello_world.js)")
     parser.add_argument("--repo-root", default=None,
-                        help="ChakraCore repository root")
+                        help="AgniJS repository root")
     parser.add_argument("--timeout", type=float, default=DEFAULT_SUBPROCESS_TIMEOUT,
                         help="Subprocess timeout in seconds (default: {})".format(DEFAULT_SUBPROCESS_TIMEOUT))
 
@@ -714,7 +714,7 @@ def main(argv=None):
 
     if os.path.isfile(target_path):
         print("Extracting package tarball '{}' to temporary directory...".format(target_path))
-        with tempfile.TemporaryDirectory(prefix="chakra-test-pkg-") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="agnijs-test-pkg-") as tmpdir:
             with tarfile.open(target_path, "r:*") as tar:
                 if hasattr(tarfile, "data_filter"):
                     tar.extractall(path=tmpdir, filter="data")
@@ -724,12 +724,12 @@ def main(argv=None):
     elif os.path.isdir(target_path):
         tb = find_tarball_in_dir(target_path, expected_profile=args.profile)
         has_ch = (
-            os.path.isfile(os.path.join(target_path, "bin", "ch"))
-            or os.path.isfile(os.path.join(target_path, "bin", "ch.exe"))
+            os.path.isfile(os.path.join(target_path, "bin", "agni"))
+            or os.path.isfile(os.path.join(target_path, "bin", "agni.exe"))
         )
         if tb and not has_ch:
             print("Found package tarball in directory: {}".format(tb))
-            with tempfile.TemporaryDirectory(prefix="chakra-test-pkg-") as tmpdir:
+            with tempfile.TemporaryDirectory(prefix="agnijs-test-pkg-") as tmpdir:
                 with tarfile.open(tb, "r:*") as tar:
                     if hasattr(tarfile, "data_filter"):
                         tar.extractall(path=tmpdir, filter="data")
