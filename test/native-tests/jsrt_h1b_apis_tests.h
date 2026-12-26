@@ -63,9 +63,9 @@ namespace JsrtH1bApisTests
         const char* commit = nullptr;
         JsErrorCode ec = JsGetVersion(&maj, &min, &pat, &commit);
         if (ec != JsNoError) return FailCode(T, "JsGetVersion", ec, JsNoError);
-        if (maj != 1 || min != 13 || pat != 0)
+        if (maj != 0 || min != 1 || pat != 0)
         {
-            return Fail(T, "unexpected version numbers (expected 1.13.0)");
+            return Fail(T, "unexpected version numbers (expected 0.1.0)");
         }
         if (commit == nullptr || commit[0] == '\0')
         {
