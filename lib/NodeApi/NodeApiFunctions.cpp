@@ -577,7 +577,7 @@ napi_status DefineOnId(napi_env env, JsValueRef obj, JsPropertyIdRef id,
 // (documented residual, same class as the N4.2 buffer marker).
 napi_status AttachAnchor(napi_env env, JsValueRef fn, JsValueRef external) {
   JsValueRef descStr = JS_INVALID_REFERENCE;
-  JsErrorCode e = JsCreateString("__agniNodeApiThunk", 20, &descStr);
+  JsErrorCode e = JsCreateString("__agniNodeApiThunk", 18, &descStr);
   if (e != JsNoError) return MapJsError(env, e, "anchor: desc string");
   ScratchRoot descStrRoot(descStr);
   JsValueRef sym = JS_INVALID_REFERENCE;

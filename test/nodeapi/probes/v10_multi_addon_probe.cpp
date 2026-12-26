@@ -355,7 +355,7 @@ int main() {
     napi_value s2 = nullptr;
     CheckStatus(node_api_symbol_for(env, "agni.q1.sym", NAPI_AUTO_LENGTH, &s1),
                 napi_ok, "2: symbol_for auto len");
-    CheckStatus(node_api_symbol_for(env, "agni.q1.sym", 13, &s2),
+    CheckStatus(node_api_symbol_for(env, "agni.q1.sym", 11, &s2),
                 napi_ok, "2: symbol_for explicit len");
     napi_value js_sym = RunJs(env, "Symbol.for('agni.q1.sym')");
     Check(js_sym != nullptr, "2: JS Symbol.for");
